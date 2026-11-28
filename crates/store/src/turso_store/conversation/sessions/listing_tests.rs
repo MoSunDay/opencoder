@@ -1,4 +1,6 @@
 use super::*;
+use opencoder_core::Message;
+
 use crate::turso_store::schema;
 use crate::types::{SessionMeta, TASK_TYPE_AGENT_STEP, TASK_TYPE_PARENT, TASK_TYPE_SUBAGENT};
 
@@ -167,5 +169,67 @@ async fn point_lookups_start_after_the_cursor_and_stop_at_the_limit() {
     assert_eq!(
         ids(&list_via_point_lookups(&conn, &plan).await.unwrap()),
         ["s_old", "s_never"]
+    );
+}
+
+/// `has_user_message` is derived from persisted rows on both paths: a session
+/// without messages reads `false` (pickers hide it) and the first appended
+/// user message flips it to `true`; never defaulted to `true`. The fast path
+/// is exact (`role = 'user'`); the point-lookup fallback approximates with an
+/// index-only "any message" check, so a session with only non-user rows reads
+/// `true` there and `false` on the fast path.
+#[tokio::test]
+async fn has_user_message_follows_persisted_user_rows_on_both_paths() {
+    let conn = memory().await;
+    seed(&conn).await;
+    let plan = ListPlan::build(&SessionFilter::default(), false).unwrap();
+    for items in [
+        fetch_page(&conn, &plan).await.unwrap(),
+        list_via_point_lookups(&conn, &plan).await.unwrap(),
+    ] {
+        assert!(!items.is_empty());
+        assert!(
+            items.iter().all(|s| !s.has_user_message),
+            "seeded sessions carry no user message"
+        );
+    }
+
+    crate::turso_store::messages::append(&conn, "s_hot", &Message::user("u1", "hello"))
+        .await
+        .unwrap();
+
+    let flag = |items: &[SessionListItem], id: &str| {
+        items
+            .iter()
+            .find(|s| s.id == id)
+            .unwrap_or_else(|| panic!("{id} listed"))
+            .has_user_message
+    };
+    for items in [
+        fetch_page(&conn, &plan).await.unwrap(),
+        list_via_point_lookups(&conn, &plan).await.unwrap(),
+    ] {
+        assert!(flag(&items, "s_hot"), "session with a user row");
+        assert!(!flag(&items, "s_mid"), "session without a user row");
+        assert!(!flag(&items, "s_never"), "session without any row");
+    }
+
+    crate::turso_store::messages::append(&conn, "s_mid", &Message::assistant("a1"))
+        .await
+        .unwrap();
+
+    let fast = fetch_page(&conn, &plan).await.unwrap();
+    assert!(
+        !flag(&fast, "s_mid"),
+        "fast path is exact: no user row, so hidden"
+    );
+    let fallback = list_via_point_lookups(&conn, &plan).await.unwrap();
+    assert!(
+        flag(&fallback, "s_mid"),
+        "fallback approximates from the index: any persisted row counts"
+    );
+    assert!(
+        !flag(&fallback, "s_never"),
+        "an empty session stays hidden on the fallback path"
     );
 }

@@ -59,10 +59,27 @@ pub struct TaskPicker {
     now_ms: i64,
 }
 
+/// Sessions a picker may list: only those carrying a persisted user message.
+/// A freshly started `opencoder tui` owns a durable row before its first
+/// input; that row stays out of `/task` and `/fork` until the message lands.
+/// Shared by construction and in-place refresh so a refresh can never
+/// re-admit an empty row.
+fn visible(sessions: Vec<SessionListItem>) -> Vec<SessionListItem> {
+    sessions
+        .into_iter()
+        .filter(|s| s.has_user_message)
+        .collect()
+}
+
 impl TaskPicker {
+    /// Build a picker over the sessions that carry at least one persisted user
+    /// message (see [`visible`]). Empty sessions -- a freshly started
+    /// `opencoder tui` whose durable row already exists -- are dropped here,
+    /// so neither `/task` nor `/fork` (which builds on this constructor) can
+    /// list or select one.
     pub fn new(sessions: Vec<SessionListItem>, current_session_id: String) -> Self {
         TaskPicker {
-            sessions,
+            sessions: visible(sessions),
             selected: 0,
             mode: PickerMode::Switch,
             current_session_id,
@@ -90,9 +107,10 @@ impl TaskPicker {
     }
 
     /// Replace the listed sessions (e.g. after a clear) and reset selection +
-    /// confirmation state. Used by the app layer to refresh in place.
+    /// confirmation state. Used by the app layer to refresh in place; the
+    /// same `has_user_message` gate as the constructor applies.
     pub fn reset_sessions(&mut self, sessions: Vec<SessionListItem>) {
-        self.sessions = sessions;
+        self.sessions = visible(sessions);
         self.selected = 0;
         self.confirm_clear = false;
     }
@@ -382,6 +400,7 @@ mod tests {
             preview: String::new(),
             skill: None,
             kind: None,
+            has_user_message: true,
         }
     }
 
@@ -674,6 +693,59 @@ mod tests {
         assert!(matches!(out, TaskOutcome::Idle));
         assert!(picker.is_none(), "empty fork picker closes without a pick");
     }
+    /// A session whose durable row exists but that has no user message yet
+    /// (fresh `opencoder tui` startup) is neither listed nor selectable, in
+    /// switch mode and in fork mode alike.
+    #[test]
+    fn sessions_without_user_message_are_hidden_and_unselectable() {
+        let mut empty = item("empty");
+        empty.has_user_message = false;
+        let visible = item("visible");
+
+        let mut picker = TaskPicker::new(vec![empty.clone(), visible.clone()], "empty".into());
+        assert_eq!(picker.sessions.len(), 1);
+        assert_eq!(picker.sessions[0].id, "visible");
+        // Rows: "+ New task", the visible session and "Clear all" (the empty
+        // current session is preserved, the visible one is deletable). The
+        // empty session contributes no row, so no position resolves to it.
+        assert_eq!(picker.row_count(), 3);
+        let mut seen = Vec::new();
+        for _ in 0..picker.row_count() {
+            seen.push(picker.selection());
+            picker.move_down();
+        }
+        assert!(matches!(&seen[0], Some(TaskPick::New)));
+        assert!(
+            matches!(&seen[1], Some(TaskPick::Resume(id)) if id == "visible"),
+            "the listed session stays reachable: {seen:?}"
+        );
+        assert!(seen[2].is_none(), "clear row resolves to no session");
+
+        let fork = TaskPicker::new_fork(vec![empty, visible], "cur".into());
+        assert_eq!(fork.row_count(), 1);
+        assert!(
+            matches!(fork.selection(), Some(TaskPick::Fork(id)) if id == "visible"),
+            "fork picker skips the empty session too"
+        );
+    }
+
+    /// The in-place refresh after "Clear all" goes through the same gate as
+    /// construction: an empty session in the refreshed list stays hidden.
+    #[test]
+    fn reset_sessions_keeps_hiding_sessions_without_user_message() {
+        let mut empty = item("empty");
+        empty.has_user_message = false;
+        let mut picker = TaskPicker::new(vec![item("first")], "cur".into());
+        assert_eq!(picker.sessions.len(), 1);
+
+        picker.reset_sessions(vec![empty, item("second")]);
+
+        assert_eq!(picker.sessions.len(), 1);
+        assert_eq!(picker.sessions[0].id, "second");
+        assert_eq!(picker.selected, 0);
+        assert!(!picker.confirm_clear);
+    }
+
     #[test]
     fn picker_distinguishes_local_and_server_records_and_excludes_remote_forks() {
         let local = item("local");

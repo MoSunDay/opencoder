@@ -199,6 +199,13 @@ pub struct SessionListItem {
     pub created_at: i64,
     pub updated_at: i64,
     pub preview: String,
+    /// True once at least one `role = 'user'` message is persisted for the
+    /// session. Exact on the single-statement listing path; the point-lookup
+    /// fallback (unreadable storage) answers from the covering message index
+    /// alone, i.e. "any message is persisted" -- an upper bound that still
+    /// hides an empty session.
+    #[serde(default)]
+    pub has_user_message: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -203,6 +203,9 @@ pub struct SessionState {
     persisted_count: usize,
     /// Whether the session row has been created in the store.
     session_created: bool,
+    /// The durable row exists but was created before any user text, so its
+    /// `title` is still NULL; the first persisted user message backfills it.
+    title_pending: bool,
     ts_origin: bool,
     /// Optional cancellation token. The run loop checks it at each turn
     /// boundary and stops cleanly when cancelled (web interrupt support).
@@ -314,6 +317,7 @@ impl SessionState {
             active_skill_names: Arc::new(Mutex::new(HashSet::new())),
             persisted_count: 0,
             session_created: false,
+            title_pending: false,
             ts_origin: false,
             cancel: None,
             turn_cancel: Some(Arc::new(Mutex::new(CancellationToken::new()))),
@@ -350,6 +354,24 @@ impl SessionState {
     pub fn mark_session_created(mut self) -> Self {
         self.session_created = true;
         self
+    }
+
+    /// Create the durable session row now (idempotent). Front-ends use this
+    /// when the record must exist before the first message; empty rows are
+    /// hidden from pickers by `SessionListItem::has_user_message`. A row
+    /// created before any user text exists starts untitled, so the first
+    /// persisted user message backfills `title` (`title_pending`).
+    pub async fn ensure_session_row(&mut self) -> Result<()> {
+        if self.session_created {
+            return Ok(());
+        }
+        let Some(store) = self.store.clone() else {
+            return Ok(());
+        };
+        let untitled = first_user_text(self.messages.as_slice()).is_none();
+        self.create_session_row(&store).await?;
+        self.title_pending = untitled;
+        Ok(())
     }
 
     /// Mark this session as ts-owned (e.g. launched via `opencoder ts`, which
@@ -509,6 +531,9 @@ impl SessionState {
             Err(error) => return Err(error),
         }
         self.persisted_count = self.messages.len();
+        if self.title_pending {
+            self.backfill_title(&store).await;
+        }
         Ok(())
     }
 
@@ -571,6 +596,29 @@ impl SessionState {
             .await?;
         self.session_created = true;
         Ok(())
+    }
+
+    /// Fill the durable row's `title` from the first user text once that text
+    /// exists. The eager startup row is inserted before any message, so its
+    /// `INSERT OR IGNORE` stored `title = NULL` and no later write rewrites
+    /// it. Cosmetic: a failed backfill is logged and retried on the next
+    /// persist instead of failing the turn.
+    async fn backfill_title(&mut self, store: &Arc<dyn Store>) {
+        let Some(title) = first_user_text(self.messages.as_slice()) else {
+            return;
+        };
+        let patch = opencoder_store::SessionPatch {
+            title: Some(title),
+            ..Default::default()
+        };
+        match store.update_session(&self.id, &patch).await {
+            Ok(()) => self.title_pending = false,
+            Err(error) => tracing::warn!(
+                session_id = %self.id,
+                error = %format!("{error:#}"),
+                "title backfill failed; retried on the next persist"
+            ),
+        }
     }
 
     /// Count of messages persisted to the store, accounting for any in-memory-only

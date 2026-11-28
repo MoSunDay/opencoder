@@ -187,6 +187,9 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
 - [task.rs](../../../crates/tui/src/task.rs) — `/task` 列表；行内任务文本优先
   preview，缺失时回退 title；文本经终端安全清洗后按显示宽度判空，二者皆空
   （含仅控制字符/零宽字符）显示 ≥10 列占位；`src/app_submit.rs` 提交
+- `/task`/`/fork` 会话可见性 — 只列出已持久化用户消息的会话（`SessionListItem.has_user_message`，
+  `src/app_bootstrap.rs` 纯 `opencoder tui` 启动即落会话行）；首条用户消息前对两个选择器隐藏，
+  首条用户文本回填 `title`（见 [changelog](../../../features/changelog/2026-11-28/tui-task-hides-empty-sessions-startup-creates-row.md)）
 - [control_helpers.rs](../../../crates/tui/src/control_helpers.rs) — 复合控制命令组装
 - `src/notepad/` — 全屏文件树 + vim 编辑器
 - `src/vim/` — vim 引擎

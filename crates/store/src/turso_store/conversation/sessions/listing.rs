@@ -32,6 +32,20 @@ const ITEM_COLUMNS: &str = "s.id, s.kind, s.title, s.agent, s.model, s.created_a
 const PREVIEW_SUBQUERY: &str = "(SELECT CASE WHEN octet_length(m.blocks_json) <= 8192 AND \
      instr(m.blocks_json, char(0)) = 0 THEN m.blocks_json ELSE substr(m.blocks_json, 1, 8192) END \
      FROM messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.seq ASC LIMIT 1)";
+/// Whether a `role = 'user'` message is persisted. Pickers hide sessions
+/// that never received one, so the flag must come from storage and never be
+/// defaulted to `true`. `role` is not part of `idx_messages_session`, so the
+/// probe reads message pages: it belongs to the fast path only.
+const HAS_USER_SUBQUERY: &str =
+    "EXISTS(SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'user')";
+/// Fallback approximation of the flag, answered from `idx_messages_session`
+/// alone (covering: no message page is read). An empty session has no index
+/// entry either, so it stays hidden on degraded storage; a session whose only
+/// rows are non-user messages is admitted here (upper bound) and switching to
+/// it fails or succeeds on the same load path as before. A damaged index page
+/// fails the per-session query and the caller skips that row instead of
+/// guessing.
+const HAS_MESSAGE_SUBQUERY: &str = "EXISTS(SELECT 1 FROM messages m WHERE m.session_id = s.id)";
 
 /// A listing as a reusable predicate plan: the fast path evaluates every
 /// clause in one statement, the fallback evaluates the cursor on the covering
@@ -168,7 +182,8 @@ async fn fetch_page(conn: &Connection, plan: &ListPlan) -> Result<Vec<SessionLis
     }
     sql.push_str(&format!(
         " ORDER BY {ACTIVITY_EXPR} DESC, s.id DESC LIMIT ?) SELECT {ITEM_COLUMNS}, \
-         {PREVIEW_SUBQUERY}, s.skill FROM page s ORDER BY {ACTIVITY_EXPR} DESC, s.id DESC"
+         {HAS_USER_SUBQUERY}, {PREVIEW_SUBQUERY}, s.skill FROM page s \
+         ORDER BY {ACTIVITY_EXPR} DESC, s.id DESC"
     ));
     args.push(plan.limit.into());
     query_items(conn, &sql, args).await
@@ -257,19 +272,26 @@ async fn next_candidates(
 /// page there is not even reported as `Corrupt` by Turso 0.8.3 (its b-tree
 /// seek asserts instead), which would take the whole listing down. A list
 /// without previews beats no list; previews return once the database is
-/// repaired and the fast path serves the page again.
+/// repaired and the fast path serves the page again. The flag stays, as the
+/// index-only `HAS_MESSAGE_SUBQUERY` approximation: when even that cannot be
+/// answered the error propagates and the caller skips the row rather than
+/// listing an empty session as if it had a prompt.
 async fn fetch_item(
     conn: &Connection,
     plan: &ListPlan,
     id: &str,
 ) -> Result<Option<SessionListItem>> {
-    let mut sql =
-        format!("SELECT {ITEM_COLUMNS}, NULL, s.skill FROM sessions s WHERE s.id = ? AND ");
+    let mut sql = format!(
+        "SELECT {ITEM_COLUMNS}, {HAS_MESSAGE_SUBQUERY}, NULL, s.skill FROM sessions s \
+         WHERE s.id = ? AND "
+    );
     let mut args = vec![id.to_string().into()];
     plan.push_row_predicate(&mut sql, &mut args);
     Ok(query_items(conn, &sql, args).await?.into_iter().next())
 }
 
+/// Column order shared by both paths: 0..=6 item columns, 7 has-user flag,
+/// 8 preview, 9 skill.
 async fn query_items(
     conn: &Connection,
     sql: &str,
@@ -287,8 +309,9 @@ async fn query_items(
             model: r.get::<Option<String>>(4)?,
             created_at: r.get::<i64>(5)?,
             updated_at: r.get::<i64>(6)?,
-            preview: extract_preview(&r.get::<Option<String>>(7)?),
-            skill: r.get::<Option<String>>(8)?,
+            has_user_message: r.get::<i64>(7).context("has_user_message")? != 0,
+            preview: extract_preview(&r.get::<Option<String>>(8)?),
+            skill: r.get::<Option<String>>(9)?,
         });
     }
     Ok(out)

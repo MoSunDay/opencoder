@@ -186,20 +186,27 @@ pub async fn run(opts: &TuiOpts) -> Result<()> {
             .await?
         }
     } else {
-        // Fresh-session agent choice: --agent > active file-agent marker
-        // > config default (headless run-path parity).
+        // Plain fresh startup. Fresh-session agent choice: --agent >
+        // active file-agent marker > config default (headless run-path
+        // parity).
         let agent_name = crate::fresh_agent_name(opts, &config);
         let agent = resolve_agent(&agent_name)
             .or_else(|| resolve_agent("act"))
             .context("agent")?;
-        SessionState::new(
+        let mut session = SessionState::new(
             opencoder_session::runner::new_id(),
             agent,
             config.clone(),
             client.clone(),
             workdir.clone(),
         )
-        .with_store(store.clone())
+        .with_store(store.clone());
+        // The durable row is created eagerly, before the first user input,
+        // so the session id resolves from the first frame on. The empty row
+        // stays hidden from `/task` and `/fork` until its first user message:
+        // `SessionListItem::has_user_message` gates both pickers.
+        session.ensure_session_row().await?;
+        session
     };
     session.harness.literal_mentions = true;
     if stored.is_some() && session.harness.remote.is_none() {

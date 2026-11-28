@@ -227,6 +227,11 @@ pub async fn resume(
         )
     };
 
+    // A row that still has no title and no user text is an eagerly created,
+    // never-used startup row: keep it pending so its first user message
+    // backfills the title. Any other resumed row keeps the title it was
+    // persisted with.
+    let title_pending = meta.title.is_none() && crate::first_user_text(&messages).is_none();
     let s = SessionState {
         env_passthrough: harness
             .envs
@@ -264,6 +269,7 @@ pub async fn resume(
         ))),
         persisted_count: n,
         session_created: true,
+        title_pending,
         ts_origin: false,
         cancel: None,
         turn_cancel: Some(Arc::new(Mutex::new(CancellationToken::new()))),

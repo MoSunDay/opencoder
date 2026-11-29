@@ -216,12 +216,56 @@ describe('cross-mode literal bans', () => {
     expect(ruleBlock(shellCss, '.fleet-category-tab:hover')).toContain('background: rgba(var(--oc-text-rgb), 0.06);');
     expect(ruleBlock(canvasCss, '.file-editor .cm-editor .cm-activeLine')).toContain('background: rgba(var(--oc-text-rgb), 0.04);');
     expect(ruleBlock(canvasCss, '.file-editor .cm-editor .cm-activeLineGutter')).toContain('background: rgba(var(--oc-text-rgb), 0.06);');
-    // React Flow minimap / attribution masks, the task card and the chat
-    // menu: the mask / shadow tokens.
-    expect(ruleBlock(canvasCss, ':root .react-flow')).toContain('--xy-minimap-mask-background-color-default: var(--oc-mask-bg);');
-    expect(ruleBlock(canvasCss, ':root .react-flow')).toContain('--xy-attribution-background-color-default: var(--oc-mask-bg);');
+    // React Flow minimap / attribution veils, the task card and the chat
+    // menu: the canvas veil / shadow tokens.
+    expect(ruleBlock(canvasCss, ':root .react-flow')).toContain('--xy-minimap-mask-background-color-default: var(--oc-veil);');
+    expect(ruleBlock(canvasCss, ':root .react-flow')).toContain('--xy-attribution-background-color-default: var(--oc-veil);');
     expect(ruleBlock(stylesheet('./project/board/card.css'), '.project-task-card.ant-card')).toContain('box-shadow: var(--oc-shadow-panel);');
     expect(stripComments(stylesheet('./chat.jsx'))).toContain("boxShadow: 'var(--oc-shadow-floating)'");
     expect(stripComments(stylesheet('./ui/files/editor.jsx'))).toContain("color:'var(--oc-text-secondary)'");
+  });
+});
+
+/// WCAG 2.x relative luminance of a `#rrggbb` hex.
+const luminance = (hex) => {
+  const n = parseInt(hex.slice(1), 16);
+  const channel = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channel[0] + 0.7152 * channel[1] + 0.0722 * channel[2];
+};
+
+/// WCAG contrast ratio (>= 1) of two opaque hex colors.
+const contrast = (a, b) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+/// Text hues painted over each surface of their mode, with the floor they
+/// must clear. Body / secondary / link / status copy is readable text (AA,
+/// status tags included); tertiary is placeholder-grade (WCAG exempts
+/// inactive text, so only a faint floor); the CSS-only accents and the
+/// markdown heading color icon / label roles (3:1 non-text floor).
+const TEXT_SURFACES = ['panel', 'bgLayout', 'fillSubtle'];
+const CONTRAST_FLOORS = {
+  palette: { text: 12, textSecondary: 4.5, textTertiary: 2.5, primary: 4.5, success: 4.5, warning: 4.5, error: 4.5 },
+  cssOnly: { '--oc-accent-user': 3, '--oc-accent-ai': 3, '--oc-accent-binary': 3, '--oc-heading': 3 },
+};
+
+describe.each(THEME_MODES)('%s contrast lock', (mode) => {
+  it('keeps every text hue above its floor on every surface of the mode', () => {
+    const declared = declaredVars(mode);
+    const pairs = [
+      ...Object.entries(CONTRAST_FLOORS.palette).map(([key, floor]) => [key, PALETTES[mode][key], floor]),
+      ...Object.entries(CONTRAST_FLOORS.cssOnly).map(([name, floor]) => [name, declared[name], floor]),
+    ];
+    for (const [name, hue, floor] of pairs) {
+      expect(hue, `${mode} ${name}`).toMatch(/^#[0-9a-f]{6}$/);
+      for (const surface of TEXT_SURFACES) {
+        const ratio = contrast(hue, PALETTES[mode][surface]);
+        expect(ratio, `${mode} ${name} on ${surface}: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(floor);
+      }
+    }
   });
 });

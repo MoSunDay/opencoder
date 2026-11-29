@@ -127,10 +127,10 @@ describe('token stylesheet structure', () => {
     // The split sheets are part of the walk (they reference the tokens).
     expect(usedBy.get('--oc-panel-bg')?.has('styles/shell.css')).toBe(true);
     expect(usedBy.get('--oc-primary-rgb')?.has('styles/canvas.css')).toBe(true);
-    // The mode-shared washes: body hue, floating shadow, mask.
+    // The mode-shared washes: body hue, floating shadow, canvas veil.
     expect(usedBy.get('--oc-text-rgb')?.has('app.css')).toBe(true);
     expect(usedBy.get('--oc-shadow-floating')?.has('chat.jsx')).toBe(true);
-    expect(usedBy.get('--oc-mask-bg')?.has('styles/canvas.css')).toBe(true);
+    expect(usedBy.get('--oc-veil')?.has('styles/canvas.css')).toBe(true);
     const dangling = [...usedBy.keys()]
       .filter((v) => !declared.has(v))
       .sort()

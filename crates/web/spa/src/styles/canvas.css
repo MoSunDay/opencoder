@@ -189,7 +189,7 @@
   --xy-background-pattern-lines-color-default: var(--oc-border);
   --xy-background-pattern-cross-color-default: var(--oc-border);
   --xy-minimap-background-color-default: var(--oc-panel-bg);
-  --xy-minimap-mask-background-color-default: var(--oc-mask-bg);
+  --xy-minimap-mask-background-color-default: var(--oc-veil);
   --xy-minimap-node-background-color-default: var(--oc-border-strong);
   --xy-selection-background-color-default: rgba(var(--oc-primary-rgb), 0.08);
   --xy-selection-border-default: 1px dotted rgba(var(--oc-primary-rgb), 0.8);
@@ -201,7 +201,7 @@
   --xy-controls-box-shadow-default: 0 0 0 1px var(--oc-border);
   --xy-edge-label-background-color-default: var(--oc-panel-bg);
   --xy-edge-label-color-default: var(--oc-text-secondary);
-  --xy-attribution-background-color-default: var(--oc-mask-bg);
+  --xy-attribution-background-color-default: var(--oc-veil);
   --xy-node-boxshadow-hover-default: none;
   --xy-node-boxshadow-selected-default: 0 0 0 2px var(--oc-primary);
   --xy-handle-background-color-default: var(--oc-primary);

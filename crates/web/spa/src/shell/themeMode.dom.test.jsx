@@ -13,10 +13,10 @@ import {
   THEME_MODE_KEY, ThemeModeContext, applyThemeMode, normalizeThemeMode, useThemeMode, useThemeModeController,
 } from './themeMode.js';
 
-/// jsdom resolves import.meta.url to http://, so files are read from the
-/// project root (vitest's cwd) instead.
-const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
-const tokenCss = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8');
+/// jsdom resolves import.meta.url to http://, so repo files are located from
+/// this module's directory (vite-node injects __dirname) instead of the cwd.
+const html = readFileSync(resolve(__dirname, '../../index.html'), 'utf8');
+const tokenCss = readFileSync(resolve(__dirname, '../styles/tokens.css'), 'utf8');
 
 /// The dark-block selector straight from the stylesheet: the attribute the
 /// code writes must be exactly the one the sheet keys on.

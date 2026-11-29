@@ -39,6 +39,9 @@
   --oc-shadow-panel: none;
   --oc-shadow-floating: 0 8px 24px rgba(31, 35, 40, 0.16);
   --oc-mask-bg: rgba(31, 35, 40, 0.45);
+  /* Canvas chrome veil (React Flow minimap mask / attribution badge): the
+     body hue at a light wash, lighter than the modal mask. CSS-only. */
+  --oc-veil: rgba(31, 35, 40, 0.08);
   /* Status hues and their washes (tags, alerts, DAG node states). */
   --oc-success: #1a7f37;
   --oc-success-rgb: 26, 127, 55;
@@ -93,6 +96,7 @@
   --oc-shadow-panel: none;
   --oc-shadow-floating: 0 8px 24px rgba(1, 4, 9, 0.5);
   --oc-mask-bg: rgba(1, 4, 9, 0.75);
+  --oc-veil: rgba(1, 4, 9, 0.6);
   --oc-success: #3fb950;
   --oc-success-rgb: 63, 185, 80;
   --oc-success-bg: rgba(63, 185, 80, 0.15);

@@ -28,7 +28,7 @@ antd 配置按模式由 `buildTheme(mode)` 生成，`--oc-*` token 以 `:root`�
 | 区域 | 内容 |
 |------|------|
 | `crates/web/spa/src/theme.js` | `THEME_MODES` / `DEFAULT_THEME_MODE='light'`、`PALETTES{light,dark}`（同 12 键）、`tintsFor(mode)`、`surfacesFor(mode)`（浮层投影 / 遮罩）、`buildTheme(mode)`（light → `defaultAlgorithm`，dark → `darkAlgorithm`，共用 `pinReferenceHues(seed, derived)`）；`palette` / `tints` / `theme` / `shadow*` / `maskBg` / `algorithm` 保留为默认模式别名 |
-| `src/styles/tokens.css` | `:root` 浅色（含字体与 `color-scheme: light`）+ `:root[data-theme="dark"]` 覆盖全部颜色；新增 `--oc-text-rgb`、`--oc-row-hover`、`--oc-shadow-floating`、`--oc-mask-bg` |
+| `src/styles/tokens.css` | `:root` 浅色（含字体与 `color-scheme: light`）+ `:root[data-theme="dark"]` 覆盖全部颜色；新增 `--oc-text-rgb`、`--oc-row-hover`、`--oc-shadow-floating`、`--oc-mask-bg`、`--oc-veil`（画布 chrome 遮罩：React Flow minimap / attribution，深色 `rgba(1, 4, 9, 0.6)` 与改前字面量一致，浅色 `rgba(31, 35, 40, 0.08)`） |
 | 字面量 token 化 | `app.css`（滚动条）、`styles/shell.css`（tab hover）、`styles/canvas.css`（React Flow 遮罩 / attribution、`.cm-activeLine`）、`project/board/card.css`（卡片投影 → `--oc-shadow-panel`）、`chat.jsx`（内联投影 → `--oc-shadow-floating`）、`ui/files/editor.jsx`（`#777` 回退） |
 | `src/shell/themeMode.js`（新） | `THEME_MODE_KEY`、`normalizeThemeMode`、`applyThemeMode`、`ThemeModeContext`、`useThemeModeController`（`useLocalStorage` + `useLayoutEffect` 写属性）、`useThemeMode` |
 | `src/shell/themeToggle.jsx`（新） | 头部切换按钮（Moon / Sun 图标，`aria-label` 为目标模式，`aria-pressed`） |
@@ -47,6 +47,7 @@ antd 配置按模式由 `buildTheme(mode)` 生成，`--oc-*` token 以 `:root`�
 | 12 键色板契约值、`tokens.css` 两块同值、两模式无共享值 | `carries the contract values under the twelve palette keys` / `paints the same values through the mode token block` / `shares no value with the other mode` | `themeModes.test.js` |
 | 行 hover / 浮层投影 / 遮罩按模式；算法链 `defaultAlgorithm` / `darkAlgorithm` + 色相钉 | `hovers rows with the body text hue at 4%` / `floats layers on the mode drop and masks with the mode hue` / `runs the mode algorithm behind the reference-hue pin` | `themeModes.test.js` |
 | 共享样式表与源码不含任一模式专属字面量；旧字面量已走 token | `keeps every mode-specific value out of the sheets and sources both modes share` / `routes the former mode-specific literals through the shared tokens` | `themeModes.test.js` |
+| 对比度下限锁：正文 ≥ 12、次要 / 主色 / 状态色 ≥ 4.5、三级 ≥ 2.5、CSS-only 强调色 ≥ 3（在 panel / bgLayout / fillSubtle 三个面上） | `keeps every text hue above its floor on every surface of the mode` | `themeModes.test.js` |
 | token 表结构、`color-scheme`、`-rgb` 孪生、antd 派生 token ↔ CSS 锁步（按模式参数化） | `token stylesheet structure` / `CSS palette (%s)` / `palette lockstep (%s)` / `theme config shape (%s)` | `crates/web/spa/src/theme.test.js` |
 | 等宽字体栈仍只在 `:root` | `mono.test.js` 全部 | `crates/web/spa/src/ui/mono.test.js` |
 | 模式归一化、`<html data-theme>` 写入、无 DOM 空操作 | `selects dark only for the exact dark string` / `writes the attribute the stylesheet keys its dark block on` / `is a no-op without a DOM` | `crates/web/spa/src/shell/themeMode.dom.test.jsx` |
@@ -61,7 +62,7 @@ antd 配置按模式由 `buildTheme(mode)` 生成，`--oc-*` token 以 `:root`�
 - 定向回归（HEAD + 本次改动的干净 worktree）：`npx vitest run src/theme.test.js src/themeModes.test.js
   src/ui/mono.test.js src/shell src/app.dom.test.jsx src/appNavigation.dom.test.jsx
   src/ontology/pages/entityTypes/details src/project/tags src/chat.dom.test.jsx src/ui/files src/project/board`
-  → 22 files / 320 passed / 0 failed；`npm run typecheck:ontology` 通过。
+  → 首轮 22 files / 320 passed；收尾后 22 files / 322 passed / 0 failed（新增对比度锁 2 例）；`npm run typecheck:ontology` 通过。
   主工作区同一命令 2 例失败（`headerContract.dom.test.jsx`、`appNavigation.dom.test.jsx`）均来自并行会话
   未完成的 `ontology/pages/EntityTypesPage.tsx` / `useResource.ts` 改动（`items.find is not a function`），
   与本次文件无关，在干净 worktree 中通过。
@@ -74,6 +75,17 @@ antd 配置按模式由 `buildTheme(mode)` 生成，`--oc-*` token 以 `:root`�
   receipt 位于 `/tmp/uitest/theme/<mode>-<width>/`（项目 Overview 及其「子项」「TODO」标签、Tag 页与「新建 Tag」弹层）。
   未做人工目视检查，以计算样式探针与测量结果为准。
 - 测试范围：本次修改及其直接影响的链路；未运行全量测试。
+
+## 收尾（评审后）
+
+- `styles/canvas.css` 的 React Flow minimap 遮罩 / attribution 背景改走新 token `--oc-veil`（深色 `0.6` 与改前字面量一致、
+  浅色 `rgba(31, 35, 40, 0.08)`），不再复用 0.75 的 `--oc-mask-bg`——深色外观现在逐值不变；`theme.test.js` 悬空引用探针与
+  `themeModes.test.js` 的 token 路由断言同步改为 `--oc-veil`。
+- `shell/themeMode.dom.test.jsx` 以 `__dirname`（vite-node 注入）定位 `index.html` / `tokens.css`，不再依赖 vitest 的 cwd。
+- `themeModes.test.js` 新增 WCAG 对比度下限锁（两模式 × 11 个文字色 × 3 个面）：当前最紧的是浅色三级文字 2.85（面板 3.04，
+  placeholder 级，WCAG 豁免非活动文字）与浅色 `--oc-accent-binary` 3.04（图标级）；主色 / 状态色在两模式所有面均 ≥ 4.5。
+- dist 再次由干净 worktree（`a5ce639ef` + 收尾改动）重建，`check-spa-drift.sh` 无漂移；`app.js` 与首轮逐字节相同，仅 `app.css` 变化；
+  `cargo test -p opencoder-web --lib html::` 5 passed；画布页验收 `spa_responsive.js --only DAG --width 1280 --theme light|dark` 2/2 PASS。
 
 ## Impact Surface 披露
 

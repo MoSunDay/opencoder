@@ -1,5 +1,4 @@
 //! Registration deletion leaves execution indexes and node-owned data intact.
-use std::sync::Arc;
 
 use axum::{body::Body, http::Request};
 use opencoder_core::{
@@ -112,15 +111,14 @@ async fn delete_registration_keeps_indexes_and_survives_reopen() {
 #[tokio::test]
 async fn node_registration_delete_requires_admin_identity() {
     let dir = tempfile::tempdir().unwrap();
-    let mut state =
+    let state =
         opencoder_control::new_state(dir.path().join("work"), dir.path().join("data"), None)
             .await
             .unwrap();
     state.fleet.register(&registration("node-a")).await.unwrap();
-    Arc::get_mut(&mut state).unwrap().hub =
-        Arc::new(opencoder_control::transport::Hub::new(vec![registration(
-            "node-a",
-        )]));
+    // Both refusals below come from the auth layer before the handler runs, so
+    // the hub (shared with the background reconcile loop since it holds a
+    // `Weak<AppState>`) is never consulted and needs no injection.
     let app = opencoder_control::build_app(state.clone(), Some("registration-test".into()), false);
     let response = app
         .oneshot(

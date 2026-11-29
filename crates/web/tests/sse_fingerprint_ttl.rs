@@ -13,8 +13,9 @@
 //!
 //! Scenario (deterministic, same Store-wrapper trick as `sse_overlap_dedup`):
 //!  1. base event persisted before the handler (seq 1);
-//!  2. the handler snapshots baseline (=1), then `events_after` lazily
-//!     persists the overlap event (seq 2) → seeds `seen` with fingerprint X;
+//!  2. the handler snapshots baseline (=1), then the bounded replay query
+//!     (`events_tail`) lazily persists the overlap event (seq 2) → seeds
+//!     `seen` with fingerprint X;
 //!  3. live: a `done` broadcast (passes dedup — clears `seen` under the fix);
 //!  4. live: a fresh event whose content is exactly X.
 //!
@@ -41,9 +42,9 @@ use serde_json::json;
 use tokio::sync::Mutex;
 
 /// Store wrapper that injects an "overlap-window" event the first time
-/// `events_after` runs, modelling an event persisted by a concurrent task
-/// between the handler's baseline snapshot and its replay query. Everything
-/// else delegates to the inner turso store.
+/// `events_tail` (the bounded replay query) runs, modelling an event
+/// persisted by a concurrent task between the handler's baseline snapshot
+/// and its replay query. Everything else delegates to the inner turso store.
 struct OverlapSeedStore {
     inner: Arc<TursoStore>,
     overlap: Mutex<Option<SessionEventRecord>>,
@@ -117,6 +118,15 @@ impl Store for OverlapSeedStore {
         self.inner.append_events(events).await
     }
     async fn events_after(&self, sid: &str, after: i64) -> Result<Vec<SessionEventRecord>> {
+        self.inner.events_after(sid, after).await
+    }
+    async fn events_tail(
+        &self,
+        sid: &str,
+        after: i64,
+        max_rows: u32,
+        budget: usize,
+    ) -> Result<opencoder_store::SessionEventPage> {
         // Persist the overlap event on the first query: the handler already
         // snapshotted the baseline, so this event lands in the overlap window
         // (seq > baseline) and seeds the tier-(2) `seen` fingerprint set.
@@ -125,7 +135,7 @@ impl Store for OverlapSeedStore {
                 self.inner.append_event(&rec).await?;
             }
         }
-        self.inner.events_after(sid, after).await
+        self.inner.events_tail(sid, after, max_rows, budget).await
     }
     async fn last_event_seq(&self, sid: &str) -> Result<i64> {
         self.inner.last_event_seq(sid).await
@@ -217,7 +227,7 @@ async fn seen_fingerprints_expire_at_first_forwarded_done() {
         .await
         .unwrap();
 
-    // (b) Run the SSE handler: subscribe → baseline(=1) → events_after
+    // (b) Run the SSE handler: subscribe → baseline(=1) → events_tail
     // (lazily persists the overlap event, seq 2 → seeds `seen`).
     let resp = opencoder_web::api::get_events(
         State(state.clone()),

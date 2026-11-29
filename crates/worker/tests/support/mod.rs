@@ -39,13 +39,17 @@ pub fn mock() -> Arc<MockChatClient> {
 }
 /// Keep operator executions in these fixtures on the node user: integration
 /// tests must not provision real Linux accounts (`operator.linux_identity`).
-/// Pre-publishing the operator-plane config wins over the one-shot bootstrap,
-/// so the override is stable for the worker's lifetime.
+/// The override goes into the operator plane's overlay file (`opencoder.json`):
+/// `Config::load_operator` applies it on top of `config.json`, while the
+/// one-shot bootstrap only treats a missing `config.json` as "not yet
+/// published" — so the first operator admission still snapshots the live node
+/// config (profiles, `agents_dir`, model) before the plane freezes, and a bare
+/// pre-published plane never shadows the test's own `work/opencoder.json`.
 pub fn disable_operator_identity(root: &std::path::Path) {
     let dir = root.join("node/operator-config");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-        dir.join("config.json"),
+        dir.join("opencoder.json"),
         r#"{"operator":{"linux_identity":"off"}}"#,
     )
     .unwrap();

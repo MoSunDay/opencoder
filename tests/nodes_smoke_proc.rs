@@ -4,12 +4,14 @@
 //! a shell script outside CI. The script itself stays the single source of
 //! truth for assertions: this wrapper only injects the freshly built debug
 //! binaries (`OPENCODER_SMOKE_SERVER_BIN`/`OPENCODER_SMOKE_AGENT_BIN`, the
-//! split fleet pair) and a random port
-//! (`OPENCODER_SMOKE_PORT`, avoids colliding with parallel tests), enforces
-//! an outer watchdog timeout (the script's internal curl polls never time
-//! out on their own), and verifies the success marker. Checkpoint 3 in the
-//! script allows `error` as terminal task state, so the script's seeded
-//! loopback LLM stub keeps the run deterministic with zero credentials.
+//! split fleet pair), a random port
+//! (`OPENCODER_SMOKE_PORT`, avoids colliding with parallel tests) and a
+//! scripted loopback LLM stub from `tests/support`
+//! (`OPENCODER_SMOKE_LLM_BASE`, so checkpoint 3 reaches `idle` in seconds
+//! instead of waiting out the LLM client's ~8.5 min pre-stream retry budget
+//! against an unreachable provider), enforces an outer watchdog timeout (the
+//! script's internal curl polls never time out on their own), and verifies
+//! the success marker plus the stub's receipt of the node's model request.
 
 mod support;
 
@@ -77,10 +79,15 @@ fn smoke_script_two_process_nodes_flow_passes() {
     );
 
     let fixture_home = tempfile::tempdir().unwrap();
+    let llm = support::llm_stub::LlmStub::spawn_text(&["ok"]);
     let mut child = Command::new("bash")
         .env("HOME", fixture_home.path())
         .arg(&script)
         .current_dir(&repo_root)
+        .env(
+            "OPENCODER_SMOKE_LLM_BASE",
+            format!("http://127.0.0.1:{}/v1", llm.port()),
+        )
         .env(
             "OPENCODER_SMOKE_SERVER_BIN",
             support::sibling_bin(support::SERVER_BIN),
@@ -117,6 +124,12 @@ fn smoke_script_two_process_nodes_flow_passes() {
                     stdout.contains(PASSED_MARKER),
                     "script succeeded but never printed `{PASSED_MARKER}`\n--- stdout tail ---\n{}",
                     tail(&stdout, 60)
+                );
+                // The node ran the prompt against the injected stub, not
+                // against this machine's provider configuration.
+                assert!(
+                    llm.request_count() >= 1,
+                    "the worker node never called the injected LLM stub"
                 );
                 return;
             }

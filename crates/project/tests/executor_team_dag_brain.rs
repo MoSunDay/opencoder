@@ -38,6 +38,7 @@ struct Harness {
     projects: Arc<dyn ProjectStore>,
     dir: PathBuf,
     _keep: tempfile::TempDir,
+    _config_home: opencoder_core::config::ScopedConfigHome,
     _native: native_fixture::ContainerFixture,
     _bridge: model_fixture::ModelBridge,
 }
@@ -49,6 +50,13 @@ async fn harness_on(
 ) -> Harness {
     let client: Arc<dyn ChatStream> = mock.clone();
     let dir = tempfile::tempdir().unwrap();
+    // `Config::load` merges the developer's global config, active Env and
+    // environment overlays on top of this fixture; pin config discovery to an
+    // empty home so host model / provider settings cannot reach the sandboxed
+    // step launches (thread-local: every task here runs on the test thread).
+    let config_home = dir.path().join("home");
+    std::fs::create_dir_all(&config_home).unwrap();
+    let config_scope = opencoder_core::config::scoped_config_home(config_home);
     let native = native_fixture::ContainerFixture::open(dir.path());
     let bridge = model_fixture::ModelBridge::start(client.clone());
     let mut config = opencoder_core::Config::default();
@@ -94,6 +102,7 @@ async fn harness_on(
         projects: store,
         dir: dir.path().to_path_buf(),
         _keep: dir,
+        _config_home: config_scope,
         _native: native,
         _bridge: bridge,
     }
@@ -187,8 +196,14 @@ async fn dag_executor_runs_inline_spec_and_writes_artifacts() {
 
     let run_id = h.service.start_execute(&todo_id).await.unwrap();
     let run = wait_run_done(&h.projects, &run_id).await;
-
-    assert_eq!(run.status, ProjectTodoRunStatus::Done);
+    assert_eq!(
+        run.status,
+        ProjectTodoRunStatus::Done,
+        "output_md: {:?}\noutput_ref: {:?}\nsession_id: {:?}",
+        run.output_md,
+        run.output_ref,
+        run.session_id
+    );
     assert_eq!(run.executor_kind, ProjectExecutorKind::Dag);
     assert!(run.agent.starts_with("dag:"), "label {}", run.agent);
     let out_ref = run.output_ref.clone().expect("dag run output_ref");

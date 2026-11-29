@@ -25,9 +25,11 @@ Commit: 6c3491fd94ec48f28aa51058feb4dd7c9e3daf83
   `tests/session_reader_dispatch.rs`、`tests/session_reader_old_schema.rs`
 - [src/todos_cmd.rs](../../../crates/local/src/todos_cmd.rs) — todos 子命令；
   `list/show/events` 只读打开（同上），run/resume 等变更子命令仍走建库写者；
-  `interrupt`（[src/todos_interrupt.rs](../../../crates/local/src/todos_interrupt.rs)）以写者直接
-  提交挂起（CAS `Suspended` + 一条带 `reason` 的 `workflow_interrupted` 事件），不等 driver 确认，
-  只删除旧构建留下的 intent 文件；`todos_interrupt/tests.rs` 与根目录 `tests/todos_interrupt_e2e.rs`；
+  `interrupt`（[src/todos_interrupt.rs](../../../crates/local/src/todos_interrupt.rs)）只读打开并走
+  持久 intent 握手：把请求写到 `<data_dir>/todos/.interrupts/<id>.json`，由存活 driver 在其写者上
+  CAS 提交 `Suspended` + 一条带 `reason` / `request_id` 的 `workflow_interrupted` 事件并回写
+  `applied` / `stale` / `terminal`，命令有界等待确认；`todos_interrupt/tests/{command,driver}.rs`
+  与根目录 `tests/todos_interrupt_e2e.rs`；
   `tests/todos_reader_dispatch.rs`、`tests/todos_cli_dispatch.rs`
 - [src/ts/](../../../crates/local/src/ts) — tmux 会话与中央注册表；`ts -l` 与 attach-only
   resume 经 `read_records` 只读（不取租约、不同步 live workdir、不迁移）；其余 ts 命令是

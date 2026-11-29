@@ -12,8 +12,10 @@
 # `/static/*`, and `/api/time` stay unauthenticated for bootstrap/readiness.
 # Injection points: OPENCODER_SMOKE_SERVER_BIN / OPENCODER_SMOKE_AGENT_BIN
 # (prebuilt binary paths — the cargo wrapper test injects the debug binaries
-# to skip the release build) and
-# OPENCODER_SMOKE_PORT (listen port, avoids clashing with parallel tests).
+# to skip the release build),
+# OPENCODER_SMOKE_PORT (listen port, avoids clashing with parallel tests) and
+# OPENCODER_SMOKE_LLM_BASE (OpenAI-compatible stub base URL the cargo wrapper
+# seeds; unset -> unreachable loopback provider, see checkpoint 3).
 # Requires: cargo, curl, python3 (no jq). Keep assertions
 # python3-only.
 set -euo pipefail
@@ -104,12 +106,21 @@ fi
 
 echo "== starting worker node '${NODE_NAME}' (opencoder-agent) =="
 # Seed a deterministic loopback LLM config so worker startup never depends on
-# this machine's global config: checkpoint 3 accepts `error` as terminal, so
-# the unreachable loopback provider keeps the run deterministic with zero
-# credentials.
+# this machine's global config. With the wrapper-injected stub the run
+# completes (`idle`). Without it an unreachable loopback provider is used:
+# checkpoint 3 then accepts `error` as terminal, but only after the LLM
+# client's full pre-stream retry budget (MAX_ATTEMPTS = 10, ~8.5 min of
+# backoff) has elapsed, so the poll window is widened accordingly.
+LLM_BASE="${OPENCODER_SMOKE_LLM_BASE:-http://127.0.0.1:9/v1}"
+if [ -z "${OPENCODER_SMOKE_LLM_BASE:-}" ]; then
+  echo "== no OPENCODER_SMOKE_LLM_BASE: the run ends in 'error' after the LLM retry budget =="
+  POLLS=300
+else
+  POLLS=120
+fi
 mkdir -p "${TMP}/work/.opencoder"
-cat > "${TMP}/work/.opencoder/config.json" <<'EOF'
-{"model":"stub/m1","providers":{"stub":{"base_url":"http://127.0.0.1:9/v1","api_key":"smoke-dummy-key","model":"m1"}}}
+cat > "${TMP}/work/.opencoder/config.json" <<EOF
+{"model":"stub/m1","providers":{"stub":{"base_url":"${LLM_BASE}","api_key":"smoke-dummy-key","model":"m1"}}}
 EOF
 # same XDG redirect: the worker's local task store dies with ${TMP} too.
 XDG_DATA_HOME="${TMP}/xdg" "${AGENT_BIN}" --workdir "${TMP}/work" --remote "${BASE}" --token "${TOKEN}" --name "${NODE_NAME}" --workflow-root "${TMP}/workflow" >"${TMP}/node.log" 2>&1 &
@@ -147,7 +158,7 @@ OUT="$(req POST /api/executions "{\"id\":\"agent-smoke\",\"kind\":\"agent\",\"no
 python3 -c 'import json,sys; v=json.loads(sys.argv[1]); assert set(v)=={"id","created_at","kind","node_id","status"} and v["kind"]=="agent" and v["node_id"]==sys.argv[2],v' "$OUT" "$CK1"
 echo "✅ checkpoint 2: node durably accepted execution"
 FINAL=""
-for _ in $(seq 1 120); do
+for _ in $(seq 1 "${POLLS}"); do
   OUT="$(req GET /api/executions/agent-smoke)"
   FINAL="$(python3 -c 'import json,sys; v=json.loads(sys.argv[1]); s=v.get("execution",{}).get("status"); print(s if s in ("idle","error","cancelled") else "")' "$OUT")"
   [ -n "$FINAL" ] && break

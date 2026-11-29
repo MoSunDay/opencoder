@@ -1,21 +1,22 @@
 //! Regression test for **BUG 8**: the SSE `seen` content-dedup set was always
 //! empty because `baseline = last_event_seq(...)` was computed AFTER the
-//! `events_after(...)` query. `last_event_seq` returns the current max
-//! persisted seq, so reading it after `events_after` guarantees `baseline >=
-//! max(seq)`; the `seq > baseline` filter is then always false and `seen`
-//! never seeds — tier-(2) content dedup of overlap-window events was dead code.
+//! bounded replay query (`events_tail(...)`). `last_event_seq` returns the
+//! current max persisted seq, so reading it after `events_tail` guarantees
+//! `baseline >= max(seq)`; the `seq > baseline` filter is then always false
+//! and `seen` never seeds — tier-(2) content dedup of overlap-window events
+//! was dead code.
 //!
 //! This test models the subscribe/query overlap window DETERMINISTICALLY with a
 //! Store wrapper that lazily persists an "overlap" event the first time
-//! `events_after` runs (standing in for an event persisted by another task
+//! `events_tail` runs (standing in for an event persisted by another task
 //! between the baseline snapshot and the replay query). Because `last_event_seq`
 //! delegates to the real store (which reflects actual persisted rows at call
 //! time), the call ORDER in production code decides the outcome:
 //!
-//!  - FIXED (baseline before events_after): baseline sees only the base event
+//!  - FIXED (baseline before events_tail): baseline sees only the base event
 //!    (seq 1); the overlap event (seq 2) lands in the window, seeds `seen`, and
 //!    its live broadcast is deduped -> delivered exactly once (replay only).
-//!  - BUGGY (baseline after events_after): baseline sees seq 2; the overlap
+//!  - BUGGY (baseline after events_tail): baseline sees seq 2; the overlap
 //!    event fails `seq > baseline`, `seen` stays empty, and the live broadcast
 //!    is delivered again -> the overlap payload appears twice.
 //!
@@ -43,7 +44,7 @@ use serde_json::json;
 use tokio::sync::Mutex;
 
 /// Store wrapper that injects an "overlap-window" event the first time
-/// `events_after` runs, modelling a concurrent persistence between the baseline
+/// `events_tail` runs, modelling a concurrent persistence between the baseline
 /// snapshot and the replay query. Every other method delegates to the inner
 /// turso store, so `last_event_seq` truthfully reports persisted state *at call
 /// time* — which is what makes the production call order observable here.
@@ -113,6 +114,15 @@ impl Store for OverlapStore {
         self.inner.append_events(events).await
     }
     async fn events_after(&self, sid: &str, after: i64) -> Result<Vec<SessionEventRecord>> {
+        self.inner.events_after(sid, after).await
+    }
+    async fn events_tail(
+        &self,
+        sid: &str,
+        after: i64,
+        max_rows: u32,
+        budget: usize,
+    ) -> Result<opencoder_store::SessionEventPage> {
         // Inject the overlap event on the first query, simulating an event
         // persisted between the baseline snapshot and this query.
         if !self.seeded.swap(true, Ordering::SeqCst) {
@@ -120,11 +130,11 @@ impl Store for OverlapStore {
                 self.inner.append_event(&rec).await?;
             }
         }
-        self.inner.events_after(sid, after).await
+        self.inner.events_tail(sid, after, max_rows, budget).await
     }
     async fn last_event_seq(&self, sid: &str) -> Result<i64> {
         // Deliberately delegate: returns the persisted max AT CALL TIME, so the
-        // production call order (baseline vs events_after) is observable.
+        // production call order (baseline vs events_tail) is observable.
         self.inner.last_event_seq(sid).await
     }
     async fn create_subagent_task(&self, rec: &SubagentTaskRecord) -> Result<()> {
@@ -218,7 +228,7 @@ async fn overlap_window_event_is_deduped_once() {
         .unwrap();
 
     // (b) Run the SSE handler. It subscribes, snapshots baseline (=1), then
-    // queries events_after — which lazily persists the overlap event (seq 2),
+    // queries events_tail — which lazily persists the overlap event (seq 2),
     // landing it in the overlap window so it seeds `seen`.
     let resp = opencoder_web::api::get_events(
         State(state.clone()),

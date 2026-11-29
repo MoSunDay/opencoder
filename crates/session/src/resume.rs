@@ -270,6 +270,7 @@ pub async fn resume(
         persisted_count: n,
         session_created: true,
         title_pending,
+        title_backfilled: false,
         ts_origin: false,
         cancel: None,
         turn_cancel: Some(Arc::new(Mutex::new(CancellationToken::new()))),

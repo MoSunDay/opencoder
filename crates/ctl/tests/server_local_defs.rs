@@ -62,7 +62,11 @@ impl Server {
         std::fs::write(dir.path().join("ctl.json"), "{}").unwrap();
         let work = dir.path().join("work");
         std::fs::create_dir_all(&work).unwrap();
-        let mut agent = serde_json::json!({"agents_dir": dir.path().join("agents")});
+        // The catalog reference check fails closed on a missing agent root,
+        // so the harness must publish the directory it points `agents_dir` at.
+        let agents_dir = dir.path().join("agents");
+        std::fs::create_dir_all(&agents_dir).unwrap();
+        let mut agent = serde_json::json!({"agents_dir": agents_dir});
         if let Some(share) = share_dir {
             agent["share_dir"] = serde_json::json!(share);
         }

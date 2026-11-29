@@ -1,16 +1,15 @@
 //! Real-binary regression for the cross-process `todos interrupt` contract.
 //!
 //! A `todos run` / `resume` process drives a Running workflow for its whole
-//! lifetime. The regression under test: `todos interrupt <id>` from a second
-//! process used to open the store as a writer and be refused by the
-//! per-database single-writer lock, leaving the user without a way to park
-//! the workflow (a later fallback queued an intent file for the driver to
-//! apply). The contract now is the historical one again, on the shared
-//! multi-process WAL: the interrupt opens the database as one more writer
-//! beside the live driver, commits the suspension itself, writes no intent
-//! file, and reports success once the suspension is durable; the driver
-//! notices the persisted state at its next step boundary and stops without a
-//! second interruption event.
+//! lifetime. `todos interrupt <id>` from a second process never opens the
+//! store for writing (multi-writer WAL or not, the driver owns the
+//! suspension): it reads the workflow through a reader, publishes a durable
+//! request under `<data_dir>/todos/.interrupts/<id>.json` and waits for the
+//! live driver to apply it on the writer it already holds. The contract under
+//! test: the command reports success only once the driver acknowledged
+//! (`status = applied`), the suspension is durable in the database with the
+//! intent's `request_id` on the single `workflow_interrupted` event, and the
+//! driver stops without a second interruption event.
 //!
 //! Process-level form (rule 03, layer 2): the real `opencoder` binary in both
 //! roles plus the loopback LLM stub from `tests/support`, which answers the
@@ -102,7 +101,7 @@ fn intent_files(data_dir: &Path) -> Vec<Value> {
         .collect()
 }
 
-/// The intent file path an older build would have written for `workflow_id`:
+/// The intent file path the handshake writes for `workflow_id`:
 /// `<data_dir>/todos/.interrupts/<id>.json` (run ids need no encoding).
 fn intent_path(data_dir: &Path, workflow_id: &str) -> PathBuf {
     data_dir
@@ -246,9 +245,8 @@ async fn interrupt_suspends_the_workflow_a_run_process_is_driving() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    // 2. A second process interrupts. Before the contract closure this was
-    //    refused by the single-writer lock; now the command commits the
-    //    suspension as one more writer beside the live driver and reports it.
+    // 2. A second process interrupts: the request is published and the live
+    //    driver applies it; the command reports the acknowledged suspension.
     let interrupt = run_to_completion(sandbox.cli(&["todos", "interrupt", &workflow_id])).await;
     let stdout = String::from_utf8_lossy(&interrupt.stdout);
     let stderr = String::from_utf8_lossy(&interrupt.stderr);
@@ -265,24 +263,28 @@ async fn interrupt_suspends_the_workflow_a_run_process_is_driving() {
         "a committed interrupt is never reported as queued: {stdout}"
     );
 
-    // 3. The command wrote no intent: the suspension lives in the database
-    //    alone and is already visible to other processes.
+    // 3. Exactly one intent, acknowledged by the driver: the handshake file
+    //    carries the decision and the suspension is already durable in the
+    //    database (visible to other processes).
     let intents = intent_files(&sandbox.data_dir());
+    assert_eq!(intents.len(), 1, "one intent file: {intents:?}");
+    let intent = &intents[0];
+    assert_eq!(intent["workflow_id"], workflow_id, "{intent}");
+    assert_eq!(intent["reason"], REASON, "{intent}");
+    assert_eq!(intent["status"], "applied", "{intent}");
+    let request_id = intent["request_id"].as_str().expect("intent request id");
+    assert!(!request_id.is_empty(), "{intent}");
     assert!(
-        intents.is_empty(),
-        "the direct path writes no intent: {intents:?}"
-    );
-    assert!(
-        !intent_path(&sandbox.data_dir(), &workflow_id).exists(),
-        "no intent file for the workflow"
+        intent_path(&sandbox.data_dir(), &workflow_id).exists(),
+        "the intent file is kept for the publisher's acknowledgement window"
     );
     let shown = read_json(&sandbox, &["todos", "show", &workflow_id, "--json"]).await;
     assert_eq!(shown["state"]["status"], "suspended", "{shown}");
     assert_eq!(shown["state"]["terminal_reason"], REASON, "{shown}");
 
-    // 4. The driver notices the persisted suspension and exits. A suspension
-    //    that is not a local Ctrl-C ends the run with the status name, so the
-    //    exit code is not part of the contract; terminating is.
+    // 4. The driver exits after applying the suspension. A suspension that is
+    //    not a local Ctrl-C ends the run with the status name, so the exit
+    //    code is not part of the contract; terminating is.
     stub.release();
     let status = tokio::time::timeout(CLI_DEADLINE, run.wait())
         .await
@@ -293,8 +295,8 @@ async fn interrupt_suspends_the_workflow_a_run_process_is_driving() {
         "the driver must exit by itself, not on a signal: {status}"
     );
 
-    // 5. Exactly one interruption, the one the interrupt command committed:
-    //    the driver adopted the persisted state instead of adding its own.
+    // 5. Exactly one interruption, committed by the driver on the request's
+    //    behalf and tagged with the intent's request id.
     let shown = read_json(&sandbox, &["todos", "show", &workflow_id, "--json"]).await;
     assert_eq!(shown["state"]["status"], "suspended", "{shown}");
     assert_eq!(shown["state"]["terminal_reason"], REASON, "{shown}");
@@ -308,8 +310,8 @@ async fn interrupt_suspends_the_workflow_a_run_process_is_driving() {
         .collect::<Vec<_>>();
     assert_eq!(interrupted.len(), 1, "one interruption event: {events}");
     assert_eq!(interrupted[0]["payload"]["reason"], REASON);
-    assert!(
-        interrupted[0]["payload"].get("request_id").is_none(),
-        "the direct path records no intent request id: {interrupted:?}"
+    assert_eq!(
+        interrupted[0]["payload"]["request_id"], request_id,
+        "the event carries the intent's request id: {interrupted:?}"
     );
 }

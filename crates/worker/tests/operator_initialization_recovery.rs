@@ -85,12 +85,24 @@ async fn recover(seed: usize) {
     } else {
         let mut runtime = store.harness_runtime(id).await.unwrap().unwrap();
         if seed == 1 {
+            // Crash right after `initialize` persisted the launch environment
+            // and before the Server profile was pinned: besides the request's
+            // own variables that environment carries the frozen operator
+            // pairs (`HOME`, plus the read-write tier's `TMPDIR`).
+            let mut envs = std::collections::BTreeMap::from([(
+                "EXAMPLE".to_owned(),
+                "launch-value".to_owned(),
+            )]);
+            #[cfg(target_os = "linux")]
+            envs.extend(opencoder_worker::linux_identity::env_pairs(
+                &home,
+                opencoder_core::config::OperatorAccessMode::ReadWrite,
+            ));
+            #[cfg(not(target_os = "linux"))]
+            envs.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
             runtime = HarnessRuntime {
                 harness: opencoder_core::harness::Harness::Codex,
-                envs: std::collections::BTreeMap::from([
-                    ("EXAMPLE".into(), "launch-value".into()),
-                    ("HOME".into(), home.to_string_lossy().into_owned()),
-                ]),
+                envs,
                 ..Default::default()
             };
         }

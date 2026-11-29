@@ -10,13 +10,28 @@ use std::{collections::BTreeMap, path::Path};
 
 fn copy_image(source: &Path, target: &Path) {
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-    let copied = std::process::Command::new("cp")
+    // A hard-link tree is instant but only within one filesystem: the image
+    // lives under the target dir while a tempdir may sit on another dataset
+    // (EXDEV). Fall back to a real copy so the fixture stays portable.
+    let linked = std::process::Command::new("cp")
         .args(["-al"])
         .arg(source)
         .arg(target)
         .output()
         .unwrap();
-    assert!(copied.status.success(), "{copied:?}");
+    if !linked.status.success() {
+        let _ = std::fs::remove_dir_all(target);
+        let copied = std::process::Command::new("cp")
+            .args(["-a"])
+            .arg(source)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(
+            copied.status.success(),
+            "cp -al failed: {linked:?}; cp -a failed: {copied:?}"
+        );
+    }
 }
 
 async fn resume(worker: &opencoder_worker::Worker, id: &str) -> RpcReply {

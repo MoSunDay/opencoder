@@ -20,6 +20,8 @@ struct Ctx {
     handles: opencoder_web::handle::HandleMap,
     workdir: std::path::PathBuf,
     mock: Arc<MockChatClient>,
+    /// Keeps config discovery pinned to the empty home for the test's life.
+    _config_home: opencoder_core::config::ScopedConfigHome,
 }
 
 /// App with a scripted mock so extra model rounds cannot consume the two
@@ -28,6 +30,10 @@ struct Ctx {
 async fn app(mock: MockChatClient) -> Ctx {
     let store: Arc<dyn Store> = Arc::new(TursoStore::open_memory().await.unwrap());
     let workdir = tempfile::tempdir().unwrap().keep();
+    // The drain loads `Config` for the workdir, merging the developer's global
+    // config (e.g. `modes.<agent>.model`) and env overlays under the project
+    // fixture; pin discovery to an empty home so only the fixture applies.
+    let config_home = opencoder_core::scoped_config_home(workdir.join("home"));
     std::fs::create_dir_all(workdir.join(".opencoder")).unwrap();
     std::fs::write(
         workdir.join(".opencoder").join("config.json"),
@@ -54,6 +60,7 @@ async fn app(mock: MockChatClient) -> Ctx {
         handles,
         workdir,
         mock,
+        _config_home: config_home,
     }
 }
 

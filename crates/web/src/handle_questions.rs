@@ -81,8 +81,15 @@ pub(crate) async fn maybe_generate_title(
     if session.cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
         return;
     }
+    // A row that starts untitled gets the first user text backfilled as its
+    // `title` when that message is persisted. That placeholder is not a title
+    // the user chose: like the CLI (whose `generate_title` overwrites it), the
+    // web drain must still run the model round for it.
     let has_title = match store.get_session(&session.id).await {
-        Ok(Some(meta)) => meta.title.is_some_and(|t| !t.trim().is_empty()),
+        Ok(Some(meta)) => match meta.title {
+            Some(title) if !title.trim().is_empty() => !session.title_backfilled(),
+            _ => false,
+        },
         // Unreadable/missing row: skip rather than generate a title for a
         // session that may have been deleted mid-drain.
         _ => return,

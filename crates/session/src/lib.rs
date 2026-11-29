@@ -206,6 +206,10 @@ pub struct SessionState {
     /// The durable row exists but was created before any user text, so its
     /// `title` is still NULL; the first persisted user message backfills it.
     title_pending: bool,
+    /// Set once this run backfilled `title` from the first user message: the
+    /// stored title is then a placeholder, not one the user chose (see
+    /// [`SessionState::title_backfilled`]).
+    title_backfilled: bool,
     ts_origin: bool,
     /// Optional cancellation token. The run loop checks it at each turn
     /// boundary and stops cleanly when cancelled (web interrupt support).
@@ -320,6 +324,7 @@ impl SessionState {
             persisted_count: 0,
             session_created: false,
             title_pending: false,
+            title_backfilled: false,
             ts_origin: false,
             cancel: None,
             turn_cancel: Some(Arc::new(Mutex::new(CancellationToken::new()))),
@@ -614,13 +619,24 @@ impl SessionState {
             ..Default::default()
         };
         match store.update_session(&self.id, &patch).await {
-            Ok(()) => self.title_pending = false,
+            Ok(()) => {
+                self.title_pending = false;
+                self.title_backfilled = true;
+            }
             Err(error) => tracing::warn!(
                 session_id = %self.id,
                 error = %format!("{error:#}"),
                 "title backfill failed; retried on the next persist"
             ),
         }
+    }
+
+    /// Whether this run backfilled the row's `title` from the first user
+    /// message (an untitled startup row). That title is a placeholder: a
+    /// front-end generating a model title after the run must replace it rather
+    /// than treat the row as already titled.
+    pub fn title_backfilled(&self) -> bool {
+        self.title_backfilled
     }
 
     /// Count of messages persisted to the store, accounting for any in-memory-only

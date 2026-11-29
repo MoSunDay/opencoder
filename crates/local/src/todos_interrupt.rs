@@ -1,12 +1,13 @@
 //! `todos interrupt` dispatch: the lock-outside request path.
 //!
-//! The per-workdir database has one writer at a time — the `run` / `resume`
-//! process driving the workflow — and this command is not it. It never opens
-//! a writer (no `open_store`, no writable connection): whatever it needs from
-//! the database it reads through `TursoStore::open_reader`, and the
-//! suspension itself is committed by the live driver on the writer it already
-//! holds. The handshake is the persistent intent channel
-//! (`opencoder_todos::interrupt_intent`):
+//! The `run` / `resume` process driving the workflow owns the suspension;
+//! this command deliberately never opens a writer (no `open_store`, no
+//! writable connection) even though the multi-writer WAL would allow one: a
+//! reader-only command also publishes its request while exclusive maintenance
+//! holds the lease, and the suspension is committed by the live driver on the
+//! writer it already holds. Whatever the command needs from the database it
+//! reads through `TursoStore::open_reader`. The handshake is the persistent
+//! intent channel (`opencoder_todos::interrupt_intent`):
 //!
 //! 1. Open the store read-only; no database means no workflow to interrupt,
 //!    and the command never creates one. Load the workflow and refuse what no

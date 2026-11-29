@@ -1,9 +1,10 @@
 //! Persistent interrupt-intent channel.
 //!
 //! A lock-outside handshake for suspending a workflow a `run` / `resume`
-//! process is driving. The database has one writer at a time — the live
-//! driver — so `todos interrupt` never opens one: it validates what it can
-//! through a read-only store, publishes a request under
+//! process is driving. The live driver owns the suspension and `todos
+//! interrupt` never opens a writer (the multi-writer WAL would allow one, but
+//! the command must also work while exclusive maintenance holds the lease):
+//! it validates what it can through a read-only store, publishes a request under
 //! `<data_dir>/todos/.interrupts/<encoded-workflow-id>.json` and waits for
 //! the driver to acknowledge it. The live driver polls that directory,
 //! applies the request through the normal load → transition → CAS-commit

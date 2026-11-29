@@ -10,8 +10,11 @@
 // The last explicitly chosen page is mirrored to localStorage through the
 // usehooks-ts `useLocalStorage` hook (nav.js NAV_STORAGE_KEY) and restored
 // pre-paint on mount, so 项目 / Agent / 节点 selections survive a reload.
-// Visual identity lives in theme.js (antd ThemeConfig) + app.css --oc-*;
-// no component here carries an inline color.
+// Visual identity lives in theme.js (antd ThemeConfig per theme mode) +
+// the app.css --oc-* tokens; no component here carries an inline color. The
+// light / dark mode is owned by App (shell/themeMode.js: persisted key,
+// <html data-theme>), rebuilt into the antd config and exposed through
+// ThemeModeContext; the header toggle in the side block flips it.
 //
 // The shell is wrapped in antd <App> so context-held message/notification/
 // modal APIs see the theme and the zh-CN locale; panels reach it through
@@ -24,7 +27,7 @@ import { Alert, App as AntdApp, Badge, Button, ConfigProvider, Layout, Menu, Sel
 import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
 import zhCN from 'antd/locale/zh_CN';
 import dayjs from 'dayjs';
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import 'dayjs/locale/zh-cn';
 import { useLocalStorage } from 'usehooks-ts';
@@ -45,9 +48,11 @@ import {
 import { PANELS } from './shell/panels.jsx';
 import { BrandNavMenu } from './shell/brandNav.jsx';
 import { CategoryTabs } from './shell/categoryTabs.jsx';
+import { ThemeModeContext, useThemeModeController } from './shell/themeMode.js';
+import { ThemeToggle } from './shell/themeToggle.jsx';
 import { clearCredentials, setState, setIdentity, useStore } from './store.js';
 import { normalizeNotice } from './notice.js';
-import { theme } from './theme.js';
+import { buildTheme } from './theme.js';
 import { bootUrlCredential } from './boot.js';
 import { DraftGuardProvider, useDraftGuard } from './ontology/navigation/DraftGuard';
 import { linkedPage, withoutExecutionLink } from './fleet/navigation/links.js';
@@ -113,7 +118,7 @@ function PageBody({ page, onNotice }) {
 /// inside the padded pane.
 const SHEET_PAGES = new Set(['chat']);
 
-function FleetShell() {
+function FleetShell({ themeMode, onThemeModeChange }) {
   const { token, page, identity } = useStore();
   const authEnabled = useServerAuth();
   const canConnect = authEnabled === false || !!token;
@@ -205,6 +210,7 @@ function FleetShell() {
           <Header className="fleet-header">
             <BrandNavMenu categories={visible} selectedPage={shownPage} onNavigate={goPage} />
             <div className="fleet-header-side">
+              <ThemeToggle mode={themeMode} onChange={onThemeModeChange} />
               <ConnectionBadge />
               <ServerBase />
               <IdentityBadge />
@@ -285,9 +291,16 @@ function FleetShell() {
 }
 
 function App() {
-  return <ConfigProvider theme={theme} locale={zhCN}>
-    <AntdApp component={false}><DraftGuardProvider><FleetShell /></DraftGuardProvider></AntdApp>
-  </ConfigProvider>;
+  // Theme mode: light by default, dark persisted in `oc_theme_mode` and
+  // mirrored to <html data-theme> (index.html applies it pre-paint). The
+  // antd config is rebuilt only when the mode changes.
+  const [themeMode, setThemeMode] = useThemeModeController();
+  const themeConfig = useMemo(() => buildTheme(themeMode), [themeMode]);
+  return <ThemeModeContext.Provider value={themeMode}>
+    <ConfigProvider theme={themeConfig} locale={zhCN}>
+      <AntdApp component={false}><DraftGuardProvider><FleetShell themeMode={themeMode} onThemeModeChange={setThemeMode} /></DraftGuardProvider></AntdApp>
+    </ConfigProvider>
+  </ThemeModeContext.Provider>;
 }
 
 export default App;

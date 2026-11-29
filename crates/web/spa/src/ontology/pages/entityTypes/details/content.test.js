@@ -20,16 +20,20 @@ describe('entityTypes/details/content.css', () => {
   const content = sheet('./content.css');
   const tokens = sheet('../../../../styles/tokens.css');
 
-  it('gives the HTML preview element the same dark canvas the srcDoc body paints', () => {
+  it('gives the HTML preview element the same canvas the srcDoc body paints in every theme mode', () => {
     const block = ruleBlock(content, '.entity-html-preview');
     expect(block).toContain('background: var(--oc-bg-layout);');
     expect(block).toContain('border: 1px solid var(--oc-border);');
     expect(block).toContain('border-radius: 6px;');
     // Lockstep with the iframe document (TextPreview.tsx): one canvas token for
     // both surfaces, so no light page shows before or around the document.
+    // The component takes the palette of the active mode (ThemeModeContext) and
+    // pins the document's color-scheme to it, so both modes share the token.
     const preview = sheet('./TextPreview.tsx');
+    expect(preview).toContain('const palette = PALETTES[mode]');
     expect(preview).toContain('"--oc-bg-layout": palette.bgLayout');
     expect(preview).toContain('background:var(--oc-bg-layout)');
+    expect(preview).toContain('color-scheme:${mode}');
   });
 
   it('keeps light-era literals out and every var(--oc-*) declared in tokens.css', () => {

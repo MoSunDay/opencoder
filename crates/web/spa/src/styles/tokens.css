@@ -1,52 +1,63 @@
-/* Design tokens for the console. Every --oc-* color here has a twin in
-   theme.js (`palette` / `tints` for antd, or a CSS-only accent), and
-   theme.test.js checks each declaration against the design tokens antd
-   computes, every -rgb twin against its hex sibling and every *-bg wash
-   against the hue it tints. Imported by app.css; the Vite build inlines it
-   into dist/static/app.css. */
+/* Design tokens for the console, one set per theme mode. `:root` carries the
+   light set (the default); `:root[data-theme="dark"]` overrides it with the
+   dark set. index.html applies the attribute before the first paint from the
+   persisted mode and shell/themeMode.js keeps it in sync, so every --oc-*
+   below resolves to the active mode without a flash. Every --oc-* color here
+   has a twin in theme.js (`PALETTES[mode]` / `tintsFor(mode)` /
+   `surfacesFor(mode)` for antd, or a CSS-only accent), and theme.test.js
+   checks each declaration against the design tokens antd computes, every
+   -rgb twin against its hex sibling and every *-bg wash against the hue it
+   tints. Type is mode-independent and lives in `:root` only. Imported by
+   app.css; the Vite build inlines it into dist/static/app.css. */
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
   /* Reference blue + its rgba() twins (focus rings, selected rows, washes). */
-  --oc-primary: #58a6ff;
-  --oc-primary-rgb: 88, 166, 255;
-  --oc-primary-bg: rgba(88, 166, 255, 0.15);
+  --oc-primary: #0969da;
+  --oc-primary-rgb: 9, 105, 218;
+  --oc-primary-bg: rgba(9, 105, 218, 0.15);
   /* Surfaces: canvas behind everything, panel for header / sider / cards /
      overlays, subtle fill for table heads / labels / tags. */
-  --oc-bg-layout: #0d1117;
-  --oc-panel-bg: #161b22;
-  --oc-bg-container: #161b22;
-  --oc-fill-subtle: #21262d;
+  --oc-bg-layout: #f6f8fa;
+  --oc-panel-bg: #ffffff;
+  --oc-bg-container: #ffffff;
+  --oc-fill-subtle: #f6f8fa;
   /* Borders carry the hierarchy: hairlines, then control / node borders. */
-  --oc-border: #30363d;
-  --oc-border-strong: #484f58;
-  /* Text: high-contrast body copy, muted secondary, faint tertiary. */
-  --oc-text: #e6edf3;
-  --oc-text-secondary: #8b949e;
-  --oc-text-tertiary: #6e7681;
-  /* Panels float by their 1px border only (mirrors theme.js shadowPanel:
-     antd only applies boxShadowTertiary to borderless Cards, so the raw-CSS
-     surfaces repeat the value here). */
+  --oc-border: #d0d7de;
+  --oc-border-strong: #afb8c1;
+  /* Text: high-contrast body copy, muted secondary, faint tertiary; the -rgb
+     twin feeds the body-hue washes (row hover, scrollbar thumbs, editor). */
+  --oc-text: #1f2328;
+  --oc-text-rgb: 31, 35, 40;
+  --oc-text-secondary: #656d76;
+  --oc-text-tertiary: #8c959f;
+  --oc-row-hover: rgba(31, 35, 40, 0.04);
+  /* Elevation (mirrors theme.js surfacesFor: shadowPanel / shadowFloating /
+     maskBg). Panels float by their 1px border only: antd only applies
+     boxShadowTertiary to borderless Cards, so the raw-CSS surfaces repeat
+     the values here. */
   --oc-shadow-panel: none;
+  --oc-shadow-floating: 0 8px 24px rgba(31, 35, 40, 0.16);
+  --oc-mask-bg: rgba(31, 35, 40, 0.45);
   /* Status hues and their washes (tags, alerts, DAG node states). */
-  --oc-success: #3fb950;
-  --oc-success-rgb: 63, 185, 80;
-  --oc-success-bg: rgba(63, 185, 80, 0.15);
-  --oc-warning: #d29922;
-  --oc-warning-rgb: 210, 153, 34;
-  --oc-warning-bg: rgba(210, 153, 34, 0.15);
-  --oc-error: #f85149;
-  --oc-error-rgb: 248, 81, 73;
-  --oc-error-bg: rgba(248, 81, 73, 0.15);
+  --oc-success: #1a7f37;
+  --oc-success-rgb: 26, 127, 55;
+  --oc-success-bg: rgba(26, 127, 55, 0.15);
+  --oc-warning: #9a6700;
+  --oc-warning-rgb: 154, 103, 0;
+  --oc-warning-bg: rgba(154, 103, 0, 0.15);
+  --oc-error: #cf222e;
+  --oc-error-rgb: 207, 34, 46;
+  --oc-error-bg: rgba(207, 34, 46, 0.15);
   /* Transcript role accents, the DAG binary-node icon accent + markdown
      heading green. CSS-only (no antd twin); the -rgb twins feed rgba()
      washes (RoleAvatar). */
-  --oc-accent-user: #39c5cf;
-  --oc-accent-user-rgb: 57, 197, 207;
-  --oc-accent-ai: #b392f0;
-  --oc-accent-ai-rgb: 179, 146, 240;
-  --oc-accent-binary: #d2a8ff;
-  --oc-heading: #56d364;
+  --oc-accent-user: #0f7b8a;
+  --oc-accent-user-rgb: 15, 123, 138;
+  --oc-accent-ai: #8250df;
+  --oc-accent-ai-rgb: 130, 80, 223;
+  --oc-accent-binary: #a475f9;
+  --oc-heading: #1a7f37;
   /* Type: prose face with CJK fallbacks (mirrors theme.js SANS), base size
      (theme.js FONT_SIZE), and the monospace stack for id / uuid / session
      columns (raw identifiers, not prose; ui/mono.js MONO mirrors it and
@@ -59,4 +70,42 @@
   --oc-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas,
     'Liberation Mono', 'Noto Sans Mono CJK SC', 'PingFang SC',
     'Microsoft YaHei', monospace;
+}
+
+/* Dark mode: colors only (every --oc-* color of :root above, same order);
+   type stays inherited from :root. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --oc-primary: #58a6ff;
+  --oc-primary-rgb: 88, 166, 255;
+  --oc-primary-bg: rgba(88, 166, 255, 0.15);
+  --oc-bg-layout: #0d1117;
+  --oc-panel-bg: #161b22;
+  --oc-bg-container: #161b22;
+  --oc-fill-subtle: #21262d;
+  --oc-border: #30363d;
+  --oc-border-strong: #484f58;
+  --oc-text: #e6edf3;
+  --oc-text-rgb: 230, 237, 243;
+  --oc-text-secondary: #8b949e;
+  --oc-text-tertiary: #6e7681;
+  --oc-row-hover: rgba(230, 237, 243, 0.04);
+  --oc-shadow-panel: none;
+  --oc-shadow-floating: 0 8px 24px rgba(1, 4, 9, 0.5);
+  --oc-mask-bg: rgba(1, 4, 9, 0.75);
+  --oc-success: #3fb950;
+  --oc-success-rgb: 63, 185, 80;
+  --oc-success-bg: rgba(63, 185, 80, 0.15);
+  --oc-warning: #d29922;
+  --oc-warning-rgb: 210, 153, 34;
+  --oc-warning-bg: rgba(210, 153, 34, 0.15);
+  --oc-error: #f85149;
+  --oc-error-rgb: 248, 81, 73;
+  --oc-error-bg: rgba(248, 81, 73, 0.15);
+  --oc-accent-user: #39c5cf;
+  --oc-accent-user-rgb: 57, 197, 207;
+  --oc-accent-ai: #b392f0;
+  --oc-accent-ai-rgb: 179, 146, 240;
+  --oc-accent-binary: #d2a8ff;
+  --oc-heading: #56d364;
 }

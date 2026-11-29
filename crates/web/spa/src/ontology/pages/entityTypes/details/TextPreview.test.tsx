@@ -2,7 +2,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import "../../../testSetup";
-import { palette } from "../../../../theme.js";
+import { PALETTES } from "../../../../theme.js";
+import { ThemeModeContext } from "../../../../shell/themeMode.js";
 import TextPreview from "./TextPreview";
 
 const stripComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -16,12 +17,14 @@ const ruleBlock = (source: string, selector: string) => {
 };
 const hexesOf = (source: string) => (source.match(/#[0-9a-f]{3,8}\b/gi) ?? []).map((hex) => hex.toLowerCase());
 const declaredVars = (block: string) => new Set([...block.matchAll(/(--oc-[\w-]+)\s*:/g)].map((m) => m[1]));
-const PALETTE_HEX = new Set(Object.values(palette).map((value) => String(value).toLowerCase()));
+/// Lower-cased hex values of one mode's palette; the preview may only paint these.
+const paletteHexes = (mode: "light" | "dark") => new Set(Object.values(PALETTES[mode]).map((value) => String(value).toLowerCase()));
 
 const html = "<h1>标题</h1><p>正文 <code>run</code> <mark>重点</mark></p><pre>echo hi</pre>";
 const styleOf = (doc: string) => /<style>([\s\S]*?)<\/style>/.exec(doc)?.[1] ?? "";
-const renderHtml = () => {
-  render(<TextPreview name="说明" content={html} format="html" />);
+/// Mounts the preview inside the given theme mode (the app's Provider value).
+const renderHtml = (mode: "light" | "dark" = "light") => {
+  render(<ThemeModeContext.Provider value={mode}><TextPreview name="说明" content={html} format="html" /></ThemeModeContext.Provider>);
   const frame = document.querySelector("iframe.entity-html-preview");
   expect(frame).toBeTruthy();
   return { frame: frame as HTMLIFrameElement, doc: frame!.getAttribute("srcdoc") ?? "" };
@@ -37,11 +40,12 @@ describe("HTML preview iframe (srcDoc)", () => {
     expect(doc).not.toMatch(/<script/i);
   });
 
-  it("paints the dark palette from the shared theme tokens, never a light page", () => {
-    const { doc } = renderHtml();
+  it.each(["light", "dark"] as const)("paints the %s palette from the shared theme tokens, never a page of the other mode", (mode) => {
+    const { doc } = renderHtml(mode);
     const css = styleOf(doc);
+    const palette = PALETTES[mode];
     const root = ruleBlock(css, ":root");
-    expect(root).toContain("color-scheme:dark;");
+    expect(root).toContain(`color-scheme:${mode};`);
     for (const [name, value] of [
       ["--oc-bg-layout", palette.bgLayout], ["--oc-fill-subtle", palette.fillSubtle], ["--oc-border", palette.border],
       ["--oc-text", palette.text], ["--oc-text-secondary", palette.textSecondary], ["--oc-primary", palette.primary],
@@ -49,12 +53,25 @@ describe("HTML preview iframe (srcDoc)", () => {
     const body = ruleBlock(css, "body");
     expect(body).toContain("color:var(--oc-text);");
     expect(body).toContain("background:var(--oc-bg-layout);");
-    // Every hex in the document is a palette value: no light-era literal.
+    // Every hex in the document is a value of the ACTIVE palette: no literal
+    // of the other mode (which would paint a dark page in light or vice versa).
+    const own = paletteHexes(mode);
+    const other = paletteHexes(mode === "dark" ? "light" : "dark");
     const hexes = hexesOf(doc);
     expect(hexes.length).toBeGreaterThan(0);
-    for (const hex of hexes) expect(PALETTE_HEX.has(hex), hex).toBe(true);
+    for (const hex of hexes) {
+      expect(own.has(hex), `${mode}: ${hex}`).toBe(true);
+      expect(other.has(hex), `${mode}: other-mode hex ${hex}`).toBe(false);
+    }
     expect(doc.toLowerCase()).not.toMatch(/#fff(?:fff)?(?![0-9a-f])|#1f1f1f|#fafafa|#f0f0f0/);
     expect(doc).not.toMatch(/[\s:;(]white[\s;)]/); // `white` as a color, not `white-space`
+  });
+
+  it("defaults to light outside a theme Provider (the app default)", () => {
+    render(<TextPreview name="说明" content={html} format="html" />);
+    const root = ruleBlock(styleOf(document.querySelector("iframe.entity-html-preview")!.getAttribute("srcdoc") ?? ""), ":root");
+    expect(root).toContain("color-scheme:light;");
+    expect(root).toContain(`--oc-bg-layout:${PALETTES.light.bgLayout};`);
   });
 
   it("gives code and highlight elements token surfaces instead of UA defaults", () => {

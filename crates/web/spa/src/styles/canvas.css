@@ -178,7 +178,7 @@
 /* ===== React Flow presentation (DAG run view, DAG editor, brain canvases).
    The library ships light defaults as --xy-* custom properties on
    `.react-flow`; `:root .react-flow` outranks that rule regardless of sheet
-   order, so every canvas picks up the dark tokens without touching the
+   order, so every canvas picks up the --oc-* tokens without touching the
    JSX. ===== */
 :root .react-flow {
   --xy-edge-stroke-default: var(--oc-border-strong);
@@ -189,7 +189,7 @@
   --xy-background-pattern-lines-color-default: var(--oc-border);
   --xy-background-pattern-cross-color-default: var(--oc-border);
   --xy-minimap-background-color-default: var(--oc-panel-bg);
-  --xy-minimap-mask-background-color-default: rgba(1, 4, 9, 0.6);
+  --xy-minimap-mask-background-color-default: var(--oc-mask-bg);
   --xy-minimap-node-background-color-default: var(--oc-border-strong);
   --xy-selection-background-color-default: rgba(var(--oc-primary-rgb), 0.08);
   --xy-selection-border-default: 1px dotted rgba(var(--oc-primary-rgb), 0.8);
@@ -201,7 +201,7 @@
   --xy-controls-box-shadow-default: 0 0 0 1px var(--oc-border);
   --xy-edge-label-background-color-default: var(--oc-panel-bg);
   --xy-edge-label-color-default: var(--oc-text-secondary);
-  --xy-attribution-background-color-default: rgba(1, 4, 9, 0.6);
+  --xy-attribution-background-color-default: var(--oc-mask-bg);
   --xy-node-boxshadow-hover-default: none;
   --xy-node-boxshadow-selected-default: 0 0 0 2px var(--oc-primary);
   --xy-handle-background-color-default: var(--oc-primary);
@@ -242,14 +242,14 @@
 .file-editor .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
   background: rgba(var(--oc-primary-rgb), 0.25);
 }
-.file-editor .cm-editor .cm-activeLine { background: rgba(230, 237, 243, 0.04); }
+.file-editor .cm-editor .cm-activeLine { background: rgba(var(--oc-text-rgb), 0.04); }
 .file-editor .cm-editor .cm-gutters {
   background: var(--oc-panel-bg);
   color: var(--oc-text-tertiary);
   border-color: var(--oc-border);
 }
 .file-editor .cm-editor .cm-activeLineGutter {
-  background: rgba(230, 237, 243, 0.06);
+  background: rgba(var(--oc-text-rgb), 0.06);
   color: var(--oc-text-secondary);
 }
 .file-editor .cm-editor .cm-cursor,

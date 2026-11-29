@@ -16,7 +16,7 @@ const theme = EditorView.theme({
   '&': {height:'100%',backgroundColor:'var(--oc-bg-container, transparent)',color:'var(--oc-text, inherit)'},
   '.cm-scroller': {overflow:'auto',fontFamily:'var(--oc-mono, monospace)',fontSize:'13px'},
   '.cm-content': {minHeight:'320px'},
-  '.cm-gutters': {backgroundColor:'transparent',color:'var(--oc-text-secondary, #777)'},
+  '.cm-gutters': {backgroundColor:'transparent',color:'var(--oc-text-secondary)'},
 });
 
 export function FileEditor({path, value = '', readOnly = false, diagnostics = [], onChange, onSave, onError, location, sessions}) {

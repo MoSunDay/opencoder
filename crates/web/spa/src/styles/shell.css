@@ -4,7 +4,7 @@
    Colors come from the --oc-* tokens; antd component tokens (header height,
    menu pill, radius) live in theme.js. */
 
-/* ===== App shell: panel header + panel sider on the dark canvas. The
+/* ===== App shell: panel header + panel sider on the page canvas. The
    borders live here because antd has no header/sider border token; there
    is no elevation shadow - the 1px border separates header from canvas. ===== */
 .fleet-root {
@@ -215,7 +215,7 @@
   font: inherit;
   cursor: pointer;
 }
-.fleet-category-tab:hover { color: var(--oc-text); background: rgba(230, 237, 243, 0.06); }
+.fleet-category-tab:hover { color: var(--oc-text); background: rgba(var(--oc-text-rgb), 0.06); }
 .fleet-category-tab[aria-selected="true"] { background: var(--oc-panel-bg); color: var(--oc-primary); }
 .fleet-category-tab:focus-visible { outline: 2px solid var(--oc-primary); outline-offset: -2px; }
 .fleet-content > .fleet-mobile-nav { display: none; }

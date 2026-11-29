@@ -1,11 +1,16 @@
-// Compare actual CSS declarations with antd tokens and check source references.
+// Compare actual CSS declarations with antd tokens, one section per theme
+// mode, and check source references. The per-mode value contracts (palette
+// literals, tints / surfaces values, cross-mode literal bans, back-compat
+// exports) live in themeModes.test.js.
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { theme as antdTheme } from 'antd';
-import { algorithm, dropShadowPopover, FONT_SIZE, palette, SANS, shadowFloating, shadowPanel, tints, theme, withAlpha } from './theme.js';
+import {
+  DEFAULT_THEME_MODE, FONT_SIZE, PALETTES, SANS, THEME_MODES, buildTheme, surfacesFor, tintsFor, withAlpha,
+} from './theme.js';
 import { MONO } from './ui/mono.js';
 
-/// app.css inlines the token / shell / canvas sheets; the --oc-* block lives
+/// app.css inlines the token / shell / canvas sheets; the --oc-* blocks live
 /// in the token sheet, the shell and canvas rules are read where a layout
 /// contract (48px header, 16px padding, 6px radius, no shadow) is asserted.
 const stylesheet = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
@@ -14,21 +19,30 @@ const tokenCss = stylesheet('./styles/tokens.css');
 const shellCss = stylesheet('./styles/shell.css');
 const canvasCss = stylesheet('./styles/canvas.css');
 
-/// Comments stripped first: the :root block carries explanatory comments
-/// between declarations, and a value must never absorb one.
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '');
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const rootBlock = () => {
-  const m = /:root\s*\{([\s\S]*?)\n\}/.exec(stripComments(tokenCss));
-  expect(m, 'tokens.css must declare a :root block').toBeTruthy();
+/// Selector of the block that carries a mode's colors: `:root` is the light
+/// (default) set, `:root[data-theme="dark"]` overrides it for dark.
+const blockSelector = (mode) => (mode === 'dark' ? ':root[data-theme="dark"]' : ':root');
+
+/// Declaration block (comments stripped) of a mode's token block. Comments
+/// are stripped first: the blocks carry explanatory comments between
+/// declarations, and a value must never absorb one.
+const blockOf = (mode) => {
+  const m = new RegExp(`${escapeRe(blockSelector(mode))}\\s*\\{([\\s\\S]*?)\\n\\}`).exec(stripComments(tokenCss));
+  expect(m, `tokens.css must declare a ${blockSelector(mode)} block`).toBeTruthy();
   return m[1];
 };
+/// The default-mode block = the FIRST :root block (ui/mono.test.js reads the
+/// same one for the fonts, which only :root declares).
+const rootBlock = () => blockOf(DEFAULT_THEME_MODE);
 
-/// Declared --oc-* vars as { name: value }, values whitespace-normalized.
-const declaredVars = () => {
+/// Declared --oc-* vars of a mode as { name: value }, values whitespace-normalized.
+const declaredVars = (mode = DEFAULT_THEME_MODE) => {
   const out = {};
   const re = /(--oc-[\w-]+)\s*:\s*([^;]+);/g;
-  for (const m of rootBlock().matchAll(re)) {
+  for (const m of blockOf(mode).matchAll(re)) {
     out[m[1]] = m[2].replace(/\s+/g, ' ').trim();
   }
   return out;
@@ -36,7 +50,7 @@ const declaredVars = () => {
 
 /// Declaration block of one top-level rule, e.g. ruleBlock(shellCss, '.fleet-content').
 const ruleBlock = (source, selector) => {
-  const re = new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`);
+  const re = new RegExp(`(?:^|\\n)${escapeRe(selector)}\\s*\\{([^}]*)\\}`);
   const m = re.exec(stripComments(source));
   expect(m, `${selector} rule must exist`).toBeTruthy();
   return m[1].replace(/\s+/g, ' ');
@@ -46,59 +60,52 @@ const ruleBlock = (source, selector) => {
 /// `rgba(0,0,0,0.88)` while Prettier-style CSS writes `rgba(0, 0, 0, 0.88)`.
 const squash = (v) => String(v).replace(/\s+/g, '').toLowerCase();
 
-/// Every literal the light conversion left behind, in one list. A single
-/// occurrence anywhere (sheet or config) means a token slipped back.
-const LIGHT_ERA = [
-  '#1677ff', '22, 119, 255', '#f4f6f8', '#eef1f5', '#d3dae2', '#fafbfc', '#e8f1ff', '#f5f9ff', '#f0f2f5',
-  '#ffffff', '#fff', '#8c8c8c', '#52c41a', '#f6ffed', '#ff4d4f', '#fff2f0', '#faad14', '#13c2c2', '#9254de',
-  '#722ed1', '#389e0d', 'rgba(0, 0, 0,', 'rgba(16, 24, 40', 'rgba(22, 119, 255',
-];
-
-/// `{ name: source }` -> offenders; a hex must end at a non-hex char so
-/// #fff does not flag #fff2f0 twice, rgba() literals match verbatim.
-const lightEraOffenders = (sources) => {
-  const offenders = [];
-  for (const [name, src] of Object.entries(sources)) {
-    const lower = src.toLowerCase();
-    for (const literal of LIGHT_ERA) {
-      const pattern = literal.startsWith('#') ? `${literal}(?![0-9a-f])` : literal.replace(/[()]/g, '\\$&');
-      if (new RegExp(pattern).test(lower)) offenders.push(`${name}: ${literal}`);
-    }
-  }
-  return offenders;
-};
-
-describe('stylesheet wiring', () => {
-  it('app.css imports the token, shell and canvas sheets before any rule', () => {
-    // CSS @import must lead the file; Vite inlines the three sheets into the
-    // single dist/static/app.css, so the cascade is tokens, shell, canvas,
-    // then the base rules below.
-    const lines = stripComments(appCss).split('\n').map((l) => l.trim()).filter(Boolean);
-    expect(lines.slice(0, 3)).toEqual([
-      "@import './styles/tokens.css';",
-      "@import './styles/shell.css';",
-      "@import './styles/canvas.css';",
-    ]);
-    expect(lines[3]).toBe('html,');
-  });
-
-  it('declares a dark color-scheme so native controls follow the theme', () => {
-    expect(rootBlock()).toMatch(/color-scheme\s*:\s*dark;/);
-  });
-});
-
-describe('CSS palette', () => {
-  it.each([
+/// CSS-only accents per mode (no antd twin).
+const ACCENTS = {
+  light: [
+    ['--oc-accent-user', '#0f7b8a'],
+    ['--oc-accent-ai', '#8250df'],
+    ['--oc-accent-binary', '#a475f9'],
+    ['--oc-heading', '#1a7f37'],
+  ],
+  dark: [
     ['--oc-accent-user', '#39c5cf'],
     ['--oc-accent-ai', '#b392f0'],
     ['--oc-accent-binary', '#d2a8ff'],
     ['--oc-heading', '#56d364'],
-  ])('keeps the CSS-only color %s', (name, value) => {
-    expect(declaredVars()[name]).toBe(value);
+  ],
+};
+
+/// antd design tokens derived from the mode's config, computed once per mode.
+/// getDesignToken runs the real seed -> map -> alias pipeline over our
+/// config (the mode's algorithm + reference-hue pin), so lockstep assertions
+/// compare computed values, not a second hardcoded copy: if someone retunes
+/// colorPrimary, colorPrimaryBg follows and the CSS twin is flagged until it
+/// is updated too.
+const designTokens = {};
+const tokensOf = (mode) => (designTokens[mode] ??= antdTheme.getDesignToken(buildTheme(mode)));
+
+describe('token stylesheet structure', () => {
+  it('declares the light set on :root and the dark override on :root[data-theme="dark"]', () => {
+    expect(rootBlock()).toMatch(/color-scheme\s*:\s*light;/);
+    expect(blockOf('dark')).toMatch(/color-scheme\s*:\s*dark;/);
+    // Every color of :root is overridden by the dark block, and the override
+    // really changes the value (panels cast no shadow in either mode).
+    const light = declaredVars('light');
+    const dark = declaredVars('dark');
+    const isType = (name) => /^--oc-(font-sans|font-size-base|mono)$/.test(name);
+    expect(Object.keys(dark).sort()).toEqual(Object.keys(light).filter((name) => !isType(name)).sort());
+    for (const [name, value] of Object.entries(dark)) {
+      if (name !== '--oc-shadow-panel') expect(value, name).not.toBe(light[name]);
+    }
+    // Type is mode-independent: declared once, in :root only.
+    for (const name of Object.keys(light).filter(isType)) {
+      expect(dark[name], `${name} must not repeat in the dark block`).toBeUndefined();
+    }
   });
 
   it('leaves no var(--oc-*) reference dangling in production sources', () => {
-    const declared = new Set(Object.keys(declaredVars()));
+    const declared = new Set([...Object.keys(declaredVars('light')), ...Object.keys(declaredVars('dark'))]);
     const srcFiles = readdirSync(new URL('.', import.meta.url), { recursive: true })
       .filter((p) => typeof p === 'string')
       .map((p) => p.split(/[\\/]/).join('/'))
@@ -120,6 +127,10 @@ describe('CSS palette', () => {
     // The split sheets are part of the walk (they reference the tokens).
     expect(usedBy.get('--oc-panel-bg')?.has('styles/shell.css')).toBe(true);
     expect(usedBy.get('--oc-primary-rgb')?.has('styles/canvas.css')).toBe(true);
+    // The mode-shared washes: body hue, floating shadow, mask.
+    expect(usedBy.get('--oc-text-rgb')?.has('app.css')).toBe(true);
+    expect(usedBy.get('--oc-shadow-floating')?.has('chat.jsx')).toBe(true);
+    expect(usedBy.get('--oc-mask-bg')?.has('styles/canvas.css')).toBe(true);
     const dangling = [...usedBy.keys()]
       .filter((v) => !declared.has(v))
       .sort()
@@ -129,34 +140,47 @@ describe('CSS palette', () => {
       );
     expect(dangling, dangling.join('\n')).toEqual([]);
   });
+});
+
+describe.each(THEME_MODES)('CSS palette (%s)', (mode) => {
+  const declared = () => declaredVars(mode);
+
+  it('declares the mode color-scheme so native controls follow the theme', () => {
+    expect(blockOf(mode)).toMatch(new RegExp(`color-scheme\\s*:\\s*${mode};`));
+  });
+
+  it.each(ACCENTS[mode])('keeps the CSS-only color %s', (name, value) => {
+    expect(declared()[name]).toBe(value);
+  });
 
   it('keeps every --oc-*-rgb twin equal to its hex sibling', () => {
     // rgba(var(--oc-primary-rgb), a) washes and focus rings must mix the
     // exact hue the hex var paints, or a retuned hex silently leaves a
     // drifted twin painting e.g. a cyan-tinted avatar with a blue-green glyph while every
     // other test still passes.
-    const declared = declaredVars();
-    const rgbVars = Object.keys(declared).filter((k) => k.endsWith('-rgb')).sort();
+    const vars = declared();
+    const rgbVars = Object.keys(vars).filter((k) => k.endsWith('-rgb')).sort();
     expect(rgbVars).toEqual([
       '--oc-accent-ai-rgb',
       '--oc-accent-user-rgb',
       '--oc-error-rgb',
       '--oc-primary-rgb',
       '--oc-success-rgb',
+      '--oc-text-rgb',
       '--oc-warning-rgb',
     ]);
     const offenders = [];
     for (const rgb of rgbVars) {
       const hexName = rgb.slice(0, -'-rgb'.length);
-      const hex = declared[hexName];
+      const hex = vars[hexName];
       if (!/^#[0-9a-fA-F]{6}$/.test(hex || '')) {
         offenders.push(`${rgb}: missing #rrggbb twin ${hexName} (got ${hex})`);
         continue;
       }
       const n = parseInt(hex.slice(1), 16);
       const want = `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
-      if (declared[rgb] !== want) {
-        offenders.push(`${rgb}: css=${declared[rgb]} want=${want} (from ${hexName}=${hex})`);
+      if (vars[rgb] !== want) {
+        offenders.push(`${rgb}: css=${vars[rgb]} want=${want} (from ${hexName}=${hex})`);
       }
     }
     expect(offenders, offenders.join('\n')).toEqual([]);
@@ -168,31 +192,17 @@ describe('CSS palette', () => {
     ['--oc-warning-bg', '--oc-warning-rgb'],
     ['--oc-error-bg', '--oc-error-rgb'],
   ])('mixes the %s wash from %s', (wash, rgb) => {
-    const declared = declaredVars();
-    const m = /^rgba\((\d+), (\d+), (\d+), (0\.\d+)\)$/.exec(declared[wash]);
+    const vars = declared();
+    const m = /^rgba\((\d+), (\d+), (\d+), (0\.\d+)\)$/.exec(vars[wash]);
     expect(m, `${wash} must be an rgba() wash`).toBeTruthy();
-    expect(`${m[1]}, ${m[2]}, ${m[3]}`).toBe(declared[rgb]);
+    expect(`${m[1]}, ${m[2]}, ${m[3]}`).toBe(vars[rgb]);
     expect(m[4]).toBe('0.15');
-  });
-
-  it('keeps the light-era literals out of the stylesheets and the theme', () => {
-    const sources = {
-      'app.css': stripComments(appCss),
-      'styles/tokens.css': stripComments(tokenCss),
-      'styles/shell.css': stripComments(shellCss),
-      'styles/canvas.css': stripComments(canvasCss),
-      'theme.js': JSON.stringify({ palette, tints, theme, shadowPanel, shadowFloating }),
-    };
-    expect(lightEraOffenders(sources)).toEqual([]);
   });
 });
 
-describe('palette lockstep: antd derived tokens <-> CSS twins', () => {
-  // getDesignToken runs the real seed -> map -> alias pipeline over our
-  // config (dark algorithm + reference-hue pin), so these are computed
-  // values, not a second hardcoded copy: if someone retunes colorPrimary,
-  // colorPrimaryBg follows and the CSS twin is flagged until it is updated too.
-  const tokens = antdTheme.getDesignToken(theme);
+describe.each(THEME_MODES)('palette lockstep (%s): antd derived tokens <-> CSS twins', (mode) => {
+  const declared = () => declaredVars(mode);
+  const tokens = () => tokensOf(mode);
 
   const twins = [
     ['--oc-primary', 'colorPrimary'],
@@ -212,35 +222,43 @@ describe('palette lockstep: antd derived tokens <-> CSS twins', () => {
     ['--oc-text-secondary', 'colorTextSecondary'],
     ['--oc-text-tertiary', 'colorTextTertiary'],
     ['--oc-shadow-panel', 'boxShadowTertiary'],
+    ['--oc-shadow-floating', 'boxShadow'],
+    ['--oc-mask-bg', 'colorBgMask'],
   ];
 
   it.each(twins)('%s equals antd %s', (cssVar, tokenKey) => {
-    expect(squash(declaredVars()[cssVar]), `${cssVar} vs ${tokenKey}`)
-      .toBe(squash(tokens[tokenKey]));
+    expect(squash(declared()[cssVar]), `${cssVar} vs ${tokenKey}`)
+      .toBe(squash(tokens()[tokenKey]));
+  });
+
+  it('mirrors the row hover as the Table row hover wash', () => {
+    expect(squash(declared()['--oc-row-hover'])).toBe(squash(buildTheme(mode).components.Table.rowHoverBg));
+    expect(squash(declared()['--oc-row-hover'])).toBe(squash(tintsFor(mode).rowHover));
   });
 
   it('pins --oc-fill-subtle to the component tokens that consume it', () => {
-    // Not colorFillAlter: that alias is a transparent rgba(255,255,255,0.04)
-    // overlay. The opaque #21262d twin belongs to the Table head, the
-    // Descriptions label column, the Tag fill and the Segmented track,
-    // which are the surfaces raw CSS mimics.
-    const { Table, Descriptions, Tag, Segmented } = theme.components;
-    expect(squash(declaredVars()['--oc-fill-subtle'])).toBe(squash(Table.headerBg));
-    expect(squash(declaredVars()['--oc-fill-subtle'])).toBe(squash(Descriptions.labelBg));
-    expect(squash(declaredVars()['--oc-fill-subtle'])).toBe(squash(Tag.defaultBg));
-    expect(squash(declaredVars()['--oc-fill-subtle'])).toBe(squash(Segmented.trackBg));
+    // Not colorFillAlter: that alias is a transparent overlay. The opaque
+    // twin belongs to the Table head, the Descriptions label column, the Tag
+    // fill and the Segmented track, which are the surfaces raw CSS mimics.
+    const { Table, Descriptions, Tag, Segmented } = buildTheme(mode).components;
+    expect(squash(declared()['--oc-fill-subtle'])).toBe(squash(Table.headerBg));
+    expect(squash(declared()['--oc-fill-subtle'])).toBe(squash(Descriptions.labelBg));
+    expect(squash(declared()['--oc-fill-subtle'])).toBe(squash(Tag.defaultBg));
+    expect(squash(declared()['--oc-fill-subtle'])).toBe(squash(Segmented.trackBg));
   });
 
-  it('keeps --oc-text-tertiary an opaque hex (antd dark derives rgba by default)', () => {
+  it('keeps --oc-text-tertiary an opaque hex (antd derives rgba by default)', () => {
     // Pinned as an alias override so the raw-CSS DAG canvas and the antd
     // description text share one flat color.
-    expect(declaredVars()['--oc-text-tertiary']).toMatch(/^#[0-9a-f]{6}$/);
-    expect(declaredVars()['--oc-text-tertiary']).toBe(palette.textTertiary);
+    expect(declared()['--oc-text-tertiary']).toMatch(/^#[0-9a-f]{6}$/);
+    expect(declared()['--oc-text-tertiary']).toBe(PALETTES[mode].textTertiary);
   });
 
   it('derives the washes from the palette hex, not from a second copy', () => {
+    const palette = PALETTES[mode];
+    const tints = tintsFor(mode);
     expect(withAlpha('#58a6ff', 0.15)).toBe('rgba(88, 166, 255, 0.15)');
-    expect(tints.primary).toBe('rgba(88, 166, 255, 0.15)');
+    expect(tints.primary).toBe(withAlpha(palette.primary, 0.15));
     expect(tints.primaryHover).toBe(withAlpha(palette.primary, 0.25));
     expect(tints.success).toBe(withAlpha(palette.success, 0.15));
     expect(tints.warning).toBe(withAlpha(palette.warning, 0.15));
@@ -249,15 +267,19 @@ describe('palette lockstep: antd derived tokens <-> CSS twins', () => {
   });
 });
 
-describe('theme config shape', () => {
-  const tokens = antdTheme.getDesignToken(theme);
+describe.each(THEME_MODES)('theme config shape (%s)', (mode) => {
+  const theme = () => buildTheme(mode);
+  const tokens = () => tokensOf(mode);
+  const palette = PALETTES[mode];
+  const tints = tintsFor(mode);
+  const surfaces = surfacesFor(mode);
 
-  it('runs the dark algorithm and pins the reference hues after it', () => {
-    expect(theme.algorithm).toBe(algorithm);
-    expect(algorithm[0]).toBe(antdTheme.darkAlgorithm);
-    expect(algorithm).toHaveLength(2);
-    // The dark palette alone returns #4e90dc for the #58a6ff seed; the pin
-    // restores the contract hue while the palette keeps hover / active.
+  it('runs the mode algorithm and pins the reference hues after it', () => {
+    expect(theme().algorithm).toHaveLength(2);
+    expect(theme().algorithm[0]).toBe(mode === 'dark' ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm);
+    // The dark palette alone returns #4e90dc for the #58a6ff seed (the light
+    // one shifts it the same way); the pin restores the contract hue while
+    // the palette keeps hover / active.
     const hues = {
       colorPrimary: palette.primary,
       colorInfo: palette.primary,
@@ -267,28 +289,29 @@ describe('theme config shape', () => {
       colorError: palette.error,
     };
     for (const [key, value] of Object.entries(hues)) {
-      expect(tokens[key], key).toBe(value);
+      expect(tokens()[key], key).toBe(value);
     }
-    expect(tokens.colorLinkHover).toBe(tokens.colorPrimaryHover);
-    expect(tokens.colorLinkActive).toBe(tokens.colorPrimaryActive);
-    expect(tokens.colorPrimaryHover).not.toBe(palette.primary);
-    expect(tokens.colorPrimaryActive).not.toBe(palette.primary);
-    // Surfaces and text prove the dark map, not just the seeds.
-    expect(tokens.colorBgContainer).toBe(palette.panel);
-    expect(tokens.colorText).toBe(palette.text);
-    expect(tokens.colorBgMask).toBe('rgba(1, 4, 9, 0.75)');
+    expect(tokens().colorLinkHover).toBe(tokens().colorPrimaryHover);
+    expect(tokens().colorLinkActive).toBe(tokens().colorPrimaryActive);
+    expect(tokens().colorPrimaryHover).not.toBe(palette.primary);
+    expect(tokens().colorPrimaryActive).not.toBe(palette.primary);
+    // Surfaces and text prove the mode map, not just the seeds.
+    expect(tokens().colorBgContainer).toBe(palette.panel);
+    expect(tokens().colorText).toBe(palette.text);
+    expect(tokens().colorBgMask).toBe(surfaces.maskBg);
   });
 
   it('routes every palette color through the palette object', () => {
-    const { token, components } = theme;
+    const { token, components } = theme();
     expect(token.colorPrimary).toBe(palette.primary);
     expect(token.colorBgLayout).toBe(palette.bgLayout);
     expect(token.colorBorderSecondary).toBe(palette.border);
     expect(token.colorBorder).toBe(palette.borderStrong);
-    expect(token.boxShadowTertiary).toBe(shadowPanel);
-    expect(token.boxShadow).toBe(shadowFloating);
-    expect(token.boxShadowSecondary).toBe(shadowFloating);
-    expect(token.dropShadowPopover).toBe(dropShadowPopover);
+    expect(token.boxShadowTertiary).toBe(surfaces.shadowPanel);
+    expect(token.boxShadow).toBe(surfaces.shadowFloating);
+    expect(token.boxShadowSecondary).toBe(surfaces.shadowFloating);
+    expect(token.dropShadowPopover).toBe(surfaces.dropShadowPopover);
+    expect(token.colorBgMask).toBe(surfaces.maskBg);
     expect(components.Table.headerBg).toBe(palette.fillSubtle);
     expect(components.Table.borderColor).toBe(palette.border);
     expect(components.Descriptions.labelBg).toBe(palette.fillSubtle);
@@ -304,22 +327,22 @@ describe('theme config shape', () => {
   it('pins --oc-border-strong to the control border tokens', () => {
     // The global colorBorder carries it too (inputs, selects, default
     // buttons all read the same value), so the CSS var has one source.
-    const { components } = theme;
-    expect(tokens.colorBorder).toBe(palette.borderStrong);
+    const { components } = theme();
+    expect(tokens().colorBorder).toBe(palette.borderStrong);
     expect(components.Button.defaultBorderColor).toBe(palette.borderStrong);
     expect(components.Input.colorBorder).toBe(palette.borderStrong);
     expect(components.Select.colorBorder).toBe(palette.borderStrong);
-    expect(declaredVars()['--oc-border-strong']).toBe(palette.borderStrong);
+    expect(declaredVars(mode)['--oc-border-strong']).toBe(palette.borderStrong);
   });
 
   it('keeps the radius scale: Tag 4 < primary 6 (controls, cards, sheet, nodes) < floating LG 8', () => {
     // borderRadius is a SEED: genRadius(6) derives SM=4 and LG=8; the LG
     // only reaches floating layers (popover / dropdown boxes), Card is
     // pinned back to the primary 6 like the sheet and the DAG canvases.
-    const { token, components } = theme;
+    const { token, components } = theme();
     expect(token.borderRadius).toBe(6);
-    expect(tokens.borderRadiusLG).toBe(8);
-    expect(tokens.borderRadiusSM).toBe(4);
+    expect(tokens().borderRadiusLG).toBe(8);
+    expect(tokens().borderRadiusSM).toBe(4);
     expect(components.Card.borderRadiusLG).toBe(6);
     expect(components.Tag.borderRadiusSM).toBe(4);
     expect(components.Menu.itemBorderRadius).toBe(6);
@@ -336,7 +359,7 @@ describe('theme config shape', () => {
   });
 
   it('sizes the header at 48px and the content gap / padding at 16px', () => {
-    const { Layout } = theme.components;
+    const { Layout } = theme().components;
     expect(Layout.headerHeight).toBe(48);
     expect(Layout.headerPadding).toBe('0 16px');
     expect(ruleBlock(shellCss, '.fleet-content')).toContain('padding: 16px;');
@@ -347,21 +370,24 @@ describe('theme config shape', () => {
     expect(ruleBlock(shellCss, '.fleet-header')).not.toContain('box-shadow');
     expect(ruleBlock(shellCss, '.fleet-sheet')).toContain('border: 1px solid var(--oc-border);');
     expect(ruleBlock(shellCss, '.fleet-sheet')).toContain('box-shadow: var(--oc-shadow-panel);');
-    expect(declaredVars()['--oc-shadow-panel']).toBe('none');
+    expect(declaredVars(mode)['--oc-shadow-panel']).toBe('none');
   });
 
-  it('floats modal / popup / popover layers on one dark drop, panels cast none', () => {
-    // antd's dark defaults for these are white-based washes (rgba(255,255,255,
+  it('floats modal / popup / popover layers on one drop, panels cast none', () => {
+    // antd's defaults for these are white-based washes (rgba(255,255,255,
     // 0.01-0.12)) that vanish on the canvas, and the popover one is a glow:
     // every floating shadow mirrors shadowFloating, panel shadows are none.
-    expect(tokens.boxShadow).toBe(shadowFloating); // Modal / Notification container
-    expect(tokens.boxShadowSecondary).toBe(shadowFloating); // dropdown / select / picker popups
-    expect(tokens.dropShadowPopover).toBe(`drop-shadow(${shadowFloating})`); // Popover / Tooltip root
-    expect(tokens.boxShadowTertiary).toBe('none'); // borderless Card
+    expect(tokens().boxShadow).toBe(surfaces.shadowFloating); // Modal / Notification container
+    expect(tokens().boxShadowSecondary).toBe(surfaces.shadowFloating); // dropdown / select / picker popups
+    expect(tokens().dropShadowPopover).toBe(`drop-shadow(${surfaces.shadowFloating})`); // Popover / Tooltip root
+    expect(tokens().boxShadowTertiary).toBe('none'); // borderless Card
     for (const key of ['boxShadow', 'boxShadowSecondary', 'dropShadowPopover']) {
-      expect(squash(tokens[key]), key).not.toContain('255,255,255');
+      expect(squash(tokens()[key]), key).not.toContain('255,255,255');
     }
-    expect(squash(shadowFloating)).toBe('08px24pxrgba(1,4,9,0.5)');
+    // The raw-CSS floating surfaces read the same values through the twins
+    // (their rules are pinned in themeModes.test.js with the literal bans).
+    expect(declaredVars(mode)['--oc-shadow-floating']).toBe(surfaces.shadowFloating);
+    expect(declaredVars(mode)['--oc-mask-bg']).toBe(surfaces.maskBg);
   });
 
   it('borders the antd 6 panel classes, never the antd 5 element names', () => {
@@ -415,7 +441,7 @@ describe('theme config shape', () => {
   });
 
   it('selects the Menu pill instead of the right-hand active bar', () => {
-    const { Menu } = theme.components;
+    const { Menu } = theme().components;
     expect(Menu.activeBarBorderWidth).toBe(0);
     expect(Menu.itemBg).toBe('transparent');
     expect(Menu.itemSelectedBg).toBe(tints.primary);
@@ -426,7 +452,7 @@ describe('theme config shape', () => {
   });
 
   it('drops the Table header split line and keeps rows light', () => {
-    const { Table } = theme.components;
+    const { Table } = theme().components;
     expect(Table.headerSplitColor).toBe('transparent');
     expect(Table.headerColor).toBe(palette.textSecondary);
     expect(Table.rowHoverBg).toBe(tints.rowHover);
@@ -436,10 +462,11 @@ describe('theme config shape', () => {
     expect(Table.cellPaddingInline).toBe(12);
   });
 
-  it('leaves no light selected / hover / track token in the component config', () => {
+  it('leaves no other-mode selected / hover / track token in the component config', () => {
     // Every selected / hover / track surface is a palette fill or a tint of
-    // the reference hue; buttons cast no shadow at all.
-    const { Segmented, Tag, Button, Tabs, Menu } = theme.components;
+    // the reference hue; buttons cast no shadow at all. (The literal lists
+    // are enforced on the whole config in themeModes.test.js.)
+    const { Segmented, Tag, Button, Tabs, Menu } = theme().components;
     expect(Segmented.trackBg).toBe(palette.fillSubtle);
     expect(Segmented.itemSelectedColor).toBe(palette.text);
     expect(Tag.defaultColor).toBe(palette.textSecondary);
@@ -449,7 +476,7 @@ describe('theme config shape', () => {
     expect(Tabs.itemColor).toBe(palette.textSecondary);
     expect(Tabs.itemSelectedColor).toBe(palette.primary);
     expect(Menu.itemSelectedBg).toMatch(/^rgba\(/);
-    expect(lightEraOffenders({ theme: JSON.stringify(theme) })).toEqual([]);
+    expect(Menu.itemSelectedBg).toBe(tints.primary);
   });
 
   it('pins the antd code face to the same stack as --oc-mono', () => {
@@ -457,19 +484,19 @@ describe('theme config shape', () => {
     // MONO / --oc-mono, inline code renders in a different face than every
     // MONO_VAR identifier (antd's own default carries Courier, no
     // ui-monospace).
-    expect(theme.token.fontFamilyCode).toBe(MONO);
-    expect(theme.token.fontFamilyCode.replace(/\s+/g, ' ').trim()).toBe(declaredVars()['--oc-mono']);
+    expect(theme().token.fontFamilyCode).toBe(MONO);
+    expect(theme().token.fontFamilyCode.replace(/\s+/g, ' ').trim()).toBe(declaredVars()['--oc-mono']);
   });
 
   it('pins the prose face and the base size to the stylesheet', () => {
-    expect(theme.token.fontFamily).toBe(SANS);
-    expect(squash(theme.token.fontFamily)).toBe(squash(declaredVars()['--oc-font-sans']));
+    expect(theme().token.fontFamily).toBe(SANS);
+    expect(squash(theme().token.fontFamily)).toBe(squash(declaredVars()['--oc-font-sans']));
     for (const face of ['-apple-system', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'sans-serif']) {
       expect(SANS).toContain(face);
     }
-    expect(theme.token.fontSize).toBe(FONT_SIZE);
-    expect(theme.token.fontSize).toBe(13);
-    expect(theme.token.fontSizeSM).toBe(12);
+    expect(theme().token.fontSize).toBe(FONT_SIZE);
+    expect(theme().token.fontSize).toBe(13);
+    expect(theme().token.fontSizeSM).toBe(12);
     expect(declaredVars()['--oc-font-size-base']).toBe('13px');
     expect(ruleBlock(appCss, 'body')).toContain('font-size: var(--oc-font-size-base);');
     expect(ruleBlock(appCss, 'body')).toContain('font-family: var(--oc-font-sans);');

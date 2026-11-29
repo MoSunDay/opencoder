@@ -1,9 +1,9 @@
 /* Base chrome for the fleet console. Component styling is antd + cssinjs
-   (antd 6, dark tokens from src/theme.js); this sheet only fixes page-level
+   (antd 6, per-mode tokens from src/theme.js); this sheet only fixes page-level
    defaults and the raw-CSS surfaces: base / scrollbars / focus, content
    blocks, Markdown overrides, drawers and the table safety nets. Split by
    responsibility, all inlined by the Vite build into dist/static/app.css:
-     styles/tokens.css  --oc-* design tokens (theme.test.js reads it)
+     styles/tokens.css  --oc-* design tokens, light :root + dark override (theme.test.js reads it)
      styles/shell.css   header / brand / sider / page header / sheet
      styles/canvas.css  DAG nodes + editor, React Flow, CodeMirror
    Imports must stay first: everything below is the base layer. */
@@ -31,19 +31,19 @@ body {
    scroll containers (fleet-content, tables, drawers) back some width. ===== */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(230, 237, 243, 0.2) transparent;
+  scrollbar-color: rgba(var(--oc-text-rgb), 0.2) transparent;
 }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
   /* transparent border + content-box clip = 6px thumb centred in 10px */
-  background: rgba(230, 237, 243, 0.2);
+  background: rgba(var(--oc-text-rgb), 0.2);
   background-clip: content-box;
   border: 2px solid transparent;
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(230, 237, 243, 0.4);
+  background: rgba(var(--oc-text-rgb), 0.4);
   background-clip: content-box;
 }
 ::-webkit-scrollbar-corner { background: transparent; }
@@ -130,7 +130,7 @@ body {
    tokens); only the empty state and the floating-layer borders live here. ===== */
 .ant-empty-description { color: var(--oc-text-secondary); }
 .ant-empty-normal { margin-block: 24px; }
-/* Floating layers: panel + 1px border + one dark drop. Fill and shadow are
+/* Floating layers: panel + 1px border + one floating drop. Fill and shadow are
    token-driven (colorBgElevated; boxShadow for Modal, boxShadowSecondary for
    dropdown / select / picker popups -- see theme.js); antd 6 ships these
    containers borderless (Modal container: border 0), so the hairline is
@@ -176,7 +176,7 @@ body {
    base rules live in project/project.css with light literals). `:root`
    out-specifies that sheet (same 0,1,0 / 0,1,1 selectors, loaded later)
    without touching it: inline code, code blocks, quotes and table borders
-   switch to the dark tokens, prose stays 13px. ===== */
+   switch to the --oc-* tokens, prose stays 13px. ===== */
 :root .md-body { color: var(--oc-text); font-size: 13px; }
 :root .md-body--empty { color: var(--oc-text-tertiary); }
 :root .md-body code {

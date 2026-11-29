@@ -1,5 +1,5 @@
 import { EditButton } from '../../ui/permissions.jsx';
-import { Popconfirm, Space, Typography } from 'antd';
+import { Popconfirm, Space } from 'antd';
 import { useRef, useState } from 'react';
 import { apiDel, apiPatch, apiPost } from '../../api.js';
 import { err, ok } from '../../notice.js';
@@ -42,8 +42,7 @@ export function TagsTab({ overview, refresh, onNotice }) {
     </Space> },
   ];
   return <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-    <Space wrap><EditButton type="primary" disabled={busy} onClick={() => { setEditing(null); setOpen(true); }}>新建 Tag</EditButton>
-      <Typography.Text type="secondary">全局 Tag 在所有项目、子项及未归属 TODO 中可用；同名时子项优先，其次项目，最后全局。</Typography.Text></Space>
+    <Space wrap><EditButton type="primary" disabled={busy} onClick={() => { setEditing(null); setOpen(true); }}>新建 Tag</EditButton></Space>
     <ProjectTable label="Tag 表格" viewKey="tags" columns={columns} rows={tagRows(overview)} locale={{ emptyText: '还没有 Tag' }} />
     <TagEditor open={open} initial={editing} overview={overview} onCancel={() => setOpen(false)} onOk={save} />
   </Space>;

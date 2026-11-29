@@ -21,6 +21,7 @@ import type {
 } from "../../types";
 import EntityDetailDrawer from "./EntityDetailDrawer";
 import { useResource } from "../admin/useResource";
+import { invalidateEnv, loadResource, resourceKey } from "../../cache/resourceCache";
 import { useDraftGuard } from "../../navigation/DraftGuard";
 import { useDetailNavigation } from "../graph/details/useDetailNavigation";
 import EntityRelations from "../graph/details/EntityRelations";
@@ -66,21 +67,31 @@ export default function EntityTypeDetailDrawer({ env, entityType, canManage, onC
   const screens = Grid.useBreakpoint();
   const guard = useDraftGuard();
   const navigation = useDetailNavigation();
-  const resource = useResource(`${env}/${entityType?.id ?? ""}`, async () => {
+  // Phase A renders the drawer shell; phase B fills entity and relationship lists in the background.
+  const core = useResource(`${env}/${entityType?.id ?? ""}/core`, async () => {
     if (!entityType) return undefined;
-    const [attributes, entities, relationships, relationshipTypes, actions, types] = await Promise.all([
-      api.attributes(env, entityType.id), api.entities(env, true), api.relationships(env), api.relationshipTypes(env), api.actions(env, entityType.id, true), api.entityTypes(env, true),
+    const [attributes, actions, types] = await Promise.all([
+      api.attributes(env, entityType.id), api.actions(env, entityType.id, true),
+      loadResource(resourceKey(env, "entity-types", true), () => api.entityTypes(env, true)),
     ]);
-    return { attributes: attributes.items.filter((item) => item.kind !== "vector"), allEntities: entities.items,
-      relationships: relationships.items, relationshipTypes: relationshipTypes.items, actions: actions.items, types: types.items };
+    return { attributes: attributes.items.filter((item) => item.kind !== "vector"), actions: actions.items, types: types.items };
   });
-  const { attributes = [], allEntities = [], relationships = [], relationshipTypes = [], actions = [], types = [] } = resource.data ?? {};
+  const catalog = useResource(`${env}/${entityType?.id ?? ""}/catalog`, async () => {
+    if (!entityType) return undefined;
+    const [entities, relationships, relationshipTypes] = await Promise.all([
+      api.entities(env, true), api.relationships(env),
+      loadResource(resourceKey(env, "relationship-types"), () => api.relationshipTypes(env)),
+    ]);
+    return { allEntities: entities.items, relationships: relationships.items, relationshipTypes: relationshipTypes.items };
+  });
+  const { attributes = [], actions = [], types = [] } = core.data ?? {};
+  const { allEntities = [], relationships = [], relationshipTypes = [] } = catalog.data ?? {};
   const typeEntities = allEntities.filter((item) => item.entity_type_id === entityType?.id);
   const detail = navigation.current?.kind === "entity" ? allEntities.find((item) => item.id === navigation.current?.id) : undefined;
   const relation = navigation.current?.kind === "relationship" ? relationships.find((item) => item.id === navigation.current?.id) : undefined;
   const setDetail = (item?: Entity) => guard.run(() => item ? navigation.openEntity(item.id) : navigation.close());
-  const loadAttributes = async (_type: EntityType) => resource.reload();
-  const loadEntities = async (_type: EntityType) => resource.reload();
+  const loadAttributes = async (_type: EntityType) => core.reload();
+  const loadEntities = async (_type: EntityType) => catalog.reload();
   const typeEntityIds = useMemo(() => new Set(typeEntities.map((item) => item.id)), [typeEntities]);
   const typeRelationships = useMemo(
     () =>
@@ -97,7 +108,8 @@ export default function EntityTypeDetailDrawer({ env, entityType, canManage, onC
 
   return (
     <Drawer title={entityType?.name} size={screens.md ? "75%" : "100%"} open={Boolean(entityType)} onClose={() => guard.run(onClose)} destroyOnHidden>
-      {resource.error ? <Alert type="error" showIcon message={resource.error} action={<Button onClick={() => void resource.reload()}>重试</Button>} /> : null}
+      {core.error || catalog.error ? <Alert type="error" showIcon message={core.error || catalog.error}
+        action={<Button onClick={() => void Promise.all([core.reload(), catalog.reload()])}>重试</Button>} /> : null}
       {entityType ? (
         <>
           <Descriptions
@@ -135,6 +147,7 @@ export default function EntityTypeDetailDrawer({ env, entityType, canManage, onC
                     expected_revision: entityType.revision,
                   });
                   message.success("实体类型已更新");
+                  invalidateEnv(env, "entity-types");
                   await onSaved();
                   return true;
                 }}
@@ -154,7 +167,7 @@ export default function EntityTypeDetailDrawer({ env, entityType, canManage, onC
                     headerTitle="实体"
                     rowKey="id"
                     search={false}
-                    loading={resource.loading}
+                    loading={catalog.loading}
                     scroll={{ x: 680 }}
                     options={false}
                     dataSource={typeEntities}
@@ -193,7 +206,7 @@ export default function EntityTypeDetailDrawer({ env, entityType, canManage, onC
                     headerTitle="属性定义"
                     rowKey="id"
                     search={false}
-                    loading={resource.loading}
+                    loading={core.loading}
                     scroll={{ x: 680 }}
                     options={false}
                     dataSource={attributes}
@@ -285,7 +298,7 @@ export default function EntityTypeDetailDrawer({ env, entityType, canManage, onC
               {
                 key: "actions",
                 label: "Action",
-                children: <ActionPanel env={env} entityType={entityType} canManage={canManage} actions={actions} onReload={resource.reload} />,
+                children: <ActionPanel env={env} entityType={entityType} canManage={canManage} actions={actions} onReload={core.reload} />,
               },
               {
                 key: "relationships",
@@ -295,7 +308,7 @@ export default function EntityTypeDetailDrawer({ env, entityType, canManage, onC
                     headerTitle="关系"
                     rowKey="id"
                     search={false}
-                    loading={resource.loading}
+                    loading={catalog.loading}
                     scroll={{ x: 680 }}
                     options={false}
                     dataSource={typeRelationships}
@@ -341,7 +354,7 @@ export default function EntityTypeDetailDrawer({ env, entityType, canManage, onC
         }}
       />
       <RelationshipDrawer env={env} relationship={relation} entities={allEntities} relationshipTypes={relationshipTypes} canManage={canManage}
-        onClose={navigation.close} onChanged={resource.reload} onEntity={navigation.openEntity} onBack={navigation.canBack ? navigation.back : undefined} />
+        onClose={navigation.close} onChanged={catalog.reload} onEntity={navigation.openEntity} onBack={navigation.canBack ? navigation.back : undefined} />
     </Drawer>
   );
 }

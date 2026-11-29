@@ -1,4 +1,4 @@
-import type { Entity, GraphResponse, Relationship, RelationshipType } from "../../types";
+import type { Entity, EntityType, GraphResponse, Relationship, RelationshipType } from "../../types";
 
 export type ObservationSelection = {
   entityTypeIds: string[];
@@ -79,4 +79,31 @@ export function relationshipTypeLabel(item: RelationshipType, typeNames: Record<
   const targets = (item.target_entity_type_ids ?? []).map((id) => typeNames[id] ?? id);
   if (!item.source_entity_type_id && !targets.length) return `${item.name}（不限端点类型）`;
   return `${item.name}（${source}→${targets.length ? targets.join("、") : "不限"}）`;
+}
+
+export type SelectionMetadata = { entities: Entity[]; entityTypes: EntityType[]; relationships: Relationship[]; relationshipTypes: RelationshipType[] };
+
+/** Phase A only knows the entity types: prune them and keep centers and relationship types as chosen. */
+export function correctSelectionTypes(selection: ObservationSelection, entityTypes: EntityType[]): ObservationSelection {
+  const entityTypeIds = retainAvailableIds(selection.entityTypeIds, entityTypes.map((item) => item.id));
+  return entityTypeIds === selection.entityTypeIds ? selection : { ...selection, entityTypeIds };
+}
+
+/** Relationship types a selection may keep: every type while expanding neighbors, otherwise the candidates. */
+export function selectableRelationshipTypeIds(metadata: SelectionMetadata, entityTypeIds: string[], expandNeighbors: boolean): string[] {
+  if (expandNeighbors) return metadata.relationshipTypes.map((item) => item.id);
+  return relationshipTypeCandidates(metadata.relationshipTypes, entityTypeIds).map((item) => item.id);
+}
+
+/**
+ * Phase B knows the whole catalog: centers must belong to the selected types and relationship
+ * types must still be selectable. The same reference is returned while nothing is invalid, so a
+ * correction never re-requests the graph on its own.
+ */
+export function correctSelection(selection: ObservationSelection, metadata: SelectionMetadata, expandNeighbors: boolean): ObservationSelection {
+  const entityTypeIds = retainAvailableIds(selection.entityTypeIds, metadata.entityTypes.map((item) => item.id));
+  const centerIds = retainAvailableIds(selection.centerIds, entitiesOfTypes(metadata.entities, entityTypeIds).map((item) => item.id));
+  const relationshipTypeIds = retainAvailableIds(selection.relationshipTypeIds, selectableRelationshipTypeIds(metadata, entityTypeIds, expandNeighbors));
+  if (entityTypeIds === selection.entityTypeIds && centerIds === selection.centerIds && relationshipTypeIds === selection.relationshipTypeIds) return selection;
+  return { ...selection, entityTypeIds, centerIds, relationshipTypeIds };
 }

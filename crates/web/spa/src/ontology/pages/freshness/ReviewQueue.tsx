@@ -1,7 +1,7 @@
 import { Alert, App, Button, Empty, Input, Modal, Select, Space, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { api } from "../../api";
-import type { DataLevel, FreshnessReview, FreshnessRunItem } from "../../types";
+import type { FreshnessReview, FreshnessRunItem } from "../../types";
 import { DataTable } from "../../ui";
 import { useDraftGuard } from "../../navigation/DraftGuard";
 import { useResource } from "../admin/useResource";
@@ -9,8 +9,8 @@ import LevelBadge from "./LevelBadge";
 import { levelLabel } from "./levels";
 import { RUN_STATUS_LABELS, formatRunTime } from "./RunsTable";
 
-type QueueData = { items: FreshnessRunItem[]; reviews: FreshnessReview[]; levels: Record<string, DataLevel> };
-const EMPTY: QueueData = { items: [], reviews: [], levels: {} };
+type QueueData = { items: FreshnessRunItem[]; reviews: FreshnessReview[] };
+const EMPTY: QueueData = { items: [], reviews: [] };
 
 export default function ReviewQueue({ env, canManage }: { env: string; canManage: boolean }) {
   const { message } = App.useApp();
@@ -27,14 +27,14 @@ export default function ReviewQueue({ env, canManage }: { env: string; canManage
   }, [runId, runList]);
   const detail = useResource(`${env}:${runId ?? "none"}`, async (): Promise<QueueData> => {
     if (!runId) return EMPTY;
-    const [run, reviews, entities] = await Promise.all([api.freshnessRun(env, runId), api.freshnessReviews(env, runId), api.entities(env)]);
-    return {
-      items: run.item.items,
-      reviews: reviews.items,
-      levels: Object.fromEntries(entities.items.map((entity) => [entity.id, entity.data_level ?? "draft"])),
-    };
+    const [run, reviews] = await Promise.all([api.freshnessRun(env, runId), api.freshnessReviews(env, runId)]);
+    return { items: run.item.items, reviews: reviews.items };
   });
-  const { items = [], reviews = [], levels = {} } = detail.data ?? EMPTY;
+  // Entity levels only decorate badges; run items render before this request settles.
+  const levelsResource = useResource(`${env}:levels`, async () =>
+    Object.fromEntries((await api.entities(env)).items.map((entity) => [entity.id, entity.data_level ?? "draft"])));
+  const levels = levelsResource.data ?? {};
+  const { items = [], reviews = [] } = detail.data ?? EMPTY;
   const reviewed = new Set(reviews.map((review) => review.entity_id));
   const candidates = items.filter((item) => item.status === "succeeded" && item.candidate);
   const names = Object.fromEntries(items.map((item) => [item.entity_id, item.entity_name]));
@@ -45,7 +45,7 @@ export default function ReviewQueue({ env, canManage }: { env: string; canManage
       const result = await api.createFreshnessReview(env, { run_id: runId, entity_id: item.entity_id, verdict, comment: commentText ?? "" });
       message.success(verdict === "approve" ? `已通过，等级更新为 ${levelLabel(result.entity.data_level)}` : "已驳回候选");
       setRejecting(undefined); setComment("");
-      await detail.reload();
+      await Promise.all([detail.reload(), levelsResource.reload()]);
     } catch (reason) { message.error(reason instanceof Error ? reason.message : "评审失败"); }
     finally { setSaving(false); }
   };
@@ -66,7 +66,8 @@ export default function ReviewQueue({ env, canManage }: { env: string; canManage
           <Typography.Text type="secondary" copyable style={{ fontSize: 12 }}>{item.entity_id}</Typography.Text>
         </Space> },
         { title: "候选摘要", ellipsis: true, render: (_, item) => <Typography.Text type="secondary" ellipsis={{ tooltip: item.candidate ?? "" }}>{item.candidate}</Typography.Text> },
-        { title: "当前等级", width: 100, render: (_, item) => <LevelBadge level={levels[item.entity_id]} /> },
+        { title: "当前等级", width: 100, render: (_, item) => item.entity_id in levels || !levelsResource.loading
+          ? <LevelBadge level={levels[item.entity_id]} /> : <Tag>…</Tag> },
         { title: "状态", width: 90, render: (_, item) => reviewed.has(item.entity_id) ? <Tag>已评审</Tag> : <Tag color="blue">待评审</Tag> },
         { title: "操作", width: 150, render: (_, item) => <Space size={0}>
           {canManage ? <Button type="link" disabled={reviewed.has(item.entity_id)} loading={saving}

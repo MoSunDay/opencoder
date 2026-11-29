@@ -8,6 +8,7 @@ import RelationshipTypeForm, { relationshipScope } from "./relationshipTypes/Rel
 import CreateRelationshipModal from "./relationshipTypes/CreateRelationshipModal";
 import type { RelationshipType } from "../types";
 import { useResource } from "./admin/useResource";
+import { invalidateEnv, loadResource, resourceKey } from "../cache/resourceCache";
 import ListFilters, { matchesRecord, type StatusFilter } from "./admin/ListFilters";
 import DangerMenu from "./admin/DangerMenu";
 import { useDraftGuard } from "../navigation/DraftGuard";
@@ -25,7 +26,10 @@ function RelationshipTypesContent({ env, canManage }: { env: string; canManage: 
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string>();
   const resource = useResource(env, async () => {
-    const [result, typeResult] = await Promise.all([api.relationshipTypes(env, true), api.entityTypes(env, true)]);
+    const [result, typeResult] = await Promise.all([
+      api.relationshipTypes(env, true),
+      loadResource(resourceKey(env, "entity-types", true), () => api.entityTypes(env, true)),
+    ]);
     return { items: result.items, types: typeResult.items };
   });
   const { items = [], types = [] } = resource.data ?? {};
@@ -56,7 +60,7 @@ function RelationshipTypesContent({ env, canManage }: { env: string; canManage: 
           {canManage && !row.is_deleted && !row.is_directory_membership ? <CreateRelationshipModal env={env} relationshipType={row} entityTypes={types} onCreated={resource.reload} /> : null}
           {canManage && !row.is_system && !row.is_deleted ? <DangerMenu label="停用类型" description="已有关系保留，仅停用此类型。" onConfirm={async () => {
             await api.updateRelationshipType(env, row.id, { name: row.name, description: row.description, is_deleted: true, expected_revision: row.revision, ...relationshipScope(row) });
-            message.success("关系类型已停用"); await resource.reload();
+            message.success("关系类型已停用"); invalidateEnv(env, "relationship-types"); await resource.reload();
           }} /> : null}
         </Space> },
       ]} />

@@ -3,6 +3,7 @@ import { App as AntdApp } from "antd";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, vi } from "vitest";
 import { EnvContext } from "../../../env";
+import { clearResourceCache } from "../../../cache/resourceCache";
 import GraphPage from "../GraphPage";
 vi.setConfig({ testTimeout: 15000 });
 
@@ -26,6 +27,7 @@ const { apiMock, graphHandlers, graphMock } = vi.hoisted(() => {
     apiMock: {
       graph: vi.fn(),
       entities: vi.fn(),
+      entityPage: vi.fn(),
       entityTypes: vi.fn(),
       relationships: vi.fn(),
       relationshipTypes: vi.fn(),
@@ -172,10 +174,11 @@ export { entityTypes, entities, relationshipTypes, graphNodes, aspect, edge, pag
 
   beforeEach(() => {
     vi.clearAllMocks();
+    clearResourceCache();
     localStorage.clear();
     Object.keys(graphHandlers).forEach((key) => delete graphHandlers[key]);
     apiMock.graph.mockResolvedValue({ nodes: graphNodes, edges: [edge], available_relationship_type_ids: ["depends", "unused"] });
-    apiMock.entities.mockResolvedValue({ items: entities });
+    apiMock.entityPage.mockResolvedValue({ items: entities });
     apiMock.entityTypes.mockResolvedValue({ items: entityTypes });
     apiMock.relationships.mockResolvedValue({ items: [edge] });
     apiMock.relationshipTypes.mockResolvedValue({ items: relationshipTypes });

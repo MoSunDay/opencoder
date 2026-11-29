@@ -3,13 +3,17 @@ import { ConfigProvider } from "antd";
 import "../../testSetup";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App as AntApp } from "antd";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api";
+import { clearResourceCache } from "../../cache/resourceCache";
 import { EnvContext } from "../../env";
 import EntityTypesPage from "../EntityTypesPage";
 
 // These cases open nested drawers with several retained forms under jsdom.
 vi.setConfig({ testTimeout: 15000 });
+
+// The entity type list is cache-first; every case must start from an empty cache.
+beforeEach(() => { clearResourceCache(); });
 
 vi.mock("../../api", () => ({
   api: {

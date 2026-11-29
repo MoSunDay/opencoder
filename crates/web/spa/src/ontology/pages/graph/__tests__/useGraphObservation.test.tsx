@@ -3,9 +3,10 @@ import "../../../testSetup";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useGraphObservation } from "../useGraphObservation";
+import { clearResourceCache } from "../../../cache/resourceCache";
 import type { Entity, EntityType, GraphResponse, RelationshipType } from "../../../types";
 
-const apiMock = vi.hoisted(() => ({ graph: vi.fn(), entities: vi.fn(), entityTypes: vi.fn(), relationships: vi.fn(), relationshipTypes: vi.fn() }));
+const apiMock = vi.hoisted(() => ({ graph: vi.fn(), entityPage: vi.fn(), entityTypes: vi.fn(), relationships: vi.fn(), relationshipTypes: vi.fn() }));
 vi.mock("../../../api", () => ({ api: apiMock }));
 const entityTypes: EntityType[] = [
   { id: "service", env_num: 1, type_key: "service", name: "服务", description: "", is_system: false, revision: 1, is_deleted: false },
@@ -34,8 +35,9 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-async function ready() {
-  const hook = renderHook(() => useGraphObservation("debug"));
+async function ready(expandNeighbors = false) {
+  const hook = renderHook(() => useGraphObservation("debug", expandNeighbors));
+  await waitFor(() => expect(hook.result.current.catalogReady).toBe(true));
   await waitFor(() => expect(hook.result.current.loading).toBe(false));
   return hook;
 }
@@ -43,7 +45,8 @@ async function ready() {
 describe("observation loading and selection", () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    apiMock.entities.mockResolvedValue({ items: entities });
+    clearResourceCache();
+    apiMock.entityPage.mockResolvedValue({ items: entities });
     apiMock.entityTypes.mockResolvedValue({ items: entityTypes });
     apiMock.relationships.mockResolvedValue({ items: [] });
     apiMock.relationshipTypes.mockResolvedValue({ items: relationshipTypes });
@@ -73,8 +76,7 @@ describe("observation loading and selection", () => {
       ...relationshipTypes[0], id: "cross", source_entity_type_id: "service", target_entity_type_ids: ["other"],
     }] });
     apiMock.graph.mockResolvedValue({ ...graph, available_relationship_type_ids: ["cross"] });
-    const { result } = renderHook(() => useGraphObservation("debug", true));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    const { result } = await ready(true);
     act(() => result.current.changeSelection({ entityTypeIds: ["other"], centerIds: ["c"] }));
     await waitFor(() => expect(apiMock.graph).toHaveBeenCalledWith("debug", {
       entityTypeIds: ["other"], centerIds: ["c"], upstreamDepth: 3, downstreamDepth: 3,
@@ -141,7 +143,7 @@ describe("observation loading and selection", () => {
     const { result } = await ready();
     act(() => result.current.changeSelection({ entityTypeIds: ["service"], centerIds: ["a", "b"] }));
     await waitFor(() => expect(result.current.loading).toBe(false));
-    apiMock.entities.mockResolvedValue({ items: entities.filter((item) => item.id !== "a") });
+    apiMock.entityPage.mockResolvedValue({ items: entities.filter((item) => item.id !== "a") });
     await act(async () => { await result.current.refresh(); });
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.selection.centerIds).toEqual(["b"]);
@@ -162,6 +164,22 @@ describe("observation loading and selection", () => {
     expect(result.current.selection.relationshipTypeIds).toEqual(["calls"]);
     expect(apiMock.graph).toHaveBeenLastCalledWith("debug", {
       entityTypeIds: ["service"], centerIds: ["a"], upstreamDepth: 3, downstreamDepth: 3, relationshipTypeIds: ["calls"],
+    });
+  });
+
+  it("keeps the chosen entity types before the type table arrives", async () => {
+    const types = deferred<{ items: EntityType[] }>();
+    apiMock.entityTypes.mockReturnValueOnce(types.promise);
+    const { result } = renderHook(() => useGraphObservation("debug"));
+    act(() => result.current.changeSelection({ entityTypeIds: ["service"] }));
+    expect(result.current.selection.entityTypeIds).toEqual(["service"]);
+    await act(async () => { types.resolve({ items: entityTypes }); });
+    await waitFor(() => expect(result.current.catalogReady).toBe(true));
+    expect(result.current.selection.entityTypeIds).toEqual(["service"]);
+    act(() => result.current.changeSelection({ centerIds: ["a"] }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(apiMock.graph).toHaveBeenLastCalledWith("debug", {
+      entityTypeIds: ["service"], centerIds: ["a"], upstreamDepth: 3, downstreamDepth: 3,
     });
   });
 
@@ -195,10 +213,12 @@ describe("observation loading and selection", () => {
 
   it("does not publish an old metadata request after unmounting", async () => {
     const old = deferred<{ items: typeof entities }>();
-    apiMock.entities.mockReturnValueOnce(old.promise);
+    apiMock.entityPage.mockReturnValueOnce(old.promise);
     const first = renderHook(() => useGraphObservation("old"));
+    await waitFor(() => expect(apiMock.entityPage).toHaveBeenCalledWith("old", { offset: 0, limit: 100 }));
     first.unmount();
     const second = renderHook(() => useGraphObservation("new"));
+    await waitFor(() => expect(second.result.current.catalogReady).toBe(true));
     await waitFor(() => expect(second.result.current.loading).toBe(false));
     await act(async () => { old.resolve({ items: [] }); });
     act(() => second.result.current.changeSelection({ entityTypeIds: ["service"], centerIds: ["a"] }));
@@ -218,12 +238,12 @@ describe("observation loading and selection", () => {
     await act(async () => { await result.current.refresh(); });
     expect(result.current.error).toBe("");
     expect(result.current.data).toEqual(graph);
-    expect(apiMock.entities).toHaveBeenCalledTimes(2);
+    expect(apiMock.entityPage).toHaveBeenCalledTimes(2);
   });
 });
 
 it("keeps the last graph visible while updating and after a failed update", async () => {
-  apiMock.entities.mockResolvedValue({ items: entities }); apiMock.entityTypes.mockResolvedValue({ items: entityTypes });
+  apiMock.entityPage.mockResolvedValue({ items: entities }); apiMock.entityTypes.mockResolvedValue({ items: entityTypes });
   apiMock.relationships.mockResolvedValue({ items: [] }); apiMock.relationshipTypes.mockResolvedValue({ items: relationshipTypes }); apiMock.graph.mockResolvedValue(graph);
   const { result } = await ready();
   act(() => result.current.changeSelection({ entityTypeIds: ["service"], centerIds: ["a"] }));

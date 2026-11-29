@@ -1,4 +1,5 @@
 import { apiJson } from "../api.js";
+import { appendEntities } from "./entityList";
 import type { AttributeDefinition, CatalogManagement, Directory, Entity, EntityType, EntityTypeAction, FreshnessPolicy, FreshnessReview, FreshnessRun, FreshnessReviewOutcome, GraphAspect, GraphResponse, Relationship, RelationshipType, RelationshipTypeCreate, RelationshipTypeUpdate, Session } from "./types";
 
 const ROOT = "/api/ontology";
@@ -60,12 +61,19 @@ export const api = {
   createGraphAspect: (env: string, value: object) => request<{ item: GraphAspect }>(`${envPath(env)}/graph-aspects`, { method: "POST", body: JSON.stringify(value) }),
   updateGraphAspect: (env: string, id: string, value: object) => request<{ item: GraphAspect }>(`${envPath(env)}/graph-aspects/${id}`, { method: "PATCH", body: JSON.stringify(value) }),
   deleteGraphAspect: (env: string, id: string, expectedRevision: number) => request<{ item: GraphAspect }>(`${envPath(env)}/graph-aspects/${id}?expected_revision=${expectedRevision}`, { method: "DELETE" }),
+  entityPage: (env: string, query: { offset?: number; limit?: number; includeDeleted?: boolean } = {}) => {
+    const params = new URLSearchParams();
+    params.set("limit", String(query.limit ?? 500));
+    params.set("offset", String(query.offset ?? 0));
+    params.set("include_deleted", String(query.includeDeleted ?? false));
+    return request<{ items: Entity[] }>(`${envPath(env)}/entities?${params}`);
+  },
   entities: async (env: string, includeDeleted = false) => {
-    const items = new Map<string, Entity>();
+    let items: Entity[] = [];
     for (let offset = 0; ; offset += 500) {
-      const page = await request<{ items: Entity[] }>(`${envPath(env)}/entities?limit=500&offset=${offset}&include_deleted=${includeDeleted}`);
-      for (const item of page.items) items.set(item.id, item);
-      if (page.items.length < 500) return { items: [...items.values()] };
+      const page = await api.entityPage(env, { offset, limit: 500, includeDeleted });
+      items = appendEntities(items, page.items);
+      if (page.items.length < 500) return { items };
     }
   },
   entity: (env: string, id: string) => request<{ item: Entity; attribute_definitions?: AttributeDefinition[]; structured_attributes: unknown[]; text_attributes?: { definition: AttributeDefinition; current?: { content_path?: string; format?: string; revision?: number; bytes?: number } }[]; actions?: EntityTypeAction[]; needs_completion?: boolean; management?: CatalogManagement | null }>(`${envPath(env)}/entities/${id}`),

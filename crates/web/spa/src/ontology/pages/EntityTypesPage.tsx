@@ -9,6 +9,7 @@ import { ModalForm } from "../ui/ModalForm";
 import { useDraftGuard } from "../navigation/DraftGuard";
 import EntityTypeDetailDrawer from "./entityTypes/EntityTypeDetailDrawer";
 import { useResource } from "./admin/useResource";
+import { invalidateEnv, resourceKey } from "../cache/resourceCache";
 import ListFilters, { matchesRecord, type StatusFilter } from "./admin/ListFilters";
 import DangerMenu from "./admin/DangerMenu";
 
@@ -23,8 +24,9 @@ function EntityTypesContent({ env, canManage }: { env: string; canManage: boolea
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("active");
   const [page, setPage] = useState(1);
-  const resource = useResource(env, async () => (await api.entityTypes(env, true)).items);
-  const items = resource.data ?? [];
+  // Cached as `{ items }` so every consumer of the entity-types key reads the same shape.
+  const resource = useResource(env, () => api.entityTypes(env, true), { cacheKey: resourceKey(env, "entity-types", true) });
+  const items = resource.data?.items ?? [];
   const selected = items.find((item) => item.id === selectedId);
   const visible = items.filter((item) => matchesRecord(item, status, query, [item.name, item.type_key, item.description, item.id]));
   useEffect(() => setPage(1), [query, status]);
@@ -37,7 +39,7 @@ function EntityTypesContent({ env, canManage }: { env: string; canManage: boolea
       onRow={(row) => ({ onClick: () => open(row.id) })}
       toolBarRender={() => canManage ? [
         <ModalForm key="new" title="新增实体类型" trigger={<Button type="primary" icon={<PlusOutlined />}>新增</Button>}
-          onFinish={async (value) => { await api.createEntityType(env, value); message.success("实体类型已创建"); await resource.reload(); return true; }}>
+          onFinish={async (value) => { await api.createEntityType(env, value); message.success("实体类型已创建"); invalidateEnv(env, "entity-types"); await resource.reload(); return true; }}>
           <TextField name="key" label="类型 Key" rules={[{ required: true }]} />
           <TextField name="name" label="名称" rules={[{ required: true }]} />
           <TextAreaField name="description" label="描述" />
@@ -51,7 +53,7 @@ function EntityTypesContent({ env, canManage }: { env: string; canManage: boolea
           <Button type="link" onClick={(event) => { event.stopPropagation(); open(row.id); }}>详情</Button>
           {canManage && !row.is_system && !row.is_deleted ? <DangerMenu label="停用类型" description="已有实体保留，仅停用此类型。" onConfirm={async () => {
             await api.updateEntityType(env, row.id, { name: row.name, description: row.description, is_deleted: true, expected_revision: row.revision });
-            message.success("实体类型已停用"); await resource.reload();
+            message.success("实体类型已停用"); invalidateEnv(env, "entity-types"); await resource.reload();
           }} /> : null}
         </Space> },
       ]} />

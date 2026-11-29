@@ -30,7 +30,7 @@ Rust 原生编码代理 workspace：`opencoder`（本地 CLI/TUI）、`opencoder
 
 **ontology**
 
-- [agents/ontology](agents/ontology/index.md) — 独立 `ontology.db`（内嵌 turso 引擎）的类型、实体、关系、图谱切面、目录多归属、数据保鲜与不可变正文；既有 `platform:tui` 登记六个 TUI 命令 `/env`、`/envs`、`/model`、`/config`、`/cli`、`/skill`，其中 `/model`、`/config` 均只提供 Act/Plan（Shared 为配置文件继承基值），`/config` 只编辑 Act/Plan 生成参数并可在任务运行中保存（与 session-only 模型选择一样都在下一次 LLM 请求前生效），包含 Shared 会话选择的即时优先级、Provider session-only 选择、`/cli`/`/skill` 的 `EnvAware` 保存及 Resume/Fork 外层运行时同步；复用 `/api/tui` 查询，不新增公共 HTTP 路由或 `opencoder-cli` 命令域。
+- [agents/ontology](agents/ontology/index.md) — 独立 `ontology.db`（内嵌 turso 引擎）的类型、实体、关系、图谱切面、目录多归属、数据保鲜与不可变正文；既有 `platform:tui` 登记六个 TUI 命令 `/env`、`/envs`、`/model`、`/config`、`/cli`、`/skill`，其中 `/model`、`/config` 均只提供 Act/Plan（Shared 为配置文件继承基值），`/config` 只编辑 Act/Plan 生成参数并可在任务运行中保存（与 session-only 模型选择一样都在下一次 LLM 请求前生效），包含 Shared 会话选择的即时优先级、Provider session-only 选择、`/cli`/`/skill` 的 `EnvAware` 保存及 Resume/Fork 外层运行时同步；复用 `/api/tui` 查询，不新增公共 HTTP 路由或 `opencoder-cli` 命令域。Web 端目录资源（实体类型 / 关系类型）由 `crates/web/spa/src/ontology/cache/resourceCache.ts` 按 `${env}:${name}[:flags]` 模块级缓存并合并并发请求，写入按 `${env}:${name}` 前缀失效，缓存值统一为接口的 `{ items }` 形状；实体列表走 `api.entityPage` 分页渐进加载（首屏 100、后续每页 500），图谱 / 实体页 / 实体类型详情抽屉 / 评审队列按「先渲染可用部分、后台补齐」拆分，涉及页面测试在 `beforeEach` 调 `clearResourceCache()`（见 features/changelog/2026-11-29/ontology-progressive-loading.md）。
 
 **workflow**
 

@@ -19,7 +19,7 @@ import "./workspace.css";
 import { useDraftGuard } from "../../navigation/DraftGuard";
 import { useDetailNavigation } from "./details/useDetailNavigation";
 import EntityRelations from "./details/EntityRelations";
-import { aspectSelection, readObservation, recommendedAspect, validSelection, writeObservation } from "./session/observationMemory";
+import { aspectSelection, readObservation, recommendedAspect, validSelectionTypes, writeObservation } from "./session/observationMemory";
 
 const TEST = "aspect-test";
 const OBSERVE = "aspect-observe";
@@ -36,7 +36,7 @@ function GraphWorkspace({ env, canManage }: { env: string; canManage: boolean })
   const [restoreNotice, setRestoreNotice] = useState("");
   const [activeTab, setActiveTab] = useState(TEST);
   const observing = activeTab === OBSERVE;
-  const { entities, entityTypes, relationships, relationshipTypes, selection, appliedSelection, metadataReady, data, loading, error, metadataError, refresh, changeSelection } = useGraphObservation(env, expandNeighbors, !observing);
+  const { entities, entityTypes, relationships, relationshipTypes, selection, appliedSelection, metadataReady, catalogLoading, data, loading, error, metadataError, refresh, changeSelection } = useGraphObservation(env, expandNeighbors, !observing);
   const aspectStore = useGraphAspects(env);
   const selectedEntityId = detail.current?.kind === "entity" ? detail.current.id : undefined;
   const selectedRelationshipId = detail.current?.kind === "relationship" ? detail.current.id : undefined;
@@ -68,7 +68,7 @@ function GraphWorkspace({ env, canManage }: { env: string; canManage: boolean })
     restored.current = true;
     const memory = readObservation(env);
     const savedAspect = aspectStore.aspects.find((item) => item.aspect_key === memory?.aspectKey);
-    if (memory && validSelection(memory.selection, { entities, entityTypes, relationshipTypes })
+    if (memory && validSelectionTypes(memory.selection, entityTypes)
       && (memory.mode === TEST || (savedAspect && savedAspect.entity_type_ids.length === memory.selection.entityTypeIds.length
         && savedAspect.entity_type_ids.every((id) => memory.selection.entityTypeIds.includes(id))))) {
       setActiveTab(memory.mode);
@@ -127,7 +127,7 @@ function GraphWorkspace({ env, canManage }: { env: string; canManage: boolean })
   const scopeReady = currentSelection.entityTypeIds.length > 0 && (expandNeighbors || currentSelection.relationshipTypeIds.length > 0);
   const toolbar = <Space>
     {canManage ? <Tooltip title={!scopeReady ? "请先选择观测范围" : undefined}><Button disabled={!scopeReady} onClick={() => setSaveModalOpen(true)}>{observing ? "另存切面" : "保存切面"}</Button></Tooltip> : null}
-    <Tooltip title="刷新当前观测"><Button aria-label="刷新当前观测" icon={<ReloadOutlined />} loading={loading || aspectStore.loading || (observing && aspectObservation.loading)}
+    <Tooltip title="刷新当前观测"><Button aria-label="刷新当前观测" icon={<ReloadOutlined />} loading={loading || catalogLoading || aspectStore.loading || (observing && aspectObservation.loading)}
       onClick={() => void handleWorkspaceChanged()} /></Tooltip>
   </Space>;
   return <>

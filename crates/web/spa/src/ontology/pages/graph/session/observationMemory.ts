@@ -1,4 +1,4 @@
-import type { Entity, EntityType, GraphAspect, RelationshipType } from "../../../types";
+import type { EntityType, GraphAspect } from "../../../types";
 import type { ObservationSelection } from "../observationSelection";
 
 export type ObservationMemory = { mode: "aspect-observe" | "aspect-test"; aspectKey?: string; selection: ObservationSelection };
@@ -20,12 +20,13 @@ export function aspectSelection(aspect: GraphAspect): ObservationSelection {
   return { entityTypeIds: aspect.entity_type_ids, relationshipTypeIds: aspect.relationship_type_ids, centerIds: aspect.default_center_ids,
     upstreamDepth: aspect.default_upstream_depth ?? 3, downstreamDepth: aspect.default_downstream_depth ?? 3 };
 }
-export function validSelection(value: ObservationSelection, metadata: { entities: Entity[]; entityTypes: EntityType[]; relationshipTypes: RelationshipType[] }) {
-  const types = new Set(metadata.entityTypes.filter((item) => !item.is_deleted).map((item) => item.id));
-  const entities = new Set(metadata.entities.filter((item) => !item.is_deleted && value.entityTypeIds.includes(item.entity_type_id)).map((item) => item.id));
-  const relationships = new Set(metadata.relationshipTypes.filter((item) => !item.is_deleted).map((item) => item.id));
-  return value.entityTypeIds.length > 0 && value.entityTypeIds.every((id) => types.has(id)) && value.centerIds.every((id) => entities.has(id))
-    && value.relationshipTypeIds.every((id) => relationships.has(id));
+/**
+ * Phase A validation: the entity types alone decide whether a saved scope can be restored.
+ * Centers and relationship types are corrected later, once the whole catalog has loaded.
+ */
+export function validSelectionTypes(value: ObservationSelection, entityTypes: EntityType[]) {
+  const types = new Set(entityTypes.filter((item) => !item.is_deleted).map((item) => item.id));
+  return value.entityTypeIds.length > 0 && value.entityTypeIds.every((id) => types.has(id));
 }
 export function recommendedAspect(aspects: GraphAspect[]) {
   return [...aspects].sort((a, b) => a.aspect_key.localeCompare(b.aspect_key))[0];

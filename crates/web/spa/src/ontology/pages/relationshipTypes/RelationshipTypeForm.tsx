@@ -3,6 +3,7 @@ import { SelectField, TextField, TextAreaField } from "../../ui";
 import { Alert, App, Button } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { api } from "../../api";
+import { invalidateEnv } from "../../cache/resourceCache";
 import { entityTypeOptions, searchableOptions } from "../../forms/selectOptions";
 import type { EntityType, RelationshipType } from "../../types";
 
@@ -29,8 +30,10 @@ export default function RelationshipTypeForm({ env, types, item, onSaved }: Prop
       };
       if (item) {
         await api.updateRelationshipType(env, item.id, { ...values, ...scope, is_deleted: false, expected_revision: item.revision });
+        invalidateEnv(env, "relationship-types");
       } else {
         await api.createRelationshipType(env, { ...values, source_entity_type_id: values.source_entity_type_id! });
+        invalidateEnv(env, "relationship-types");
       }
       message.success(item ? "关系类型已更新" : "关系类型已创建");
       await onSaved();

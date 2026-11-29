@@ -92,13 +92,13 @@ describe("GraphPage saved observation", () => {
   });
 
   it("shows failures with a working retry", async () => {
-    apiMock.entities.mockRejectedValueOnce(new Error("实体查询失败"));
+    apiMock.entityPage.mockRejectedValueOnce(new Error("实体查询失败"));
     await renderPage();
     expect(await screen.findByText("实体查询失败")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /重\s*试/ }));
     await screen.findByText("请先选择实体类型");
     expect(screen.queryByText("实体查询失败")).not.toBeInTheDocument();
-    expect(apiMock.entities).toHaveBeenCalledTimes(2);
+    expect(apiMock.entityPage).toHaveBeenCalledTimes(2);
   });
 
   it("resets observation on ENV changes and ignores the previous ENV response", async () => {
@@ -113,7 +113,7 @@ describe("GraphPage saved observation", () => {
       expandNeighbors: true,
       entityTypeIds: ["service"], centerIds: ["a"], upstreamDepth: 2, downstreamDepth: 3, relationshipTypeIds: ["depends"],
     }));
-    apiMock.entities.mockResolvedValue({ items: [{ ...entities[0], id: "new", name: "新环境实体" }] });
+    apiMock.entityPage.mockResolvedValue({ items: [{ ...entities[0], id: "new", name: "新环境实体" }] });
     page.rerender(pageElement(true, "new-env"));
     await expandFilters();
     await screen.findByText("请先选择实体类型");
@@ -121,7 +121,7 @@ describe("GraphPage saved observation", () => {
     expect(screen.queryByTestId("node-a")).not.toBeInTheDocument();
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "实体类型多选" }));
     expect(await screen.findByText("服务类型")).toBeInTheDocument();
-    expect(apiMock.entities).toHaveBeenLastCalledWith("new-env");
+    expect(apiMock.entityPage).toHaveBeenLastCalledWith("new-env", { offset: 0, limit: 100 });
   });
 
 });

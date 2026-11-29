@@ -1,3 +1,4 @@
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -47,6 +48,64 @@ class BrainRunnerTests(unittest.TestCase):
         self.assertIn(original, excerpt)
         self.assertTrue(excerpt.endswith('FAILED'))
         self.assertNotIn('frame 0\n', excerpt)
+
+    def test_libtest_panic_block_precedes_the_backtrace_tail(self):
+        header = '---- dag_executor_runs_inline_spec_and_writes_artifacts stdout ----'
+        log = '\n'.join([
+            'running 5 tests', '....', header,
+            "thread 'dag_executor_runs_inline_spec_and_writes_artifacts' panicked at "
+            'crates/project/tests/executor_team_dag_brain.rs:212:13:',
+            'DAG preflight failed: workspace mount is not read-only',
+            'stack backtrace:',
+            *[f'   {i}: rust_backtrace::capture' for i in range(60)],
+            'failures:', '    dag_executor_runs_inline_spec_and_writes_artifacts',
+            'test result: FAILED. 4 passed; 1 failed; 0 ignored;'])
+        excerpt = brain.failure_excerpt(log)
+        priority, tail = excerpt.split('\nLast output:\n')
+        self.assertTrue(priority.startswith(header))
+        self.assertIn('DAG preflight failed: workspace mount is not read-only', priority)
+        self.assertNotIn('rust_backtrace::capture', priority)
+        self.assertTrue(tail.endswith('test result: FAILED. 4 passed; 1 failed; 0 ignored;'))
+
+    def test_uncaptured_panic_keeps_its_message_line(self):
+        log = '\n'.join(["thread 'brain_browser' panicked at crates/worker/tests/brain_browser.rs:99:5:",
+                         'timed out waiting for the canvas', 'ok'])
+        excerpt = brain.failure_excerpt(log)
+        priority = excerpt.split('\nLast output:\n')[0]
+        self.assertTrue(priority.startswith("thread 'brain_browser' panicked at"))
+        self.assertIn('timed out waiting for the canvas', priority)
+
+    def test_annotation_keeps_whole_lines_within_the_limit(self):
+        text = '\n'.join(f'line {i} 100% failed' for i in range(200))
+        message = brain.annotation(text, limit=500)
+        self.assertLessEqual(len(message), 500)
+        self.assertNotIn('\n', message)
+        self.assertIn('100%25 failed', message)
+        parts = message.split('%0A')
+        self.assertGreater(len(parts), 10)
+        self.assertTrue(all(part.startswith('line ') for part in parts), parts[-1])
+
+    def test_failure_report_bounds_the_annotation_and_summarizes_everything(self):
+        header = '---- fixture_test stdout ----'
+        log = '\n'.join([header, "thread 'fixture_test' panicked at tests/fixture.rs:1:1:",
+                         'fixture panic', 'stack backtrace:', *['frame'] * 100, 'FAILED'])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'project-test-0.log'
+            path.write_text(log)
+            summary = Path(directory) / 'summary.md'
+            output = io.StringIO()
+            with (patch.dict(brain.os.environ, {'GITHUB_ACTIONS': 'true',
+                                                'GITHUB_STEP_SUMMARY': str(summary)}),
+                  patch.object(sys, 'stdout', output)):
+                brain.report_failure('project', path, 101)
+            command = output.getvalue()
+            self.assertIn('::error title=Brain project::', command)
+            self.assertLessEqual(len(command.strip()), len('::error title=Brain project::') + 4000)
+            self.assertIn('fixture panic', command)
+            text = summary.read_text()
+            self.assertIn('### Brain project (exit 101)', text)
+            self.assertIn('fixture panic', text)
+            self.assertTrue(text.rstrip().endswith('FAILED\n```'))
 
     def test_failed_command_keeps_output_and_exit_status(self):
         with tempfile.TemporaryDirectory() as directory:

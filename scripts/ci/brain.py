@@ -11,6 +11,11 @@ import sys
 import tempfile
 
 REPO = Path(__file__).resolve().parents[2]
+ANNOTATION_LIMIT = 4000
+PRIORITY_LIMIT = 12000
+TAIL_LINES = 40
+LIBTEST_FAILURE = re.compile(r'^---- (\S+) stdout ----$')
+LIBTEST_BLOCK_END = ('stack backtrace:', 'note: run with', 'failures:')
 SUITES = {
     'project': ('opencoder-project', None, []),
     'milestone': ('opencoder-brain', 'milestone', []),
@@ -35,6 +40,32 @@ def artifact(line, target):
     return None
 
 
+def libtest_failures(lines):
+    """Panic messages of failed libtest tests, without the backtrace frames.
+
+    libtest prints each failure as a ``---- <name> stdout ----`` block ending
+    at ``stack backtrace:``; a panic raised outside capture keeps its message
+    on the following line.
+    """
+    blocks, index = [], 0
+    while index < len(lines):
+        line = lines[index]
+        if LIBTEST_FAILURE.match(line):
+            block = [line]
+            index += 1
+            while (index < len(lines) and len(block) <= 80
+                   and not lines[index].startswith(LIBTEST_BLOCK_END)):
+                block.append(lines[index])
+                index += 1
+            blocks.append('\n'.join(block))
+        elif 'panicked at' in line:
+            blocks.append('\n'.join(lines[index:index + 2]))
+            index += 2
+        else:
+            index += 1
+    return blocks
+
+
 def failure_excerpt(log):
     lines = log.splitlines()
     fatal = [line for line in lines if 'FATAL:' in line or 'Received signal' in line]
@@ -42,16 +73,28 @@ def failure_excerpt(log):
                 or 'Browser host resources:' in line]
     errors = [line for line in lines if '[err]' in line and ':ERROR:' in line
               and 'dbus/' not in line]
-    priority = '\n'.join(dict.fromkeys(fatal + original + errors[-8:]))[:3400]
-    return priority + '\nLast output:\n' + '\n'.join(lines[-10:])
+    priority = '\n'.join(dict.fromkeys(
+        fatal + original + libtest_failures(lines) + errors[-8:]))[:PRIORITY_LIMIT]
+    return priority + '\nLast output:\n' + '\n'.join(lines[-TAIL_LINES:])
+
+
+def annotation(text, limit=ANNOTATION_LIMIT):
+    """Escape an excerpt for a workflow command, keeping whole lines."""
+    kept, size = [], 0
+    for line in text.splitlines():
+        escaped = line.replace('%', '%25').replace('\r', '%0D')
+        if size + len(escaped) + len('%0A') > limit:
+            break
+        kept.append(escaped)
+        size += len(escaped) + len('%0A')
+    return '%0A'.join(kept)
 
 
 def report_failure(label, path, code):
     tail = failure_excerpt(path.read_text(errors='replace'))
     print(f'{label} failed with exit code {code}; log: {path}', file=sys.stderr)
     if os.environ.get('GITHUB_ACTIONS') == 'true':
-        escaped = tail.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-        print(f'::error title=Brain {label}::{escaped}')
+        print(f'::error title=Brain {label}::{annotation(tail)}')
     summary = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary:
         with open(summary, 'a') as stream:

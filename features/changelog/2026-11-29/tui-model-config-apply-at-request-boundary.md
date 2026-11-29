@@ -111,5 +111,5 @@ Save、`/model` 落盘保存（默认模型 / Provider 表单）——都进入�
 ## 遗留说明
 
 - Web `POST /sessions/:id/model` 在 drain 运行中仍 409；远端会话 `/model` 仍被拒绝，未改。
-- **队列残留条目（TODO）**：三处 drain 都在 LLM 调用返回后；硬取消分支在 `break` 前已发出终态 `Done`，循环后补 drain 的事件会落在已关闭的流之后，因此不能简单在 run loop 末尾加第 4 处 drain。场景：最后一步工具执行期间 Save / pick → 取消 turn → 空闲态再做另一处修改（Save B / `ApplySession` Y）→ 下一 turn 首请求返回后残留的 A 被应用，整份 config / 模型回退到 A 而 UI 显示 B/Y（pick 版本自 2026-11-28 已存在，本次扩展到 config）。候选修法：在取消分支 `Done` 之前 drain，或由 worker 轮次边界处理 `ReloadConfig` 时清掉队列中匹配的 `ConfigReload` 条目；需配 gated 取消测试。
+- **队列残留条目（TODO）**：三处 drain 都在 LLM 调用返回后；硬取消分支在 `break` 前已发出终态 `Done`，循环后补 drain 的事件会落在已关闭的流之后，因此不能简单在 run loop 末尾加第 4 处 drain。场景：最后一步工具执行期间 Save / pick → 取消 turn → 空闲态再做另一处修改（Save B / `ApplySession` Y）→ 下一 turn 首请求返回后残留的 A 被应用，整份 config / 模型回退到 A 而 UI 显示 B/Y（pick 版本自 2026-11-28 已存在，本次扩展到 config）。候选修法：在取消分支 `Done` 之前 drain，或由 worker 轮次边界处理 `ReloadConfig` 时清掉队列中匹配的 `ConfigReload` 条目；需配 gated 取消测试。**已由 [session-queued-changes-drain-before-terminal.md](session-queued-changes-drain-before-terminal.md) 收口**（`run_loop` 终态退出契约：所有 Done / Error / 取消退出与 `?` 传播在终态帧前应用排队条目）。
 - 请求边界 reload 不同步 MCP（工具即将执行），MCP 变化仍等轮次边界的对齐 `ReloadConfig` 或下一次空闲 reload。

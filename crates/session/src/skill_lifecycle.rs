@@ -137,6 +137,12 @@ pub(crate) async fn run_loop_one_shot(
     drain_mode: bool,
 ) -> Result<()> {
     let result = run_loop(session, registry, on_event, drain_mode).await;
+    if result.is_err() {
+        // Terminal-exit contract (runner::run_loop): a `?` propagation emits
+        // no terminal frame inside the loop, so its queued round-boundary
+        // changes apply here; after an in-loop `Error` site this is a no-op.
+        crate::model_switch::apply_queued_model_switches(session, on_event).await;
+    }
     if !abort_keeps_skill(session, result.is_err()) {
         clear_on_run_end(session, on_event).await;
     }

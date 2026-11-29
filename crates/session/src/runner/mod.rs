@@ -23,6 +23,9 @@ mod dedup;
 mod drain;
 mod event;
 mod execute;
+#[cfg(test)]
+#[path = "exit_drain_tests.rs"]
+mod exit_drain_tests;
 mod input_recovery;
 mod llm_call;
 mod registry;
@@ -62,6 +65,19 @@ fn emit(sink: &Sink<'_>, ev: SessionEvent) {
 mod entry;
 pub use entry::{run, run_with_images, run_with_registry};
 
+/// Terminal-exit contract: every exit from this loop — each `Done` emission,
+/// each `Error` emission, and each `?` propagation — applies the queued
+/// round-boundary changes (`model_switch::apply_queued_model_switches`)
+/// BEFORE its terminal frame, so the receipts (`ModelSwitch` /
+/// `ModelOverrideApplied` / `ConfigReloadApplied`) always precede
+/// `Status("interrupted")` / `Done` / `Error` and no entry survives into the
+/// next turn, where it would silently overwrite a later idle change. The
+/// frontend already committed the display and the config is on disk, so the
+/// entries are applied, never discarded. The in-loop `Error` sites drain
+/// inline; the `?` sites emit no terminal frame and are covered by the `Err`
+/// branch of `skill_lifecycle::run_loop_one_shot`. The same rule binds the
+/// terminal frames emitted by `steer::apply_steer_batch` and the bare
+/// control-command exit in `entry`.
 pub(crate) async fn run_loop(
     session: &mut SessionState,
     registry: &HashMap<String, ToolArc>,
@@ -87,6 +103,7 @@ pub(crate) async fn run_loop(
         // stop cleanly at this turn boundary.
         if let Some(c) = &session.cancel {
             if c.is_cancelled() {
+                crate::model_switch::apply_queued_model_switches(session, on_event).await;
                 on_event(SessionEvent::Status("interrupted".into()));
                 // Terminal frame: without `Done` the SSE stream never closes
                 // and the web console stays stuck in `streaming…` (busy) until
@@ -141,12 +158,14 @@ pub(crate) async fn run_loop(
                             streak = consume_streak,
                             "drain consume streak exceeded cap; going idle"
                         );
+                        crate::model_switch::apply_queued_model_switches(session, on_event).await;
                         on_event(SessionEvent::Done);
                         break;
                     }
                     continue;
                 }
                 DrainModeAction::Idle => {
+                    crate::model_switch::apply_queued_model_switches(session, on_event).await;
                     on_event(SessionEvent::Done);
                     break;
                 }
@@ -162,6 +181,7 @@ pub(crate) async fn run_loop(
                     continue;
                 }
                 IdleAction::Done => {
+                    crate::model_switch::apply_queued_model_switches(session, on_event).await;
                     on_event(SessionEvent::Done);
                     break;
                 }
@@ -186,6 +206,7 @@ pub(crate) async fn run_loop(
                     continue;
                 }
                 IdleAction::Done => {
+                    crate::model_switch::apply_queued_model_switches(session, on_event).await;
                     on_event(SessionEvent::Done);
                     break;
                 }
@@ -205,6 +226,7 @@ pub(crate) async fn run_loop(
             && !session.config.compaction.auto
             && compaction::exceeds_hard_limit(session)
         {
+            crate::model_switch::apply_queued_model_switches(session, on_event).await;
             on_event(SessionEvent::Error(
                 compaction::MANUAL_COMPACT_HINT.to_string(),
             ));
@@ -273,6 +295,7 @@ pub(crate) async fn run_loop(
                 }
             }
             if let Some(e) = last_err {
+                crate::model_switch::apply_queued_model_switches(session, on_event).await;
                 on_event(SessionEvent::Error(format!("compaction failed: {e:#}")));
                 return Err(e);
             }
@@ -379,6 +402,7 @@ pub(crate) async fn run_loop(
         assistant.usage = usage.as_ref().map(core_usage).unwrap_or_default();
         assistant.created_at = now_ms();
         if let Err(error) = session.record_checked(assistant).await {
+            crate::model_switch::apply_queued_model_switches(session, on_event).await;
             on_event(SessionEvent::LlmRoundEnd);
             on_event(SessionEvent::Error(format!(
                 "persist assistant response: {error:#}"
@@ -419,6 +443,7 @@ pub(crate) async fn run_loop(
                     continue;
                 }
                 IdleAction::Done => {
+                    crate::model_switch::apply_queued_model_switches(session, on_event).await;
                     on_event(SessionEvent::Done);
                     break;
                 }
@@ -432,55 +457,55 @@ pub(crate) async fn run_loop(
         // Results are re-sorted by original call index so the Tool message and
         // event replay stay deterministic regardless of completion order.
         let mut failure_tripped = false;
+        // Doom-loop guard, evaluated over this turn's batch before any tool
+        // runs. Terminal-exit contract: the queued changes apply first so the
+        // receipts precede the Error frame.
+        let doom_tripped = tool_calls.iter().any(|tc| {
+            let sig = format!("{}:{}", tc.name, tc.input);
+            doom.push_back(sig.clone());
+            if doom.len() > DOOM_THRESHOLD {
+                doom.pop_front();
+            }
+            doom.len() == DOOM_THRESHOLD && doom.iter().all(|s| s == &sig)
+        });
+        if doom_tripped {
+            crate::model_switch::apply_queued_model_switches(session, on_event).await;
+            on_event(SessionEvent::Error(format!(
+                "doom-loop: same tool repeated {}x, stopping",
+                DOOM_THRESHOLD
+            )));
+            // The assistant message carrying these `tool_use` blocks was
+            // already persisted above. The chat API requires every `tool_use`
+            // to be followed by a matching `tool_result`; omitting them makes
+            // resuming the session fail with HTTP 400. Synthesize error
+            // results for each call so history stays well-formed.
+            let doom_blocks: Vec<ContentBlock> = tool_calls
+                .iter()
+                .map(|tc| ContentBlock::ToolResult {
+                    tool_use_id: tc.id.clone(),
+                    content: "doom-loop: tool execution skipped".to_string(),
+                    is_error: true,
+                    images: Vec::new(),
+                })
+                .collect();
+            let doom_msg = Message {
+                provider_state: None,
+                display: None,
+                id: new_id(),
+                role: Role::Tool,
+                blocks: doom_blocks,
+                model: None,
+                agent: None,
+                usage: MessageUsage::default(),
+                created_at: now_ms(),
+                synthetic: false,
+            };
+            session.record(doom_msg).await;
+            on_event(SessionEvent::LlmRoundEnd);
+            return Err(anyhow!("doom-loop: same tool repeated {}x", DOOM_THRESHOLD));
+        }
         let tool_blocks: Vec<ContentBlock> = {
             let sink: Sink = Arc::new(Mutex::new(&mut *on_event));
-            // Doom-loop guard, evaluated over this turn's batch.
-            for tc in &tool_calls {
-                let sig = format!("{}:{}", tc.name, tc.input);
-                doom.push_back(sig.clone());
-                if doom.len() > DOOM_THRESHOLD {
-                    doom.pop_front();
-                }
-                if doom.len() == DOOM_THRESHOLD && doom.iter().all(|s| s == &sig) {
-                    emit(
-                        &sink,
-                        SessionEvent::Error(format!(
-                            "doom-loop: same tool repeated {}x, stopping",
-                            DOOM_THRESHOLD
-                        )),
-                    );
-                    // The assistant message carrying these `tool_use` blocks
-                    // was already persisted above (line ~207). The chat API
-                    // requires every `tool_use` to be followed by a matching
-                    // `tool_result`; omitting them makes resuming the session
-                    // fail with HTTP 400. Synthesize error results for each
-                    // call so history stays well-formed.
-                    let doom_blocks: Vec<ContentBlock> = tool_calls
-                        .iter()
-                        .map(|tc| ContentBlock::ToolResult {
-                            tool_use_id: tc.id.clone(),
-                            content: "doom-loop: tool execution skipped".to_string(),
-                            is_error: true,
-                            images: Vec::new(),
-                        })
-                        .collect();
-                    let doom_msg = Message {
-                        provider_state: None,
-                        display: None,
-                        id: new_id(),
-                        role: Role::Tool,
-                        blocks: doom_blocks,
-                        model: None,
-                        agent: None,
-                        usage: MessageUsage::default(),
-                        created_at: now_ms(),
-                        synthetic: false,
-                    };
-                    session.record(doom_msg).await;
-                    emit(&sink, SessionEvent::LlmRoundEnd);
-                    return Err(anyhow!("doom-loop: same tool repeated {}x", DOOM_THRESHOLD));
-                }
-            }
             // Announce every tool start up front, in call order.
             for tc in &tool_calls {
                 emit(
@@ -642,6 +667,9 @@ pub(crate) async fn run_loop(
                 };
                 session.record(tool_msg).await;
             }
+            // Terminal-exit contract: apply what was queued while the tools
+            // ran (a Save / pick during a long tool call) before the frames.
+            crate::model_switch::apply_queued_model_switches(session, on_event).await;
             on_event(SessionEvent::LlmRoundEnd);
             on_event(SessionEvent::Status("interrupted".into()));
             // Terminal frame (same contract as the loop-head exit above).
@@ -673,6 +701,7 @@ pub(crate) async fn run_loop(
             let detail = crate::tool_guard::worst(&tool_failures)
                 .map(|(n, c)| format!("'{n}' failed {c}x consecutively"))
                 .unwrap_or_else(|| "threshold reached".into());
+            crate::model_switch::apply_queued_model_switches(session, on_event).await;
             on_event(SessionEvent::Error(format!(
                 "tool-failure guard: {detail}, stopping"
             )));

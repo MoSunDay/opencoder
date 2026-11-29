@@ -68,6 +68,9 @@ async fn run_with_registry_scoped(
             if !crate::skill_lifecycle::abort_keeps_skill(session, true) {
                 crate::skill_lifecycle::clear_on_run_end(session, &mut on_event).await;
             }
+            // Terminal-exit contract (run_loop): this exit bypasses the
+            // one-shot wrapper, so apply the queue here.
+            crate::model_switch::apply_queued_model_switches(session, &mut on_event).await;
             return Err(e);
         }
         // ClearContext with a preserved seed/directive falls through to
@@ -98,6 +101,8 @@ async fn run_with_registry_scoped(
             // crash-resume-armed skill survives a bare `/act` //`/sandbox`
             // and resurrects into every later run.
             crate::skill_lifecycle::clear_on_run_end(session, &mut on_event).await;
+            // Terminal-exit contract (run_loop): queued changes apply first.
+            crate::model_switch::apply_queued_model_switches(session, &mut on_event).await;
             on_event(SessionEvent::Done);
             return Ok(());
         }

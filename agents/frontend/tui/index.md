@@ -174,7 +174,10 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   `commit_saved_config` 提交外层 config/client/chat，标记
   `[/config] saved → {path} (the next request uses it; the in-flight request finishes on the previous config)`；
   对账命令投递失败只追加 warn 标记 `turn-boundary reconcile not queued`，保存仍在下一次请求
-  生效；runner 回执失败时追加 `request-boundary reload failed` 标记。`/model` 的落盘保存
+  生效；runner 回执失败时追加 `request-boundary reload failed` 标记。硬取消 / 出错退出不再把
+  运行中的 Save / pick 带到下一 turn：runner 在终态帧之前应用排队变更（session 的终态退出契约），
+  回执仍走同一折叠对账，`Esc` 后空闲态的新修改不会被残留项覆盖（见
+  [changelog](../../../features/changelog/2026-11-29/session-queued-changes-drain-before-terminal.md)）。`/model` 的落盘保存
   （List 的默认模型 Save / Provider 表单 Save）运行中走同一条请求边界路径；仍被拒绝的只有
   `/env` 与 session-only 的 Provider 增删（`queue_session_switch` 对含 `providers` 的
   session-only patch 标记 busy，模型选择不变；见

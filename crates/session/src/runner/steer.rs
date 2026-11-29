@@ -183,6 +183,8 @@ pub(super) async fn apply_steer_batch(
             // P1-3 apply-failure recovery below).
             let remaining: Vec<i64> = steer_prompts[idx..].iter().map(|(s, _, _)| *s).collect();
             super::input_recovery::unpromote_batch(session, &remaining).await;
+            // Terminal-exit contract (run_loop): queued changes apply first.
+            crate::model_switch::apply_queued_model_switches(session, on_event).await;
             on_event(SessionEvent::Status("interrupted".into()));
             // Terminal frame owed here too: the caller breaks on Cancelled
             // and nothing else emits `Done` (real-browser acceptance).
@@ -241,6 +243,8 @@ pub(super) async fn apply_steer_batch(
     }
     // Sentinel ClearContext: go idle without an LM call.
     if clear_sentinel {
+        // Terminal-exit contract (run_loop): queued changes apply first.
+        crate::model_switch::apply_queued_model_switches(session, on_event).await;
         on_event(SessionEvent::Done);
         return Ok(SteerApplyOutcome::Done);
     }
@@ -252,6 +256,8 @@ pub(super) async fn apply_steer_batch(
     // steers were actually claimed this turn (an empty steer batch
     // with a pending `skip` is handled by the idle-drain block below).
     if !steer_prompts.is_empty() && !steer_recorded {
+        // Terminal-exit contract (run_loop): queued changes apply first.
+        crate::model_switch::apply_queued_model_switches(session, on_event).await;
         on_event(SessionEvent::Done);
         return Ok(SteerApplyOutcome::Done);
     }

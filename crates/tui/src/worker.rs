@@ -167,8 +167,8 @@ pub struct ChildRuntimeHandles {
     pub cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
     pub turn_cancels: Arc<Mutex<HashMap<String, SharedCancel>>>,
     pub steer_gates: Arc<Mutex<HashMap<String, Arc<SubagentSteerGate>>>>,
-    /// Fed by `/model` while a turn runs; drained by the runner after every
-    /// completed LLM round.
+    /// Fed by `/model` picks and `/config` saves while a turn runs; drained
+    /// by the runner after every completed LLM request.
     pub model_switches: opencoder_session::ModelSwitchQueue,
 }
 
@@ -257,10 +257,12 @@ pub fn gate_clear_all(running: bool) -> ClearAllGate {
 ///
 /// `/model` and `/config` are NOT gated here: `/model`'s session-only pick
 /// bypasses the command channel entirely (the session's `ModelSwitchQueue`,
-/// applied by the runner when the current LLM round completes), and a
-/// mid-turn `/config` Save queues an ack-free `ReloadConfig` the worker
-/// applies at the turn boundary (`handle_model_outcome`). Only the
-/// worker-acked `/model` provider Save stays behind the busy refusal.
+/// applied by the runner when the current LLM request completes), and every
+/// mid-turn Save (`/config` generation form, `/model` list / provider form)
+/// hands the reloaded config to that same queue and adds an ack-free
+/// `ReloadConfig` the worker applies at the turn boundary as a reconcile
+/// (`handle_model_outcome`). Only `/env`'s worker-acked reload stays behind
+/// the busy refusal.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConfigMenuGate {
     Run,

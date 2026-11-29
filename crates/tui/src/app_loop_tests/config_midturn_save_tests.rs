@@ -1,14 +1,16 @@
-//! Mid-turn `/config` Act/Plan generation save — the one persisted save that
-//! stays available while a turn runs.
+//! Mid-turn `/config` Act/Plan generation save — the persisted save path every
+//! menu shares while a turn runs.
 //!
-//! The form writes the override to disk immediately, queues an ack-free
-//! `ReloadConfig` the worker applies when the current turn ends and commits
-//! the outer display state optimistically through the same
-//! `commit_saved_config` as the idle path. The UI loop never waits on the
-//! worker. When the command channel cannot take the reload (full or closed)
-//! the disk write is kept but nothing is committed and the marker says so.
-//! The persisted `/model` provider Save is still refused mid-turn (see
-//! `config_busy_gate_tests`).
+//! The form writes the override to disk immediately, hands the reloaded config
+//! (plus the client built from it) to the session's request-boundary queue —
+//! the runner applies it once the current LLM request completes, so the next
+//! request already uses the new parameters — and commits the outer display
+//! state optimistically through the same `commit_saved_config` as the idle
+//! path. An ack-free `ReloadConfig` is still queued for the worker as the
+//! turn-boundary reconcile (MCP sync; retry of a refused boundary apply). The
+//! UI loop never waits on the worker. When the command channel cannot take
+//! the reconcile (full or closed) the save, the queue entry and the commit all
+//! stand; only the marker notes that the reconcile is pending.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -69,9 +71,10 @@ fn reloaded_max_tokens(command: &Option<UiCmd>) -> Option<Option<u64>> {
     }
 }
 
-/// Mid-turn Save: disk is written, the ack-free `ReloadConfig` (carrying the
-/// reloaded config) is queued, the outer config / client commit at once, the
-/// session model queue is untouched and the marker says when it applies.
+/// Mid-turn Save: disk is written, the reloaded config is handed to the
+/// session's request-boundary queue, the ack-free `ReloadConfig` reconcile is
+/// queued, the outer config / client commit at once and the marker says when
+/// it applies.
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
 async fn config_generation_save_while_running_writes_disk_queues_reload_and_commits() {
@@ -117,17 +120,25 @@ async fn config_generation_save_while_running_writes_disk_queues_reload_and_comm
         "outer config commits optimistically"
     );
     assert!(client_changed, "the outer client is rebuilt at once");
+    let queued = opencoder_session::drain_round_boundaries(&queue);
     assert_eq!(
-        opencoder_session::pending_model_switches(&queue),
-        0,
-        "a config save never uses the model switch queue"
+        queued.len(),
+        1,
+        "the reload travels on the session's request-boundary queue"
+    );
+    assert!(
+        queued[0].is_config_reload(),
+        "one config reload, no model pick"
     );
     let text = markers(&chat).join("\n");
     assert!(text.contains("[/config] saved"), "{text}");
     assert!(
-        text.contains("(applies when the current turn ends)"),
+        text.contains(
+            "(the next request uses it; the in-flight request finishes on the previous config)"
+        ),
         "{text}"
     );
+    assert!(!text.contains("reconcile not queued"), "{text}");
     assert!(!text.contains("busy"), "{text}");
 }
 
@@ -138,6 +149,10 @@ enum Blocked {
     Closed,
 }
 
+/// The reconcile is best-effort: a full or closed command channel only costs
+/// the turn-boundary pass. The save is on disk, the request-boundary reload is
+/// queued, the outer state is committed and the marker names the missing
+/// reconcile instead of pretending nothing was applied.
 #[allow(clippy::await_holding_lock)]
 async fn run_blocked_queue(blocked: Blocked, expected_detail: &str) {
     let _guard = HOME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -158,6 +173,7 @@ async fn run_blocked_queue(blocked: Blocked, expected_detail: &str) {
         Blocked::Full => cmd_tx.try_send(UiCmd::Compact).unwrap(),
         Blocked::Closed => cmd_rx = None,
     }
+    let queue = opencoder_session::ModelSwitchQueue::default();
     let mut chat = ChatView::default();
 
     let flow = handle_model_outcome(
@@ -170,7 +186,7 @@ async fn run_blocked_queue(blocked: Blocked, expected_detail: &str) {
         &mut frame_ms,
         &mut frame_ticker,
         &cmd_tx,
-        &Default::default(),
+        &queue,
         &mut chat,
         &workdir,
         None,
@@ -184,15 +200,22 @@ async fn run_blocked_queue(blocked: Blocked, expected_detail: &str) {
         8192,
         "the disk write precedes the queue attempt and is kept"
     );
-    assert!(
-        outer.modes.act.is_none(),
-        "outer config is not committed: {:?}",
-        outer.modes.act
+    assert_eq!(
+        outer.modes.act.as_ref().and_then(|mode| mode.max_tokens),
+        Some(8192),
+        "outer config is committed anyway: the next request uses it"
     );
     assert!(
-        std::ptr::addr_eq(client_before, Arc::as_ptr(&client)),
-        "the outer client is not rebuilt"
+        !std::ptr::addr_eq(client_before, Arc::as_ptr(&client)),
+        "the outer client is rebuilt"
     );
+    let queued = opencoder_session::drain_round_boundaries(&queue);
+    assert_eq!(
+        queued.len(),
+        1,
+        "the request-boundary reload is queued before the reconcile attempt"
+    );
+    assert!(queued[0].is_config_reload());
     if let Some(rx) = cmd_rx.as_mut() {
         assert!(
             matches!(rx.try_recv(), Ok(UiCmd::Compact)),
@@ -200,20 +223,32 @@ async fn run_blocked_queue(blocked: Blocked, expected_detail: &str) {
         );
     }
     let text = markers(&chat).join("\n");
+    assert!(text.contains("[/config] saved"), "{text}");
+    assert!(text.contains("the next request uses it"), "{text}");
+    assert!(
+        text.contains("turn-boundary reconcile not queued"),
+        "{text}"
+    );
     assert!(text.contains(expected_detail), "{text}");
-    assert!(text.contains("disk changes were saved"), "{text}");
-    assert!(text.contains("live config was not refreshed"), "{text}");
+    assert!(!text.contains("live config was not refreshed"), "{text}");
+    assert!(
+        markers(&chat).iter().all(|line| !line.contains("busy")),
+        "{text}"
+    );
 }
 
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
-async fn config_generation_save_while_running_with_full_channel_keeps_outer_unchanged() {
-    run_blocked_queue(Blocked::Full, "reload not queued").await;
+async fn config_generation_save_while_running_with_full_channel_still_applies_at_the_next_request()
+{
+    // tokio `TrySendError::Full` displays as "no available capacity".
+    run_blocked_queue(Blocked::Full, "no available capacity").await;
 }
 
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
-async fn config_generation_save_while_running_with_closed_channel_keeps_outer_unchanged() {
+async fn config_generation_save_while_running_with_closed_channel_still_applies_at_the_next_request(
+) {
     run_blocked_queue(Blocked::Closed, "channel closed").await;
 }
 

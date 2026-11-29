@@ -278,10 +278,11 @@ impl ChatView {
                 // provider-truth context semantically, but the value is
                 // kept (display-only) until the new model's first round
                 // reports usage — there is no estimate fallback anymore.
-                // No transcript marker: the switch is already confirmed by the
-                // `[/model] ... switched` marker and by the title/status bar,
-                // which read this live-session model (full id when carried,
-                // bare otherwise — the title strips the prefix anyway).
+                // No transcript marker of its own: a queued `/model` pick or
+                // a mid-turn `/config` save was already announced when it was
+                // handed to the runner, and the title/status bar read this
+                // live-session model (full id when carried, bare otherwise —
+                // the title strips the prefix anyway).
                 self.model = m.clone();
             }
             SessionEvent::Compaction(c) => {
@@ -467,10 +468,24 @@ impl ChatView {
             // Child routes into the panel's nested view, Turn finalizes it.
             // `SidecarUsage` is NOT one of the three display frames — it
             // took the cost-only arm above (`tokens_total` +=, ctx untouched).
-            // The app-loop fold commits a mid-turn `/model` pick through
+            // The app-loop fold reconciles a mid-turn `/model` pick through
             // `commit_model_override` before reaching `apply`; the frame
             // itself carries no transcript block.
             SessionEvent::ModelOverrideApplied { .. } => {}
+            SessionEvent::ConfigReloadApplied { error } => {
+                // A mid-turn `/config` save was committed optimistically when
+                // it was queued; only a refusal (the Shared base could not be
+                // persisted, runtime keeps the previous config) is reported.
+                // The turn-boundary reload retries it.
+                if let Some(error) = error {
+                    self.push_marker(Line::from(Span::styled(
+                        format!(
+                            "[/config] request-boundary reload failed: {error}; the runtime keeps the previous config until the turn-boundary reload retries"
+                        ),
+                        Style::default().fg(theme::err_color()),
+                    )));
+                }
+            }
             SessionEvent::SidecarStart { .. }
             | SessionEvent::SidecarChild { .. }
             | SessionEvent::SidecarTurn { .. } => {

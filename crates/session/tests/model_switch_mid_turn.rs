@@ -1,7 +1,8 @@
-//! Mid-turn `/model` picks. A frontend queues `(mode, model)` while a request
-//! is in flight; the runner applies it when that request completes, so the
-//! in-flight request keeps the model the status bar showed and the next
-//! request (later round of the same turn, or the next turn) uses the new one.
+//! Mid-turn `/model` picks and `/config` reloads. A frontend queues them while
+//! a request is in flight; the runner applies each when that request
+//! completes, so the in-flight request keeps the model and generation
+//! parameters the status bar showed and the next request (later round of the
+//! same turn, or the next turn) uses the new ones.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,7 +11,8 @@ use std::time::Duration;
 use opencoder_core::{resolve_agent, Config, ConfigMode};
 use opencoder_llm::{ChatRequest, ChatStream, CompletedToolCall, LlmEvent, MockChatClient};
 use opencoder_session::{
-    pending_model_switches, queue_model_switch, run, SessionEvent, SessionState,
+    pending_model_switches, queue_config_reload, queue_model_switch, run, SessionEvent,
+    SessionState,
 };
 use opencoder_store::{SessionMeta, Store, TursoStore};
 use tokio::sync::{mpsc, Notify};
@@ -266,5 +268,112 @@ async fn store_failure_reports_the_pick_and_keeps_the_runtime_model() {
             .act
             .as_deref(),
         Some("provider/after")
+    );
+}
+
+/// A config saved while the first request streams applies right after it:
+/// the in-flight request ran on the old model / `max_tokens` / reasoning
+/// effort, the second request of the same turn carries the new ones, and the
+/// applied notification sits between the two round starts.
+#[tokio::test]
+async fn config_reload_queued_during_a_request_applies_before_the_next_one() {
+    let client = Arc::new(GatedToolRound {
+        started: Notify::new(),
+        gate: Arc::new(Notify::new()),
+        calls: AtomicUsize::new(0),
+        requests: Mutex::new(Vec::new()),
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = SessionState::new(
+        "mid-turn-config-reload",
+        resolve_agent("act").unwrap(),
+        Config {
+            model: "provider/before".into(),
+            max_tokens: Some(1024),
+            reasoning_effort: Some("low".into()),
+            ..Config::default()
+        },
+        client.clone(),
+        dir.path().to_path_buf(),
+    );
+    let queue = session.model_switch_queue.clone();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+
+    let run_task = tokio::spawn(async move {
+        run(&mut session, "go".into(), move |event| {
+            sink.lock().unwrap().push(event);
+        })
+        .await
+        .unwrap();
+        session
+    });
+    tokio::time::timeout(Duration::from_secs(5), client.started.notified())
+        .await
+        .expect("the first request never started");
+
+    // The save lands while the first request is still streaming. The reload
+    // swaps the runtime client, so it carries the recording mock again (its
+    // later calls complete immediately with a final answer).
+    queue_config_reload(
+        &queue,
+        Config {
+            model: "provider/after".into(),
+            max_tokens: Some(8192),
+            reasoning_effort: Some("high".into()),
+            ..Config::default()
+        },
+        client.clone(),
+    );
+    client.gate.notify_one();
+    let session = run_task.await.unwrap();
+    let events = Arc::try_unwrap(events).unwrap().into_inner().unwrap();
+
+    let requests = client.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2, "tool round then final answer");
+    assert_eq!(
+        (
+            requests[0].model.as_str(),
+            requests[0].max_tokens,
+            requests[0].reasoning_effort.as_deref()
+        ),
+        ("provider/before", Some(1024), Some("low")),
+        "the in-flight request keeps its config"
+    );
+    assert_eq!(
+        (
+            requests[1].model.as_str(),
+            requests[1].max_tokens,
+            requests[1].reasoning_effort.as_deref()
+        ),
+        ("provider/after", Some(8192), Some("high")),
+        "the next request of the same turn uses the saved config"
+    );
+
+    let round_starts: Vec<usize> = events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| matches!(e, SessionEvent::LlmRoundStart { .. }))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(round_starts.len(), 2, "{events:?}");
+    let applied = position(&events, |e| {
+        matches!(e, SessionEvent::ConfigReloadApplied { error: None })
+    });
+    assert!(
+        round_starts[0] < applied && applied < round_starts[1],
+        "the reload is reported between the two rounds: {events:?}"
+    );
+    let switch = position(&events, |e| matches!(e, SessionEvent::ModelSwitch(_)));
+    assert!(
+        switch + 1 == applied,
+        "ModelSwitch precedes the report: {events:?}"
+    );
+    assert_eq!(session.effective_model(), "provider/after");
+    assert_eq!(session.effective_config().max_tokens, Some(8192));
+    assert_eq!(
+        pending_model_switches(&queue),
+        0,
+        "the runner drained the queue"
     );
 }

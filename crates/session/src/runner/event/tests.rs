@@ -50,6 +50,7 @@ fn from_sse_roundtrips_all_variants() {
             model: "openai/o3".into(),
             error: Some("session model update failed".into()),
         },
+        SessionEvent::ConfigReloadApplied { error: None },
         SessionEvent::Compaction("summary".into()),
         SessionEvent::CompactionDelta("cdelta".into()),
         SessionEvent::Status("running".into()),
@@ -108,8 +109,8 @@ fn from_sse_roundtrips_all_variants() {
     kinds.dedup();
     assert_eq!(
         kinds.len(),
-        26,
-        "expected all 26 unique kinds, got {kinds:?}"
+        27,
+        "expected all 27 unique kinds, got {kinds:?}"
     );
 
     for ev in &cases {
@@ -363,8 +364,9 @@ fn is_sidecar_frame_marks_exactly_the_sidecar_variants() {
 }
 
 /// The persistence gate is the ephemeral predicate: the sidecar content frames
-/// plus the mid-turn model pick notification are dropped, while `ModelSwitch`
-/// (the transcript-visible model identity) and `SidecarUsage` stay recordable.
+/// plus the mid-turn model pick and config reload notifications are dropped,
+/// while `ModelSwitch` (the transcript-visible model identity) and
+/// `SidecarUsage` stay recordable.
 #[test]
 fn is_ephemeral_frame_gates_sidecar_content_and_model_pick_notifications() {
     let dropped: Vec<SessionEvent> = vec![
@@ -382,11 +384,23 @@ fn is_ephemeral_frame_gates_sidecar_content_and_model_pick_notifications() {
             model: "p/m".into(),
             error: Some("store refused".into()),
         },
+        SessionEvent::ConfigReloadApplied { error: None },
+        SessionEvent::ConfigReloadApplied {
+            error: Some("store refused".into()),
+        },
     ];
     assert!(dropped.iter().all(|e| e.is_ephemeral_frame()));
     assert!(
         !dropped[1].is_sidecar_frame(),
         "a model pick is not a sidecar frame"
+    );
+    assert!(
+        !dropped[3].is_sidecar_frame(),
+        "a config reload is not a sidecar frame"
+    );
+    assert!(
+        matches!(dropped[4].coarse_kind(), EventKind::Step),
+        "a config reload keeps the backward-compatible Step class"
     );
     let kept: Vec<SessionEvent> = vec![
         SessionEvent::ModelSwitch("p/m".into()),

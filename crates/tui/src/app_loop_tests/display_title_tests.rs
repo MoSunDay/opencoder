@@ -211,3 +211,123 @@ fn compute_display_title_prefers_live_session_model_over_config() {
         "outer config model must not leak into the title; got: {t}"
     );
 }
+
+/// Mid-turn (`running`) saves commit the display when they are queued, not
+/// when the runner's verdict comes back: a `/model` Enter → `n` Act pick and
+/// a `/config` Act Save (effort → high) both change what the NEXT LLM request
+/// uses, so the title — computed from `chat` plus the outer config — must show
+/// the new model / effort at once. It used to lag one LLM round behind the
+/// runtime (it only moved on `ModelOverrideApplied` / the turn-boundary
+/// reload).
+#[allow(clippy::await_holding_lock)]
+#[tokio::test]
+async fn compute_display_title_shows_midturn_model_pick_and_config_save_at_once() {
+    use super::config_busy_gate_tests::{config, press};
+    use crate::model_menu::reasoning::Reasoning;
+    use crate::model_menu::{
+        ModeConfigForm, ModeField, ModeMenuKind, ModeSelection, ModelMenu, ProviderList,
+    };
+    use crate::worker::UiCmd;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use opencoder_session::ModelSwitchQueue;
+
+    let _guard = super::HOME_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let _isolation = opencoder_core::scoped_config_home(tmp.path().join("home"));
+    let workdir = tmp.path().join("project");
+    std::fs::create_dir_all(&workdir).unwrap();
+    std::fs::write(
+        workdir.join("opencoder.json"),
+        serde_json::to_string(&config()).unwrap(),
+    )
+    .unwrap();
+    let queue = ModelSwitchQueue::default();
+    let title = |chat: &ChatView, config: &opencoder_core::Config| {
+        line_text(
+            &compute_display(
+                chat,
+                None,
+                0,
+                0,
+                config,
+                Path::new("/root/opencoder"),
+                80,
+                crate::app::app_display::TOP_ARROW_W,
+            )
+            .display_title,
+        )
+    };
+
+    // Running `/model`: Enter arms the session-only prompt, `n` picks Act.
+    let (flow, menu, _, chat, _, command) = press(
+        true,
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        Some(ModelMenu::List(ProviderList::new(&config()))),
+        ChatView {
+            agent: "act".into(),
+            ..Default::default()
+        },
+        &workdir,
+        false,
+        &queue,
+    )
+    .await;
+    assert!(matches!(flow, LoopFlow::Proceed));
+    assert!(command.is_none());
+    let (flow, _, outer, chat, _, command) = press(
+        true,
+        KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
+        menu,
+        chat,
+        &workdir,
+        false,
+        &queue,
+    )
+    .await;
+    assert!(matches!(flow, LoopFlow::Proceed));
+    assert!(command.is_none(), "{command:?}");
+    assert_eq!(
+        title(&chat, &outer),
+        "/root/opencoder \u{00b7} deepseek-chat",
+        "the title shows the queued Act pick before any runner verdict"
+    );
+
+    // Running `/config`: the Act form saves effort = high.
+    let selection = ModeSelection::new(
+        opencoder_core::Config::load(&workdir).unwrap(),
+        opencoder_core::ConfigMode::Act,
+        ModeMenuKind::Config,
+        &workdir,
+        None,
+    );
+    let mut form = ModeConfigForm::new(selection, opencoder_core::ConfigMode::Act);
+    form.reasoning_inherit = false;
+    form.reasoning = Reasoning::High;
+    form.focus = ModeField::Save;
+    let (flow, menu, outer, chat, _, command) = press(
+        true,
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        Some(ModelMenu::ModeConfig(form)),
+        chat,
+        &workdir,
+        false,
+        &queue,
+    )
+    .await;
+    assert!(matches!(flow, LoopFlow::Proceed));
+    assert!(menu.is_none(), "the saved form closes");
+    assert!(
+        matches!(&command, Some(UiCmd::ReloadConfig { ack: None, .. })),
+        "only the turn-boundary reconcile reaches the worker: {command:?}"
+    );
+    assert_eq!(
+        title(&chat, &outer),
+        "/root/opencoder \u{00b7} deepseek-chat \u{00b7} high",
+        "the title shows the saved effort before the runner applies it"
+    );
+    // The bookkeeping entry of the pick is still pending (no verdict yet);
+    // the display is not waiting on it.
+    assert_eq!(chat.pending_model_picks.len(), 1);
+}

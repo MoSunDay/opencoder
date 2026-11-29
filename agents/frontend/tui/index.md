@@ -139,28 +139,40 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   但 reload 投递失败。`ModelSwitch` 事件只同步 `chat.model`、不插入 `[model] …` 转录行。
   worker 只在 turn 之间 ack 这些命令，UI 同步等待 ack 会冻结事件循环（转发器有界队列满后
   死锁），因此任务运行中 `/env` 由 `gate_config_menu`（`worker.rs`）在派发层拒绝并
-  显示 `config_menu_busy_flash`（`/model` 的 Provider 保存与 `/config` 的保存由
-  `handle_model_outcome` 的 running 兜底分别拒绝 / 放行）；菜单已打开后 turn 才开始时，`handle_model_outcome(.., running)`
-  / `drain_pending_env(.., running)` 再兜底一次；Env 菜单的 pending 命令在 `handle_model_key`
-  执行前即被拒绝、保持 pending（见
+  显示 `config_menu_busy_flash`（`handle_model_outcome` 的 running 兜底
+  `worker_outcome_label` 只拦 `ReloadEnv`，其余 Save 都有免 ack 路径）；菜单已打开后 turn
+  才开始时，`handle_model_outcome(.., running)` / `drain_pending_env(.., running)` 再兜底
+  一次；Env 菜单的 pending 命令在 `handle_model_key` 执行前即被拒绝、保持 pending（见
   [changelog](../../../features/changelog/2026-11-27/tui-model-switch-marker-and-busy-gate.md)）。
   运行中 `/model` 不受此门控：纯模型选择经 `queue_session_switch` 直接 push 到会话的
   `ModelSwitchQueue`（`crates/session/src/model_switch.rs`，不经过 worker 命令通道，UI 永不
-  挂起），runner 在**当前这次 LLM 请求完成后**（`run_one_llm_call` 返回处、工具执行前）
-  逐项应用：持久化覆盖 → 有变化发 `ModelSwitch` → 发 display-only 的
+  挂起），并**立即**提交显示：`commit_display` 更新 `model_overrides` / `shared_model` /
+  `chat.model`（左上角标题 = 下一次请求实际使用的模型，不再等 runner 回执），同时把提交前
+  的显示快照连同 pick 记入 `ChatView.pending_model_picks`，标记
+  `[/model] {Act|Plan} switched (session only) → {model} (the next request uses it; the in-flight request finishes on the previous model)`。
+  runner 在**当前这次 LLM 请求完成后**（`run_one_llm_call` 返回处、工具执行前）逐项应用：
+  持久化覆盖 → 有变化发 `ModelSwitch` → 发 display-only 的
   `SessionEvent::ModelOverrideApplied { mode, model, error }`（`is_ephemeral_frame`，不落盘）。
-  `fold_ui_events` 收到后通过 `commit_model_override` 提交 `model_overrides` /
-  `shared_model` / `chat.model`，与 `ModelSwitch` 同批折叠，左上角模型即下一次请求使用的
-  模型；失败的 pick 携带 error、显示保持旧模型、后续 pick 继续。含 `providers` 的 patch
-  运行中仍拒绝（见
+  `fold_ui_events` 收到后经 `commit_model_override` 对账：Ok 只移除对应 pending 项（显示已
+  提交，不重复）；Err 还原该项快照、再把其后仍排队的 pick 按提交顺序重新应用到显示（runner
+  对失败的 pick 不中断后续项），并标记 `session-only change failed`；无匹配 pending 的回执
+  （其他前端 / 重建视图）按空闲路径直接提交。含 `providers` 的 patch 运行中仍拒绝（见
   [changelog](../../../features/changelog/2026-11-28/tui-model-switch-at-llm-boundary.md)）。
-  运行中 `/config` 同样直接打开（Act/Plan 生成参数表单）：Save 立即写盘，用与 worker 相同的
-  `build_session_client` 预建 client 后以 `try_send` 投递无 ack 的
-  `ReloadConfig { scope: Full, ack: None }`（worker 在当前轮次结束时应用），随即经
-  `commit_saved_config` 乐观提交外层 config/client/chat，标记
-  `[/config] saved → {path} (applies when the current turn ends)`；通道满/关闭时不提交并标记
-  `reload not queued`。`/model` 的 Provider 保存（List/Form）运行中仍在写盘前拒绝
-  （见 [changelog](../../../features/changelog/2026-11-28/tui-config-aligns-with-model.md)）
+  运行中 `/config` 同样直接打开（Act/Plan 生成参数表单）：Save 立即写盘并 `Config::load`，
+  用与 worker 相同的 `build_session_client` 预建 client，经 `queue_config_reload` 把重载后的
+  配置与 client 交给同一个 `ModelSwitchQueue`（runner 在当前 LLM 请求边界应用：Shared 基值
+  变化先 `set_shared_model`，失败发带 error 的 `ConfigReloadApplied`、运行时保持旧配置；不在
+  请求边界同步 MCP），再以 `try_send` 投递无 ack 的
+  `ReloadConfig { scope: Full, ack: None }` 作为轮次结束时的对账（由 worker 同步 MCP），随即经
+  `commit_saved_config` 提交外层 config/client/chat，标记
+  `[/config] saved → {path} (the next request uses it; the in-flight request finishes on the previous config)`；
+  对账命令投递失败只追加 warn 标记 `turn-boundary reconcile not queued`，保存仍在下一次请求
+  生效；runner 回执失败时追加 `request-boundary reload failed` 标记。`/model` 的落盘保存
+  （List 的默认模型 Save / Provider 表单 Save）运行中走同一条请求边界路径；仍被拒绝的只有
+  `/env` 与 session-only 的 Provider 增删（`queue_session_switch` 对含 `providers` 的
+  session-only patch 标记 busy，模型选择不变；见
+  [changelog](../../../features/changelog/2026-11-28/tui-config-aligns-with-model.md) 与
+  [请求边界生效记录](../../../features/changelog/2026-11-29/tui-model-config-apply-at-request-boundary.md)）
 - [app_display.rs](../../../crates/tui/src/app_display.rs) — `compute_display`
   展示标题优先取会话内当前模型（`chat.model`），空态才回退配置默认
 - [agent_menu.rs](../../../crates/tui/src/agent_menu.rs)、

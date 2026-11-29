@@ -488,11 +488,13 @@ async fn slash_action_env_running_refuses_with_busy_flash() {
 }
 
 /// `/model` and `/config` dispatched while a turn runs still open their
-/// menus: the only outcomes they can produce mid-turn are queued for the
-/// worker's turn boundary without an ack (the session-only model pick — see
-/// `model_deferred_switch_tests` — and the Act/Plan generation Save's
-/// fire-and-forget `ReloadConfig`). Nothing is sent by the dispatch itself
-/// and no busy flash is raised — the running turn is untouched.
+/// menus: the only outcomes they can produce mid-turn are handed to the
+/// session's request-boundary queue without an ack (the session-only model
+/// pick — see `model_midturn_switch_tests` — and the Act/Plan generation
+/// Save's config reload, which additionally queues a fire-and-forget
+/// `ReloadConfig` as the turn-boundary reconcile). Nothing is sent by the
+/// dispatch itself and no busy flash is raised — the running turn is
+/// untouched.
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
 async fn slash_action_model_and_config_running_open_menus_without_worker_command() {

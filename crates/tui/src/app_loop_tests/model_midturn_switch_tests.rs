@@ -1,12 +1,14 @@
 //! Mid-turn `/model` selection on the UI side: the ack-free push onto the
-//! session's `ModelSwitchQueue`, the `SessionEvent::ModelOverrideApplied`
-//! fold that commits the display once the runner applied the pick, and the
-//! refusal / error markers. The runner half (apply after the current LLM
-//! round, `ModelSwitch` then `ModelOverrideApplied`) is covered by
-//! `crates/session/tests/model_switch_mid_turn.rs`.
+//! session's `ModelSwitchQueue` with an immediate display commit, the
+//! `SessionEvent::ModelOverrideApplied` fold that reconciles that commit with
+//! the runner's verdict, and the refusal / error markers. The runner half
+//! (apply after the current LLM request, `ModelSwitch` then
+//! `ModelOverrideApplied`) is covered by `crates/session/tests/model_switch_mid_turn.rs`.
 //!
-//! Contract: while a turn runs the status bar keeps showing the model the
-//! in-flight request uses; only the applied pick (or its failure) changes it.
+//! Contract: a pick made while a turn runs is shown at once — the next request
+//! already uses it, so the title must not lag a round behind the runtime —
+//! and the runner's verdict only drops the bookkeeping entry (applied) or
+//! restores the pre-pick snapshot (refused).
 
 use std::sync::Arc;
 
@@ -118,13 +120,13 @@ async fn fold_applied(
 }
 
 /// The full UI round trip for a mid-turn Act pick: `Enter` arms the prompt,
-/// `n` queues the pick on the session queue (no worker command, display
-/// untouched, "queued" marker), and the runner's `ModelOverrideApplied`
-/// commits the display with a "switched" marker — same end state as the idle
-/// `ApplySession` path.
+/// `n` queues the pick on the session queue (no worker command) and commits
+/// the display at once with a "switched" marker; the runner's
+/// `ModelOverrideApplied` then only drops the pending entry — no second
+/// marker, same end state as the idle `ApplySession` path.
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
-async fn queued_selection_commits_display_only_after_model_override_applied() {
+async fn queued_selection_commits_display_at_once_and_the_verdict_only_reconciles() {
     let _guard = HOME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let workdir = tmp.path();
@@ -153,24 +155,20 @@ async fn queued_selection_commits_display_only_after_model_override_applied() {
     );
     assert!(!client_changed, "a model-only pick keeps the client");
     assert_eq!(
-        opencoder_session::drain_model_switches(&queue),
-        vec![(ConfigMode::Act, "deepseek/deepseek-chat".to_string())]
+        opencoder_session::drain_round_boundaries(&queue)
+            .into_iter()
+            .map(|boundary| boundary.model_pick())
+            .collect::<Vec<_>>(),
+        vec![Some((
+            ConfigMode::Act,
+            "deepseek/deepseek-chat".to_string()
+        ))]
     );
-    assert!(
-        chat.model_overrides.is_none(),
-        "display commits only on ModelOverrideApplied"
-    );
-    let queued = markers(&chat).join("\n");
-    assert!(queued.contains("queued \u{2192}"), "{queued}");
-    assert!(
-        queued.contains("(applies when the current LLM round ends)"),
-        "{queued}"
-    );
-    assert!(!queued.contains("switched"), "{queued}");
-
-    fold_applied(&mut chat, &outer, "act", "deepseek/deepseek-chat", None).await;
-
-    let overrides = chat.model_overrides.as_ref().expect("committed");
+    // Committed at once: the next request already uses the pick.
+    let overrides = chat
+        .model_overrides
+        .as_ref()
+        .expect("committed at queue time");
     assert_eq!(
         overrides.get(ConfigMode::Act),
         Some("deepseek/deepseek-chat"),
@@ -188,25 +186,81 @@ async fn queued_selection_commits_display_only_after_model_override_applied() {
         chat.model, "deepseek/deepseek-chat",
         "Act chat follows the pick"
     );
+    assert_eq!(
+        chat.pending_model_picks.len(),
+        1,
+        "one bookkeeping entry waits for the runner's verdict"
+    );
     let text = markers(&chat).join("\n");
     assert!(
         text.contains("[/model] Act switched (session only) \u{2192} deepseek/deepseek-chat"),
         "{text}"
     );
+    assert!(text.contains("the next request uses it"), "{text}");
     assert!(
-        text.contains("queued"),
-        "the queued marker is history: {text}"
+        text.contains("in-flight request finishes on the previous model"),
+        "{text}"
+    );
+    assert_eq!(
+        markers(&chat).len(),
+        1,
+        "one announcement, no separate queued marker: {text}"
     );
     assert_eq!(
         outer.model, "openai/gpt-4o-mini",
         "session-only: no config write"
     );
+
+    // The runner applied it: the display already matches, so only the
+    // bookkeeping entry goes and nothing is announced twice.
+    fold_applied(&mut chat, &config(), "act", "deepseek/deepseek-chat", None).await;
+    assert!(chat.pending_model_picks.is_empty(), "entry dropped");
+    assert_eq!(
+        chat.model_overrides
+            .as_ref()
+            .and_then(|o| o.get(ConfigMode::Act)),
+        Some("deepseek/deepseek-chat")
+    );
+    assert_eq!(chat.model, "deepseek/deepseek-chat");
+    assert_eq!(
+        markers(&chat).len(),
+        1,
+        "no second marker: {:?}",
+        markers(&chat)
+    );
 }
 
 /// A plan pick lands in the Plan slot; an Act chat keeps its own model while
-/// the display copy still records the Plan override.
+/// the display copy still records the Plan override. Driven through the queue
+/// (immediate commit) and confirmed through the fold.
 #[tokio::test]
 async fn plan_pick_only_moves_the_plan_slot() {
+    let config = config();
+    let mut chat = ChatView {
+        agent: "act".into(),
+        ..Default::default()
+    };
+    queue_session_switch(
+        serde_json::json!({"modes":{"plan":{"model":"two/plan"}}}),
+        &ModelSwitchQueue::default(),
+        &mut chat,
+        &config,
+    );
+    assert_eq!(chat.model, config.model, "Act chat keeps the Act model");
+    assert_eq!(chat.pending_model_picks.len(), 1);
+    fold_applied(&mut chat, &config, "plan", "two/plan", None).await;
+    let overrides = chat.model_overrides.as_ref().expect("committed");
+    assert_eq!(overrides.get(ConfigMode::Plan), Some("two/plan"));
+    assert_eq!(overrides.get(ConfigMode::Act), Some(config.model.as_str()));
+    assert_eq!(chat.model, config.model, "Act chat keeps the Act model");
+    assert_eq!(chat.shared_model, config.model);
+    assert!(chat.pending_model_picks.is_empty());
+}
+
+/// A verdict without a matching queued pick (another frontend, a rebuilt
+/// view) commits right in the fold like the idle path and says so.
+#[tokio::test]
+async fn verdict_without_a_queued_pick_commits_in_the_fold() {
     let config = config();
     let mut chat = ChatView {
         agent: "act".into(),
@@ -220,17 +274,36 @@ async fn plan_pick_only_moves_the_plan_slot() {
     assert_eq!(chat.shared_model, config.model);
 }
 
-/// A refused pick keeps every display field on the previous model and
-/// explains that the runtime is unchanged.
+/// A refused pick puts every display field back to the pre-pick snapshot
+/// (model, shared model, overrides) and explains that the runtime is
+/// unchanged — the optimistic commit never outlives the refusal.
 #[tokio::test]
-async fn refused_pick_keeps_display_on_previous_model() {
+async fn refused_pick_restores_the_pre_pick_display() {
     let config = config();
+    let queue = ModelSwitchQueue::default();
     let mut chat = ChatView {
         agent: "act".into(),
         model: config.model.clone(),
         shared_model: config.model.clone(),
         ..Default::default()
     };
+    // A first, confirmed pick shows the snapshot is the state right before
+    // THIS pick, not the session's initial state.
+    queue_session_switch(
+        serde_json::json!({"modes":{"plan":{"model":"openai/plan-1"}}}),
+        &queue,
+        &mut chat,
+        &config,
+    );
+    fold_applied(&mut chat, &config, "plan", "openai/plan-1", None).await;
+    queue_session_switch(
+        serde_json::json!({"modes":{"act":{"model":"two/act"}}}),
+        &queue,
+        &mut chat,
+        &config,
+    );
+    assert_eq!(chat.model, "two/act", "committed optimistically");
+    assert_eq!(chat.pending_model_picks.len(), 1);
 
     fold_applied(
         &mut chat,
@@ -241,9 +314,26 @@ async fn refused_pick_keeps_display_on_previous_model() {
     )
     .await;
 
-    assert!(chat.model_overrides.is_none(), "nothing committed");
-    assert_eq!(chat.model, config.model);
+    assert!(
+        chat.pending_model_picks.is_empty(),
+        "the refused entry is dropped"
+    );
+    assert_eq!(chat.model, config.model, "Act display rolled back");
     assert_eq!(chat.shared_model, config.model);
+    let overrides = chat
+        .model_overrides
+        .as_ref()
+        .expect("earlier pick survives");
+    assert_eq!(
+        overrides.get(ConfigMode::Act),
+        Some(config.model.as_str()),
+        "the refused pick is gone (legacy conversion keeps Act on the base)"
+    );
+    assert_eq!(
+        overrides.get(ConfigMode::Plan),
+        Some("openai/plan-1"),
+        "the earlier confirmed pick stays"
+    );
     let text = markers(&chat).join("\n");
     assert!(
         text.contains(
@@ -251,7 +341,78 @@ async fn refused_pick_keeps_display_on_previous_model() {
         ),
         "{text}"
     );
-    assert!(!text.contains("switched"), "{text}");
+    assert_eq!(
+        markers(&chat)
+            .iter()
+            .filter(|line| line.contains("switched"))
+            .count(),
+        2,
+        "only the two queue announcements: {text}"
+    );
+}
+
+/// Chained picks roll back in submission order: when the first of three is
+/// refused, its snapshot is restored and the two picks queued behind it (which
+/// the runtime applied regardless) are re-applied on top. Later verdicts then
+/// only drop their entries.
+#[tokio::test]
+async fn chained_picks_roll_back_in_submission_order() {
+    let config = config();
+    let queue = ModelSwitchQueue::default();
+    let mut chat = ChatView {
+        agent: "act".into(),
+        model: config.model.clone(),
+        shared_model: config.model.clone(),
+        ..Default::default()
+    };
+    for json in [
+        serde_json::json!({"modes":{"act":{"model":"one/act"}}}),
+        serde_json::json!({"modes":{"plan":{"model":"two/plan"}}}),
+        serde_json::json!({"modes":{"act":{"model":"three/act"}}}),
+    ] {
+        queue_session_switch(json, &queue, &mut chat, &config);
+    }
+    assert_eq!(chat.pending_model_picks.len(), 3);
+    assert_eq!(chat.model, "three/act");
+
+    fold_applied(&mut chat, &config, "act", "one/act", Some("refused")).await;
+    let overrides = chat.model_overrides.as_ref().expect("re-applied picks");
+    assert_eq!(
+        chat.pending_model_picks
+            .iter()
+            .map(|p| p.model.as_str())
+            .collect::<Vec<_>>(),
+        vec!["two/plan", "three/act"],
+        "only the refused entry is dropped"
+    );
+    assert_eq!(
+        overrides.get(ConfigMode::Plan),
+        Some("two/plan"),
+        "the later plan pick is re-applied over the restored snapshot"
+    );
+    assert_eq!(
+        overrides.get(ConfigMode::Act),
+        Some("three/act"),
+        "the later act pick is re-applied too"
+    );
+    assert_eq!(chat.model, "three/act");
+
+    fold_applied(&mut chat, &config, "plan", "two/plan", None).await;
+    fold_applied(&mut chat, &config, "act", "three/act", None).await;
+    assert!(chat.pending_model_picks.is_empty());
+    assert_eq!(
+        chat.model_overrides
+            .as_ref()
+            .and_then(|o| o.get(ConfigMode::Act)),
+        Some("three/act")
+    );
+    assert_eq!(
+        markers(&chat)
+            .iter()
+            .filter(|line| line.contains("failed"))
+            .count(),
+        1
+    );
 }
 
 /// `/model` has no Shared scope: a Shared (or unknown) wire key never reaches
@@ -281,6 +442,7 @@ async fn provider_patch_while_running_is_refused_before_queueing() {
         serde_json::json!({"providers": {"deepseek": null}}),
         &queue,
         &mut chat,
+        &config(),
     );
 
     assert_eq!(
@@ -304,7 +466,7 @@ async fn patch_without_act_or_plan_model_is_refused() {
     ] {
         let mut chat = ChatView::default();
         let queue = ModelSwitchQueue::default();
-        queue_session_switch(json.clone(), &queue, &mut chat);
+        queue_session_switch(json.clone(), &queue, &mut chat, &config());
         assert_eq!(
             opencoder_session::pending_model_switches(&queue),
             0,
@@ -318,10 +480,15 @@ async fn patch_without_act_or_plan_model_is_refused() {
 }
 
 /// Several picks made during one long request keep their submission order;
-/// the runner applies (and reports) them in that order.
+/// the runner applies (and reports) them in that order. Each is committed as
+/// it is queued, so the display already shows the last pick per mode and one
+/// bookkeeping entry per pick waits for its verdict.
 #[test]
 fn queued_picks_keep_submission_order() {
-    let mut chat = ChatView::default();
+    let mut chat = ChatView {
+        agent: "act".into(),
+        ..Default::default()
+    };
     let queue = ModelSwitchQueue::default();
     let picks = [
         (
@@ -341,30 +508,53 @@ fn queued_picks_keep_submission_order() {
         ),
     ];
     for (json, _, _) in &picks {
-        queue_session_switch(json.clone(), &queue, &mut chat);
+        queue_session_switch(json.clone(), &queue, &mut chat, &config());
     }
-    let expected: Vec<(ConfigMode, String)> = picks
+    let expected: Vec<Option<(ConfigMode, String)>> = picks
         .iter()
-        .map(|(_, mode, model)| (*mode, (*model).to_string()))
+        .map(|(_, mode, model)| Some((*mode, (*model).to_string())))
         .collect();
     assert_eq!(
         opencoder_session::pending_model_switches(&queue),
         expected.len(),
         "nothing is coalesced: the runner drains in order"
     );
-    assert_eq!(opencoder_session::drain_model_switches(&queue), expected);
+    assert_eq!(
+        opencoder_session::drain_round_boundaries(&queue)
+            .into_iter()
+            .map(|boundary| boundary.model_pick())
+            .collect::<Vec<_>>(),
+        expected
+    );
     assert_eq!(opencoder_session::pending_model_switches(&queue), 0);
     assert_eq!(
         markers(&chat).len(),
         expected.len(),
-        "one queued marker per pick"
+        "one announcement per pick"
     );
-    assert!(chat.model_overrides.is_none(), "queueing never commits");
+    assert_eq!(
+        chat.pending_model_picks
+            .iter()
+            .map(|pick| pick.model.as_str())
+            .collect::<Vec<_>>(),
+        vec!["openai/plan", "openai/act", "openai/plan-2"],
+        "bookkeeping keeps the same order"
+    );
+    let overrides = chat
+        .model_overrides
+        .as_ref()
+        .expect("committed while queueing");
+    assert_eq!(overrides.get(ConfigMode::Plan), Some("openai/plan-2"));
+    assert_eq!(overrides.get(ConfigMode::Act), Some("openai/act"));
+    assert_eq!(
+        chat.model, "openai/act",
+        "the Act chat shows the latest Act pick"
+    );
 }
 
-/// `commit_session_switch` is also the direct display entry point: it needs
-/// neither a client nor a worker channel, so the fold stays side-effect free
-/// beyond the chat view itself.
+/// `commit_session_switch` is also the direct display entry point (no queued
+/// pick): it needs neither a client nor a worker channel, so the fold stays
+/// side-effect free beyond the chat view itself.
 #[test]
 fn commit_display_matches_the_idle_switch_end_state() {
     let config = config();

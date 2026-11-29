@@ -91,14 +91,16 @@ fn surface_env_model_override(
 /// [`LoopFlow::Proceed`] (the caller keeps the post-match `continue` inline).
 ///
 /// `running` is the safety net behind `gate_config_menu`: the worker-acknowledged
-/// outcomes are refused with a busy marker while a turn runs (see
+/// `/env` reload is refused with a busy marker while a turn runs (see
 /// [`worker_outcome_label`]) — the worker only acks between turns, so
-/// awaiting it here would freeze the UI loop. Two outcomes are exempt: the
-/// session-only `SaveSessionOnly` pick takes the ack-free session-queue path
-/// (`queue_session_switch`, applied by the runner when the current LLM round
-/// completes) instead of `switch_session`; a `Save` from the `/config` Act/Plan
-/// generation form writes disk, queues an ack-free `ReloadConfig` (applied by
-/// the worker at the turn boundary) and commits the outer state at once.
+/// awaiting it here would freeze the UI loop. Every other outcome has an
+/// ack-free mid-turn path: the session-only `SaveSessionOnly` pick takes the
+/// session queue (`queue_session_switch`, applied by the runner when the
+/// current LLM request completes) instead of `switch_session`; any `Save`
+/// (`/config` generation form, `/model` list / provider form) writes disk,
+/// hands the reloaded config to the same request-boundary queue, queues an
+/// ack-free `ReloadConfig` as the turn-boundary reconcile and commits the
+/// outer state at once.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn handle_model_outcome(
     model_menu: &mut Option<ModelMenu>,
@@ -129,20 +131,13 @@ pub(crate) async fn handle_model_outcome(
         chat.push_marker(busy_marker("/env"));
         return LoopFlow::Proceed;
     }
-    // A `/config` generation form is the one Save that stays available
-    // mid-turn: it writes the Act/Plan override to disk immediately and
-    // queues the runtime reload fire-and-forget instead of parking on the
-    // worker ack (see the Save arm below).
-    let config_form = matches!(model_menu, Some(ModelMenu::ModeConfig(_)));
     let outcome = handle_model_key(model_menu, k);
-    if running
-        && !matches!(outcome, ModelOutcome::SaveSessionOnly(_))
-        && !(config_form && matches!(outcome, ModelOutcome::Save(_)))
-    {
+    if running {
         // Refuse, never park on the ack: the worker is inside `run_session`
-        // and only drains commands (and acks) once the turn ends. A
-        // session-only model selection is the exception: it has an ack-free
-        // queue and is applied after the current LLM round (below).
+        // and only drains commands (and acks) once the turn ends. Only the
+        // `/env` reload has no ack-free path; every Save (session-only pick,
+        // `/config` generation form, `/model` list / provider form) is handed
+        // to the runner's request-boundary queue below.
         if let Some(label) = worker_outcome_label(&outcome) {
             chat.push_marker(busy_marker(label));
             return LoopFlow::Proceed;
@@ -178,26 +173,37 @@ pub(crate) async fn handle_model_outcome(
             };
             if running {
                 // Mid-turn: the worker is inside `run_session` and only drains
-                // commands between turns. Queue the reload without an ack (the
-                // UI loop must never wait on it) and commit the saved state
+                // commands between turns. Hand the reload to the session's
+                // request-boundary queue (the runner applies it once the
+                // current LLM request completes, so the next request already
+                // uses the new parameters) and commit the saved state
                 // optimistically — the candidate client above was built with
                 // the same constructor the worker uses before it mutates
                 // anything, so a later worker-side build cannot fail where
-                // this one succeeded. The worker applies it when the current
-                // turn ends; a worker failure still surfaces as an Error event.
+                // this one succeeded. A refusal (`ConfigReloadApplied` with an
+                // error: the Shared base could not be persisted) only adds a
+                // failure marker; the display stays on the saved state, which
+                // the turn-boundary reload below re-establishes.
+                opencoder_session::queue_config_reload(
+                    model_switches,
+                    reloaded.clone(),
+                    new_client.clone(),
+                );
+                // Turn-boundary reconcile: the worker re-applies the same
+                // reload (idempotent) after the turn, which also syncs MCP
+                // servers — deliberately not done at the request boundary,
+                // where tools are about to execute. Without it (channel full
+                // or closed) the save still applies at the next request; only
+                // MCP waits for the next idle reload.
                 let command = UiCmd::ReloadConfig {
                     config: Box::new(reloaded.clone()),
                     scope: ConfigReloadScope::Full,
                     ack: None,
                 };
-                if let Err(error) = cmd_tx.try_send(command) {
-                    saved_reload_error(
-                        chat,
-                        &path,
-                        &format!("reload not queued ({error}); retry when idle"),
-                    );
-                    return LoopFlow::Proceed;
-                }
+                let reconcile = cmd_tx
+                    .try_send(command)
+                    .err()
+                    .map(|error| error.to_string());
                 commit_saved_config(
                     chat,
                     config,
@@ -211,11 +217,19 @@ pub(crate) async fn handle_model_outcome(
                 );
                 chat.push_marker(Line::from(Span::styled(
                     format!(
-                        "[/config] saved \u{2192} {} (applies when the current turn ends)",
+                        "[/config] saved \u{2192} {} (the next request uses it; the in-flight request finishes on the previous config)",
                         path.display()
                     ),
                     Style::default().fg(theme::ok_color()),
                 )));
+                if let Some(error) = reconcile {
+                    chat.push_marker(Line::from(Span::styled(
+                        format!(
+                            "[/config] turn-boundary reconcile not queued ({error}); MCP servers sync on the next idle reload"
+                        ),
+                        Style::default().fg(theme::warn_color()),
+                    )));
+                }
                 surface_env_model_override(
                     json.get("model").and_then(|v| v.as_str()),
                     &reloaded.model,
@@ -275,10 +289,17 @@ pub(crate) async fn handle_model_outcome(
         }
         ModelOutcome::SaveSessionOnly(json) => {
             if running {
-                // Mid-turn: hand the pick to the session queue. The display
-                // stays on the old model until the runner's
-                // `ModelOverrideApplied` event lands (current LLM round done).
-                crate::model_session_switch::queue_session_switch(json, model_switches, chat);
+                // Mid-turn: hand the pick to the session queue. The display is
+                // committed at once (the next request already uses the pick);
+                // the runner's `ModelOverrideApplied` only drops the
+                // bookkeeping entry or restores the pre-pick snapshot on a
+                // refusal.
+                crate::model_session_switch::queue_session_switch(
+                    json,
+                    model_switches,
+                    chat,
+                    config,
+                );
             } else {
                 switch_session(json, config, client, cmd_tx, chat).await;
             }
@@ -366,15 +387,19 @@ fn busy_marker(label: &str) -> Line<'static> {
     ))
 }
 
-/// Label of the slash command owning a worker-acknowledged outcome; `None`
-/// for the outcomes that never talk to the worker (idle / cancel / quit) and
-/// therefore stay available while a turn runs. Pure.
+/// Label of the slash command owning an outcome that must be refused while a
+/// turn runs: the worker-acknowledged `/env` reload. `None` for every outcome
+/// with an ack-free mid-turn path (`Save` → request-boundary queue,
+/// `SaveSessionOnly` → session pick queue) and for the ones that never talk
+/// to the worker (idle / cancel / quit). Pure.
 pub(crate) fn worker_outcome_label(outcome: &ModelOutcome) -> Option<&'static str> {
     match outcome {
-        ModelOutcome::Save(_) => Some("/config"),
-        ModelOutcome::SaveSessionOnly(_) => Some("/model"),
         ModelOutcome::ReloadEnv(..) => Some("/env"),
-        ModelOutcome::Idle | ModelOutcome::Cancel | ModelOutcome::Quit => None,
+        ModelOutcome::Save(_)
+        | ModelOutcome::SaveSessionOnly(_)
+        | ModelOutcome::Idle
+        | ModelOutcome::Cancel
+        | ModelOutcome::Quit => None,
     }
 }
 

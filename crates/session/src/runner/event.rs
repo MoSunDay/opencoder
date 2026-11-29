@@ -74,6 +74,18 @@ pub enum SessionEvent {
         #[serde(default)]
         error: Option<String>,
     },
+    /// A config reload a frontend queued while a turn was running was applied
+    /// right after an LLM round completed: the request that just finished
+    /// used the previous config, every later request uses the new one (its
+    /// effective model change, if any, is announced by the preceding
+    /// `ModelSwitch`). `error` is set when the durable Shared base could not
+    /// be persisted, in which case the runtime stays on the previous config.
+    /// Display-only lifecycle data like the sidecar frames: the durable
+    /// truth is the config file plus the session row, so it is never persisted.
+    ConfigReloadApplied {
+        #[serde(default)]
+        error: Option<String>,
+    },
     Compaction(String),
     CompactionDelta(String),
     Status(String),
@@ -200,6 +212,7 @@ impl SessionEvent {
             SessionEvent::AgentSwitch(_) => "agent_switched",
             SessionEvent::ModelSwitch(_) => "model_switched",
             SessionEvent::ModelOverrideApplied { .. } => "model_override_applied",
+            SessionEvent::ConfigReloadApplied { .. } => "config_reload_applied",
             SessionEvent::Compaction(_) => "compaction",
             SessionEvent::CompactionDelta(_) => "compaction_delta",
             SessionEvent::Status(_) => "status",
@@ -254,6 +267,9 @@ impl SessionEvent {
             SessionEvent::ModelSwitch(m) => serde_json::json!({ "model": m }),
             SessionEvent::ModelOverrideApplied { mode, model, error } => {
                 serde_json::json!({ "mode": mode, "model": model, "error": error })
+            }
+            SessionEvent::ConfigReloadApplied { error } => {
+                serde_json::json!({ "error": error })
             }
             SessionEvent::Compaction(s) => serde_json::json!({ "summary": s }),
             SessionEvent::CompactionDelta(t) => serde_json::json!({ "text": t }),
@@ -373,6 +389,12 @@ impl SessionEvent {
                     .and_then(|value| value.as_str())
                     .map(str::to_string),
             },
+            "config_reload_applied" => SessionEvent::ConfigReloadApplied {
+                error: data
+                    .get("error")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string),
+            },
             "compaction" => SessionEvent::Compaction(data.get("summary")?.as_str()?.to_string()),
             "compaction_delta" => {
                 SessionEvent::CompactionDelta(data.get("text")?.as_str()?.to_string())
@@ -469,7 +491,8 @@ impl SessionEvent {
             SessionEvent::ToolEnd { .. } => EventKind::ToolEnd,
             SessionEvent::AgentSwitch(_) => EventKind::AgentSwitched,
             SessionEvent::ModelSwitch(_) => EventKind::ModelSwitched,
-            SessionEvent::ModelOverrideApplied { .. } => EventKind::Step,
+            SessionEvent::ModelOverrideApplied { .. }
+            | SessionEvent::ConfigReloadApplied { .. } => EventKind::Step,
             SessionEvent::Compaction(_) => EventKind::Compaction,
             SessionEvent::CompactionDelta(_) => EventKind::Compaction,
             SessionEvent::Status(_) => EventKind::Step,
@@ -505,12 +528,18 @@ impl SessionEvent {
     }
 
     /// Display-only frames that **no persistence surface may record**: the
-    /// sidecar content frames plus the mid-turn model pick notification, whose
-    /// durable truth is the session model metadata written by the same runner
-    /// step. Every persistence gate (`EventSink::push`, TUI mirror, container
-    /// event collectors) derives its rule from this predicate.
+    /// sidecar content frames plus the mid-turn model pick and config reload
+    /// notifications, whose durable truth (session model metadata, config
+    /// file) is written by the same runner step. Every persistence gate
+    /// (`EventSink::push`, TUI mirror, container event collectors) derives its
+    /// rule from this predicate.
     pub fn is_ephemeral_frame(&self) -> bool {
-        self.is_sidecar_frame() || matches!(self, SessionEvent::ModelOverrideApplied { .. })
+        self.is_sidecar_frame()
+            || matches!(
+                self,
+                SessionEvent::ModelOverrideApplied { .. }
+                    | SessionEvent::ConfigReloadApplied { .. }
+            )
     }
 }
 

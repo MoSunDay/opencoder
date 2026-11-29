@@ -151,7 +151,7 @@ query 为只读查询，backup 复制一致快照；checkpoint 执行 TRUNCATE �
     (
         "tui",
         "终端交互与配置",
-        "查询终端可选能力；通过 /env、/envs 管理本地配置 Env；/model、/config 均仅提供 Act/Plan 两个 scope（Shared 是配置文件中的继承基值，不在菜单中选择），/model 提供模型选择且两行始终显示有效值（未覆盖时继承 Shared 基值），支持 Provider 新增、编辑、删除的 session-only 选择，Shared 会话选择立即生效并优先于 modes.shared.model，{} 或缺省字段表示继承配置，整体 NULL 保留 legacy 语义；/config 配置 Act/Plan 生成参数（思考深度 / 交错思考 / max_tokens / 上下文上限 / 缓存盐）并通过 EnvAware 保存，两个菜单都可在任务运行中打开：session-only 模型选择与 /config 生成参数保存排队到当前轮次结束后生效，/env 与 /model 的 Provider 保存仍需空闲；/cli、/skill 通过 EnvAware 保存，有活动 Env 时写入对应 Env 文件，无活动时回退 legacy Auto；任务 Resume/Fork 重应用进程级显式模型，成功后同步外层 config/client/chat，失败保留原运行时",
+        "查询终端可选能力；通过 /env、/envs 管理本地配置 Env；/model、/config 均仅提供 Act/Plan 两个 scope（Shared 是配置文件中的继承基值，不在菜单中选择），/model 提供模型选择且两行始终显示有效值（未覆盖时继承 Shared 基值），支持 Provider 新增、编辑、删除的 session-only 选择，Shared 会话选择立即生效并优先于 modes.shared.model，{} 或缺省字段表示继承配置，整体 NULL 保留 legacy 语义；/config 配置 Act/Plan 生成参数（思考深度 / 交错思考 / max_tokens / 上下文上限 / 缓存盐）并通过 EnvAware 保存，两个菜单都可在任务运行中打开：session-only 模型选择、/config 生成参数保存与 /model 落盘保存（默认模型 / Provider）都在当前 LLM 请求结束后、下一次请求前生效（进行中的请求沿用旧配置，UI 立即提交显示），/env 切换与 session-only 的 Provider 增删仍需空闲；/cli、/skill 通过 EnvAware 保存，有活动 Env 时写入对应 Env 文件，无活动时回退 legacy Auto；任务 Resume/Fork 重应用进程级显式模型，成功后同步外层 config/client/chat，失败保留原运行时",
         &["/api/tui"],
     ),
 ];

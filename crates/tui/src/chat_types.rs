@@ -1,4 +1,8 @@
+use std::collections::VecDeque;
+
 use ratatui::text::{Line, Span};
+
+use crate::model_session_switch::PendingModelPick;
 
 /// Braille spinner frames shown next to a running subagent header. Matches the
 /// status-bar spinner in `render.rs` so the UI has one consistent motion.
@@ -297,6 +301,12 @@ pub struct ChatView {
     /// see `SidecarPanel`). Cleared on exit (ESC / Ctrl+L) and on `/task`
     /// switches; `None` plus `sidecar_focus == false` is the closed state.
     pub sidecar: Option<SidecarPanel>,
+    /// Session-only `/model` picks queued while a turn runs, in submission
+    /// order. Each is already committed to the display (`queue_session_switch`)
+    /// and leaves the list when the runner's `ModelOverrideApplied` confirms
+    /// it; a refusal restores the snapshot stored with it. Display-only
+    /// bookkeeping, never persisted; a whole-view rebuild starts it empty.
+    pub pending_model_picks: VecDeque<PendingModelPick>,
 }
 
 /// Locates a `Thinking` block's header line for mouse hit-testing.

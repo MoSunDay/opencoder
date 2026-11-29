@@ -23,13 +23,25 @@ Commit: 0abfe0c77
   恢复重放）、
   [entry/](../../../crates/session/src/runner/entry/mod.rs) 入口 future、
   [drain.rs](../../../crates/session/src/runner/drain.rs) 队列消费
-- [src/model_switch.rs](../../../crates/session/src/model_switch.rs) — 运行中模型切换队列
-  `ModelSwitchQueue`（`Arc<Mutex<VecDeque<(ConfigMode, String)>>>`，句柄经 `SessionState`
-  clone 给前端）：前端在 LLM 请求进行中 push pick，runner 在 `run_one_llm_call` 返回后
-  （Ok/Err 均调用，Codex harness `run_turn` 后同样）`apply_queued_model_switches` 逐项走
-  `set_mode_model_override` → `take_model_switch` → 发 display-only 的
-  `SessionEvent::ModelOverrideApplied { mode, model, error }`（`is_ephemeral_frame`，持久化
-  门不落盘）；失败的 pick 携带 error、不中断后续 pick。
+- [src/model_switch.rs](../../../crates/session/src/model_switch.rs) — 请求边界变更队列
+  `ModelSwitchQueue`（`Arc<Mutex<VecDeque<RoundBoundary>>>`，句柄经 `SessionState` clone 给
+  前端；push 永不阻塞、runner 是唯一 drainer）：前端在 LLM 请求进行中 push
+  `RoundBoundary::ModelPick { mode, model }`（`/model` session-only 选择，
+  `queue_model_switch`）或 `RoundBoundary::ConfigReload { config, client }`（已落盘的
+  `/config` 保存，`queue_config_reload`，client 由前端用与 worker 相同的构造器从 config
+  预建），runner 在 `run_one_llm_call` 返回后（Ok/Err 均调用，Codex harness `run_turn` 后
+  同样）`apply_queued_model_switches` 按提交顺序逐项应用，失败项报告 error、不中断后续项：
+  - model pick 走与空闲 `/model` 相同的持久化路径 `set_mode_model_override` →
+    `take_model_switch`（有效模型有变化才发 `ModelSwitch`）→ 发 display-only 的
+    `SessionEvent::ModelOverrideApplied { mode, model, error }`；
+  - config reload 走与 worker 轮次边界 `reload_config` 相同的规则：Shared 基值
+    （`config.model`）变化先 `set_shared_model`，Store 失败只发
+    `ConfigReloadApplied { error: Some(..) }`、运行时保持旧配置；否则
+    `apply_config_reload(config, client)`，有效模型有变化手发 `ModelSwitch`
+    （`apply_config_reload` 会重置去重台账），再发 `ConfigReloadApplied { error: None }`；不在
+    请求边界同步 MCP（工具即将执行），由轮次边界的 `ReloadConfig` 对账完成。
+  两个事件均 `is_ephemeral_frame`（持久化门不落盘）；`pending_model_switches` 返回待应用项
+  数，`drain_round_boundaries` 取走全部待应用项。
 - [src/model.rs](../../../crates/session/src/model.rs) — 按请求解析 Shared/Act/Plan
   有效模型与生成参数；只有精确匹配的内置主 `act`/`plan` agent 使用对应覆盖，
   自定义 agent、build/subagent/workflow 与辅助会话使用 Shared。请求保留完整

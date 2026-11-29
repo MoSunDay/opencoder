@@ -1,5 +1,6 @@
-//! Busy-turn refusal for the worker-acknowledged config outcomes and the
-//! ack-free session-only `/model` pick.
+//! Busy-turn refusal for the worker-acknowledged config outcome (`/env`) and
+//! the ack-free mid-turn paths of the session-only `/model` pick and every
+//! persisted Save.
 //!
 //! The local worker runs a whole LLM turn inside one `process_cmd` and only
 //! drains (and acks) config commands between turns. Awaiting that ack from
@@ -8,15 +9,13 @@
 //! dispatcher gate (`gate_config_menu`) keeps `/env` closed while a turn runs
 //! (see `slash_action_tests`); `handle_model_outcome(.., running)` and
 //! `drain_pending_env(.., running)` are the safety net for a turn that
-//! started while a menu was already open. Two outcomes are exempt from the
-//! refusal: `/model`'s session-only selection is pushed onto the session's
-//! `ModelSwitchQueue` (never the worker command channel), the runner applies
-//! it after the current LLM round and the display commits only on the
-//! resulting `SessionEvent::ModelOverrideApplied` (see
-//! `model_deferred_switch_tests`); and the `/config` Act/Plan generation
-//! Save queues an ack-free reload (see `config_midturn_save_tests`). The
-//! persisted `/model` provider Save (list / provider form) is still refused
-//! before its disk write.
+//! started while a menu was already open. Everything but `ReloadEnv` has an
+//! ack-free path: `/model`'s session-only selection is pushed onto the
+//! session's `ModelSwitchQueue` with an immediate display commit (see
+//! `model_midturn_switch_tests`); every Save (`/config` generation form,
+//! `/model` list / provider form) writes disk, hands the reloaded config to
+//! the same request-boundary queue and commits the outer state at once (see
+//! `config_midturn_save_tests`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,7 +28,7 @@ use crate::app::app_loop::*;
 use crate::chat::{ChatBlock, ChatView};
 use crate::command::EnvCommand;
 use crate::model_menu::{EnvMenu, ModelMenu, ModelOutcome, ProviderList};
-use crate::worker::UiCmd;
+use crate::worker::{ConfigReloadScope, UiCmd};
 use opencoder_core::{Config, ConfigMode, ProviderConfig};
 use opencoder_llm::{ChatStream, MockChatClient};
 
@@ -53,8 +52,9 @@ fn enter() -> KeyEvent {
     KeyEvent::new(KeyCode::Enter, KeyModifiers::empty())
 }
 
-/// Only the three worker-acknowledged outcomes carry a command label; the
-/// local ones (idle / cancel / quit) must stay usable mid-turn (Ctrl+D).
+/// Only the worker-acknowledged `/env` reload carries a refusal label; the
+/// Saves (request-boundary queue), the session-only pick (session queue) and
+/// the local outcomes (idle / cancel / quit) all stay usable mid-turn.
 #[test]
 fn worker_outcome_label_marks_only_worker_acked_outcomes() {
     assert_eq!(worker_outcome_label(&ModelOutcome::Idle), None);
@@ -62,11 +62,12 @@ fn worker_outcome_label_marks_only_worker_acked_outcomes() {
     assert_eq!(worker_outcome_label(&ModelOutcome::Quit), None);
     assert_eq!(
         worker_outcome_label(&ModelOutcome::Save(serde_json::json!({}))),
-        Some("/config")
+        None,
+        "every Save has the ack-free request-boundary path"
     );
     assert_eq!(
         worker_outcome_label(&ModelOutcome::SaveSessionOnly(serde_json::json!({}))),
-        Some("/model")
+        None
     );
     assert_eq!(
         worker_outcome_label(&ModelOutcome::ReloadEnv(
@@ -194,7 +195,7 @@ pub(super) async fn press(
 /// `ModelOverrideApplied`, and the marker says when the switch applies.
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
-async fn session_only_switch_while_running_is_queued_without_worker_command() {
+async fn session_only_switch_while_running_is_queued_and_committed_at_once() {
     let _guard = HOME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let workdir = tmp.path();
@@ -205,7 +206,10 @@ async fn session_only_switch_while_running_is_queued_without_worker_command() {
         true,
         enter(),
         list,
-        ChatView::default(),
+        ChatView {
+            agent: "act".into(),
+            ..Default::default()
+        },
         workdir,
         false,
         &queue,
@@ -229,25 +233,40 @@ async fn session_only_switch_while_running_is_queued_without_worker_command() {
         "mid-turn nothing reaches the serial worker channel: {command:?}"
     );
     assert_eq!(
-        opencoder_session::drain_model_switches(&queue),
-        vec![(ConfigMode::Act, "deepseek/deepseek-chat".to_string())],
-        "the Act pick is queued for the next LLM round boundary"
+        opencoder_session::pending_model_switches(&queue),
+        1,
+        "the Act pick is queued for the next LLM request boundary"
+    );
+    assert_eq!(
+        opencoder_session::drain_round_boundaries(&queue)
+            .into_iter()
+            .map(|boundary| boundary.model_pick())
+            .collect::<Vec<_>>(),
+        vec![Some((
+            ConfigMode::Act,
+            "deepseek/deepseek-chat".to_string()
+        ))]
     );
     assert_eq!(outer.model, "openai/gpt-4o-mini", "outer config untouched");
-    assert!(
-        chat.model_overrides.is_none(),
-        "the display commits only on ModelOverrideApplied"
+    assert_eq!(
+        chat.model, "deepseek/deepseek-chat",
+        "the title shows the pick at once: the next request uses it"
     );
+    assert_eq!(
+        chat.model_overrides
+            .as_ref()
+            .and_then(|o| o.get(ConfigMode::Act)),
+        Some("deepseek/deepseek-chat")
+    );
+    assert_eq!(chat.pending_model_picks.len(), 1);
     assert!(!client_changed, "client untouched");
     let text = markers(&chat).join("\n");
-    assert!(text.contains("queued \u{2192}"), "{text}");
     assert!(
-        text.contains("(applies when the current LLM round ends)"),
+        text.contains("[/model] Act switched (session only) \u{2192} deepseek/deepseek-chat"),
         "{text}"
     );
-    assert!(text.contains("[/model] Act"), "{text}");
+    assert!(text.contains("the next request uses it"), "{text}");
     assert!(!text.contains("Shared"), "{text}");
-    assert!(!text.contains("switched"), "{text}");
     assert!(!text.contains("busy"), "{text}");
 
     // Idle again: the very same keystrokes go through to the worker, and the
@@ -286,13 +305,14 @@ async fn session_only_switch_while_running_is_queued_without_worker_command() {
     );
 }
 
-/// The persisted `/model` provider save (the Shared model a list Save
-/// writes) is refused BEFORE its disk write while a turn runs: the file keeps
-/// the pre-save model, no `ReloadConfig` is sent and the marker names
-/// `/config`. (Only the Act/Plan generation form saves mid-turn.)
+/// The persisted `/model` Shared save (a list Save) while a turn runs: the
+/// disk write is immediate, the reloaded config is handed to the session's
+/// request-boundary queue, the ack-free `ReloadConfig` reconcile still goes
+/// to the worker and the outer state commits at once — the title shows the
+/// new model before the next request starts.
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
-async fn shared_save_while_running_is_refused_before_disk_write() {
+async fn shared_save_while_running_writes_disk_queues_and_commits() {
     let _guard = HOME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let _isolation = opencoder_core::scoped_config_home(tmp.path().join("home"));
@@ -303,6 +323,7 @@ async fn shared_save_while_running_is_refused_before_disk_write() {
         serde_json::to_string(&config()).unwrap(),
     )
     .unwrap();
+    let queue = opencoder_session::ModelSwitchQueue::default();
     let mut list = ProviderList::new(&config());
     list.confirm_save_default = Some(serde_json::json!({"model": "openai/after"}));
     let menu = Some(ModelMenu::List(list));
@@ -314,25 +335,40 @@ async fn shared_save_while_running_is_refused_before_disk_write() {
         ChatView::default(),
         &workdir,
         false,
-        &Default::default(),
+        &queue,
     )
     .await;
     assert!(matches!(flow, LoopFlow::Proceed));
     assert!(menu.is_none(), "the consumed confirm dialog closes");
     assert!(
-        command.is_none(),
-        "no ReloadConfig while running: {command:?}"
+        matches!(
+            &command,
+            Some(UiCmd::ReloadConfig {
+                scope: ConfigReloadScope::Full,
+                ack: None,
+                ..
+            })
+        ),
+        "the turn-boundary reconcile is still queued without an ack: {command:?}"
+    );
+    let queued = opencoder_session::drain_round_boundaries(&queue);
+    assert_eq!(queued.len(), 1, "one request-boundary change");
+    assert!(
+        queued[0].is_config_reload(),
+        "the reload itself travels on the session queue"
     );
     assert_eq!(
         Config::load(&workdir).unwrap().model,
-        "openai/gpt-4o-mini",
-        "disk untouched"
+        "openai/after",
+        "disk write is immediate"
     );
-    assert_eq!(outer.model, "openai/gpt-4o-mini");
-    assert!(!client_changed);
+    assert_eq!(outer.model, "openai/after", "outer config commits at once");
+    assert!(client_changed, "the outer client is rebuilt");
+    assert_eq!(chat.model, "openai/after", "the title follows at once");
     let text = markers(&chat).join("\n");
-    assert!(text.contains("[/config] busy"), "{text}");
-    assert!(!text.contains("saved"), "{text}");
+    assert!(text.contains("[/config] saved"), "{text}");
+    assert!(text.contains("the next request uses it"), "{text}");
+    assert!(!text.contains("busy"), "{text}");
 }
 
 /// The loop-top Env drain is not a keystroke: while a turn runs it neither

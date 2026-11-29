@@ -29,10 +29,49 @@ fn display_overrides(chat: &ChatView, config: &Config, mode: ConfigMode) -> Sess
         })
 }
 
+/// Display fields a queued session-only pick may change. `queue_session_switch`
+/// records one right before committing the pick optimistically, and
+/// `commit_session_switch` restores it when the runner refuses the pick, so a
+/// failure leaves every field exactly as it was.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DisplaySnapshot {
+    model: String,
+    shared_model: String,
+    model_overrides: Option<SessionModelOverrides>,
+}
+
+impl DisplaySnapshot {
+    fn of(chat: &ChatView) -> Self {
+        Self {
+            model: chat.model.clone(),
+            shared_model: chat.shared_model.clone(),
+            model_overrides: chat.model_overrides.clone(),
+        }
+    }
+
+    fn restore(self, chat: &mut ChatView) {
+        chat.model = self.model;
+        chat.shared_model = self.shared_model;
+        chat.model_overrides = self.model_overrides;
+    }
+}
+
+/// A session-only pick queued while a turn runs: already committed to the
+/// display (the runner applies it after the current LLM request) together with
+/// the snapshot taken right before that commit. Held by `ChatView` in
+/// submission order until the runner's `ModelOverrideApplied` confirms or
+/// refuses it. Display-only bookkeeping, never persisted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PendingModelPick {
+    pub(crate) mode: ConfigMode,
+    pub(crate) model: String,
+    pub(crate) snapshot: DisplaySnapshot,
+}
+
 /// Commit one session-only selection into the display metadata. Shared by the
-/// idle (`ApplySession` ack) and mid-turn (`ModelOverrideApplied`) paths so
-/// both end with the exact same `chat.model` / `shared_model` / menu
-/// checkmarks.
+/// idle (`ApplySession` ack), the mid-turn queue commit and the refusal
+/// rollback paths so all end with the exact same `chat.model` /
+/// `shared_model` / menu checkmarks.
 fn commit_display(chat: &mut ChatView, config: &Config, mode: ConfigMode, model: &str) {
     let mut overrides = display_overrides(chat, config, mode);
     let _ = overrides.set(mode, Some(model.to_string()));
@@ -44,15 +83,18 @@ fn commit_display(chat: &mut ChatView, config: &Config, mode: ConfigMode, model:
 /// Queue a session-only model selection while a turn runs. The pick goes
 /// straight onto the session's `ModelSwitchQueue` (never the serial worker
 /// command channel, which is only drained between turns): the runner applies
-/// it when the current LLM round completes and announces it through
+/// it when the current LLM request completes and announces it through
 /// `SessionEvent::ModelOverrideApplied`, which the UI fold turns into
-/// [`commit_session_switch`]. Nothing is committed here, so the status bar
-/// keeps showing the model the in-flight request uses. Provider edits are
-/// refused (they rebuild the client and belong to the idle `/model` path).
+/// [`commit_session_switch`]. The display is committed at once — the next
+/// request already uses the pick, so the title must not lag a round behind the
+/// runtime — and the pre-pick snapshot is kept with the pick so a refusal
+/// restores it. Provider edits are refused (they rebuild the client and
+/// belong to the idle `/model` path).
 pub(crate) fn queue_session_switch(
     json: serde_json::Value,
     queue: &opencoder_session::ModelSwitchQueue,
     chat: &mut ChatView,
+    config: &Config,
 ) {
     if json.get("providers").is_some() {
         marker(
@@ -71,11 +113,17 @@ pub(crate) fn queue_session_switch(
         );
         return;
     };
+    chat.pending_model_picks.push_back(PendingModelPick {
+        mode,
+        model: model.clone(),
+        snapshot: DisplaySnapshot::of(chat),
+    });
     opencoder_session::queue_model_switch(queue, mode, model.clone());
+    commit_display(chat, config, mode, &model);
     marker(
         chat,
         format!(
-            "[/model] {} queued \u{2192} {} (applies when the current LLM round ends)",
+            "[/model] {} switched (session only) \u{2192} {} (the next request uses it; the in-flight request finishes on the previous model)",
             crate::model_scope::mode_name(mode),
             model
         ),
@@ -106,10 +154,14 @@ pub(crate) fn commit_model_override(
     commit_session_switch(chat, config, mode, model, error.map_or(Ok(()), Err));
 }
 
-/// Commit one applied session-only selection into the display metadata: the
-/// same end state as the idle `ApplySession` ack path (`chat.model_overrides`
-/// / `shared_model` / menu checkmarks), so the status bar shows exactly the
-/// model the next request uses. A refused pick keeps every field unchanged.
+/// Reconcile the runner's verdict for one queued pick with the optimistic
+/// display commit. An applied pick only leaves `pending_model_picks` (its
+/// marker went out at queue time). A refused pick restores the snapshot taken
+/// before its commit — so the title goes back to the model the runtime still
+/// uses — and the picks queued behind it are re-applied in submission order,
+/// because the runner applied those regardless of the earlier failure. A
+/// verdict without a matching queued pick (another frontend, a rebuilt view)
+/// commits right here like the idle path.
 pub(crate) fn commit_session_switch(
     chat: &mut ChatView,
     config: &Config,
@@ -117,8 +169,15 @@ pub(crate) fn commit_session_switch(
     model: &str,
     result: Result<(), String>,
 ) {
-    match result {
-        Ok(()) => {
+    let pending = chat
+        .pending_model_picks
+        .iter()
+        .position(|pick| pick.mode == mode && pick.model == model);
+    match (result, pending) {
+        (Ok(()), Some(index)) => {
+            chat.pending_model_picks.remove(index);
+        }
+        (Ok(()), None) => {
             commit_display(chat, config, mode, model);
             marker(
                 chat,
@@ -130,13 +189,33 @@ pub(crate) fn commit_session_switch(
                 false,
             );
         }
-        Err(error) => {
+        (Err(error), index) => {
+            if let Some(index) = index {
+                rollback_pick(chat, config, index);
+            }
             marker(
                 chat,
                 format!("[/model] session-only change failed: {error}; runtime unchanged"),
                 true,
             );
         }
+    }
+}
+
+/// Drop the refused pick at `index`, restore the display it changed and
+/// re-apply every pick still queued behind it (the runtime holds those too).
+fn rollback_pick(chat: &mut ChatView, config: &Config, index: usize) {
+    if let Some(refused) = chat.pending_model_picks.remove(index) {
+        refused.snapshot.restore(chat);
+    }
+    let later: Vec<(ConfigMode, String)> = chat
+        .pending_model_picks
+        .iter()
+        .skip(index)
+        .map(|pick| (pick.mode, pick.model.clone()))
+        .collect();
+    for (mode, model) in later {
+        commit_display(chat, config, mode, &model);
     }
 }
 

@@ -56,11 +56,23 @@ function assertRun(view) {
   return visits;
 }
 
+// The run detail drawer keeps its tab and round selection while a child
+// execution replaces its content, so returning lands on the same round.
 async function openRound(page, round) {
-  const drawer = page.getByRole('dialog', { name: '计划运行详情', exact: true });
-  const entry = drawer.locator('.brain-run-details > .ant-collapse > .ant-collapse-item').filter({ hasText: `第 ${round} 轮 ·` }).first();
-  if (await entry.locator('.ant-collapse-header').getAttribute('aria-expanded') !== 'true') await entry.locator('.ant-collapse-header').click();
+  const drawer = page.locator('.brain-details-drawer').getByRole('dialog');
+  const tab = drawer.getByRole('tab', { name: '执行记录', exact: true });
+  if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
+  const button = drawer.locator('.brain-round-selector button').filter({ hasText: new RegExp(`^第 ${round} 轮 ·`) });
+  if (await button.getAttribute('aria-pressed') !== 'true') await button.click();
   return drawer;
+}
+
+async function openExecution(drawer, executionId) {
+  await drawer.locator('tr').filter({ hasText: executionId }).getByRole('button', { name: '查看执行详情', exact: true }).click();
+  await drawer.locator('.execution-view-full').waitFor();
+  await drawer.getByText('node-owned child result', { exact: false }).last().waitFor();
+  await drawer.getByRole('button', { name: '返回运行详情', exact: true }).click();
+  await drawer.getByRole('tab', { name: '执行记录', exact: true }).waitFor();
 }
 
 async function main() {
@@ -79,7 +91,7 @@ async function main() {
     await page.addInitScript(() => localStorage.setItem('oc_token', 'browser-fixture'));
     await page.goto(base, { waitUntil: 'networkidle' });
     await openPage(page, '大脑调度');
-    await page.getByRole('tab', { name: '工作台' }).waitFor();
+    await page.getByRole('tab', { name: '运行历史' }).waitFor();
     assert.equal(await page.getByRole('button', { name: '创建并执行计划' }).count(), 0);
     await capabilityContracts(page, artifacts);
     await page.getByRole('tab', { name: '计划库' }).click();
@@ -140,11 +152,11 @@ async function main() {
       assert.equal(detail.nodes.flatMap((node) => node.operations).length, event.layer === 1 ? 2 : 1);
     }
     await page.getByRole('button', { name: '查看详情', exact: true }).click();
-    const composer = page.getByRole('dialog', { name: '计划运行详情' }).getByLabel('大脑人工输入');
-    await composer.waitFor();
-    assert(await composer.isDisabled(), 'completed Brain must keep the conversation read-only');
+    const drawer = page.locator('.brain-details-drawer').getByRole('dialog');
+    await drawer.getByRole('tab', { name: '概览', exact: true }).waitFor();
+    // Human input only renders for a non-terminal run after 补充信息 is toggled.
+    assert.equal(await drawer.getByLabel('大脑人工输入').count(), 0, 'completed Brain must keep the conversation read-only');
     await page.setViewportSize({ width: 390, height: 844 });
-    const drawer = page.getByRole('dialog', { name: '计划运行详情' });
     let drawerBox;
     for (let attempt = 0; attempt < 60; attempt++) {
       drawerBox = await drawer.boundingBox();
@@ -158,19 +170,13 @@ async function main() {
     for (const round of [1, 2]) {
       const drawer = await openRound(page, round);
       const operation = view.operations.find((op) => op.round === round && op.node_id === version.plan.nodes[0].node_id);
-      await drawer.getByRole('button', { name: operation.execution_id, exact: true }).click();
-      const executionDrawer = page.getByRole('dialog', { name: '能力执行明细', exact: true });
-      await executionDrawer.locator('.execution-view-full').waitFor();
-      await executionDrawer.getByText('node-owned child result', { exact: false }).last().waitFor();
+      await openExecution(drawer, operation.execution_id);
       assert(details.some((url) => url.endsWith(`/api/executions/${operation.execution_id}`)), 'execution panel must fetch the selected attempt by ID');
-      await executionDrawer.getByRole('button', { name: '返回轮次列表' }).click();
+      assert.equal(await drawer.locator('.brain-round-selector button').filter({ hasText: new RegExp(`^第 ${round} 轮 ·`) }).getAttribute('aria-pressed'), 'true', 'returning from an execution must keep the selected round');
     }
     const finalDrawer = await openRound(page, 2);
     const operator = view.operations.find((op) => op.round === 2 && op.node_id === version.plan.nodes[2].node_id);
-    await finalDrawer.getByRole('button', { name: operator.execution_id, exact: true }).click();
-    const operatorDrawer = page.getByRole('dialog', { name: '能力执行明细', exact: true });
-    await operatorDrawer.locator('.execution-view-full').waitFor();
-    await operatorDrawer.getByText('node-owned child result', { exact: false }).last().waitFor();
+    await openExecution(finalDrawer, operator.execution_id);
     assert(details.some((url) => url.endsWith(`/api/executions/${operator.execution_id}`)), 'Operator panel must fetch its own execution ID');
     await page.screenshot({ path: path.join(artifacts, 'completed.png'), animations: 'disabled' });
     assert.deepEqual(errors, []);

@@ -47,12 +47,31 @@ def build_bundle(root, names=(MAIN, "svc-b", "tool-c"), dirty=False):
     return bundle
 
 
+STUB_SYSTEMCTL = """#!/bin/sh
+printf '%s\\n' "$@" >>"${SYSTEMCTL_LOG:?}"
+if [ -n "${SYSTEMCTL_STATE_FILE:-}" ]; then
+  if [ -f "$SYSTEMCTL_STATE_FILE" ]; then echo "state:$(cat "$SYSTEMCTL_STATE_FILE")" >>"$SYSTEMCTL_LOG"; else echo "state:missing" >>"$SYSTEMCTL_LOG"; fi
+fi
+"""
+UNIT_VERBS = ("stop", "start", "restart", "is-active")
+
+
 def write_stubs(bin_dir, active=True):
-    """systemctl/curl stand-ins: log argv to a file (never stdout) and exit as told by env."""
+    """systemctl/curl stand-ins: log argv to a file (never stdout) and exit as told by env.
+    systemctl appends the content of SYSTEMCTL_STATE_FILE (or 'missing') after every call,
+    so a test can tell whether a marker existed at the moment of the call."""
     bin_dir.mkdir()
     inactive = "" if active else '\n[ "$1" = is-active ] && exit 3'
-    write_executable(bin_dir / "systemctl", f'#!/bin/sh\nprintf "%s\\n" "$@" >>"${{SYSTEMCTL_LOG:?}}"{inactive}\nexit 0\n')
+    write_executable(bin_dir / "systemctl", STUB_SYSTEMCTL + inactive + "\nexit 0\n")
     write_executable(bin_dir / "curl", '#!/bin/sh\nprintf "%s\\n" "$@" >>"${CURL_LOG:?}"\nexit "${CURL_EXIT:-0}"\n')
+
+
+def make_data_dir(tmp_path):
+    """A persistent data directory in its pre-deploy state."""
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "marker").write_text("old\n")
+    return data
 
 
 def scenario(tmp_path, dirty=False, old=(MAIN, "svc-b"), active=True):
@@ -91,6 +110,21 @@ def log_lines(env, name):
 def restarts(env):
     lines = log_lines(env, "SYSTEMCTL_LOG")
     return [lines[i + 1] for i, line in enumerate(lines) if line == "restart"]
+
+
+def systemctl_calls(env):
+    """One argv list per systemctl invocation; the stub's 'state:' line, if any, is the last item."""
+    calls = []
+    for line in log_lines(env, "SYSTEMCTL_LOG"):
+        if line in UNIT_VERBS:
+            calls.append([line])
+        else:
+            calls[-1].append(line)
+    return calls
+
+
+def verbs(env):
+    return [call[0] for call in systemctl_calls(env)]
 
 
 def test_usage_without_command_and_help(tmp_path):
@@ -219,3 +253,89 @@ def test_list_prints_records_with_rollback_command(tmp_path):
     default_line = next(line for line in lines if not line.startswith("t8 "))
     stamp = default_line.split(" ")[0]
     assert stamp.isdigit() and (dest / f"{MAIN}.bak.{stamp}").exists()
+
+
+def test_deploy_with_data_dir_snapshots_after_stop_before_start(tmp_path):
+    bundle, dest, env, _ = scenario(tmp_path)
+    data = make_data_dir(tmp_path)
+    snapshot = tmp_path / "data.pre-deploy-t1"
+    env = {**env, "SYSTEMCTL_STATE_FILE": str(snapshot / "marker")}  # does the snapshot exist when systemctl runs?
+    result = run(*deploy_args(bundle, dest, "--unit", "svc-a.service", "--data-dir", str(data), "--stamp", "t1"), env=env)
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert snapshot.is_dir() and (snapshot / "marker").read_text() == "old\n"
+    record = json.loads((dest / ".opencoder-local-deploy-t1.json").read_text())
+    assert record["data_snapshots"] == {str(data): str(snapshot)}
+    calls = systemctl_calls(env)
+    assert [call[0] for call in calls] == ["stop", "start", "is-active"], calls  # no restart
+    assert calls[0] == ["stop", "svc-a.service", "state:missing"], calls  # stop: no snapshot yet
+    assert calls[1] == ["start", "svc-a.service", "state:old"], calls  # start: snapshot taken
+    assert "data snapshots: " + str(snapshot) in result.stdout
+    listing = run("list", "--dest-dir", str(dest), env=env)
+    assert listing.returncode == 0 and "data-snapshots=1 " in listing.stdout
+
+
+def test_deploy_with_data_dir_requires_unit(tmp_path):
+    bundle, dest, env, _ = scenario(tmp_path)
+    data = make_data_dir(tmp_path)
+    before = (dest / MAIN).read_bytes()
+    result = run(*deploy_args(bundle, dest, "--data-dir", str(data), "--stamp", "t1"), env=env)
+    assert result.returncode == 1 and "--data-dir requires" in result.stderr
+    assert (dest / MAIN).read_bytes() == before and not list(dest.glob("*.bak.*"))
+    assert not list(tmp_path.glob("data.pre-deploy-*")) and log_lines(env, "SYSTEMCTL_LOG") == []
+
+
+def test_deploy_refuses_existing_snapshot_before_any_mutation(tmp_path):
+    bundle, dest, env, _ = scenario(tmp_path)
+    data = make_data_dir(tmp_path)
+    (tmp_path / "data.pre-deploy-t1").mkdir()
+    before = (dest / MAIN).read_bytes()
+    result = run(*deploy_args(bundle, dest, "--unit", "svc-a.service", "--data-dir", str(data), "--stamp", "t1"), env=env)
+    assert result.returncode == 3 and "already exists" in result.stderr
+    assert (dest / MAIN).read_bytes() == before and not list(dest.glob("*.bak.*"))
+    assert log_lines(env, "SYSTEMCTL_LOG") == [] and (data / "marker").read_text() == "old\n"
+
+
+def test_deploy_data_dir_with_no_restart_skips_snapshot(tmp_path):
+    bundle, dest, env, _ = scenario(tmp_path)
+    data = make_data_dir(tmp_path)
+    result = run(*deploy_args(bundle, dest, "--unit", "svc-a.service", "--data-dir", str(data), "--stamp", "t1", "--no-restart"), env=env)
+    output = result.stdout + result.stderr
+    assert result.returncode == 0 and "data snapshots skipped" in output, output
+    assert (dest / MAIN).read_bytes() == (bundle / "bin" / MAIN).read_bytes()
+    assert not list(tmp_path.glob("data.pre-deploy-*")) and log_lines(env, "SYSTEMCTL_LOG") == []
+    assert json.loads((dest / ".opencoder-local-deploy-t1.json").read_text())["data_snapshots"] == {}
+
+
+def test_rollback_restores_data_snapshot_and_binaries(tmp_path):
+    bundle, dest, env, _ = scenario(tmp_path)
+    data = make_data_dir(tmp_path)
+    snapshot = tmp_path / "data.pre-deploy-t1"
+    aside = tmp_path / "data.rollback-aside-t1"
+    result = run(*deploy_args(bundle, dest, "--unit", "svc-a.service", "--data-dir", str(data), "--stamp", "t1"), env=env)
+    assert result.returncode == 0, result.stderr
+    (data / "marker").write_text("new\n")  # the new release migrated the state on first start
+    (data / "migrated.db").write_text("schema 42\n")
+    env = {**env, "SYSTEMCTL_LOG": str(tmp_path / "rollback.log"), "SYSTEMCTL_STATE_FILE": str(data / "marker")}
+    result = run("rollback", "--stamp", "t1", "--dest-dir", str(dest), env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (data / "marker").read_text() == "old\n" and not (data / "migrated.db").exists()
+    assert (aside / "marker").read_text() == "new\n" and (aside / "migrated.db").exists()
+    assert (snapshot / "marker").read_text() == "old\n" and not (snapshot / "migrated.db").exists()
+    assert (dest / MAIN).read_text() == old_binary(MAIN) and (dest / "svc-b").read_text() == old_binary("svc-b")
+    calls = systemctl_calls(env)
+    assert [call[0] for call in calls] == ["stop", "start", "is-active"], calls
+    assert calls[0] == ["stop", "svc-a.service", "state:new"], calls  # stop: migrated state still live
+    assert calls[1] == ["start", "svc-a.service", "state:old"], calls  # start: snapshot restored
+
+
+def test_rollback_with_explicit_data_dir_but_no_snapshot(tmp_path):
+    bundle, dest, env, _ = scenario(tmp_path)
+    data = make_data_dir(tmp_path)
+    assert run(*deploy_args(bundle, dest, "--unit", "svc-a.service", "--stamp", "t1"), env=env).returncode == 0
+    installed = (dest / MAIN).read_bytes()
+    env = {**env, "SYSTEMCTL_LOG": str(tmp_path / "rollback.log")}
+    result = run("rollback", "--stamp", "t1", "--dest-dir", str(dest), "--data-dir", str(data), env=env)
+    assert result.returncode == 1 and "no data snapshot" in result.stderr
+    assert log_lines(env, "SYSTEMCTL_LOG") == [] and not list(tmp_path.glob("data.rollback-aside-*"))
+    assert (dest / MAIN).read_bytes() == installed

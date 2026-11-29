@@ -7,12 +7,18 @@
 # a record (dest-dir/.opencoder-local-deploy-STAMP.json) for `rollback`/`list`.
 # File swaps go through <dest>.new.$$ then rename, like scripts/install.sh.
 #
+# A release may migrate persistent state the first time it runs, so putting the old
+# binary back is not a rollback. --data-dir copies each data directory after the
+# units stopped and before the new binary starts; rollback puts that copy back.
+#
 # Usage:
 #   deploy-local.sh deploy   --bundle DIR [--binaries NAME ...] [--dest-dir DIR]
-#                            [--unit NAME ...] [--probe URL --token-file PATH]...
+#                            [--unit NAME ...] [--data-dir DIR ...]
+#                            [--probe URL --token-file PATH]...
 #                            [--stamp STAMP] [--allow-dirty] [--dry-run] [--no-restart]
 #   deploy-local.sh rollback --stamp STAMP [--dest-dir DIR] [--unit NAME ...]
-#                            [--probe URL --token-file PATH]... [--dry-run] [--no-restart]
+#                            [--data-dir DIR ...] [--probe URL --token-file PATH]...
+#                            [--dry-run] [--no-restart]
 #   deploy-local.sh list     [--dest-dir DIR]
 #
 # Options:
@@ -22,6 +28,13 @@
 #   --dest-dir DIR     Flat destination directory. Default: /usr/local/bin.
 #   --unit NAME        systemd unit to restart and wait for; repeatable.
 #                      rollback without --unit takes the units from the record.
+#   --data-dir DIR     Existing directory of persistent state owned by the units;
+#                      repeatable; requires --unit. deploy: stop units, copy DIR to
+#                      DIR.pre-deploy-STAMP, start units. rollback: move DIR to
+#                      DIR.rollback-aside-STAMP (kept for inspection), copy the
+#                      snapshot back. DIR must be a plain directory that can be
+#                      renamed (no symlink or mount point). Skipped with --no-restart.
+#                      rollback without --data-dir takes the snapshots from the record.
 #   --probe URL        http(s) endpoint to probe after the restart; repeatable.
 #                      Each probe uses the most recently given --token-file.
 #   --token-file PATH  Bearer token file for subsequent probes; never printed.
@@ -29,14 +42,20 @@
 #                      Default for deploy: date +%Y%m%d%H%M%S; required for rollback.
 #   --allow-dirty      Accept binaries reporting git_dirty:true (git_commit must still match).
 #   --dry-run          Print every action, perform none (verification still runs).
-#   --no-restart       Do not restart units.
+#   --no-restart       Do not stop, start or restart units; --data-dir copies are
+#                      skipped as well (a copy of a running unit's state is inconsistent).
 #   -h, --help         Show this help.
+#
+# Record (JSON, one per deploy): schema, stamp, bundle, dest_dir, commit, timestamp,
+#   binaries        {name: backup path or null}
+#   units           [unit, ...]
+#   data_snapshots  {data dir: pre-deploy copy path}; {} when none was taken
 #
 # Environment:
 #   SYSTEMCTL, CURL            Command overrides (PATH stubbing also works).
 #   DEPLOY_LOCAL_RETRY_DELAY   Seconds between retries (default 1).
 #
-# Exit codes: 0 ok | 1 usage | 2 verification | 3 install | 4 restart | 5 probe
+# Exit codes: 0 ok | 1 usage | 2 verification | 3 install or data copy | 4 unit stop/start | 5 probe
 
 set -euo pipefail
 
@@ -60,6 +79,9 @@ MANIFEST_COMMIT=""
 TMP_FILE=""
 binaries=()
 units=()
+data_dirs=() # --data-dir as given; data_paths/data_snaps hold the validated plan
+data_paths=()
+data_snaps=()
 probe_urls=()
 probe_tokens=()
 plan_names=()
@@ -90,6 +112,10 @@ parse_args() {
         need_value "$@"
         [[ -n "$2" && "$2" != -* && "$2" != *[[:space:]]* ]] || usage_error "invalid unit name: '$2'"
         units+=("$2"); shift 2 ;;
+      --data-dir)
+        need_value "$@"
+        [[ -n "$2" ]] || usage_error "invalid data dir: '$2'"
+        data_dirs+=("$2"); shift 2 ;;
       --probe)
         need_value "$@"
         [[ "$2" =~ ^https?://[^[:space:]]+$ ]] || usage_error "invalid probe URL: $2"
@@ -222,18 +248,100 @@ plan_install() {
   done
 }
 
-write_record() { # record path
-  local i entries=()
+# (4) Validate every --data-dir up front: a plain directory with a writable parent
+# whose PATH.pre-deploy-STAMP sibling does not exist yet. Fills data_paths and
+# data_snaps; both stay empty without --data-dir or with --no-restart.
+plan_data_dirs() {
+  local path snap parent i
+  data_paths=(); data_snaps=()
+  [[ ${#data_dirs[@]} -gt 0 ]] || return 0
+  if [[ "$NO_RESTART" == 1 ]]; then
+    log "data snapshots skipped (--no-restart: units keep running, a copy would be inconsistent)"
+    return 0
+  fi
+  for path in "${data_dirs[@]}"; do
+    [[ -d "$path" ]] || die 3 "data dir is not a directory: $path"
+    [[ ! -L "$path" ]] || die 3 "data dir is a symlink; pass the real directory: $path"
+    path="$(cd "$path" && pwd)"
+    snap="$path.pre-deploy-$STAMP"; parent="$(dirname "$path")"
+    [[ -w "$parent" ]] || die 3 "cannot create data snapshot, parent directory is not writable: $parent"
+    [[ ! -e "$snap" && ! -L "$snap" ]] || die 3 "data snapshot for stamp $STAMP already exists: $snap"
+    for i in "${!data_paths[@]}"; do [[ "${data_paths[$i]}" != "$path" ]] || usage_error "--data-dir given twice: $path"; done
+    data_paths+=("$path"); data_snaps+=("$snap")
+  done
+}
+
+# (5) Units are stopped: copy every data dir next to itself. A partial copy is left
+# in place when cp fails; it is not in any record, so rollback never uses it.
+snapshot_data_dirs() {
+  local i path snap
+  for i in "${!data_paths[@]}"; do
+    path="${data_paths[$i]}"; snap="${data_snaps[$i]}"
+    if [[ "$DRY_RUN" == 1 ]]; then log "[dry-run] would snapshot $path -> $snap"; continue; fi
+    [[ ! -e "$snap" && ! -L "$snap" ]] || { echo "$PROGNAME: data snapshot path exists: $snap" >&2; return 1; }
+    log "snapshotting $path -> $snap"
+    cp -a "$path" "$snap" || { echo "$PROGNAME: data snapshot failed: $path" >&2; return 1; }
+  done
+  return 0
+}
+
+# (4) rollback: explicit --data-dir wins over the record. Either way every snapshot
+# must exist and no rollback-aside path may exist yet, all before a unit is stopped.
+plan_rollback_data() {
+  local path snap aside i
+  if [[ ${#data_dirs[@]} -gt 0 ]]; then
+    data_paths=(); data_snaps=()
+    for path in "${data_dirs[@]}"; do
+      [[ -d "$path" && ! -L "$path" ]] || usage_error "--data-dir is not a directory: $path"
+      path="$(cd "$path" && pwd)"; snap="$path.pre-deploy-$STAMP"
+      [[ -d "$snap" && ! -L "$snap" ]] || usage_error "no data snapshot for --data-dir $path (expected $snap)"
+      data_paths+=("$path"); data_snaps+=("$snap")
+    done
+  fi
+  for i in "${!data_paths[@]}"; do
+    path="${data_paths[$i]}"; snap="${data_snaps[$i]}"; aside="$path.rollback-aside-$STAMP"
+    [[ -d "$path" ]] || die 1 "data dir from the deploy record is missing: $path"
+    [[ -d "$snap" && ! -L "$snap" ]] || die 1 "data snapshot from the deploy record is missing: $snap"
+    [[ ! -e "$aside" && ! -L "$aside" ]] || die 3 "rollback-aside path already exists: $aside"
+  done
+}
+
+# (8) Keep the current (possibly migrated) data dir for inspection, then put the
+# pre-deploy copy back under the original path. Both stay inside the parent directory.
+restore_data_dirs() {
+  local i path snap aside
+  for i in "${!data_paths[@]}"; do
+    path="${data_paths[$i]}"; snap="${data_snaps[$i]}"; aside="$path.rollback-aside-$STAMP"
+    if [[ "$DRY_RUN" == 1 ]]; then
+      log "[dry-run] would move $path -> $aside and copy $snap -> $path"; continue
+    fi
+    log "moving $path -> $aside"
+    mv "$path" "$aside" || { echo "$PROGNAME: cannot move data dir aside: $path" >&2; return 1; }
+    log "restoring data snapshot $snap -> $path"
+    cp -a "$snap" "$path" || { echo "$PROGNAME: cannot restore data snapshot: $snap" >&2; return 1; }
+  done
+  return 0
+}
+
+write_record() { # record path; argv groups: name=backup..., "--", units..., "--", path snap...
+  local i entries=() pairs=()
   for i in "${!plan_names[@]}"; do entries+=("${plan_names[$i]}=${plan_backups[$i]}"); done
-  python3 - "$1" "$STAMP" "$BUNDLE" "$DEST_DIR" "$MANIFEST_COMMIT" "${entries[@]}" -- "${units[@]}" <<'PY'
+  for i in "${!data_paths[@]}"; do pairs+=("${data_paths[$i]}" "${data_snaps[$i]}"); done
+  python3 - "$1" "$STAMP" "$BUNDLE" "$DEST_DIR" "$MANIFEST_COMMIT" "${entries[@]}" -- "${units[@]}" -- "${pairs[@]}" <<'PY'
 import datetime, json, os, sys
 record, stamp, bundle, dest_dir, commit = sys.argv[1:6]
 rest = sys.argv[6:]
 split = rest.index("--")
+units = rest[split + 1:]
+pairs = []
+if "--" in units:
+    cut = units.index("--")
+    units, pairs = units[:cut], units[cut + 1:]
 value = {
     "schema": 1, "stamp": stamp, "bundle": bundle, "dest_dir": dest_dir, "commit": commit,
     "binaries": {name: backup or None for name, _, backup in (e.partition("=") for e in rest[:split])},
-    "units": rest[split + 1:], "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    "units": units, "data_snapshots": dict(zip(pairs[0::2], pairs[1::2])),
+    "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
 }
 temporary = f"{record}.tmp.{os.getpid()}"
 with open(temporary, "w", encoding="utf-8") as stream:
@@ -258,21 +366,48 @@ print("\n".join(units))' "$1")" || die 1 "invalid deploy record: $1"
   if [[ -n "$listed" ]]; then mapfile -t units <<<"$listed"; fi
 }
 
-# (6) restart each unit, then wait until systemctl reports it active.
-restart_units() {
-  local unit
-  if [[ "$NO_RESTART" == 1 ]]; then log "unit restarts skipped (--no-restart)"; return 0; fi
+read_record_snapshots() { # record path -> fills data_paths and data_snaps (path and snapshot per line)
+  local listed i
+  listed="$(python3 -c '
+import json, sys
+try:
+    snapshots = json.load(open(sys.argv[1], encoding="utf-8")).get("data_snapshots", {})
+except (OSError, ValueError, AttributeError) as error:
+    sys.exit(f"cannot read deploy record: {error}")
+if not isinstance(snapshots, dict) or not all(isinstance(p, str) and isinstance(s, str) for p, s in snapshots.items()):
+    sys.exit("deploy record has invalid data_snapshots")
+for path, snap in sorted(snapshots.items()):
+    print(path)
+    print(snap)' "$1")" || die 1 "invalid deploy record: $1"
+  data_paths=(); data_snaps=()
+  [[ -n "$listed" ]] || return 0
+  local lines=()
+  mapfile -t lines <<<"$listed"
+  for ((i = 0; i + 1 < ${#lines[@]}; i += 2)); do
+    data_paths+=("${lines[$i]}"); data_snaps+=("${lines[$i + 1]}")
+  done
+}
+
+# (6) Apply a systemctl verb (restart, stop or start) to every unit. restart and
+# start wait until the unit reports active; stop does not. --no-restart skips all.
+unit_action() { # verb
+  local verb="$1" doing="" unit
+  case "$verb" in restart) doing=restarting ;; stop) doing=stopping ;; start) doing=starting ;; esac
+  if [[ "$NO_RESTART" == 1 ]]; then log "unit ${verb}s skipped (--no-restart)"; return 0; fi
   for unit in "${units[@]}"; do
-    if [[ "$DRY_RUN" == 1 ]]; then log "[dry-run] would restart unit: $unit"; continue; fi
-    log "restarting unit: $unit"
-    "$SYSTEMCTL" restart "$unit" || { echo "$PROGNAME: systemctl restart failed for unit: $unit" >&2; return 1; }
-    if ! retry "$RESTART_RETRIES" "$SYSTEMCTL" is-active --quiet "$unit"; then
+    if [[ "$DRY_RUN" == 1 ]]; then log "[dry-run] would $verb unit: $unit"; continue; fi
+    log "$doing unit: $unit"
+    "$SYSTEMCTL" "$verb" "$unit" || { echo "$PROGNAME: systemctl $verb failed for unit: $unit" >&2; return 1; }
+    if [[ "$verb" != stop ]] && ! retry "$RESTART_RETRIES" "$SYSTEMCTL" is-active --quiet "$unit"; then
       echo "$PROGNAME: unit did not become active after $RESTART_RETRIES checks: $unit" >&2
       return 1
     fi
   done
   return 0
 }
+restart_units() { unit_action restart; }
+stop_units() { unit_action stop; }
+start_units() { unit_action start; }
 
 probe_once() { # url token_file
   local args=(-fsS -m 5)
@@ -303,6 +438,7 @@ cmd_deploy() {
   local i name dest backup
   [[ -n "$BUNDLE" ]] || usage_error "deploy requires --bundle DIR"
   [[ -d "$BUNDLE" ]] || die 2 "bundle directory does not exist: $BUNDLE"
+  [[ ${#data_dirs[@]} -eq 0 || ${#units[@]} -gt 0 ]] || usage_error "--data-dir requires at least one --unit (units are stopped around the snapshot)"
   BUNDLE="$(cd "$BUNDLE" && pwd)"
   if [[ ${#binaries[@]} -eq 0 ]]; then binaries=(opencoder-server); fi
   STAMP="${STAMP:-$(date +%Y%m%d%H%M%S)}" # (3)
@@ -310,6 +446,7 @@ cmd_deploy() {
   check_environment
   verify_bundle
   plan_install
+  plan_data_dirs
   for i in "${!plan_names[@]}"; do
     name="${plan_names[$i]}"; dest="$DEST_DIR/$name"; backup="${plan_backups[$i]}"
     if [[ "$DRY_RUN" == 1 ]]; then
@@ -324,17 +461,28 @@ cmd_deploy() {
     log "installing $BUNDLE/bin/$name -> $dest"
     replace_file "$BUNDLE/bin/$name" "$dest" 0755 || fail_with_rollback 3 "install failed: $name"
   done
+  if [[ ${#data_paths[@]} -gt 0 ]]; then
+    # The rename above left the running process on its old binary; it must be stopped
+    # before its state is copied, or the copy would be inconsistent.
+    stop_units || fail_with_rollback 4 "unit stop failed"
+    snapshot_data_dirs || fail_with_rollback 3 "data snapshot failed"
+  fi
   if [[ "$DRY_RUN" == 1 ]]; then log "[dry-run] would write deploy record: $(record_path)"; else
     write_record "$(record_path)" || fail_with_rollback 3 "cannot write deploy record: $(record_path)"
     log "wrote deploy record: $(record_path)"
   fi
-  restart_units || fail_with_rollback 4 "unit restart failed"
+  if [[ ${#data_paths[@]} -gt 0 ]]; then
+    start_units || fail_with_rollback 4 "unit start failed"
+  else
+    restart_units || fail_with_rollback 4 "unit restart failed"
+  fi
   run_probes || fail_with_rollback 5 "probe failed"
   log "deploy summary (stamp $STAMP):"
   for i in "${!plan_names[@]}"; do
     log "  installed $DEST_DIR/${plan_names[$i]} (backup: ${plan_backups[$i]:-none})"
   done
-  log "  units: $(describe_list "${units[@]}") (restarted unless --no-restart)"
+  log "  units: $(describe_list "${units[@]}") (restarted, or stopped and started around the data snapshots; skipped with --no-restart)"
+  log "  data snapshots: $(describe_list "${data_snaps[@]}")"
   log "  probes ok: ${#probe_urls[@]}"
   log "  rollback with: $(rollback_command)"
 }
@@ -349,11 +497,21 @@ cmd_rollback() {
     log "using units from deploy record: $(record_path)"
     read_record_units "$(record_path)"
   fi
+  if [[ ${#data_dirs[@]} -eq 0 && -f "$(record_path)" ]]; then read_record_snapshots "$(record_path)"; fi
+  if [[ ${#data_dirs[@]} -eq 0 && ${#data_paths[@]} -gt 0 ]]; then log "using data snapshots from deploy record: $(record_path)"; fi
   shopt -s nullglob
   candidates=("$DEST_DIR"/*.bak."$STAMP")
   shopt -u nullglob
   for path in "${candidates[@]}"; do if [[ -f "$path" && ! -L "$path" ]]; then restorable+=("$path"); fi; done
   if [[ ${#restorable[@]} -eq 0 ]]; then die 1 "no backup files match stamp $STAMP in $DEST_DIR"; fi
+  plan_rollback_data
+  if [[ ${#data_paths[@]} -gt 0 ]]; then
+    if [[ "$NO_RESTART" == 1 ]]; then
+      log "warning: units keep running while data dirs are restored (--no-restart); the result may be inconsistent"
+    fi
+    stop_units || die 4 "unit stop failed before rollback"
+    restore_data_dirs || die 3 "data restore failed"
+  fi
   for path in "${restorable[@]}"; do
     name="${path#"$DEST_DIR/"}"; name="${name%.bak."$STAMP"}"; dest="$DEST_DIR/$name"
     if [[ "$DRY_RUN" == 1 ]]; then log "[dry-run] would restore $path -> $dest"; continue; fi
@@ -361,12 +519,15 @@ cmd_rollback() {
     replace_file "$path" "$dest" || die 3 "restore failed: $path"
     restored+=("$dest")
   done
-  restart_units || die 4 "unit restart failed after rollback"
+  if [[ ${#data_paths[@]} -gt 0 ]]; then start_units || die 4 "unit start failed after rollback"
+  else restart_units || die 4 "unit restart failed after rollback"; fi
   run_probes || die 5 "probe failed after rollback"
   log "rollback summary (stamp $STAMP): restored $(describe_list "${restored[@]}")"
+  log "  data dirs restored from snapshots: $(describe_list "${data_paths[@]}")"
 }
 
 cmd_list() {
+  [[ ${#data_dirs[@]} -eq 0 ]] || usage_error "--data-dir only applies to deploy and rollback"
   if [[ ! -d "$DEST_DIR" ]]; then log "no deploy records: directory does not exist: $DEST_DIR"; return 0; fi
   python3 - "$DEST_DIR" "$SELF" "$PROGNAME" "$RECORD_PREFIX" <<'PY'
 import json, pathlib, sys
@@ -382,9 +543,11 @@ for path in records:
         print(f"{progname}: {path.name}: invalid record: {error}", file=sys.stderr)
         continue
     units = record.get("units", [])
+    snapshots = record.get("data_snapshots", {})
     unit_args = "".join(f" --unit {unit}" for unit in units)
     binaries = ",".join(record.get("binaries", {})) or "none"
     print(f"{stamp} commit={record.get('commit', '?')} binaries={binaries} units={','.join(units) or 'none'}"
+          f" data-snapshots={len(snapshots) if isinstance(snapshots, dict) else 0}"
           f" rollback: {self} rollback --stamp {stamp} --dest-dir {dest_dir}{unit_args}")
 PY
 }

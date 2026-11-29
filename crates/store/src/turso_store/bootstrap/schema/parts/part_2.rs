@@ -1,4 +1,4 @@
-/// Transaction body of [`bootstrap`]; runs with the write lock already held.
+/// Transaction body of [`bootstrap_bounded`]; runs with the write lock already held.
 ///
 /// Statement order is load-bearing: the pre-migration DDL batch, then the
 /// version check / migrate / set_version branch, then the post-migration
@@ -137,7 +137,7 @@ async fn bootstrap_tx(conn: &Connection, runtime_reporting: bool) -> Result<()> 
 ///
 /// Migrations are idempotent: each `ALTER TABLE ... ADD COLUMN` is guarded by
 /// `add_column_if_absent`, which inspects `PRAGMA table_info` and skips the
-/// column when it is already present. This is important because `bootstrap`
+/// column when it is already present. This is important because `bootstrap_bounded`
 /// always runs the `CREATE TABLE` statements carrying the *full latest* schema,
 /// so a table can already physically carry a column even when `schema_version`
 /// records a stale older version (e.g. a database whose schema_version row was

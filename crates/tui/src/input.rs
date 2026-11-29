@@ -307,14 +307,15 @@ pub fn spawn_input_pump(
 }
 
 /// How long the shutdown drain waits without an event before declaring the
-/// input stream quiet. Key-release reports arrive within tens of milliseconds
-/// of the quitting keypress, so 80 ms absorbs them without delaying exit.
-const DRAIN_QUIET: Duration = Duration::from_millis(80);
+/// input stream quiet. Key-release reports arrive within a few milliseconds
+/// of the quitting keypress (tens under load), so 40 ms absorbs them while
+/// keeping the idle exit well inside the 3 s exit budget.
+const DRAIN_QUIET: Duration = Duration::from_millis(40);
 
 /// Hard cap on the shutdown drain. Bounds the added exit latency even when
 /// input keeps arriving (held key auto-repeat, a drag) so quitting never
 /// feels wedged.
-const DRAIN_CAP: Duration = Duration::from_millis(300);
+const DRAIN_CAP: Duration = Duration::from_millis(150);
 
 /// Quit-path input absorb: quiesce the terminal's reporting modes, then drain
 /// the event channel for a bounded quiet window, discarding everything still
@@ -460,6 +461,21 @@ mod tests {
             "drain must stay bounded by the cap, not by the feeder: {elapsed:?}"
         );
         feeder.abort();
+    }
+
+    /// Production drain windows are part of the 3 s exit budget: the quiet
+    /// window must absorb a key-release report yet stay short, and the cap
+    /// must leave the bulk of the budget for the worker shutdown wait.
+    #[test]
+    fn production_drain_windows_fit_the_exit_budget() {
+        use super::{DRAIN_CAP, DRAIN_QUIET};
+        assert!(
+            DRAIN_QUIET >= Duration::from_millis(20),
+            "must absorb a release report"
+        );
+        assert!(DRAIN_QUIET <= Duration::from_millis(50));
+        assert!(DRAIN_CAP <= Duration::from_millis(200));
+        assert!(DRAIN_CAP > DRAIN_QUIET);
     }
 
     /// A closed channel (pump already gone) must end the drain immediately —

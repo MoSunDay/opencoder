@@ -15,6 +15,14 @@ use turso::Connection;
 
 const ACTIVE_OPERATIONS: usize = 4;
 
+/// Per-statement busy wait on every pooled connection. Cross-process
+/// `BEGIN IMMEDIATE` never waits here (the engine takes that lock with one
+/// non-blocking try; `busy` retries instead), so this only bounds waits on
+/// the engine's own lock collisions such as a commit behind a checkpoint.
+/// Kept short so an interactive caller fails (and the write path retries or
+/// degrades) instead of parking the UI for half a minute.
+const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Why the database is being opened. A writer holds a shared maintenance
 /// lease ([`crate::maintenance_lock`]) on the file-backed database for its
 /// whole lifetime: any number of writers, here or in any other process, open
@@ -298,7 +306,7 @@ impl Database {
 
     async fn new_connection(&self) -> Result<Connection> {
         let conn = self.0.db.connect()?;
-        conn.busy_timeout(std::time::Duration::from_secs(30))?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.execute_batch(
             "PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-65536;",
         )

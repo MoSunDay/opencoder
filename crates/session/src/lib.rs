@@ -15,6 +15,8 @@ pub mod process;
 pub mod prompt;
 pub mod resume;
 pub mod resume_helpers;
+pub mod resume_replay;
+pub mod resume_replay_child;
 pub mod runner;
 pub mod skill_context;
 pub mod skill_lifecycle;
@@ -32,11 +34,13 @@ pub use control_cmd::{
     ControlCmd,
 };
 pub use event_sink::{run_flusher, spawn_checked_event_flusher, spawn_event_flusher, EventSink};
+pub use model::PendingModelPersist;
 pub use model_switch::{
     drain_round_boundaries, mode_from_key, pending_model_switches, queue_config_reload,
     queue_model_switch, ModelSwitchQueue, RoundBoundary,
 };
-pub use resume::{generate_title, resume, resume_and_replay};
+pub use resume::{generate_title, resume, resume_deferred, ResumeRepairs};
+pub use resume_replay::resume_and_replay;
 pub use runner::{run, run_once, run_with_images, run_with_registry, SessionEvent};
 // Sidecar (TUI `/sidecar`): temporary Q&A loop over a context snapshot.
 // Zero persistence; cost flows to the parent as tagged `SidecarUsage` frames.

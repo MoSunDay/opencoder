@@ -10,7 +10,7 @@ use std::time::Instant;
 use anyhow::Result;
 use opencoder_core::{resolve_agent, Config, Endpoint};
 use opencoder_llm::estimate;
-use opencoder_session::SessionState;
+use opencoder_session::{PendingModelPersist, SessionState};
 use opencoder_store::{Delivery, SessionInput, Store, TursoStore};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -42,8 +42,10 @@ pub(crate) fn preferred_explicit_model(cli: Option<&str>, env: Option<&str>) -> 
         .map(str::to_string)
 }
 
-/// Re-apply the winning process-level model after resume. Existing rows persist
-/// model and metadata with rollback on failure; fresh rows retain lazy creation.
+/// Re-apply the winning process-level model after a `/task` switch. Existing
+/// rows persist model and metadata with rollback on failure; fresh rows retain
+/// lazy creation. Startup uses the deferred twin below instead: awaiting two
+/// write transactions here put a contended store on the first-frame path.
 pub(crate) async fn reapply_session_model(
     session: &mut SessionState,
     model: &Option<String>,
@@ -55,6 +57,36 @@ pub(crate) async fn reapply_session_model(
     let changed = session.apply_explicit_model_and_persist(m).await?;
     Ok(changed.then(|| m.clone()))
 }
+
+/// Startup twin of [`reapply_session_model`]: apply the process-level model in
+/// memory and return the durable write instead of awaiting it, so a resumed
+/// row's model + metadata transactions never delay the first frame.
+/// `Some(model)` pairs with a pending write; the model string is what changed.
+pub(crate) fn reapply_session_model_deferred(
+    session: &mut SessionState,
+    model: &Option<String>,
+) -> Option<PendingModelPersist> {
+    session.apply_explicit_model_deferred(model.as_ref()?)
+}
+
+/// Run a deferred model write detached from the caller's critical path.
+/// Best-effort by design: memory already holds the new model and the next
+/// startup re-applies the same explicit model, so a failure is logged, never
+/// surfaced as a startup error.
+pub(crate) fn spawn_model_persist(pending: Option<PendingModelPersist>) {
+    let Some(pending) = pending else {
+        return;
+    };
+    tokio::spawn(async move {
+        if let Err(error) = pending.persist().await {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "deferred explicit-model persist failed; memory keeps the new model and the next startup re-applies it"
+            );
+        }
+    });
+}
+
 /// startup. Selects the provider whose name matches the `model`'s `provider/`
 /// prefix via `Config::resolve_endpoint`, so a `model` like
 /// `deepseek/deepseek-chat` resolves against `providers["deepseek"]` rather

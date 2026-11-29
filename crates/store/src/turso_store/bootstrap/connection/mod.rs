@@ -42,7 +42,10 @@ async fn open_with_reporting(path: &Path, runtime_reporting: bool) -> Result<Dat
         db.write(move |conn| async move {
             schema::apply_connection_pragmas(&conn).await?;
             if runtime_reporting {
-                schema::bootstrap(&conn).await?;
+                // Startup budget: a cold open must not wait out another
+                // instance's long write transaction (the full 120 s begin
+                // budget belongs to background writers, not to a first frame).
+                schema::bootstrap_bounded(&conn, tx::STARTUP_RETRY_BUDGET).await?;
             } else {
                 schema::bootstrap_catalog(&conn).await?;
             }

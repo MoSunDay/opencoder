@@ -173,7 +173,7 @@ async fn replay_skips_cancelled_task_with_existing_tool_result() {
 
     // Call replay_cancelled_tasks (no new input, no pending steers/queues → would
     // normally try to replay the Cancelled child).
-    opencoder_session::resume::replay_cancelled_tasks(&mut session, false).await;
+    opencoder_session::resume_replay::replay_cancelled_tasks(&mut session, false).await;
 
     // The child must NOT have been replayed.
     assert_eq!(
@@ -323,7 +323,7 @@ async fn replay_skips_cancelled_task_answered_in_summarized_head() {
     session.cancel = Some(CancellationToken::new());
 
     let before = session.messages.len();
-    opencoder_session::resume::replay_cancelled_tasks(&mut session, false).await;
+    opencoder_session::resume_replay::replay_cancelled_tasks(&mut session, false).await;
 
     // The child must NOT have been replayed.
     assert_eq!(

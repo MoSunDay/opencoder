@@ -20,7 +20,7 @@ use std::sync::Arc;
 use common::{done_event, mem_store, parent_task_turn, session_meta};
 use opencoder_core::{resolve_agent, Config, ContentBlock, Role};
 use opencoder_llm::{ChatStream, CompletedToolCall, LlmEvent, MockChatClient, Usage};
-use opencoder_session::resume::replay_cancelled_tasks;
+use opencoder_session::resume_replay::replay_cancelled_tasks;
 use opencoder_session::{run, SessionEvent, SessionState};
 use opencoder_store::{SubagentStatus, SubagentTaskRecord};
 use tokio_util::sync::CancellationToken;

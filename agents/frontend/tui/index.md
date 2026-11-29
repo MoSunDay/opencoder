@@ -34,6 +34,23 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   重置取消令牌并携带代数、`TurnDone(String, gen)` 回显同代，app 状态逐 turn
   `turn_gen` 比对，旧代残留的 cancel/act/drain 结果直接丢弃；回合失败以
   per-turn `Arc<AtomicBool>` 去重 Error 事件（runner 已发则不再补发兜底）
+- 启动 / 退出时序预算 — 契约：启动→首帧与所有退出路径 ≤ 3 s；`src/main.rs` 进程入口
+  `boot_clock::mark()`，首帧行 `first frame in Xms` 覆盖参数解析 / 日志初始化 / skill 播种。
+  首帧路径无写事务、无进程 spawn：纯启动不再 `ensure_session_row`（会话行惰性落行）；resume 走
+  `resume_deferred` 返回 `ResumeRepairs`，由 `spawn_repairs` 后台 apply；显式模型走
+  `apply_explicit_model_deferred` 返回 `PendingModelPersist`，由 `spawn_model_persist` 后台写；
+  `run_tui` 开头 `prefetch_tool_deps()` 预热 `tmux -V` 探测（进程级 memo），退出提示不再 spawn。
+  store 层：`PRAGMA busy_timeout` 30 s → 2 s、连接池 `BUSY_TIMEOUT` 2 s；`opencoder_database::busy`
+  新增 `RETRY_BUDGET`（120 s，后台写者）与 `STARTUP_RETRY_BUDGET`（5 s，冷打开 schema bootstrap），
+  `run_tx_bounded` / `begin_with_retry_bounded` / `immediate_with_retry_bounded` 由调用方指定预算、
+  旧 API 委托默认预算；`wal_checkpoint` 的 NULL 列按 0 解码（`checkpoint_stats_from_columns`），
+  不再把连接误判为失败而反复重开；tui.log 改为追加写。退出预算：输入 drain `DRAIN_QUIET` 40 ms /
+  `DRAIN_CAP` 150 ms（原 80/300）→ 最终 flush `FINAL_FLUSH_TIMEOUT` 500 ms（`await_final_flush`，
+  替代裸 `flusher.await`）→ worker 协作退出 `SHUTDOWN_WORKER_TIMEOUT` 1.5 s（原 5 s，超时 abort 并 warn）；
+  `/task` 切换后 `TaskSwitchState.worker` 重绑，退出 join 的是当前 worker。e2e：
+  [tests/tui_startup_exit_timing_e2e.rs](../../../tests/tui_startup_exit_timing_e2e.rs)
+  （真实 pty，缺 `script` 时跳过；见
+  [changelog](../../../features/changelog/2026-11-29/tui-startup-exit-three-second-budget.md)）
 - `src/key_handler.rs`、`src/keymap.rs` — 键盘分发与映射（模式切换门禁）
 - [clear_confirm.rs](../../../crates/tui/src/clear_confirm.rs) — 清空上下文折叠
   （`/act_clear_context`、`/clear_context` 与 plan 下 Shift+Tab）的 TUI 门禁单一来源
@@ -222,9 +239,12 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
 - [task.rs](../../../crates/tui/src/task.rs) — `/task` 列表；行内任务文本优先
   preview，缺失时回退 title；文本经终端安全清洗后按显示宽度判空，二者皆空
   （含仅控制字符/零宽字符）显示 ≥10 列占位；`src/app_submit.rs` 提交
-- `/task`/`/fork` 会话可见性 — 只列出已持久化用户消息的会话（`SessionListItem.has_user_message`，
-  `src/app_bootstrap.rs` 纯 `opencoder tui` 启动即落会话行）；首条用户消息前对两个选择器隐藏，
-  首条用户文本回填 `title`（见 [changelog](../../../features/changelog/2026-11-28/tui-task-hides-empty-sessions-startup-creates-row.md)）
+- `/task`/`/fork` 会话可见性 — 只列出已持久化用户消息的会话（`SessionListItem.has_user_message`），
+  首条用户消息前对两个选择器隐藏；会话行默认惰性创建——纯 `opencoder tui` 启动路径无写事务
+  （`app_bootstrap.rs` 的 `startup_path_performs_no_synchronous_session_writes` 源码级守住），
+  首条持久化记录物化行并由首条用户文本回填 `title`；需要提前落行的前端显式调用
+  `SessionState::ensure_session_row`（见 [changelog](../../../features/changelog/2026-11-28/tui-task-hides-empty-sessions-startup-creates-row.md)，
+  启动落行决策由 [2026-11-29 tui-startup-exit-three-second-budget.md](../../../features/changelog/2026-11-29/tui-startup-exit-three-second-budget.md) 取代）
 - [control_helpers.rs](../../../crates/tui/src/control_helpers.rs) — 复合控制命令组装
 - `src/notepad/` — 全屏文件树 + vim 编辑器
 - `src/vim/` — vim 引擎

@@ -7,7 +7,9 @@ use crate::types::{SessionMeta, TASK_TYPE_AGENT_STEP, TASK_TYPE_PARENT, TASK_TYP
 async fn memory() -> Connection {
     let db = turso::Builder::new_local(":memory:").build().await.unwrap();
     let conn = db.connect().unwrap();
-    schema::bootstrap(&conn).await.unwrap();
+    schema::bootstrap_bounded(&conn, opencoder_database::busy::RETRY_BUDGET)
+        .await
+        .unwrap();
     conn
 }
 

@@ -2186,6 +2186,7 @@ dependencies = [
  "base64",
  "clap",
  "opencoder-core",
+ "opencoder-database",
  "opencoder-local",
  "opencoder-session",
  "opencoder-tui",

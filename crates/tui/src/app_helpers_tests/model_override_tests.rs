@@ -5,7 +5,9 @@ use opencoder_llm::{ChatStream, MockChatClient};
 use opencoder_session::{model::effective_config_for, resume, SessionState};
 use opencoder_store::{SessionMeta, SessionModelOverrides, Store, TursoStore};
 
-use crate::app_helpers::{preferred_explicit_model, reapply_session_model};
+use crate::app_helpers::{
+    preferred_explicit_model, reapply_session_model, reapply_session_model_deferred,
+};
 
 fn config() -> Config {
     Config {
@@ -176,4 +178,93 @@ async fn fresh_explicit_model_remains_lazy_and_mode_aware() {
         Some(&SessionModelOverrides::default())
     );
     assert!(store.get_session("tui-lazy").await.unwrap().is_none());
+}
+
+/// Startup path: the deferred re-apply updates memory at once but writes
+/// nothing until the returned `PendingModelPersist` runs, and running it lands
+/// the same durable state the inline path produces. A no-op model and a lazy
+/// (not yet created) row hand back no write at all.
+#[tokio::test]
+async fn deferred_reapply_writes_only_when_the_pending_persist_runs() {
+    let store = Arc::new(TursoStore::open_memory().await.unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    store
+        .create_session_with_model_overrides(
+            &meta("tui-deferred"),
+            Some(&SessionModelOverrides {
+                act: Some("provider/menu-act".into()),
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap();
+    let mut startup = config();
+    startup.apply_explicit_model("cli/model");
+    let explicit = preferred_explicit_model(Some("cli/model"), None);
+    let mut session = restore(store.clone(), "tui-deferred", startup, dir.path()).await;
+
+    let pending = reapply_session_model_deferred(&mut session, &explicit)
+        .expect("resumed row with a changed model yields a pending write");
+    // Memory is applied synchronously...
+    assert_eq!(session.effective_model(), "cli/model");
+    assert_eq!(
+        session.model_overrides(),
+        Some(&SessionModelOverrides::default())
+    );
+    // ...while disk still carries the stored model until the deferred write runs.
+    async fn on_disk(store: &Arc<TursoStore>) -> (Option<String>, Option<SessionModelOverrides>) {
+        (
+            store
+                .get_session("tui-deferred")
+                .await
+                .unwrap()
+                .unwrap()
+                .model,
+            store
+                .get_session_model_overrides("tui-deferred")
+                .await
+                .unwrap(),
+        )
+    }
+    assert_eq!(
+        on_disk(&store).await,
+        (
+            Some("provider/stored".into()),
+            Some(SessionModelOverrides {
+                act: Some("provider/menu-act".into()),
+                ..Default::default()
+            }),
+        )
+    );
+
+    pending.persist().await.unwrap();
+    assert_eq!(
+        on_disk(&store).await,
+        (
+            Some("cli/model".into()),
+            Some(SessionModelOverrides::default())
+        )
+    );
+
+    // Nothing left to write: same model, or no explicit model at all.
+    assert!(reapply_session_model_deferred(&mut session, &explicit).is_none());
+    assert!(reapply_session_model_deferred(&mut session, &None).is_none());
+
+    // A fresh lazy row applies in memory only; the first record writes it.
+    let fresh_store: Arc<dyn Store> = Arc::new(TursoStore::open_memory().await.unwrap());
+    let mut fresh = SessionState::new(
+        "tui-lazy-deferred",
+        resolve_agent("act").unwrap(),
+        config(),
+        client(),
+        dir.path().to_path_buf(),
+    )
+    .with_store(fresh_store.clone());
+    assert!(reapply_session_model_deferred(&mut fresh, &explicit).is_none());
+    assert_eq!(fresh.effective_model(), "cli/model");
+    assert!(fresh_store
+        .get_session("tui-lazy-deferred")
+        .await
+        .unwrap()
+        .is_none());
 }

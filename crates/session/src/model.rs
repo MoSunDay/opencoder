@@ -71,6 +71,26 @@ async fn persist_model_row(
     Ok(())
 }
 
+/// Durable half of a deferred explicit-model application: the same
+/// model-then-metadata write `apply_explicit_model_and_persist` performs
+/// inline, handed back to the caller so an interactive front end can run it
+/// off its first-frame path.
+#[derive(Clone)]
+pub struct PendingModelPersist {
+    store: Arc<dyn Store>,
+    id: String,
+    model: String,
+    overrides: Option<SessionModelOverrides>,
+}
+
+impl PendingModelPersist {
+    /// Write the already-applied model. Failures are the caller's to report:
+    /// memory holds the new model and the next startup re-applies it anyway.
+    pub async fn persist(self) -> Result<()> {
+        persist_model_row(&self.store, &self.id, &self.model, self.overrides.as_ref()).await
+    }
+}
+
 /// Remove residue only after a creation attempted for a row that was confirmed
 /// absent. Existing rows take the update path and never reach this cleanup.
 async fn compensate_lazy_row(
@@ -196,6 +216,26 @@ impl SessionState {
             }
         }
         Ok(true)
+    }
+
+    /// Startup twin of [`Self::apply_explicit_model_and_persist`]: apply the
+    /// explicit model in memory now and hand the durable write back to the
+    /// caller, so a resumed row's two write transactions never sit on the
+    /// first-frame path. `None` when nothing needs writing: no effective
+    /// change, a lazy (not yet created) row, or no store attached. The
+    /// deferred write cannot roll memory back, so a failure is logged by the
+    /// caller rather than propagated as a startup error.
+    pub fn apply_explicit_model_deferred(&mut self, model: &str) -> Option<PendingModelPersist> {
+        if !self.apply_explicit_model(model) || !self.session_created {
+            return None;
+        }
+        let store = self.store.clone()?;
+        Some(PendingModelPersist {
+            store,
+            id: self.id.clone(),
+            model: model.to_string(),
+            overrides: self.model_overrides.clone(),
+        })
     }
 
     /// Copy model inheritance when a frontend creates a related fresh task.

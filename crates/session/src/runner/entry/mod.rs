@@ -118,7 +118,7 @@ async fn run_with_registry_scoped(
     // user typed new input, cancelled subagents are abandoned, not replayed.
     let has_new_input = !user_text.is_empty() || !images.is_empty();
     if session.harness.harness == opencoder_core::harness::Harness::Opencoder {
-        crate::resume::replay_cancelled_tasks(session, has_new_input).await;
+        crate::resume_replay::replay_cancelled_tasks(session, has_new_input).await;
     }
     // Safety net: any `tool_use` id left dangling by a prior interrupted batch
     // is answered with a synthetic error tool_result, avoiding the provider's

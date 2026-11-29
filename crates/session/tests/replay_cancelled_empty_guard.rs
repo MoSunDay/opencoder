@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use opencoder_core::{resolve_agent, Config, Role};
 use opencoder_llm::{ChatStream, MockChatClient};
-use opencoder_session::resume::replay_cancelled_tasks;
+use opencoder_session::resume_replay::replay_cancelled_tasks;
 use opencoder_session::SessionState;
 use opencoder_store::{SessionMeta, Store, SubagentStatus, SubagentTaskRecord, TursoStore};
 use tokio_util::sync::CancellationToken;

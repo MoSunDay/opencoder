@@ -1,5 +1,5 @@
 //! Regression tests for store concurrency hardening:
-//! - busy_timeout pragma raised to 30 s
+//! - busy_timeout pragma is 2 s (short per-statement wait; BEGIN retries own contention)
 //! - WAL mode configured
 //! - batch INSERT chunked at BATCH_CHUNK to bound transaction size
 //! - concurrent writes do not deadlock
@@ -63,16 +63,18 @@ fn conv_mixed(seed: &str, n: usize) -> Vec<Message> {
         .collect()
 }
 
-/// Verify the busy_timeout pragma is set to 30000 ms on the connection.
+/// Verify the busy_timeout pragma is set to 2000 ms on the connection: a
+/// short per-statement wait so interactive callers fail fast (the write
+/// paths retry `BEGIN IMMEDIATE` on their own) instead of parking the UI.
 #[tokio::test]
-async fn pragma_busy_timeout_is_30000() {
+async fn pragma_busy_timeout_is_2000() {
     let store = TursoStore::open_memory().await.unwrap();
     let conn = store.conn().await.unwrap();
     let mut stmt = conn.prepare("PRAGMA busy_timeout").await.unwrap();
     let mut rows = stmt.query(()).await.unwrap();
     let row = rows.next().await.unwrap().unwrap();
     let timeout: i64 = row.get(0).unwrap();
-    assert_eq!(timeout, 30000, "busy_timeout should be 30000 ms");
+    assert_eq!(timeout, 2000, "busy_timeout should be 2000 ms");
 }
 
 /// Verify file databases use the shared WAL mode.

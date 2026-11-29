@@ -335,6 +335,33 @@ fn send_completed_assistant(
     }
 }
 
+/// Upper bound on awaiting a flusher's final flush at a turn/compaction
+/// boundary. The flusher's writes wait out the store's busy timeout (2 s per
+/// statement) inside the transaction retry loop, so a contended store could
+/// otherwise hold the worker — and with it the exit — far past the 3 s exit
+/// budget. Event-log writes are already warn-and-drop on store failure (the
+/// turn's authoritative text lands via the per-turn `messages` append), so an
+/// over-budget flush is aborted with the same loss profile: at most the tail
+/// of the event log, never a half-written transaction (the pool rolls a
+/// cancelled statement back before reusing the connection).
+const FINAL_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Await the flusher's final flush, bounded by [`FINAL_FLUSH_TIMEOUT`].
+async fn await_final_flush(flusher: tokio::task::JoinHandle<()>, session_id: &str) {
+    let mut flusher = flusher;
+    if tokio::time::timeout(FINAL_FLUSH_TIMEOUT, &mut flusher)
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            session_id,
+            timeout_ms = FINAL_FLUSH_TIMEOUT.as_millis() as u64,
+            "final event flush exceeded its bound; aborting the flusher (event-log tail may be lost)"
+        );
+        flusher.abort();
+    }
+}
+
 /// Fire-and-forget persist a parent-session event to the store so web/SSE
 /// clients can replay sessions driven by the TUI. Awaited (not fire-and-
 /// forget) so the event is durable before the worker proceeds — no loss on
@@ -439,7 +466,7 @@ pub async fn process_cmd(
             // Drop every sender clone so the flusher's channel closes and it
             // performs a final flush — guaranteeing zero event loss this turn.
             drop(sink);
-            let _ = flusher.await;
+            await_final_flush(flusher, &sess.id).await;
             send_completed_assistant(
                 &ui_tx,
                 sess,
@@ -496,7 +523,7 @@ pub async fn process_cmd(
                 }
             }
             drop(sink);
-            let _ = flusher.await;
+            await_final_flush(flusher, &sess.id).await;
             let _ = ui_tx.send(UiEvent::TurnDone(sess.agent.name.clone(), turn));
             false
         }

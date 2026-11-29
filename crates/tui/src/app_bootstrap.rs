@@ -9,12 +9,13 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use opencoder_core::{resolve_agent, Config};
 use opencoder_llm::ChatStream;
-use opencoder_session::SessionState;
+use opencoder_session::{ResumeRepairs, SessionState};
 use opencoder_store::Store;
 use ratatui::backend::CrosstermBackend;
 
 use crate::app_helpers::{
-    open_store, preferred_explicit_model, reapply_session_model, resume_hint,
+    open_store, preferred_explicit_model, reapply_session_model_deferred, resume_hint,
+    spawn_model_persist,
 };
 use crate::copy_wrap::{WrapAwareBackend, WrapPlan};
 use crate::render::Term;
@@ -43,7 +44,9 @@ pub async fn run(opts: &TuiOpts) -> Result<()> {
     let explicit_model = preferred_explicit_model(opts.model.as_deref(), env_model.as_deref());
     let mut config = Config::load(&workdir)?;
     apply_cli_model(&mut config, opts.model.as_deref());
+    let t_store = Instant::now();
     let store: Arc<dyn Store> = open_store(&workdir).await?;
+    let store_ms = t_store.elapsed().as_millis() as u64;
     let stored = if let Some(id) = &opts.session {
         let effective_id = match store.get_subagent_task(id).await? {
             Some(task) if store.get_session(id).await?.is_none() => task.parent_session_id,
@@ -123,9 +126,6 @@ pub async fn run(opts: &TuiOpts) -> Result<()> {
         };
     let config_client_ms = t_config_client.elapsed().as_millis() as u64;
 
-    let t_store = Instant::now();
-    let store_ms = t_store.elapsed().as_millis() as u64;
-
     // Mirror ts-owned sessions into the central ts registry (`<data_root>/ts.db`)
     // when one exists; a pure tui/run with no ts usage is unaffected.
     let t_mirror = Instant::now();
@@ -175,15 +175,20 @@ pub async fn run(opts: &TuiOpts) -> Result<()> {
                 .unwrap_or_else(|| id.clone());
             // Pure data load — startup must not block re-running pending
             // subagents (minutes-scale). `replay_cancelled_tasks` on the
-            // next user turn owns the replay, mirroring `/task` switches.
-            opencoder_session::resume::resume(
+            // next user turn owns the replay, mirroring `/task` switches. The
+            // durable repairs (stuck-child cancel marks, synthesized dangling
+            // tool results) are idempotent, so they run detached rather than
+            // putting two write transactions before the first frame.
+            let (session, repairs) = opencoder_session::resume::resume_deferred(
                 store.clone(),
                 &effective_id,
                 config.clone(),
                 client.clone(),
                 workdir.clone(),
             )
-            .await?
+            .await?;
+            spawn_repairs(store.clone(), &effective_id, repairs);
+            session
         }
     } else {
         // Plain fresh startup. Fresh-session agent choice: --agent >
@@ -193,20 +198,21 @@ pub async fn run(opts: &TuiOpts) -> Result<()> {
         let agent = resolve_agent(&agent_name)
             .or_else(|| resolve_agent("act"))
             .context("agent")?;
-        let mut session = SessionState::new(
+        // Lazy row: the first persisted record materializes the row (see
+        // `SessionState::persist`). An eager insert here put a write
+        // transaction on the first-frame path, where a concurrent writer on
+        // the same workdir's store delayed startup by the busy-timeout.
+        // Nothing on the startup path needs the row: the id is already
+        // known in memory, and an empty row would be hidden from `/task`
+        // and `/fork` anyway (`has_user_message` gates both pickers).
+        SessionState::new(
             opencoder_session::runner::new_id(),
             agent,
             config.clone(),
             client.clone(),
             workdir.clone(),
         )
-        .with_store(store.clone());
-        // The durable row is created eagerly, before the first user input,
-        // so the session id resolves from the first frame on. The empty row
-        // stays hidden from `/task` and `/fork` until its first user message:
-        // `SessionListItem::has_user_message` gates both pickers.
-        session.ensure_session_row().await?;
-        session
+        .with_store(store.clone())
     };
     session.harness.literal_mentions = true;
     if stored.is_some() && session.harness.remote.is_none() {
@@ -231,15 +237,17 @@ pub async fn run(opts: &TuiOpts) -> Result<()> {
     let session_ms = t_session.elapsed().as_millis() as u64;
 
     // Re-apply the same environment/CLI winner after resume restored the stored
-    // model. The session helper persists both fields and propagates failures.
+    // model. Memory is updated synchronously; the two durable writes (model,
+    // then metadata) run detached so a contended store cannot hold the first
+    // frame. Fresh rows stay lazy and produce no write at all.
     let local = session.harness.remote.is_none();
-    reapply_session_model(
+    let pending_model = reapply_session_model_deferred(
         &mut session,
         &explicit_model
             .clone()
             .filter(|_| harness == opencoder_core::harness::Harness::Opencoder && local),
-    )
-    .await?;
+    );
+    spawn_model_persist(pending_model);
 
     let session_id = session.id.clone();
     // The resumed SessionState is authoritative: its durable Shared model and
@@ -368,11 +376,33 @@ impl Drop for ActiveTerminal {
     }
 }
 
+/// Durable resume repairs run detached: every failure is logged inside
+/// `ResumeRepairs::apply` and both repairs are re-derived by the next resume
+/// when missed, so a slow or contended store never delays the first frame.
+fn spawn_repairs(store: Arc<dyn Store>, session_id: &str, repairs: ResumeRepairs) {
+    if repairs.is_empty() {
+        return;
+    }
+    let session_id = session_id.to_string();
+    tokio::spawn(async move {
+        repairs.apply(store, &session_id).await;
+    });
+}
+
+/// Upper bound on the cooperative worker shutdown wait. A quitting turn
+/// normally finishes cancelling well inside this; a tool or subagent that
+/// ignores cancellation is aborted instead of holding the terminal hostage.
+/// Together with the input drain this keeps every exit under the 3 s budget.
+pub(super) const SHUTDOWN_WORKER_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_millis(1500);
+
 /// Disarm the liveness supervisor and bound the worker shutdown wait.
 ///
 /// Called after the main event loop exits. The `cmd_tx` drop signals the
-/// worker to stop; the 5-second timeout prevents a frozen terminal if a
-/// tool or subagent ignores the cancellation.
+/// worker to stop; a worker still running after [`SHUTDOWN_WORKER_TIMEOUT`]
+/// is aborted. Aborting is safe: the event flusher's store writes are
+/// transactional (a cancelled write rolls back, never half-lands), and the
+/// worst case loses the final events of a turn the user already abandoned.
 pub(super) async fn finish(
     supervisor_active: &std::sync::atomic::AtomicBool,
     cmd_tx: tokio::sync::mpsc::Sender<crate::worker::UiCmd>,
@@ -382,17 +412,21 @@ pub(super) async fn finish(
     supervisor_active.store(false, Ordering::Relaxed);
     drop(cmd_tx);
     let mut worker = worker;
-    if tokio::time::timeout(std::time::Duration::from_secs(5), &mut worker)
+    if tokio::time::timeout(SHUTDOWN_WORKER_TIMEOUT, &mut worker)
         .await
         .is_err()
     {
+        tracing::warn!(
+            timeout_ms = SHUTDOWN_WORKER_TIMEOUT.as_millis() as u64,
+            "worker ignored shutdown; aborting it"
+        );
         worker.abort();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_cli_model, finish};
+    use super::{apply_cli_model, finish, SHUTDOWN_WORKER_TIMEOUT};
 
     #[test]
     fn cli_model_precedes_every_configured_mode() {
@@ -445,7 +479,7 @@ mod tests {
     }
 
     /// Stalled exit path: if the worker ignores cancellation, `finish` aborts
-    /// it within its bounded 5 s timeout instead of hanging forever.
+    /// it within `SHUTDOWN_WORKER_TIMEOUT` instead of hanging forever.
     #[tokio::test]
     async fn finish_aborts_stalled_worker_within_bound() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -464,10 +498,50 @@ mod tests {
         let elapsed = start.elapsed();
 
         assert!(
-            elapsed < Duration::from_secs(8),
-            "finish should abort stalled worker within bound, took {:?}",
-            elapsed
+            elapsed >= SHUTDOWN_WORKER_TIMEOUT,
+            "the cooperative grace window must actually elapse: {elapsed:?}"
+        );
+        assert!(
+            elapsed < SHUTDOWN_WORKER_TIMEOUT + Duration::from_millis(500),
+            "finish should abort a stalled worker right after the bound, took {elapsed:?}"
         );
         assert!(!supervisor_active.load(Ordering::Relaxed));
+    }
+
+    /// The exit budget is a hard product requirement: input drain
+    /// (`input::DRAIN_CAP`) plus the worker grace window must leave room for
+    /// terminal restore inside 3 s.
+    #[test]
+    fn shutdown_grace_window_fits_the_three_second_exit_budget() {
+        assert!(SHUTDOWN_WORKER_TIMEOUT <= std::time::Duration::from_secs(2));
+        assert_eq!(
+            SHUTDOWN_WORKER_TIMEOUT,
+            std::time::Duration::from_millis(1500)
+        );
+    }
+
+    /// Startup path contract: the synchronous session-row insert, the inline
+    /// model persist and the inline resume repairs were each a write
+    /// transaction on the first-frame path. None may return to the
+    /// production half of this file (the test half is excluded so its own
+    /// literals cannot satisfy the check).
+    #[test]
+    fn startup_path_performs_no_synchronous_session_writes() {
+        let source = include_str!("app_bootstrap.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        assert!(
+            !production.contains("ensure_session_row("),
+            "startup must not insert the session row eagerly; `persist` creates it lazily"
+        );
+        assert!(
+            !production.contains("reapply_session_model("),
+            "startup must use `reapply_session_model_deferred` + `spawn_model_persist`"
+        );
+        assert!(
+            !production.contains("resume::resume("),
+            "startup must use `resume_deferred` and hand repairs to `spawn_repairs`"
+        );
+        assert!(production.contains("spawn_repairs("));
+        assert!(production.contains("spawn_model_persist("));
     }
 }

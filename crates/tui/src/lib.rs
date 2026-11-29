@@ -146,5 +146,8 @@ pub fn fresh_agent_name(opts: &TuiOpts, config: &Config) -> String {
 pub async fn run_tui(opts: &TuiOpts) -> Result<()> {
     #[cfg(windows)]
     opencoder_session::tools::command::host::program().await?;
+    // The exit tips probe `tmux -V`; warm that memo now, off the critical
+    // path, so shutdown never spawns a process after the terminal restores.
+    opencoder_core::prefetch_tool_deps();
     app::run(opts).await
 }

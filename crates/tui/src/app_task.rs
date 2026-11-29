@@ -37,6 +37,11 @@ pub(crate) struct TaskSwitchState {
     pub model: String,
     pub compaction_threshold: u64,
     pub context_limit: u64,
+    /// Join handle of the freshly spawned worker. The caller installs it as
+    /// the live worker so `finish` joins the RIGHT task at exit: the handle
+    /// from startup is already finished after a switch, so awaiting it let
+    /// the active worker — possibly mid-write — be torn down by process exit.
+    pub worker: tokio::task::JoinHandle<()>,
 }
 
 fn task_switch_state(session: &SessionState) -> TaskSwitchState {
@@ -48,6 +53,9 @@ fn task_switch_state(session: &SessionState) -> TaskSwitchState {
         model: session.effective_model(),
         compaction_threshold: session.config.compaction.context_threshold,
         context_limit: session.effective_context_limit(),
+        // Placeholder until the worker is spawned below; every success path
+        // overwrites it before `switch_state` is returned.
+        worker: tokio::spawn(async {}),
     }
 }
 
@@ -220,7 +228,7 @@ pub(crate) async fn switch_session(
         crate::app_helpers::reapply_session_model(&mut new_session, explicit_model).await?;
         new_session.client = new_client;
     }
-    let switch_state = task_switch_state(&new_session);
+    let mut switch_state = task_switch_state(&new_session);
     if !chat.remote {
         cancel.cancel();
     }
@@ -260,7 +268,7 @@ pub(crate) async fn switch_session(
     // the NEW worker's event channel, before that channel/session move.
     *sidecar_ask =
         crate::sidecar_ui::spawn_actor(&session_for_worker, ntx.clone(), Some(store.clone()));
-    spawn_task(session_for_worker, n_cmd_rx, ntx);
+    switch_state.worker = spawn_task(session_for_worker, n_cmd_rx, ntx);
     // Σ subtask registry tokens of the session being switched AWAY from
     // (`session_id` is still the old id here): the dormant-growth baseline
     // stored in its snapshot for the restore floor.

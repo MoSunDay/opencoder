@@ -1,9 +1,12 @@
-//! Front-ends that need the durable session row before the first message
-//! (a plain TUI startup) call `SessionState::ensure_session_row`. The row is
-//! created once, idempotently, and the listing reports it as carrying no user
-//! message until one is persisted - which is what keeps it out of `/task`.
-//! The row starts untitled (no user text exists yet); the first persisted user
-//! message backfills `title` through the regular persist path.
+//! Session-row creation timing. The default is LAZY: a session built with a
+//! store writes nothing until its first record, and that record materializes
+//! the row (a plain TUI startup relies on this - no write transaction sits on
+//! its first-frame path). Front-ends that do need the durable row before the
+//! first message call `SessionState::ensure_session_row`: the row is created
+//! once, idempotently, and the listing reports it as carrying no user message
+//! until one is persisted - which is what keeps it out of `/task`.
+//! Either way the row starts untitled (no user text exists yet); the first
+//! persisted user message backfills `title` through the regular persist path.
 
 mod support;
 
@@ -164,4 +167,29 @@ async fn resumed_empty_startup_row_still_backfills_its_title() {
         Some("after resume"),
         "a titled row is not pending again"
     );
+}
+
+/// Plain TUI startup is lazy: a session built with a store but never
+/// `ensure`d writes nothing until its first record, and that record
+/// materializes exactly one row - visible (it carries the user message) and
+/// titled. Startup therefore has no write transaction to wait on, even when
+/// another process holds the store's write lock.
+#[tokio::test]
+async fn plain_startup_stays_lazy_until_the_first_record() {
+    let store = memory_store().await;
+    let mock: Arc<dyn ChatStream> = Arc::new(MockChatClient::new());
+    let (_dir, session) = agent_with(mock);
+    let id = session.id.clone();
+    let mut session = session.with_store(store.clone());
+
+    assert!(store.get_session(&id).await.unwrap().is_none());
+    assert_eq!(listed(&store, &id).await, None);
+
+    session.record(Message::user("u1", "first prompt")).await;
+
+    assert_eq!(listed(&store, &id).await, Some((1, true)));
+    let meta = store.get_session(&id).await.unwrap().expect("row exists");
+    assert_eq!(meta.title.as_deref(), Some("first prompt"));
+    assert_eq!(meta.agent.as_deref(), Some("act"));
+    assert_eq!(meta.model.as_deref(), Some(session.config.model.as_str()));
 }

@@ -212,13 +212,33 @@ async fn wal_checkpoint_passive(connection: turso::Connection) -> Result<Checkpo
             stats.is_none(),
             "wal_checkpoint returned more than one result row"
         );
-        stats = Some(CheckpointStats {
-            busy: row.get::<i64>(0)? != 0,
-            log_pages: row.get::<i64>(1)?,
-            checkpointed_pages: row.get::<i64>(2)?,
-        });
+        // The engine reports NULL for a column it could not determine (no
+        // WAL yet, a pass that touched nothing). Reading `i64` turns that
+        // into "Conversion failure: Null value", which `run_pass` treats as
+        // a failed pass: it discards the connection and the next pass
+        // reconnects, so every pass fails and the handle keeps churning
+        // connections while a writer holds the lock. NULL reads as 0.
+        stats = Some(checkpoint_stats_from_columns(
+            row.get::<Option<i64>>(0)?,
+            row.get::<Option<i64>>(1)?,
+            row.get::<Option<i64>>(2)?,
+        ));
     }
     stats.context("wal_checkpoint returned no result row")
+}
+
+/// Pure column decode for one `PRAGMA wal_checkpoint` row: `busy` is true
+/// only for a non-zero value, and a NULL in any column counts as 0.
+fn checkpoint_stats_from_columns(
+    busy: Option<i64>,
+    log_pages: Option<i64>,
+    checkpointed_pages: Option<i64>,
+) -> CheckpointStats {
+    CheckpointStats {
+        busy: busy.unwrap_or(0) != 0,
+        log_pages: log_pages.unwrap_or(0),
+        checkpointed_pages: checkpointed_pages.unwrap_or(0),
+    }
 }
 
 /// One gated pass on `handle`: below the threshold nothing is done; otherwise
@@ -283,6 +303,37 @@ mod tests {
         let handle = Arc::new(CheckpointHandle::standalone(path, database, lease));
         handle.prime().await.expect("prime checkpoint connection");
         handle
+    }
+
+    /// Every NULL column decodes as 0 / not busy: a pass that reports NULL
+    /// (nothing checkpointed yet) is a successful pass, never a conversion
+    /// failure that makes the handle discard and reopen its connection.
+    #[test]
+    fn null_checkpoint_columns_decode_as_zero() {
+        assert_eq!(
+            checkpoint_stats_from_columns(None, None, None),
+            CheckpointStats {
+                busy: false,
+                log_pages: 0,
+                checkpointed_pages: 0,
+            }
+        );
+        assert_eq!(
+            checkpoint_stats_from_columns(Some(1), None, Some(7)),
+            CheckpointStats {
+                busy: true,
+                log_pages: 0,
+                checkpointed_pages: 7,
+            }
+        );
+        assert_eq!(
+            checkpoint_stats_from_columns(Some(0), Some(12), Some(3)),
+            CheckpointStats {
+                busy: false,
+                log_pages: 12,
+                checkpointed_pages: 3,
+            }
+        );
     }
 
     /// A handle is bound to its pool, not to the path: once that pool is

@@ -600,3 +600,45 @@ async fn ordered_forwarder_backpressures_without_losing_reliable_events() {
     ));
     forwarder.await.unwrap();
 }
+
+// ── Final flush bound (turn / compaction boundary) ──
+
+/// A flusher that finishes is simply awaited; one that stalls on a contended
+/// store is aborted right after `FINAL_FLUSH_TIMEOUT`, so the turn boundary
+/// (and with it the exit) cannot be held past the 3 s exit budget.
+#[tokio::test]
+async fn final_flush_wait_is_bounded() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let flushed = Arc::new(AtomicBool::new(false));
+    let flagged = flushed.clone();
+    let flusher = tokio::spawn(async move {
+        flagged.store(true, Ordering::Relaxed);
+    });
+    await_final_flush(flusher, "session").await;
+    assert!(
+        flushed.load(Ordering::Relaxed),
+        "a finishing flusher runs to completion"
+    );
+
+    let stalled = tokio::spawn(std::future::pending::<()>());
+    let started = Instant::now();
+    await_final_flush(stalled, "session").await;
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= FINAL_FLUSH_TIMEOUT,
+        "the grace window must elapse before aborting: {elapsed:?}"
+    );
+    assert!(
+        elapsed < FINAL_FLUSH_TIMEOUT + Duration::from_millis(500),
+        "a stalled flusher must be aborted right after the bound: {elapsed:?}"
+    );
+}
+
+/// The flush bound is part of the exit budget: it must leave the bulk of the
+/// 3 s to the worker shutdown wait (`app_bootstrap::SHUTDOWN_WORKER_TIMEOUT`).
+#[test]
+fn final_flush_bound_fits_the_exit_budget() {
+    assert!(FINAL_FLUSH_TIMEOUT <= std::time::Duration::from_millis(600));
+}

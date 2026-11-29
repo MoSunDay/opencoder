@@ -402,7 +402,7 @@ async fn replay_cancelled_tasks_skips_children_when_cancel_token_fired() {
     token.cancel();
     session.cancel = Some(token);
 
-    opencoder_session::resume::replay_cancelled_tasks(&mut session, false).await;
+    opencoder_session::resume_replay::replay_cancelled_tasks(&mut session, false).await;
 
     assert_eq!(
         mock.call_count(),
@@ -476,7 +476,7 @@ async fn replay_cancelled_tasks_runs_children_when_token_not_fired() {
 
     session.cancel = Some(CancellationToken::new());
 
-    opencoder_session::resume::replay_cancelled_tasks(&mut session, false).await;
+    opencoder_session::resume_replay::replay_cancelled_tasks(&mut session, false).await;
 
     assert_eq!(
         mock.call_count(),
@@ -578,7 +578,7 @@ async fn replay_cancelled_tasks_abandons_when_steer_pending() {
     // Fresh (uncancelled) token — this is the drain turn after a steer-submit.
     session.cancel = Some(CancellationToken::new());
 
-    opencoder_session::resume::replay_cancelled_tasks(&mut session, false).await;
+    opencoder_session::resume_replay::replay_cancelled_tasks(&mut session, false).await;
 
     // The child must NOT be replayed.
     assert_eq!(
@@ -672,7 +672,7 @@ async fn replay_cancelled_tasks_abandons_when_new_input_submitted() {
     session.cancel = Some(CancellationToken::new());
 
     // has_new_input=true simulates the TUI submitting a new prompt.
-    opencoder_session::resume::replay_cancelled_tasks(&mut session, true).await;
+    opencoder_session::resume_replay::replay_cancelled_tasks(&mut session, true).await;
     // The child must NOT be replayed.
     assert_eq!(
         mock.call_count(),

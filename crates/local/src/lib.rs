@@ -342,12 +342,15 @@ pub fn tui_log_path() -> Option<PathBuf> {
 }
 
 /// Initialise the global tracing subscriber.
-/// `file_sink`, when `Some`, directs log output to that file (truncated on
-/// start). This is required for the TUI: the alternate screen + raw mode mean
-/// any log written to stdout/stderr overlays the interface as garbage text
-/// (e.g. the "WARN stream finished early" line). Headless commands pass `None`,
-/// in which case logging goes to a best-effort temp file -- never stdout/stderr
-/// -- so the subscriber can never corrupt a terminal regardless of context.
+/// `file_sink`, when `Some`, directs log output to that file, appended to
+/// (never truncated): every process start keeps the previous run's `first
+/// frame` / shutdown lines, and two processes sharing one sink no longer
+/// overwrite each other's bytes with NUL holes. This is required for the TUI:
+/// the alternate screen + raw mode mean any log written to stdout/stderr
+/// overlays the interface as garbage text (e.g. the "WARN stream finished
+/// early" line). Headless commands pass `None`, in which case logging goes to
+/// a best-effort temp file -- never stdout/stderr -- so the subscriber can
+/// never corrupt a terminal regardless of context.
 pub fn init_logging(verbose: bool, file_sink: Option<&Path>) {
     let default_filter = if verbose {
         "debug"
@@ -357,12 +360,12 @@ pub fn init_logging(verbose: bool, file_sink: Option<&Path>) {
     let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default_filter));
 
-    let file = file_sink.and_then(|p| std::fs::File::create(p).ok());
+    let file = file_sink.and_then(|p| open_log_append(p).ok());
     // Only attempt the temp fallback when the primary sink is unavailable, so
     // the happy path never creates a stray file in the temp dir.
     let temp = file
         .is_none()
-        .then(|| std::fs::File::create(fallback_log_path()).ok())
+        .then(|| open_log_append(&fallback_log_path()).ok())
         .flatten();
     let dest = log_dest(file.is_some(), temp.is_some());
     let writer: Box<dyn std::io::Write + Send> = match dest {
@@ -380,6 +383,24 @@ pub fn init_logging(verbose: bool, file_sink: Option<&Path>) {
 /// Best-effort fallback log file when no primary sink was provided/usable.
 fn fallback_log_path() -> PathBuf {
     std::env::temp_dir().join("opencoder-tui.log")
+}
+
+/// Open (creating if absent) a log file for appending. Missing parent
+/// directories are created first, so a brand-new HOME reaches this sink on
+/// its very first start (the `<data_local_dir>/opencoder/` directory is only
+/// created later by the store, and without this the TUI would silently fall
+/// back to the temp file). An existing parent directory is left untouched.
+/// Each line is written with one `write` call under the subscriber's mutex,
+/// so appends from several processes interleave at line granularity instead
+/// of clobbering.
+fn open_log_append(path: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
 }
 
 /// Which log writer strategy to use -- pure decision extracted for testability.
@@ -423,6 +444,44 @@ mod tests {
     #[test]
     fn log_dest_discards_only_when_both_unavailable() {
         assert_eq!(log_dest(false, false), LogDest::Discard);
+    }
+
+    /// The sink appends: a second open keeps the previous run's bytes (the
+    /// `first frame` line of an earlier start must survive the next start).
+    #[test]
+    fn log_sink_appends_instead_of_truncating() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tui.log");
+        {
+            use std::io::Write;
+            let mut first = open_log_append(&path).unwrap();
+            first.write_all(b"first frame in 1ms\n").unwrap();
+        }
+        {
+            use std::io::Write;
+            let mut second = open_log_append(&path).unwrap();
+            second.write_all(b"first frame in 2ms\n").unwrap();
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text, "first frame in 1ms\nfirst frame in 2ms\n");
+    }
+
+    /// A fresh HOME has no `<data_local_dir>/opencoder/` yet when logging is
+    /// initialised (the store creates it later): the sink must create the parent
+    /// itself instead of silently falling back to the temp file.
+    #[test]
+    fn log_sink_creates_missing_parent_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data/opencoder/tui.log");
+        {
+            use std::io::Write;
+            let mut sink = open_log_append(&path).unwrap();
+            sink.write_all(b"first frame in 1ms\n").unwrap();
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "first frame in 1ms\n"
+        );
     }
 
     // -- `daemon` parse contract -------------------------------------------

@@ -3,6 +3,10 @@ use clap::Parser;
 use opencoder_local::{init_logging, Cli, Command};
 
 fn main() -> Result<()> {
+    // Boot clock for the TUI's "first frame in Xms" line: mark at process
+    // entry so the latency covers argument parsing, logging setup and skill
+    // seeding too, not just `run_tui`. First call wins; later marks no-op.
+    opencoder_tui::boot_clock::mark();
     let internal: Vec<_> = std::env::args_os().skip(1).collect();
     if internal
         .first()
@@ -30,7 +34,8 @@ async fn run() -> Result<()> {
 
     // The TUI runs in the alternate screen + raw mode, so any log line written
     // to stdout/stderr overlays the interface as garbage. Route TUI logs to a
-    // file instead; headless commands keep logging on stdout.
+    // file instead; headless commands pass `None` and log to a best-effort
+    // temp file -- never the terminal.
     let is_tui = matches!(cli.command, Some(Command::Tui) | Some(Command::Ts { .. }))
         || (cli.command.is_none() && cli.prompt.is_empty() && cli.cmd.is_none());
     let log_sink = if is_tui {

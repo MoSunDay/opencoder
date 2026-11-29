@@ -4,7 +4,7 @@ pub(crate) const SCHEMA_VERSION: i64 = 42;
 
 // FULL durability is supported by Turso; NORMAL is not.
 const PRAGMAS: &[&str] = &[
-    "PRAGMA busy_timeout=30000",
+    "PRAGMA busy_timeout=2000",
     "PRAGMA synchronous=FULL",
     "PRAGMA journal_mode=WAL",
     "PRAGMA foreign_keys=ON",
@@ -332,12 +332,23 @@ pub async fn checkpoint_wal(conn: &Connection) -> Result<()> {
 /// `sessions.task_type` missing, fail the post-migration index batch, and -
 /// batch and stamp sharing one transaction - roll the whole bootstrap back so
 /// the database could never be opened.
-pub async fn bootstrap(conn: &Connection) -> Result<()> {
-    super::tx::run_tx(conn, "BEGIN IMMEDIATE", || bootstrap_tx(conn, true)).await
+///
+/// The runtime-open entry point: the write-locked DDL transaction waits out
+/// a foreign lock for at most `budget`. [`super::tx::STARTUP_RETRY_BUDGET`]
+/// keeps a cold open from parking an interactive process behind another
+/// instance's long transaction; the caller surfaces the lock error instead.
+pub async fn bootstrap_bounded(conn: &Connection, budget: std::time::Duration) -> Result<()> {
+    super::tx::run_tx_bounded(conn, "BEGIN IMMEDIATE", budget, || bootstrap_tx(conn, true)).await
 }
 
 pub(super) async fn bootstrap_catalog(conn: &Connection) -> Result<()> {
-    super::tx::run_tx(conn, "BEGIN IMMEDIATE", || bootstrap_tx(conn, false)).await
+    super::tx::run_tx_bounded(
+        conn,
+        "BEGIN IMMEDIATE",
+        super::tx::STARTUP_RETRY_BUDGET,
+        || bootstrap_tx(conn, false),
+    )
+    .await
 }
 
 /// Whether this build's bootstrap would be a pure no-op on this database.

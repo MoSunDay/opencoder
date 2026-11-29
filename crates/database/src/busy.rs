@@ -21,15 +21,30 @@ const RETRY_BACKOFF_MAX_MS: u64 = 1_000;
 /// Total wall-clock budget for begin retries before surfacing the error.
 const RETRY_BUDGET_MS: u64 = 120_000;
 
+/// Default begin budget: a background writer waits out even a long foreign
+/// transaction.
+pub const RETRY_BUDGET: Duration = Duration::from_millis(RETRY_BUDGET_MS);
+
+/// Startup budget: an opener on the interactive first-frame path (schema
+/// bootstrap of a cold database) gives up this fast instead of parking the
+/// UI behind a foreign write lock for the whole default budget. The error
+/// surfaces to the caller, which decides how to degrade.
+pub const STARTUP_RETRY_BUDGET: Duration = Duration::from_secs(5);
+
 /// Backoff before retry `attempt` (the count of begins failed so far).
 ///
 /// Exponential growth from [`RETRY_BACKOFF_START_MS`] capped at
 /// [`RETRY_BACKOFF_MAX_MS`], plus jitter of up to a quarter of the base
 /// derived from `jitter_entropy` (supplied so the schedule stays a pure,
 /// unit-pinnable function). `None` once `elapsed_ms` consumed the whole
-/// retry budget.
-fn begin_retry_delay(attempt: u32, elapsed_ms: u64, jitter_entropy: u64) -> Option<Duration> {
-    if elapsed_ms >= RETRY_BUDGET_MS {
+/// `budget_ms` retry budget.
+fn begin_retry_delay(
+    attempt: u32,
+    elapsed_ms: u64,
+    budget_ms: u64,
+    jitter_entropy: u64,
+) -> Option<Duration> {
+    if elapsed_ms >= budget_ms {
         return None;
     }
     let base = RETRY_BACKOFF_START_MS
@@ -73,9 +88,10 @@ fn retry_delay(
     error: &anyhow::Error,
     attempt: u32,
     elapsed_ms: u64,
+    budget_ms: u64,
 ) -> Option<Duration> {
     if conn.is_autocommit().unwrap_or(false) && is_busy_conflict(error) {
-        begin_retry_delay(attempt, elapsed_ms, jitter_entropy())
+        begin_retry_delay(attempt, elapsed_ms, budget_ms, jitter_entropy())
     } else {
         None
     }
@@ -91,8 +107,21 @@ async fn backoff(attempt: u32, delay: Duration) {
 }
 
 /// Execute `begin_sql`, retrying cross-process write-lock conflicts with
-/// bounded backoff. The caller keeps ownership of COMMIT/ROLLBACK.
+/// bounded backoff for at most [`RETRY_BUDGET`]. The caller keeps ownership
+/// of COMMIT/ROLLBACK.
 pub async fn begin_with_retry(conn: &Connection, begin_sql: &str) -> Result<()> {
+    begin_with_retry_bounded(conn, begin_sql, RETRY_BUDGET).await
+}
+
+/// [`begin_with_retry`] with a caller-chosen wall-clock budget. A startup
+/// opener passes [`STARTUP_RETRY_BUDGET`] so a foreign write lock fails it
+/// fast instead of stalling the first frame.
+pub async fn begin_with_retry_bounded(
+    conn: &Connection,
+    begin_sql: &str,
+    budget: Duration,
+) -> Result<()> {
+    let budget_ms = budget.as_millis() as u64;
     let started = std::time::Instant::now();
     let mut attempt: u32 = 0;
     loop {
@@ -105,7 +134,7 @@ pub async fn begin_with_retry(conn: &Connection, begin_sql: &str) -> Result<()> 
         };
         let error = anyhow::Error::new(error).context("begin transaction");
         let elapsed_ms = started.elapsed().as_millis() as u64;
-        let Some(delay) = retry_delay(conn, &error, attempt, elapsed_ms) else {
+        let Some(delay) = retry_delay(conn, &error, attempt, elapsed_ms, budget_ms) else {
             return Err(error);
         };
         backoff(attempt, delay).await;
@@ -118,6 +147,15 @@ pub async fn begin_with_retry(conn: &Connection, begin_sql: &str) -> Result<()> 
 /// the connection once the BEGIN succeeded, so a failed begin leaves no
 /// transaction and every retry is side-effect free.
 pub async fn immediate_with_retry<'conn>(conn: &'conn Connection) -> Result<Transaction<'conn>> {
+    immediate_with_retry_bounded(conn, RETRY_BUDGET).await
+}
+
+/// [`immediate_with_retry`] with a caller-chosen wall-clock budget.
+pub async fn immediate_with_retry_bounded<'conn>(
+    conn: &'conn Connection,
+    budget: Duration,
+) -> Result<Transaction<'conn>> {
+    let budget_ms = budget.as_millis() as u64;
     let started = std::time::Instant::now();
     let mut attempt: u32 = 0;
     loop {
@@ -126,7 +164,7 @@ pub async fn immediate_with_retry<'conn>(conn: &'conn Connection) -> Result<Tran
             Err(error) => anyhow::Error::new(error).context("begin transaction"),
         };
         let elapsed_ms = started.elapsed().as_millis() as u64;
-        let Some(delay) = retry_delay(conn, &error, attempt, elapsed_ms) else {
+        let Some(delay) = retry_delay(conn, &error, attempt, elapsed_ms, budget_ms) else {
             return Err(error);
         };
         backoff(attempt, delay).await;
@@ -142,8 +180,22 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<T>>,
 {
+    run_tx_bounded(conn, begin_sql, RETRY_BUDGET, work).await
+}
+
+/// [`run_tx`] whose begin retries stop after `budget`.
+pub async fn run_tx_bounded<F, Fut, T>(
+    conn: &Connection,
+    begin_sql: &str,
+    budget: Duration,
+    work: F,
+) -> Result<T>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<T>>,
+{
     anyhow::ensure!(conn.is_autocommit()?, "nested storage transaction");
-    begin_with_retry(conn, begin_sql).await?;
+    begin_with_retry_bounded(conn, begin_sql, budget).await?;
     match work().await {
         Ok(val) => {
             let commit = match conn.prepare_cached("COMMIT").await {
@@ -171,7 +223,11 @@ mod tests {
 
     #[test]
     fn begin_retry_delay_grows_exponentially_then_caps() {
-        let exact = |attempt: u32| begin_retry_delay(attempt, 0, 0).unwrap().as_millis();
+        let exact = |attempt: u32| {
+            begin_retry_delay(attempt, 0, RETRY_BUDGET_MS, 0)
+                .unwrap()
+                .as_millis()
+        };
         assert_eq!(exact(0), 25);
         assert_eq!(exact(1), 50);
         assert_eq!(exact(2), 100);
@@ -185,7 +241,11 @@ mod tests {
     #[test]
     fn begin_retry_delay_jitter_stays_within_a_quarter_of_base() {
         // attempt 2 has a 100 ms base, so the jitter quarter is 0..=24.
-        let with = |jitter: u64| begin_retry_delay(2, 0, jitter).unwrap().as_millis();
+        let with = |jitter: u64| {
+            begin_retry_delay(2, 0, RETRY_BUDGET_MS, jitter)
+                .unwrap()
+                .as_millis()
+        };
         assert_eq!(with(0), 100);
         for jitter in [1u64, 7, 24, 25, 10_000, u64::MAX] {
             assert_eq!(with(jitter), u128::from(100 + jitter % 25));
@@ -194,8 +254,32 @@ mod tests {
 
     #[test]
     fn begin_retry_delay_stops_once_the_budget_is_spent() {
-        assert!(begin_retry_delay(0, RETRY_BUDGET_MS, 0).is_none());
-        assert!(begin_retry_delay(0, RETRY_BUDGET_MS - 1, 0).is_some());
+        assert!(begin_retry_delay(0, RETRY_BUDGET_MS, RETRY_BUDGET_MS, 0).is_none());
+        assert!(begin_retry_delay(0, RETRY_BUDGET_MS - 1, RETRY_BUDGET_MS, 0).is_some());
+    }
+
+    /// The startup budget is a strict prefix of the default schedule: every
+    /// delay that fits the default budget also fits a longer one, and the
+    /// short budget cuts the same schedule off at its own wall clock.
+    #[test]
+    fn startup_budget_cuts_the_same_schedule_short() {
+        let startup_ms = STARTUP_RETRY_BUDGET.as_millis() as u64;
+        assert_eq!(startup_ms, 5_000);
+        assert!(startup_ms < RETRY_BUDGET_MS);
+        assert!(begin_retry_delay(0, startup_ms, startup_ms, 0).is_none());
+        assert!(begin_retry_delay(3, startup_ms - 1, startup_ms, 0).is_some());
+        // The backoff curve itself does not depend on the budget.
+        for attempt in 0..8 {
+            let a = begin_retry_delay(attempt, 0, startup_ms, 0).unwrap();
+            let b = begin_retry_delay(attempt, 0, RETRY_BUDGET_MS, 0).unwrap();
+            assert_eq!(a, b);
+        }
+    }
+
+    #[test]
+    fn budgets_are_exposed_as_durations() {
+        assert_eq!(RETRY_BUDGET, Duration::from_millis(RETRY_BUDGET_MS));
+        assert_eq!(RETRY_BUDGET, Duration::from_secs(120));
     }
 
     #[test]

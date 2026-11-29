@@ -136,7 +136,8 @@ pub(super) async fn run_app(
     let (evt_tx, mut evt_rx) = mpsc::channel::<UiEvent>(crate::worker::UI_EVENT_CAPACITY);
     // Off-loop TranscriptReset rebuild actor: `inflight` guards the evt arm below.
     let (mut reset_rebuild, reset_inflight) = crate::reset_rebuild::ResetRebuildState::new();
-    let (mut sidecar_ask, worker) =
+    // `worker` is rebound on every `/task` switch so exit joins the live worker.
+    let (mut sidecar_ask, mut worker) =
         crate::app_helpers::start_worker(session, evt_tx, cmd_rx, store.clone());
     let (mut input_rx, supervisor_active) = crate::app_helpers::start_input();
     let mut anim_ticker = tokio::time::interval(Duration::from_millis(app_loop::ANIM_TICK_MS));
@@ -246,6 +247,7 @@ pub(super) async fn run_app(
                     client = state.client;
                     compaction_threshold = state.compaction_threshold;
                     context_limit = state.context_limit;
+                    worker = state.worker;
                     // An in-flight rebuild for the PREVIOUS session must never install over the switched-to view.
                     reset_rebuild.invalidate();
                     mode_flash = None;

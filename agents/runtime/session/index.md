@@ -100,6 +100,10 @@ Commit: 0abfe0c77
   [src/fork.rs](../../../crates/session/src/fork.rs) — 会话派生；两者保留完整
   Shared/Act/Plan 可选覆盖及整体 `NULL`。legacy 行首次转为模式感知元数据时，会为
   未选择的模式显式保留原 legacy 模型，不追溯套用新的模式配置覆盖
+- [src/resume_replay.rs](../../../crates/session/src/resume_replay.rs) — resume 的子任务
+  replay 编排（`resume_and_replay`、`replay_cancelled_tasks`）；
+  [src/resume_replay_child.rs](../../../crates/session/src/resume_replay_child.rs) — 单个子任务
+  replay（`replay_child`）
 - [src/process/](../../../crates/session/src/process) — 进程身份与平台进程树
   （[identity.rs](../../../crates/session/src/process/identity.rs)、
   [windows.rs](../../../crates/session/src/process/windows.rs)）

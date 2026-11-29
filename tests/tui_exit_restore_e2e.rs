@@ -266,7 +266,7 @@ fn onboarding_quit_absorbs_delayed_kitty_release_reports() {
     std::thread::sleep(Duration::from_millis(800)); // let the wizard frame settle
 
     // Press alone, then the release 30ms later — beyond the unfixed exit
-    // (~15ms), well inside the fixed drain's 80ms quiet window.
+    // (~15ms), well inside the fixed drain's 40ms quiet window.
     stdin.write_all(b"\x04").expect("send Ctrl+D press");
     std::thread::sleep(Duration::from_millis(30));
     stdin

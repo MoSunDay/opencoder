@@ -355,14 +355,17 @@ pub(crate) fn handle_key(
             // fold (either spelling, bare or compound): it is plan-only and
             // must never race the in-flight turn, so it is refused here
             // BEFORE the text is consumed, keeping the draft for an idle
-            // retry. While a running subagent is focused every mode command
-            // stays blocked (subagents have no mode concept — it would
-            // otherwise steer the child as plain text). Either way the typed
-            // text stays for an idle retry.
-            if running
-                && (is_bare_mode_switch(&text)
-                    || crate::clear_confirm::is_clear_context(&text)
-                    || (subagent_focused && opencoder_session::control_cmd::is_mode_control(&text)))
+            // retry. It is also refused while a subagent is focused even on
+            // an idle parent: the steer would reach the child's runner, which
+            // applies the command to the CHILD session. While a running
+            // subagent is focused every mode command stays blocked (subagents
+            // have no mode concept — it would otherwise steer the child as
+            // plain text). Either way the typed text stays for an idle retry.
+            if (running && is_bare_mode_switch(&text))
+                || ((running || subagent_focused) && crate::clear_confirm::is_clear_context(&text))
+                || (running
+                    && subagent_focused
+                    && opencoder_session::control_cmd::is_mode_control(&text))
             {
                 return KeyAction::ModeSwitchBlocked;
             }
@@ -482,12 +485,15 @@ pub(crate) fn handle_key(
             }
             // A bare act/plan switch never queues mid-flight: it would land
             // at the next idle boundary unannounced. Clear-context text
-            // (either spelling, bare or compound) is refused the same way:
-            // the fold is plan-only and must not race the in-flight turn.
+            // (either spelling, bare or compound) is refused whenever Tab
+            // is the queue arm — parent running OR live subagents: a queued
+            // item is applied by the runner at the next consumption point,
+            // skipping both the plan-only gate and the countdown guard. A
+            // focused subagent already returns `QueueUnsupported` above.
             // Refuse and keep the typed text (Enter on the same input shows
             // the same flash).
-            if running
-                && (is_bare_mode_switch(&text) || crate::clear_confirm::is_clear_context(&text))
+            if (running && is_bare_mode_switch(&text))
+                || ((running || subagents_running) && crate::clear_confirm::is_clear_context(&text))
             {
                 return KeyAction::ModeSwitchBlocked;
             }

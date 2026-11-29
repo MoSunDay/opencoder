@@ -133,25 +133,6 @@ pub(crate) fn engage(
     }
 }
 
-/// Convenience wrapper: arm from raw text when it heads with the
-/// clear-context command (either spelling). Returns `true` when armed.
-pub(crate) fn maybe_arm(
-    cc: &mut Option<ClearConfirm>,
-    chat: &mut ChatView,
-    mode_flash: &mut Option<(String, u32)>,
-    anim_tick: u32,
-    text: &str,
-    restore_draft: Option<String>,
-) -> bool {
-    match head_rest(text) {
-        Some(rest) => {
-            engage(cc, chat, mode_flash, anim_tick, rest, restore_draft);
-            true
-        }
-        None => false,
-    }
-}
-
 /// Admission gate for the clear-context fold: only a plan-mode session with
 /// no parent turn in flight may arm the countdown guard. `running` is the
 /// parent's own turn only — a live subagent drain does not count as busy
@@ -713,48 +694,5 @@ mod tests {
         let mut legacy = arm(Some("stale".into()), None);
         merge_typed(&mut legacy, "/clear_context");
         assert_eq!(legacy.rest, None);
-    }
-
-    #[test]
-    fn maybe_arm_arms_only_clear_context_text() {
-        let mut cc: Option<ClearConfirm> = None;
-        let mut chat = ChatView::default();
-        let mut flash: Option<(String, u32)> = None;
-        assert!(!maybe_arm(&mut cc, &mut chat, &mut flash, 0, "/act", None));
-        assert!(cc.is_none());
-        assert!(maybe_arm(
-            &mut cc,
-            &mut chat,
-            &mut flash,
-            0,
-            "/clear_context tail",
-            Some("t".into())
-        ));
-        let armed = cc.expect("legacy spelling must arm too");
-        assert_eq!(armed.rest, Some("tail".into()));
-        assert_eq!(armed.restore_draft, Some("t".into()));
-        let (chip, _) = flash.expect("countdown chip must be raised");
-        assert!(chip.contains("之后仅保留计划并执行"), "chip: {chip}");
-        let markers: Vec<String> = chat
-            .blocks
-            .iter()
-            .filter_map(|b| match b {
-                crate::chat::ChatBlock::Marker(lines) => {
-                    Some(lines.iter().map(|l| l.to_string()).collect::<Vec<_>>())
-                }
-                _ => None,
-            })
-            .flatten()
-            .collect();
-        assert_eq!(
-            markers.len(),
-            1,
-            "exactly one countdown marker: {markers:?}"
-        );
-        assert!(
-            markers[0].contains("5s 之后仅保留计划并执行"),
-            "countdown marker: {:?}",
-            markers[0]
-        );
     }
 }

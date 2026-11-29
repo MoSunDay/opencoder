@@ -39,7 +39,9 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   （`/act_clear_context`、`/clear_context` 与 plan 下 Shift+Tab）的 TUI 门禁单一来源
   `gate(running, agent)`：父任务运行中拒绝（共享 busy flash，不再排队 / 不打断）、非 plan
   拒绝（「仅 plan 模式空闲时可用」）、否则武装；`/` 弹窗、Enter / Tab、Shift+Tab 与触发时
-  复检同走此门，拒绝不武装不动草稿，触发复检拒绝把命令文本入 history。仅 TUI 侧门禁，
+  复检同走此门，拒绝不武装不动草稿，触发复检拒绝把命令文本入 history。Tab 处于排队臂
+  （父运行中或 subagent 仍 drain）与 subagent 聚焦时的 Enter 对清空文本一律在键层拒绝——队列项 /
+  子代理 steer 会被 runner 直接应用，越过门禁。仅 TUI 侧门禁，
   runner / Web API / CLI 仍任意状态可用（见
   [changelog](../../../features/changelog/2026-11-29/tui-clear-context-plan-idle-gate.md)）
 - `src/composer.rs`、`src/chat.rs`、`src/render.rs` — 输入、消息渲染与渲染入口

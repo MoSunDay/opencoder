@@ -530,13 +530,9 @@ pub(super) async fn run_app(
                                 dirty = true;
                             }
                             KeyAction::Steer(text) => {
-                                // Typed clear_context while running: arm the countdown
-                                // guard instead of admitting the steer — firing queues
-                                // it for the idle boundary; Esc 回撤 restores the draft.
-                                if crate::clear_confirm::maybe_arm(&mut clear_confirm, &mut chat, &mut mode_flash, anim_tick, &text, Some(text.clone())) {
-                                    dirty = true;
-                                    continue;
-                                }
+                                // Clear-context text never reaches this arm: the key
+                                // layer refuses it before the text is consumed (the
+                                // fold is plan-mode-while-idle only, never a steer).
                                 // Deferred steer keeps raw tokens for consumption-time
                                 // skill resolution and plan arming at the turn boundary.
                                 let raw = text.trim().to_string();

@@ -357,3 +357,6 @@ fn task_command_opens_picker_instead_of_steering_running_execution() {
 
 #[path = "key_handler_running_mode_tests/shift_tab.rs"]
 mod shift_tab;
+
+#[path = "key_handler_running_mode_tests/drain_window.rs"]
+mod drain_window;

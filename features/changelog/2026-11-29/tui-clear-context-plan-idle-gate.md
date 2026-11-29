@@ -41,6 +41,13 @@ busy flash「⚠ 任务运行中不可切换状态」，act 等非 plan 模式�
      `crates/tui/src/app_submit.rs`）：运行中在文本被消费**之前**返回 `ModeSwitchBlocked`（共享 busy flash），
      输入框草稿原样保留；空闲时照常 `Submit`，由 `app_submit.rs` 调 `arm_or_refuse`——act 模式得到
      plan 模式 flash，文本进历史（↑ 可召回）。
+     - 评审补口（同日）：Tab 处于排队臂的任何状态（父运行中 **或** subagent 仍在 drain）都拒绝清空文本——
+       队列项会在 runner 下一消费点被 `split_control_prefix` 直接应用，越过 plan-only 门禁与倒计时确认；
+       bare `/act` / `/plan` 的排队语义不变。subagent 聚焦时的 Enter（父空闲或运行中）同样拒绝清空文本——
+       steer 会到达子代理的 runner 并应用到**子会话**；聚焦时普通文本仍 steer。drain 窗口（父空闲、无聚焦）
+       的 Enter 仍是 `Submit`，plan 武装 / act 模式 flash 交由 `arm_or_refuse` 判定。
+     - 删除 `app.rs` `Steer` 臂中已不可达的 `maybe_arm` 分支（注释仍描述旧的"运行中武装 → 空闲边界排队"）
+       与再无调用方的 `clear_confirm::maybe_arm`（含其单测）。
   3. Shift+Tab（`key_handler.rs::shift_tab_action`）：非 plan agent（act 或自定义 agent）→
      `SwitchAgent("plan")`（保留上下文的普通切换，仍受 `gate_switch` 运行中拒绝）；plan + 运行中 →
      `ModeSwitchBlocked`；plan + 空闲 → `ArmClearConfirm { rest, draft }` 武装。subagent / sidecar 聚焦时
@@ -68,6 +75,9 @@ busy flash「⚠ 任务运行中不可切换状态」，act 等非 plan 模式�
 | 运行中 Tab 键入清空命令 → `ModeSwitchBlocked`，不排队 | `running_tab_clear_context_blocked` | `crates/tui/src/key_handler_running_mode_tests.rs` |
 | 空闲 act 模式 Enter 清空命令照常 `Submit`（模式拒绝由下游 `arm_or_refuse` 表达） | `idle_act_enter_clear_context_submits_for_gate_refusal` | `crates/tui/src/key_handler_running_mode_tests.rs` |
 | 空闲 plan 模式 Tab 清空命令 → `Submit`（不排队，进入武装路径） | `idle_plan_tab_clear_context_submits` | `crates/tui/src/key_handler_running_mode_tests.rs` |
+| drain 窗口（父空闲、subagent 仍活）Tab 清空命令 → `ModeSwitchBlocked`、不排队（act / plan 均然）；bare `/plan` 仍排队 | `drain_window_tab_clear_context_blocked_in_every_agent` | `crates/tui/src/key_handler_running_mode_tests/drain_window.rs` |
+| drain 窗口 Enter 清空命令仍为 `Submit`（act / plan）——plan-only 判定留给 `arm_or_refuse` | `drain_window_enter_clear_context_still_submits_in_every_agent` | `crates/tui/src/key_handler_running_mode_tests/drain_window.rs` |
+| subagent 聚焦时 Enter 清空命令（父空闲 / 运行中、act / plan）→ `ModeSwitchBlocked`、不再 `SubagentSteer`；普通文本仍 steer | `focused_subagent_enter_clear_context_blocked_idle_and_running` | `crates/tui/src/key_handler_running_mode_tests/drain_window.rs` |
 | 运行中 Enter 复合模式命令仍为 steer（收窄：不再含清空命令） | `running_enter_compound_mode_command_becomes_steer`（收窄） | `crates/tui/src/key_handler_running_mode_tests.rs` |
 | `/` 弹窗：运行中选清空命令 → busy flash、不武装、不发命令 | `slash_clear_context_while_running_refuses_with_busy_flash` | `crates/tui/src/app_loop_dispatch_cmd_tests/act_clear.rs` |
 | 武装后 turn 被拉起（idle rekick）：到点触发复检拒绝，无排队 / 打断 marker | `expired_guard_refuses_when_running` | `crates/tui/src/app_loop_dispatch_cmd_tests/act_clear.rs` |
@@ -83,11 +93,11 @@ busy flash「⚠ 任务运行中不可切换状态」，act 等非 plan 模式�
 
 实际执行的定向命令与结果（2026-11-29，工作树含本次全部改动）：
 
-- `cargo test -p opencoder-tui --lib -- clear_confirm act_clear switch_gate key_handler keymap_menu transcript_reset_echo catalog slash_action dispatch_cmd confirm` → **202 passed / 0 failed**（含上表全部新增与翻转用例；`key_handler` 过滤覆盖 `key_handler_running_mode_tests` 与 `shift_tab`）
+- `cargo test -p opencoder-tui --lib -- clear_confirm act_clear switch_gate key_handler keymap_menu transcript_reset_echo catalog slash_action dispatch_cmd confirm` → **204 passed / 0 failed**（评审补口后重跑：+3 `drain_window` 用例、−1 已删 `maybe_arm` 单测；含上表全部新增与翻转用例；`key_handler` 过滤覆盖 `key_handler_running_mode_tests`、`shift_tab` 与 `drain_window`）
 - `cargo test -p opencoder-tui --test act_clear_context_fold` → **5 passed / 0 failed**（runner 侧折叠链路直驱 `UiCmd::Prompt`，不经 TUI 门禁，预期不受影响，已核实）
 - `cargo clippy -p opencoder-tui --all-targets` → 零警告；`cargo fmt -p opencoder-tui -- --check` → 无差异
-- `python3 scripts/acceptance/tui_clear_gate.py`（pyte 伪终端 + 本地 mock LLM）→ **4/4 PASS**（明细见下文 Impact Surface）
-- 文件行数：`app_loop_actions.rs` 799、`app.rs` 800（未改）、`key_handler.rs` 772、`clear_confirm.rs` 760、`act_clear.rs` 731，均在 800 行迭代上限内
+- `python3 scripts/acceptance/tui_clear_gate.py`（pyte 伪终端 + 本地 mock LLM，`target/debug/opencoder` 11:11 重建）→ **4/4 PASS**（明细见下文 Impact Surface）
+- 文件行数：`app_loop_actions.rs` 799、`app.rs` 796（删除死分支后由 800 降）、`key_handler.rs` 778、`clear_confirm.rs` 698、`key_handler_running_mode_tests.rs` 362、`drain_window.rs` 131（新文件，≤400），均在行数上限内
 - 测试范围：本次修改及其直接影响链路；未运行全量测试（[rules/02](../../../rules/02-regression-gate.md)）。
 
 ## Impact Surface 披露
@@ -96,10 +106,13 @@ busy flash「⚠ 任务运行中不可切换状态」，act 等非 plan 模式�
   在任意状态接受并应用 `/act_clear_context`；这一跨面不一致在本步是已知且有意的，若后续统一另立 changelog。
 - 自定义（非 plan）agent 无法经 Shift+Tab 武装——和弦改为切到 plan（保留上下文）；需要折叠时先切到 plan、
   空闲后再发 `/act_clear_context`。
-- subagent 聚焦时的 Enter 仍按既有行为把清空文本路由给子代理（既有、本轮未改）。
+- subagent 聚焦时的 Enter 对清空文本改为拒绝（评审补口；此前会把文本 steer 给子代理，而子代理的 runner 会把它
+  当控制命令应用到**子会话**）；聚焦时普通文本仍 steer。plan 模式在 drain 窗口要武装折叠：先退出聚焦（Esc），
+  再 Enter 或 Shift+Tab。
+- drain 窗口 Tab 清空文本同样拒绝（评审补口；此前会排队，由 runner 在消费点直接应用，绕过 plan-only 门禁与倒计时）。
 - 无 Ontology 变更：未新增 / 修改公共能力、CLI、API 或依赖。
 - UI 验收（[rules/05](../../../rules/05-ui-acceptance.md)）：pyte 真终端探针
-  `python3 scripts/acceptance/tui_clear_gate.py`（`target/debug/opencoder` 10:33 构建、本地 mock
+  `python3 scripts/acceptance/tui_clear_gate.py`（`target/debug/opencoder` 10:33 构建、评审补口后 11:11 重建重跑、本地 mock
   `scripts/mock-llm-saypairs.js`、110×34 伪终端、隔离的临时 HOME）→ **4/4 PASS**（2026-11-29）：
   1. act 空闲：键入 `/act_clear_context` + Enter → `plan模式空闲时可用` flash，无倒计时；
   2. plan 空闲：草稿 + Shift+Tab（单次写入 `\x1b[Z`）→ 倒计时 `之后仅保留计划并执行`；Esc → `已取消（回撤）`，

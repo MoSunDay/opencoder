@@ -1,10 +1,13 @@
-use super::common::{cfg, right};
+use super::common::{cfg, lock_home, right};
 use crate::model_menu::{
-    config_form::{ConfigForm, Reasoning},
     list::ProviderList,
+    mode_config_form::ModeConfigForm,
+    mode_select::{ModeMenuKind, ModeSelection},
     provider_form::{self, ProviderField, ProviderForm},
     state::ModelMenu,
+    Reasoning,
 };
+use opencoder_core::{ConfigMode, ModeConfig};
 
 #[test]
 fn response_provider_protocol_survives_form_save_reload_and_edit() {
@@ -46,17 +49,36 @@ fn response_provider_protocol_survives_form_save_reload_and_edit() {
 
 #[test]
 fn default_none_minimal_and_custom_effort_are_distinct_and_survive_save() {
+    // `None` and `""` both mean "Shared default"; a preset or unknown custom
+    // effort is kept verbatim. An explicit (non-inherited) choice is written
+    // back under the Act scope of the mode form.
     for (input, expected) in [
-        (None, None),
-        (Some(""), None),
+        (None, Some("")),
+        (Some(""), Some("")),
         (Some("none"), Some("none")),
         (Some("minimal"), Some("minimal")),
         (Some("Future-Effort"), Some("Future-Effort")),
     ] {
+        let home = tempfile::tempdir().unwrap();
+        let _isolation = lock_home(home.path());
         let mut config = cfg();
         config.reasoning_effort = input.map(str::to_owned);
-        let form = ConfigForm::new(&config);
-        assert_eq!(form.build_patch().reasoning_effort.as_deref(), expected);
+        config.modes.act = Some(ModeConfig::default());
+        let source = ModeSelection::new(
+            config,
+            ConfigMode::Act,
+            ModeMenuKind::Config,
+            home.path(),
+            None,
+        );
+        let mut form = ModeConfigForm::new(source, ConfigMode::Act);
+        form.reasoning_inherit = false;
+        let patch = form.build_patch();
+        assert_eq!(
+            patch["modes"]["act"]["reasoning_effort"].as_str(),
+            expected,
+            "input {input:?}"
+        );
     }
     assert_eq!(Reasoning::Off.label(), "default");
     assert_eq!(Reasoning::Off.next(), Reasoning::None);

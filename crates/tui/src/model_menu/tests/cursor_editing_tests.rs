@@ -4,166 +4,147 @@
 //! under the per-file line limit while keeping each domain's tests together.
 
 use super::common::{backspace, cfg, ctrl, key, left, provider_cfg, right};
-use crate::model_menu::config_form::{ConfigField, ConfigForm};
+use crate::model_menu::mode_config_form::{ModeConfigForm, ModeField};
 use crate::model_menu::provider_form::{ProviderField, ProviderForm};
 use crate::model_menu::render_model_popup;
 use crate::model_menu::state::{handle_model_key, ModelMenu};
+use crate::model_menu::{ModeMenuKind, ModeSelection};
+use opencoder_core::ConfigMode;
 use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
 use ratatui::Terminal;
 
-// ── ConfigForm cursor editing ─────────────────────────────────────────────
+// ── ModeConfigForm cursor editing ────────────────────────────────────────
+
+/// An Act `/config` generation form with `focus` selected. The tempdir owns
+/// the save-target resolution and must outlive the returned menu.
+fn mode_form(focus: ModeField) -> (tempfile::TempDir, ModelMenu) {
+    let dir = tempfile::tempdir().unwrap();
+    let selection = ModeSelection::new(
+        cfg(),
+        ConfigMode::Act,
+        ModeMenuKind::Config,
+        dir.path(),
+        None,
+    );
+    let mut form = ModeConfigForm::new(selection, ConfigMode::Act);
+    form.focus = focus;
+    (dir, ModelMenu::ModeConfig(form))
+}
+
+fn mode_form_mut(slot: &mut Option<ModelMenu>) -> &mut ModeConfigForm {
+    match slot.as_mut().unwrap() {
+        ModelMenu::ModeConfig(form) => form,
+        _ => unreachable!("expected the Act/Plan generation form"),
+    }
+}
 
 #[test]
 fn typing_digit_inserts_at_cursor() {
-    let mut slot: Option<ModelMenu> = Some(ModelMenu::Config(ConfigForm::new(&cfg())));
+    let (_dir, menu) = mode_form(ModeField::MaxTokens);
+    let mut slot = Some(menu);
     {
-        let f = match slot.as_mut().unwrap() {
-            ModelMenu::Config(f) => f,
-            _ => unreachable!(),
-        };
-        f.focus = ConfigField::Threshold;
-        f.threshold_input = "124".into();
-        f.threshold_cursor = 2;
+        let form = mode_form_mut(&mut slot);
+        form.max_tokens_input = "124".into();
+        form.max_tokens_cursor = 2;
     }
     handle_model_key(&mut slot, key('3'));
-    let f = match slot.as_ref().unwrap() {
-        ModelMenu::Config(f) => f,
-        _ => unreachable!(),
-    };
+    let form = mode_form_mut(&mut slot);
     assert_eq!(
-        f.threshold_input, "1234",
+        form.max_tokens_input, "1234",
         "a digit inserts at the cursor, not at the end"
     );
     assert_eq!(
-        f.threshold_cursor, 3,
+        form.max_tokens_cursor, 3,
         "cursor advances past the inserted digit"
     );
 }
 
 #[test]
 fn left_right_moves_numeric_cursor_without_changing_value() {
-    let mut slot: Option<ModelMenu> = Some(ModelMenu::Config(ConfigForm::new(&cfg())));
+    let (_dir, menu) = mode_form(ModeField::MaxTokens);
+    let mut slot = Some(menu);
     {
-        let f = match slot.as_mut().unwrap() {
-            ModelMenu::Config(f) => f,
-            _ => unreachable!(),
-        };
-        f.focus = ConfigField::Threshold;
-        f.threshold_input = "1234".into();
-        f.threshold_cursor = 2;
+        let form = mode_form_mut(&mut slot);
+        form.max_tokens_input = "1234".into();
+        form.max_tokens_cursor = 2;
     }
     handle_model_key(&mut slot, left());
-    let f = match slot.as_ref().unwrap() {
-        ModelMenu::Config(f) => f,
-        _ => unreachable!(),
-    };
-    assert_eq!(f.threshold_cursor, 1, "Left moves the cursor back one");
-    assert_eq!(f.threshold_input, "1234", "value must not change");
-
+    {
+        let form = mode_form_mut(&mut slot);
+        assert_eq!(form.max_tokens_cursor, 1, "Left moves the cursor back one");
+        assert_eq!(form.max_tokens_input, "1234", "value must not change");
+    }
     handle_model_key(&mut slot, right());
     handle_model_key(&mut slot, right());
-    let f = match slot.as_ref().unwrap() {
-        ModelMenu::Config(f) => f,
-        _ => unreachable!(),
-    };
-    assert_eq!(f.threshold_cursor, 3, "Right moves the cursor forward");
-    assert_eq!(f.threshold_input, "1234", "value must still not change");
+    let form = mode_form_mut(&mut slot);
+    assert_eq!(form.max_tokens_cursor, 3, "Right moves the cursor forward");
+    assert_eq!(form.max_tokens_input, "1234", "value must still not change");
 }
 
 #[test]
 fn left_right_cursor_clamps_at_zero_and_len() {
-    let mut slot: Option<ModelMenu> = Some(ModelMenu::Config(ConfigForm::new(&cfg())));
+    let (_dir, menu) = mode_form(ModeField::ContextLimit);
+    let mut slot = Some(menu);
     {
-        let f = match slot.as_mut().unwrap() {
-            ModelMenu::Config(f) => f,
-            _ => unreachable!(),
-        };
-        f.focus = ConfigField::Fps;
-        f.fps_input = "12".into();
-        f.fps_cursor = 0;
+        let form = mode_form_mut(&mut slot);
+        form.context_limit_input = "12".into();
+        form.context_limit_cursor = 0;
     }
     handle_model_key(&mut slot, left());
-    let f = match slot.as_ref().unwrap() {
-        ModelMenu::Config(f) => f,
-        _ => unreachable!(),
-    };
-    assert_eq!(f.fps_cursor, 0, "Left at the start clamps to 0");
-
+    assert_eq!(
+        mode_form_mut(&mut slot).context_limit_cursor,
+        0,
+        "Left at the start clamps to 0"
+    );
     for _ in 0..6 {
         handle_model_key(&mut slot, right());
     }
-    let f = match slot.as_ref().unwrap() {
-        ModelMenu::Config(f) => f,
-        _ => unreachable!(),
-    };
-    assert_eq!(f.fps_cursor, 2, "Right past the end clamps to len");
-    assert_eq!(f.fps_input, "12", "value unchanged while moving cursor");
+    let form = mode_form_mut(&mut slot);
+    assert_eq!(
+        form.context_limit_cursor, 2,
+        "Right past the end clamps to len"
+    );
+    assert_eq!(
+        form.context_limit_input, "12",
+        "value unchanged while moving cursor"
+    );
 }
 
 #[test]
 fn backspace_deletes_char_before_cursor() {
-    let mut slot: Option<ModelMenu> = Some(ModelMenu::Config(ConfigForm::new(&cfg())));
+    let (_dir, menu) = mode_form(ModeField::ContextLimit);
+    let mut slot = Some(menu);
     {
-        let f = match slot.as_mut().unwrap() {
-            ModelMenu::Config(f) => f,
-            _ => unreachable!(),
-        };
-        f.focus = ConfigField::ContextSize;
-        f.context_size_input = "1234".into();
-        f.context_size_cursor = 3;
+        let form = mode_form_mut(&mut slot);
+        form.context_limit_input = "1234".into();
+        form.context_limit_cursor = 3;
     }
     handle_model_key(&mut slot, backspace());
-    let f = match slot.as_ref().unwrap() {
-        ModelMenu::Config(f) => f,
-        _ => unreachable!(),
-    };
+    let form = mode_form_mut(&mut slot);
     assert_eq!(
-        f.context_size_input, "124",
+        form.context_limit_input, "124",
         "Backspace deletes the char before the cursor"
     );
-    assert_eq!(f.context_size_cursor, 2, "cursor moves back one");
+    assert_eq!(form.context_limit_cursor, 2, "cursor moves back one");
 }
 
 #[test]
 fn ctrl_clear_resets_cursor_to_zero() {
-    let mut slot: Option<ModelMenu> = Some(ModelMenu::Config(ConfigForm::new(&cfg())));
+    let (_dir, menu) = mode_form(ModeField::MaxTokens);
+    let mut slot = Some(menu);
     {
-        let f = match slot.as_mut().unwrap() {
-            ModelMenu::Config(f) => f,
-            _ => unreachable!(),
-        };
-        f.focus = ConfigField::MaxTokens;
-        f.max_tokens_input = "8192".into();
-        f.max_tokens_cursor = 2;
+        let form = mode_form_mut(&mut slot);
+        form.max_tokens_input = "8192".into();
+        form.max_tokens_cursor = 2;
     }
     handle_model_key(&mut slot, ctrl('l'));
-    let f = match slot.as_ref().unwrap() {
-        ModelMenu::Config(f) => f,
-        _ => unreachable!(),
-    };
-    assert!(f.max_tokens_input.is_empty(), "Ctrl+L clears the field");
-    assert_eq!(f.max_tokens_cursor, 0, "cursor resets to the start");
-}
-
-#[test]
-fn config_form_cursor_renders_at_edit_position() {
-    let mut form = ConfigForm::new(&cfg());
-    form.focus = ConfigField::MaxTokens;
-    form.max_tokens_input = "8192".into();
-    form.max_tokens_cursor = 2; // between "81" and "92"
-    let menu = ModelMenu::Config(form);
-
-    let backend = TestBackend::new(80, 24);
-    let mut terminal = Terminal::new(backend).unwrap();
-    terminal
-        .draw(|f| {
-            render_model_popup(f, Rect::new(0, 0, 80, 24), 23, &menu);
-        })
-        .unwrap();
-
-    // cx = 4 + 1(border) + 15(label) + 2 = 22, cy = 8 (composer_top 23 - want_h 15) + 1 + 2 = 11
-    terminal.backend_mut().assert_cursor_position((22, 11));
+    let form = mode_form_mut(&mut slot);
+    assert!(
+        form.max_tokens_input.is_empty(),
+        "Ctrl+L clears the field (restore Shared inheritance)"
+    );
+    assert_eq!(form.max_tokens_cursor, 0, "cursor resets to the start");
 }
 
 // ── ProviderForm cursor editing ───────────────────────────────────────────

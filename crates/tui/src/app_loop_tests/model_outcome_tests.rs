@@ -6,8 +6,7 @@ use super::{auto_ack_commands, HOME_TEST_LOCK};
 use crate::app::app_loop::*;
 use crate::chat::{ChatBlock, ChatView};
 use crate::model_menu::{
-    ConfigField, ConfigForm, ModeConfigForm, ModeField, ModeMenuKind, ModeSelection, ModelMenu,
-    ProviderList,
+    ModeConfigForm, ModeField, ModeMenuKind, ModeSelection, ModelMenu, ProviderList,
 };
 use crate::worker::{ConfigReloadScope, UiCmd};
 use opencoder_core::{activate_config_env, create_config_env, Config, ConfigMode};
@@ -258,11 +257,20 @@ async fn run_client_build_failure(disk: serde_json::Value, expected_error: &str)
     let workdir = tmp.path();
     std::fs::write(workdir.join("opencoder.json"), disk.to_string()).unwrap();
 
-    let before = Config::default();
-    let mut form = ConfigForm::new(&before);
-    form.threshold_input = "80000".into();
-    form.focus = ConfigField::Save;
-    let mut menu = Some(ModelMenu::Config(form));
+    let before = Config::load(workdir).unwrap();
+    let mut form = ModeConfigForm::new(
+        ModeSelection::new(
+            before.clone(),
+            ConfigMode::Act,
+            ModeMenuKind::Config,
+            workdir,
+            None,
+        ),
+        ConfigMode::Act,
+    );
+    form.max_tokens_input = "80000".into();
+    form.focus = ModeField::Save;
+    let mut menu = Some(ModelMenu::ModeConfig(form));
     let mut outer = before.clone();
     let mut client: Arc<dyn ChatStream> = Arc::new(MockChatClient::new());
     let client_before = Arc::as_ptr(&client);
@@ -333,7 +341,10 @@ async fn endpoint_resolve_failure_does_not_dispatch_or_commit_outer_state() {
 
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
-async fn shared_mode_config_save_uses_auto_with_active_env() {
+async fn act_mode_config_save_with_active_env_writes_env_file() {
+    // Act/Plan generation overrides are Env-scoped like `/cli` and `/skill`:
+    // with an active local Env the save lands in the Env file, never in the
+    // project config.
     let _guard = HOME_TEST_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -361,12 +372,12 @@ async fn shared_mode_config_save_uses_auto_with_active_env() {
     let mut outer = Config::load(&workdir).unwrap();
     let selection = ModeSelection::new(
         outer.clone(),
-        ConfigMode::Shared,
+        ConfigMode::Act,
         ModeMenuKind::Config,
         &workdir,
         Some(SessionModelOverrides::default()),
     );
-    let mut form = ModeConfigForm::new(selection, ConfigMode::Shared);
+    let mut form = ModeConfigForm::new(selection, ConfigMode::Act);
     form.max_tokens_input = "8192".into();
     form.focus = ModeField::Save;
     let mut menu = Some(ModelMenu::ModeConfig(form));
@@ -404,6 +415,7 @@ async fn shared_mode_config_save_uses_auto_with_active_env() {
         &std::fs::read_to_string(home.join(".opencoder/envs/alpha/config.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(project["modes"]["shared"]["max_tokens"], 8192);
-    assert!(env.get("modes").is_none());
+    assert!(project.get("modes").is_none(), "{project}");
+    assert_eq!(env["modes"]["act"]["max_tokens"], 8192);
+    assert!(env["modes"].get("shared").is_none(), "{env}");
 }

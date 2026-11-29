@@ -1,42 +1,6 @@
 use opencoder_core::looks_like_env_var;
 
 #[derive(Debug, Clone)]
-pub struct ConfigPatch {
-    pub reasoning_effort: Option<String>,
-    pub interleaved_thinking: Option<bool>,
-    pub max_tokens: Option<u64>,
-    pub context_threshold: u64,
-    pub context_limit: u64,
-    pub fps: u32,
-    pub enable_tmux_session: Option<bool>,
-    pub subagent: bool,
-}
-
-impl ConfigPatch {
-    pub fn to_json(&self) -> serde_json::Value {
-        let mut root = serde_json::json!({
-            // Off serializes to "" so the key persists on disk.
-            // (merge_json treats null as delete, which would drop the key.)
-            "reasoning_effort": self.reasoning_effort.clone().unwrap_or_default(),
-            "context_limit": self.context_limit,
-            "compaction": { "context_threshold": self.context_threshold },
-            "fps": self.fps,
-            "subagent": self.subagent,
-        });
-        if let Some(mt) = self.max_tokens {
-            root["max_tokens"] = serde_json::json!(mt);
-        }
-        if let Some(it) = self.interleaved_thinking {
-            root["interleaved_thinking"] = serde_json::json!(it);
-        }
-        if let Some(ets) = self.enable_tmux_session {
-            root["enable_tmux_session"] = serde_json::json!(ets);
-        }
-        root
-    }
-}
-
-#[derive(Debug, Clone)]
 pub struct ProviderPatch {
     pub protocol: String,
     pub name: String,

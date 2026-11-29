@@ -1,7 +1,7 @@
 //! Shared test helpers and cross-cutting tests (mask_key, Reasoning cycle).
 
-use crate::model_menu::config_form::Reasoning;
 use crate::model_menu::state::mask_key;
+use crate::model_menu::Reasoning;
 use crossterm::event::{KeyCode, KeyModifiers};
 use opencoder_core::Config;
 

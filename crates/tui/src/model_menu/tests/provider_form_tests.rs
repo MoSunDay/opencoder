@@ -3,8 +3,10 @@
 
 use super::common::{ctrl, enter, esc, key, provider_cfg};
 use crate::model_menu::list::ProviderList;
+use crate::model_menu::mode_select::{ModeMenuKind, ModeSelection};
 use crate::model_menu::provider_form::{ProviderField, ProviderForm};
 use crate::model_menu::state::{handle_model_key, ModelMenu, ModelOutcome};
+use opencoder_core::ConfigMode;
 
 // ── ProviderForm ──────────────────────────────────────────────────────────
 
@@ -27,7 +29,7 @@ fn provider_form_save_produces_patch() {
         ModelOutcome::Save(json) => {
             assert!(
                 json["model"].is_null() && json.get("modes").is_none(),
-                "a scoped provider edit never selects a model (Shared or Act/Plan): {json}"
+                "a scoped provider edit never selects a model for any scope: {json}"
             );
             assert_eq!(
                 json["providers"]["deepseek"]["base_url"],
@@ -55,9 +57,27 @@ fn provider_form_api_key_editing() {
 
 #[test]
 fn esc_cancels_any_mode() {
-    let mut slot: Option<ModelMenu> = Some(ModelMenu::Config(
-        crate::model_menu::config_form::ConfigForm::new(&super::common::cfg()),
+    // `/config`: Esc on the Act/Plan generation form steps back to the scope
+    // selector; the second Esc closes the menu.
+    let home = tempfile::tempdir().unwrap();
+    let _isolation = super::common::lock_home(home.path());
+    let mut slot: Option<ModelMenu> = Some(ModelMenu::ModeConfig(
+        crate::model_menu::mode_config_form::ModeConfigForm::new(
+            ModeSelection::new(
+                super::common::cfg(),
+                ConfigMode::Act,
+                ModeMenuKind::Config,
+                home.path(),
+                None,
+            ),
+            ConfigMode::Act,
+        ),
     ));
+    assert!(matches!(
+        handle_model_key(&mut slot, esc()),
+        ModelOutcome::Idle
+    ));
+    assert!(matches!(slot, Some(ModelMenu::ModeSelect(_))));
     assert!(matches!(
         handle_model_key(&mut slot, esc()),
         ModelOutcome::Cancel

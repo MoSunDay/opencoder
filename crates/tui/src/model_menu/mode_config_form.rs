@@ -3,9 +3,9 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use opencoder_core::{ConfigMode, ModeConfig};
 
-use super::config_form::Reasoning;
 use super::mode_select::ModeSelection;
 use super::state::{ModelMenu, ModelOutcome};
+use super::Reasoning;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModeField {

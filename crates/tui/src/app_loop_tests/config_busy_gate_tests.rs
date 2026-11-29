@@ -1,19 +1,22 @@
-//! Busy-turn refusal for the worker-acknowledged config menus (`/config`,
-//! `/env`) and the ack-free session-only `/model` pick.
+//! Busy-turn refusal for the worker-acknowledged config outcomes and the
+//! ack-free session-only `/model` pick.
 //!
 //! The local worker runs a whole LLM turn inside one `process_cmd` and only
 //! drains (and acks) config commands between turns. Awaiting that ack from
 //! the single UI event loop froze the TUI until the turn ended — and
 //! deadlocked outright once the event forwarder's bounded queue filled. The
-//! dispatcher gate (`gate_config_menu`) keeps `/config` and `/env` closed
-//! while a turn runs (see `slash_action_tests`); `handle_model_outcome(..,
-//! running)` and `drain_pending_env(.., running)` are the safety net for a
-//! turn that started while a menu was already open. `/model` is the
-//! exception: its session-only selection is pushed onto the session's
+//! dispatcher gate (`gate_config_menu`) keeps `/env` closed while a turn runs
+//! (see `slash_action_tests`); `handle_model_outcome(.., running)` and
+//! `drain_pending_env(.., running)` are the safety net for a turn that
+//! started while a menu was already open. Two outcomes are exempt from the
+//! refusal: `/model`'s session-only selection is pushed onto the session's
 //! `ModelSwitchQueue` (never the worker command channel), the runner applies
 //! it after the current LLM round and the display commits only on the
 //! resulting `SessionEvent::ModelOverrideApplied` (see
-//! `model_deferred_switch_tests`).
+//! `model_deferred_switch_tests`); and the `/config` Act/Plan generation
+//! Save queues an ack-free reload (see `config_midturn_save_tests`). The
+//! persisted `/model` provider Save (list / provider form) is still refused
+//! before its disk write.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,7 +33,7 @@ use crate::worker::UiCmd;
 use opencoder_core::{Config, ConfigMode, ProviderConfig};
 use opencoder_llm::{ChatStream, MockChatClient};
 
-fn markers(chat: &ChatView) -> Vec<String> {
+pub(super) fn markers(chat: &ChatView) -> Vec<String> {
     chat.blocks
         .iter()
         .filter_map(|block| match block {
@@ -283,9 +286,10 @@ async fn session_only_switch_while_running_is_queued_without_worker_command() {
     );
 }
 
-/// The persisted `/config` save is refused BEFORE its disk write: the file
-/// keeps the pre-save model, no `ReloadConfig` is sent and the marker names
-/// `/config`.
+/// The persisted `/model` provider save (the Shared model a list Save
+/// writes) is refused BEFORE its disk write while a turn runs: the file keeps
+/// the pre-save model, no `ReloadConfig` is sent and the marker names
+/// `/config`. (Only the Act/Plan generation form saves mid-turn.)
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
 async fn shared_save_while_running_is_refused_before_disk_write() {

@@ -194,15 +194,16 @@ pub(crate) async fn dispatch_slash_action(
                 session_id.to_string(),
             ));
         }
-        // `/model` opens mid-turn: a session-only selection is queued for the
-        // worker's turn boundary (ack-free), so the menu itself is safe. Only
-        // `/config` and `/env` still require the idle worker ack.
-        SlashAction::Model => {
+        // `/model` and `/config` open mid-turn: a session-only model pick is
+        // queued for the runner's next LLM boundary and a `/config` generation
+        // save queues its runtime reload fire-and-forget (the worker applies it
+        // at the turn boundary), so neither menu parks the UI loop on an ack.
+        SlashAction::Model | SlashAction::Config => {
             super::app_loop_model::open_config_menu(
                 action, model_menu, config, chat, agent_name, workdir,
             );
         }
-        SlashAction::Env(_) | SlashAction::Config => {
+        SlashAction::Env(_) => {
             match gate_config_menu(*running) {
                 ConfigMenuGate::Run => {
                     super::app_loop_model::open_config_menu(
@@ -210,8 +211,9 @@ pub(crate) async fn dispatch_slash_action(
                     );
                 }
                 ConfigMenuGate::SkipRunning => {
-                    // Refuse, don't park: every outcome of these menus awaits a
-                    // worker ack that only arrives between turns.
+                    // Refuse, don't park: the Env menu executes its disk
+                    // mutation inside the key handler and then awaits a worker
+                    // ack that only arrives between turns.
                     *mode_flash = Some(crate::app_helpers::config_menu_busy_flash(anim_tick));
                 }
             }

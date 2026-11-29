@@ -6,7 +6,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
-use super::config_form::{ConfigField, ConfigForm};
 use super::list::ProviderList;
 use super::provider_form::{ProviderField, ProviderForm};
 use super::state::ModelMenu;
@@ -18,7 +17,6 @@ pub fn render_model_popup(f: &mut Frame, area: Rect, composer_top: u16, menu: &M
         ModelMenu::ModeSelect(selection) => {
             super::mode_select::render(f, area, composer_top, selection)
         }
-        ModelMenu::Config(form) => render_config_form(f, area, composer_top, form),
         ModelMenu::ModeConfig(form) => super::mode_config_view::render(f, area, composer_top, form),
         ModelMenu::List(list) => render_provider_list(f, area, composer_top, list),
         ModelMenu::Form(form) => render_provider_form(f, area, composer_top, form),
@@ -54,190 +52,6 @@ fn field_line(label: &str, value: &str, focused: bool, hint: &str) -> Line<'stat
         ));
     }
     Line::from(spans)
-}
-
-// ── /config form ──────────────────────────────────────────────────────────
-
-fn render_config_form(f: &mut Frame, area: Rect, composer_top: u16, form: &ConfigForm) {
-    let want_h = if form.save_target.is_some() { 17 } else { 15 };
-    let h = want_h.min(composer_top.max(1));
-    let w = 72u16.min(area.width.saturating_sub(4));
-    let x = area.x + (area.width.saturating_sub(w)) / 2;
-    let y = composer_top.saturating_sub(h);
-    let popup = Rect::new(x, y, w, h);
-    f.render_widget(Clear, popup);
-
-    let title = match &form.error {
-        Some(e) => format!(" /config \u{2014} ERROR: {e} "),
-        None => " /config \u{2014} \u{2191}/\u{2193} option, \u{2190}/\u{2192} cursor, Enter=next, [Save] commits, Esc cancel ".to_string(),
-    };
-    let block = crate::theme::rounded_block_plain().title(title);
-
-    let threshold_hint = match form.threshold_input.trim().parse::<u64>() {
-        Ok(v) => format!("{} tokens (\u{2248}{}k)", v, v / 1000),
-        Err(_) => "(empty)".to_string(),
-    };
-    let context_size_hint = match form.context_size_input.trim().parse::<u64>() {
-        Ok(v) => format!("{} tokens (\u{2248}{}k)", v, v / 1000),
-        Err(_) => "(empty)".to_string(),
-    };
-    let reasoning_val = format!("[ {} ]", form.reasoning.label());
-    let interleave_val = format!(
-        "[ {} ]",
-        if form.interleaved_thinking {
-            "on"
-        } else {
-            "off"
-        }
-    );
-    let max_tokens_val = if form.max_tokens_input.is_empty() {
-        "(unset)".to_string()
-    } else {
-        form.max_tokens_input.clone()
-    };
-
-    let mut lines = vec![
-        field_line(
-            "thinking:",
-            &reasoning_val,
-            form.focus == ConfigField::Reasoning,
-            "\u{2190}/\u{2192}/Space cycle, Enter=next",
-        ),
-        field_line(
-            "interleave:",
-            &interleave_val,
-            form.focus == ConfigField::InterleavedThinking,
-            "\u{2190}/\u{2192}/Space toggle, Enter=next",
-        ),
-        field_line(
-            "max_tokens:",
-            &max_tokens_val,
-            form.focus == ConfigField::MaxTokens,
-            "\u{2190}/\u{2192} cursor, digits, Backspace, empty=unset, Enter=next",
-        ),
-        field_line(
-            "ctx size:",
-            &context_size_hint,
-            form.focus == ConfigField::ContextSize,
-            "\u{2190}/\u{2192} cursor, digits, Backspace, Enter=next",
-        ),
-        field_line(
-            "ctx threshold:",
-            &threshold_hint,
-            form.focus == ConfigField::Threshold,
-            "\u{2190}/\u{2192} cursor, digits, Backspace, Enter=next",
-        ),
-        field_line(
-            "fps:",
-            &if form.fps_input.is_empty() {
-                "(empty)".to_string()
-            } else {
-                format!("{} FPS", form.fps_input)
-            },
-            form.focus == ConfigField::Fps,
-            "1-30, \u{2190}/\u{2192} cursor, digits, Backspace",
-        ),
-        field_line(
-            "tmux:",
-            &format!(
-                "[ {} ]",
-                if form.enable_tmux_session {
-                    "on"
-                } else {
-                    "off"
-                }
-            ),
-            form.focus == ConfigField::EnableTmuxSession,
-            "\u{2190}/\u{2192}/Space toggle",
-        ),
-        field_line(
-            "subagent:",
-            &format!("[ {} ]", if form.subagent { "on" } else { "off" }),
-            form.focus == ConfigField::Subagent,
-            "\u{2190}/\u{2192}/Space toggle",
-        ),
-        button_line_cfg(form),
-        Line::raw(""),
-    ];
-    if let Some(target) = &form.save_target {
-        lines.push(Line::raw(format!(" Active Env: {}", target.env_label())));
-        lines.push(Line::raw(format!(" Save target: {}", target.path)));
-    }
-
-    f.render_widget(
-        Paragraph::new(lines)
-            .block(block)
-            .alignment(Alignment::Left),
-        popup,
-    );
-    // Place terminal cursor at the edit position inside the focused raw input.
-    if let (Some(raw), Some(idx), Some(row)) = (
-        focused_raw_input(form),
-        focused_cursor(form),
-        text_field_row(form.focus),
-    ) {
-        let cx = popup.x + 1 + 15 + crate::composer::cursor_column(raw, idx);
-        let cy = popup.y + 1 + row as u16;
-        f.set_cursor_position((cx, cy));
-    }
-}
-
-/// Row index in the config-form `lines` vec for text-edit fields (0-based).
-fn text_field_row(field: ConfigField) -> Option<usize> {
-    match field {
-        ConfigField::MaxTokens => Some(2),
-        ConfigField::ContextSize => Some(3),
-        ConfigField::Threshold => Some(4),
-        ConfigField::Fps => Some(5),
-        _ => None,
-    }
-}
-
-/// Raw input buffer for the currently-focused text field, if any.
-fn focused_raw_input(form: &ConfigForm) -> Option<&str> {
-    match form.focus {
-        ConfigField::MaxTokens => Some(&form.max_tokens_input),
-        ConfigField::ContextSize => Some(&form.context_size_input),
-        ConfigField::Threshold => Some(&form.threshold_input),
-        ConfigField::Fps => Some(&form.fps_input),
-        _ => None,
-    }
-}
-
-/// Char-index edit cursor for the currently-focused text field, if any.
-fn focused_cursor(form: &ConfigForm) -> Option<usize> {
-    match form.focus {
-        ConfigField::MaxTokens => Some(form.max_tokens_cursor),
-        ConfigField::ContextSize => Some(form.context_size_cursor),
-        ConfigField::Threshold => Some(form.threshold_cursor),
-        ConfigField::Fps => Some(form.fps_cursor),
-        _ => None,
-    }
-}
-
-fn button_line_cfg(form: &ConfigForm) -> Line<'_> {
-    let save_style = if form.focus == ConfigField::Save {
-        Style::default()
-            .fg(Color::Black)
-            .bg(Color::Green)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(Color::Green)
-    };
-    let cancel_style = if form.focus == ConfigField::Cancel {
-        Style::default()
-            .fg(Color::Black)
-            .bg(Color::Red)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(Color::Red)
-    };
-    Line::from(vec![
-        Span::raw("   "),
-        Span::styled("[ Save ]", save_style),
-        Span::raw("    "),
-        Span::styled("[ Cancel ]", cancel_style),
-    ])
 }
 
 // ── /model provider list ──────────────────────────────────────────────────

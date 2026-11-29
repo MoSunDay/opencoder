@@ -2,7 +2,6 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::config_form::ConfigForm;
 use super::env::EnvMenu;
 use super::list::ProviderList;
 use super::mode_config_form::ModeConfigForm;
@@ -13,10 +12,8 @@ use super::provider_form::ProviderForm;
 pub enum ModelMenu {
     /// `/envs` — local configuration Env lifecycle manager.
     Env(EnvMenu),
-    /// Act/Plan entry point for `/model`; Shared/Act/Plan for `/config`.
+    /// Act/Plan entry point for `/model` and `/config`.
     ModeSelect(Box<ModeSelection>),
-    /// `/config` — Shared generation and application settings.
-    Config(ConfigForm),
     /// `/config` — Act/Plan generation overrides.
     ModeConfig(ModeConfigForm),
     /// `/model` — provider list (select / edit / add / delete).
@@ -44,7 +41,6 @@ impl ModelMenu {
     pub fn paste(&mut self, text: &str) {
         match self {
             ModelMenu::Env(menu) => menu.paste_into(text),
-            ModelMenu::Config(form) => form.paste_into(text),
             ModelMenu::ModeConfig(form) => form.paste_into(text),
             ModelMenu::Form(form) if form.confirm_save_default.is_none() => form.paste_into(text),
             ModelMenu::Form(_) | ModelMenu::ModeSelect(_) | ModelMenu::List(_) => {}
@@ -64,7 +60,7 @@ pub fn handle_model_key(slot: &mut Option<ModelMenu>, k: KeyEvent) -> ModelOutco
             return ModelOutcome::Quit;
         }
         // Ctrl+L / Ctrl+U: "clear the focused text field" — forwarded to the
-        // active form handler (config_form / provider_form / headers). Every
+        // active form handler (mode_config_form / provider_form / headers). Every
         // other Ctrl chord stays swallowed so forms never see it.
         let clear = matches!(
             k.code,
@@ -84,7 +80,6 @@ pub fn handle_model_key(slot: &mut Option<ModelMenu>, k: KeyEvent) -> ModelOutco
     let (outcome, next) = match menu {
         ModelMenu::Env(menu) => super::env::handle_key(menu, k),
         ModelMenu::ModeSelect(selection) => super::mode_select::handle_key(*selection, k),
-        ModelMenu::Config(form) => super::config_form::handle_key(form, k),
         ModelMenu::ModeConfig(form) => super::mode_config_form::handle_key(form, k),
         ModelMenu::List(list) => super::list::handle_key(list, k),
         ModelMenu::Form(form) => super::provider_form::handle_key(form, k),

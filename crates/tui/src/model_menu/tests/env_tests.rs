@@ -109,19 +109,24 @@ fn save_target_views_follow_model_and_config_scope_routes() {
     assert_eq!(model.save_target.route, ConfigSaveRoute::ActiveEnv);
     assert_eq!(model.save_target.active_env.as_deref(), Some("alpha"));
 
-    let shared = ModeSelection::new(
+    // `/config` has no Shared scope: a legacy Shared request normalizes to
+    // Act and follows the same EnvAware route (no project-file exception).
+    let normalized = ModeSelection::new(
         Config::default(),
         ConfigMode::Shared,
         ModeMenuKind::Config,
         &workdir,
         None,
     );
-    assert_eq!(shared.save_target.route, ConfigSaveRoute::Project);
-    assert_eq!(shared.save_target.active_env.as_deref(), Some("alpha"));
-    assert_eq!(shared.save_target.env_label(), "alpha");
+    assert_eq!(normalized.selected, ConfigMode::Act);
+    assert_eq!(normalized.save_target.route, ConfigSaveRoute::ActiveEnv);
+    assert_eq!(normalized.save_target.active_env.as_deref(), Some("alpha"));
+    assert_eq!(normalized.save_target.env_label(), "alpha");
     assert_eq!(
-        shared.save_target.path,
-        workdir.join("opencoder.json").display().to_string()
+        normalized.save_target.path,
+        home.join(".opencoder/envs/alpha/config.json")
+            .display()
+            .to_string()
     );
 
     let act = ModeSelection::new(

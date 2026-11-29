@@ -4,9 +4,7 @@ use super::{auto_ack_commands, HOME_TEST_LOCK};
 use crate::app::app_loop::*;
 use crate::chat::ChatView;
 use crate::command::EnvCommand;
-use crate::model_menu::{
-    ConfigField, EnvMenu, ModeField, ModeMenuKind, ModeSelection, ModelMenu, ProviderList,
-};
+use crate::model_menu::{EnvMenu, ModeField, ModeMenuKind, ModeSelection, ModelMenu, ProviderList};
 use crate::worker::UiCmd;
 use opencoder_core::{activate_config_env, create_config_env, Config, ConfigMode};
 use opencoder_llm::{ChatStream, MockChatClient};
@@ -235,7 +233,9 @@ async fn typed_env_activation_drains_through_runtime_and_refreshes_effective_vie
 
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
-async fn act_config_uses_env_while_shared_config_stays_on_project() {
+async fn act_and_plan_config_use_env_without_touching_project_file() {
+    // Both `/config` scopes are Env-routed generation overrides; the project
+    // config file is never written while an Env is active.
     let _guard = HOME_TEST_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -318,9 +318,11 @@ async fn act_config_uses_env_while_shared_config_stays_on_project() {
         project_before
     );
 
+    // Plan scope: a legacy Shared scope request normalizes to Act, so the
+    // second scope must be entered explicitly.
     let mut menu = Some(ModelMenu::ModeSelect(Box::new(ModeSelection::new(
         config.clone(),
-        ConfigMode::Shared,
+        ConfigMode::Plan,
         ModeMenuKind::Config,
         &workdir,
         Some(SessionModelOverrides::default()),
@@ -342,11 +344,12 @@ async fn act_config_uses_env_while_shared_config_stays_on_project() {
         false,
     )
     .await;
-    let Some(ModelMenu::Config(form)) = menu.as_mut() else {
-        panic!("Shared config form must open")
+    let Some(ModelMenu::ModeConfig(form)) = menu.as_mut() else {
+        panic!("Plan config form must open")
     };
-    form.fps_input = "17".into();
-    form.focus = ConfigField::Save;
+    assert_eq!(form.mode, ConfigMode::Plan);
+    form.context_limit_input = "12000".into();
+    form.focus = ModeField::Save;
     handle_model_outcome(
         &mut menu,
         enter,
@@ -365,14 +368,14 @@ async fn act_config_uses_env_while_shared_config_stays_on_project() {
     )
     .await;
 
-    let project_json: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(workdir.join("opencoder.json")).unwrap())
-            .unwrap();
-    assert_eq!(project_json["fps"], 17);
-    assert!(project_json.get("modes").is_none());
+    assert_eq!(
+        std::fs::read_to_string(workdir.join("opencoder.json")).unwrap(),
+        project_before,
+        "project config must stay untouched"
+    );
     let env_json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&env_path).unwrap()).unwrap();
-    assert!(env_json.get("fps").is_none());
-    assert!(env_json.get("enable_tmux_session").is_none());
     assert_eq!(env_json["modes"]["act"]["max_tokens"], 8192);
+    assert_eq!(env_json["modes"]["plan"]["context_limit"], 12000);
+    assert!(env_json.get("fps").is_none(), "{env_json}");
 }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::KeyEvent;
-use opencoder_core::{Config, ConfigMode, ConfigSaveRoute};
+use opencoder_core::{Config, ConfigSaveRoute};
 use opencoder_llm::ChatStream;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -32,21 +32,73 @@ fn saved_reload_error(chat: &mut ChatView, path: &Path, detail: &str) {
     )));
 }
 
-/// The `match handle_model_key(...)` block from the `/config` modal: on
-/// `Save(json)` persists config, sends an acknowledged `ReloadConfig`, then
-/// rebuilds the outer client / config / model label / context limit / frame
-/// ticker only after worker success and posts a marker. `Cancel | Idle` does
-/// nothing. `Quit` sends `UiCmd::Quit` and was a `break`. Returns
-/// [`LoopFlow::Quit`] for the `Quit` arm, otherwise [`LoopFlow::Proceed`] (the
-/// caller keeps the post-match `continue` inline).
+/// Commit a saved `/config` reload into the outer live state. Shared by the
+/// idle (worker-acked) and mid-turn (queued fire-and-forget) save paths so
+/// both end in exactly the same display state.
+#[allow(clippy::too_many_arguments)]
+fn commit_saved_config(
+    chat: &mut ChatView,
+    config: &mut Config,
+    client: &mut Arc<dyn ChatStream>,
+    compaction_threshold: &mut u64,
+    context_limit: &mut u64,
+    frame_ms: &mut u64,
+    frame_ticker: &mut tokio::time::Interval,
+    reloaded: &Config,
+    new_client: Arc<dyn ChatStream>,
+) {
+    // Full saves update the durable Shared base but never displace an
+    // existing session-only Shared selection. Empty metadata inherits the
+    // newly reloaded Shared overlay.
+    chat.shared_model = crate::model_scope::shared_model(reloaded, chat.model_overrides.as_ref());
+    *client = new_client;
+    *compaction_threshold = reloaded.compaction.context_threshold;
+    let new_frame_ms = reloaded.tui_frame_ms();
+    if new_frame_ms != *frame_ms {
+        *frame_ms = new_frame_ms;
+        *frame_ticker = tokio::time::interval(Duration::from_millis(*frame_ms));
+        frame_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    }
+    *config = reloaded.clone();
+    chat.model = crate::model_scope::effective_for_chat(config, chat).model;
+    *context_limit = crate::model_scope::effective_for_chat(config, chat).context_limit();
+}
+
+/// Surface an exported model override instead of leaving the status bar on a
+/// model different from the just-saved selection.
+fn surface_env_model_override(
+    intended_model: Option<&str>,
+    effective_model: &str,
+    env_model: Option<&str>,
+    chat: &mut ChatView,
+) {
+    if let Some(env_val) = env_model_override(intended_model, effective_model, env_model) {
+        chat.push_marker(Line::from(Span::styled(
+            format!(
+                "[config] OPENCODER_MODEL is set ({env_val}) \u{2014} \
+                 /model switch overridden by env"
+            ),
+            Style::default().fg(theme::err_color()),
+        )));
+    }
+}
+
+/// The `match handle_model_key(...)` block from the config modals: on
+/// `Save(json)` persists config and sends a `ReloadConfig`, then rebuilds the
+/// outer client / config / model label / context limit / frame ticker and
+/// posts a marker. `Cancel | Idle` does nothing. `Quit` sends `UiCmd::Quit`
+/// and was a `break`. Returns [`LoopFlow::Quit`] for the `Quit` arm, otherwise
+/// [`LoopFlow::Proceed`] (the caller keeps the post-match `continue` inline).
 ///
 /// `running` is the safety net behind `gate_config_menu`: the worker-acknowledged
 /// outcomes are refused with a busy marker while a turn runs (see
 /// [`worker_outcome_label`]) — the worker only acks between turns, so
-/// awaiting it here would freeze the UI loop. The one exception is the
-/// session-only `SaveSessionOnly` pick: mid-turn it takes the ack-free
-/// session-queue path (`queue_session_switch`, applied by the runner when the
-/// current LLM round completes) instead of `switch_session`.
+/// awaiting it here would freeze the UI loop. Two outcomes are exempt: the
+/// session-only `SaveSessionOnly` pick takes the ack-free session-queue path
+/// (`queue_session_switch`, applied by the runner when the current LLM round
+/// completes) instead of `switch_session`; a `Save` from the `/config` Act/Plan
+/// generation form writes disk, queues an ack-free `ReloadConfig` (applied by
+/// the worker at the turn boundary) and commits the outer state at once.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn handle_model_outcome(
     model_menu: &mut Option<ModelMenu>,
@@ -65,9 +117,6 @@ pub(crate) async fn handle_model_outcome(
     running: bool,
 ) -> LoopFlow {
     let save_route = match model_menu.as_ref() {
-        Some(ModelMenu::ModeConfig(form)) if form.mode == ConfigMode::Shared => {
-            ConfigSaveRoute::Auto
-        }
         Some(ModelMenu::List(_) | ModelMenu::Form(_) | ModelMenu::ModeConfig(_)) => {
             ConfigSaveRoute::EnvAware
         }
@@ -80,8 +129,16 @@ pub(crate) async fn handle_model_outcome(
         chat.push_marker(busy_marker("/env"));
         return LoopFlow::Proceed;
     }
+    // A `/config` generation form is the one Save that stays available
+    // mid-turn: it writes the Act/Plan override to disk immediately and
+    // queues the runtime reload fire-and-forget instead of parking on the
+    // worker ack (see the Save arm below).
+    let config_form = matches!(model_menu, Some(ModelMenu::ModeConfig(_)));
     let outcome = handle_model_key(model_menu, k);
-    if running && !matches!(outcome, ModelOutcome::SaveSessionOnly(_)) {
+    if running
+        && !matches!(outcome, ModelOutcome::SaveSessionOnly(_))
+        && !(config_form && matches!(outcome, ModelOutcome::Save(_)))
+    {
         // Refuse, never park on the ack: the worker is inside `run_session`
         // and only drains commands (and acks) once the turn ends. A
         // session-only model selection is the exception: it has an ack-free
@@ -119,6 +176,54 @@ pub(crate) async fn handle_model_outcome(
                     return LoopFlow::Proceed;
                 }
             };
+            if running {
+                // Mid-turn: the worker is inside `run_session` and only drains
+                // commands between turns. Queue the reload without an ack (the
+                // UI loop must never wait on it) and commit the saved state
+                // optimistically — the candidate client above was built with
+                // the same constructor the worker uses before it mutates
+                // anything, so a later worker-side build cannot fail where
+                // this one succeeded. The worker applies it when the current
+                // turn ends; a worker failure still surfaces as an Error event.
+                let command = UiCmd::ReloadConfig {
+                    config: Box::new(reloaded.clone()),
+                    scope: ConfigReloadScope::Full,
+                    ack: None,
+                };
+                if let Err(error) = cmd_tx.try_send(command) {
+                    saved_reload_error(
+                        chat,
+                        &path,
+                        &format!("reload not queued ({error}); retry when idle"),
+                    );
+                    return LoopFlow::Proceed;
+                }
+                commit_saved_config(
+                    chat,
+                    config,
+                    client,
+                    compaction_threshold,
+                    context_limit,
+                    frame_ms,
+                    frame_ticker,
+                    &reloaded,
+                    new_client,
+                );
+                chat.push_marker(Line::from(Span::styled(
+                    format!(
+                        "[/config] saved \u{2192} {} (applies when the current turn ends)",
+                        path.display()
+                    ),
+                    Style::default().fg(theme::ok_color()),
+                )));
+                surface_env_model_override(
+                    json.get("model").and_then(|v| v.as_str()),
+                    &reloaded.model,
+                    env_model,
+                    chat,
+                );
+                return LoopFlow::Proceed;
+            }
             let (command, mut completion) =
                 acknowledged_config_reload(reloaded.clone(), ConfigReloadScope::Full);
             if let Err(error) = cmd_tx.send(command).await {
@@ -146,39 +251,27 @@ pub(crate) async fn handle_model_outcome(
             // Full saves update the durable Shared base but never displace an
             // existing session-only Shared selection. Empty metadata inherits
             // the newly reloaded Shared overlay.
-            chat.shared_model =
-                crate::model_scope::shared_model(&reloaded, chat.model_overrides.as_ref());
-            *client = new_client;
-            *compaction_threshold = reloaded.compaction.context_threshold;
-            let new_frame_ms = reloaded.tui_frame_ms();
-            if new_frame_ms != *frame_ms {
-                *frame_ms = new_frame_ms;
-                *frame_ticker = tokio::time::interval(Duration::from_millis(*frame_ms));
-                frame_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            }
-            let effective_model = reloaded.model.clone();
-            *config = reloaded;
-            chat.model = crate::model_scope::effective_for_chat(config, chat).model;
-            *context_limit = crate::model_scope::effective_for_chat(config, chat).context_limit();
+            commit_saved_config(
+                chat,
+                config,
+                client,
+                compaction_threshold,
+                context_limit,
+                frame_ms,
+                frame_ticker,
+                &reloaded,
+                new_client,
+            );
             chat.push_marker(Line::from(Span::styled(
                 format!("[/config] saved \u{2192} {}", path.display()),
                 Style::default().fg(theme::ok_color()),
             )));
-            // Surface an exported model override instead of leaving the status
-            // bar on a model different from the just-saved selection.
-            if let Some(env_val) = env_model_override(
+            surface_env_model_override(
                 json.get("model").and_then(|v| v.as_str()),
-                &effective_model,
+                &reloaded.model,
                 env_model,
-            ) {
-                chat.push_marker(Line::from(Span::styled(
-                    format!(
-                        "[config] OPENCODER_MODEL is set ({env_val}) \u{2014} \
-                         /model switch overridden by env"
-                    ),
-                    Style::default().fg(theme::err_color()),
-                )));
-            }
+                chat,
+            );
         }
         ModelOutcome::SaveSessionOnly(json) => {
             if running {
@@ -285,9 +378,9 @@ pub(crate) fn worker_outcome_label(outcome: &ModelOutcome) -> Option<&'static st
     }
 }
 
-/// Open one of the config menus — the `/model` dispatch (idle or running:
-/// its session-only pick has a deferred, ack-free path) and the idle branch of
-/// the `/config` / `/env` dispatch (see `gate_config_menu`). Pure menu
+/// Open one of the config menus — the `/model` and `/config` dispatches (idle
+/// or running: their mid-turn outcomes have ack-free paths) and the idle
+/// branch of the `/env` dispatch (see `gate_config_menu`). Pure menu
 /// construction: nothing reaches the worker until an outcome fires.
 pub(crate) fn open_config_menu(
     action: SlashAction,

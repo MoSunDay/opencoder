@@ -35,7 +35,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "/config",
-        "配置思考深度 / 上下文阈值 / 渲染帧率 / tmux / subagent",
+        "配置 Act / Plan 的生成参数：思考深度 / 交错思考 / max_tokens / 上下文上限 / 缓存盐",
     ),
     (
         "/compact",

@@ -1,7 +1,7 @@
 use super::common::{enter, key, lock_home, provider_cfg};
 use crate::model_menu::{
-    handle_model_key, render_model_popup, ConfigField, ModeConfigForm, ModeField, ModeMenuKind,
-    ModeSelection, ModelMenu, ModelOutcome, ProviderList,
+    handle_model_key, render_model_popup, ModeConfigForm, ModeField, ModeMenuKind, ModeSelection,
+    ModelMenu, ModelOutcome, ProviderList,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use opencoder_core::{Config, ConfigMode, ModeConfig, ModesConfig};
@@ -97,17 +97,20 @@ fn model_scope_renders_only_act_and_plan_with_values() {
 }
 
 #[test]
-fn shared_config_cancel_and_escape_return_to_scope_selection() {
+fn config_cancel_and_escape_return_to_scope_selection() {
+    // Shared is no longer a selectable `/config` scope: a legacy Shared request
+    // normalizes to Act and opens the Act generation form.
     let mut slot = Some(ModelMenu::ModeSelect(Box::new(selection(
         ModeMenuKind::Config,
         ConfigMode::Shared,
         Config::default(),
     ))));
     assert!(matches!(press(&mut slot, enter()), ModelOutcome::Idle));
-    let Some(ModelMenu::Config(form)) = &mut slot else {
-        panic!("Shared config form should open")
+    let Some(ModelMenu::ModeConfig(form)) = &mut slot else {
+        panic!("Act config form should open")
     };
-    form.focus = ConfigField::Cancel;
+    assert_eq!(form.mode, ConfigMode::Act);
+    form.focus = ModeField::Cancel;
 
     assert!(matches!(press(&mut slot, enter()), ModelOutcome::Idle));
     assert!(matches!(slot, Some(ModelMenu::ModeSelect(_))));

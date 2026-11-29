@@ -60,8 +60,9 @@ pub enum UiCmd {
     ReloadConfig {
         config: Box<Config>,
         scope: ConfigReloadScope,
-        /// Legacy fire-and-forget callers may omit this; interactive model and
-        /// domain saves use a correlated acknowledgment.
+        /// Ack-free (`None`) when the UI cannot wait on the worker: a mid-turn
+        /// `/config` Save (applied at the turn boundary, failures surface as
+        /// Error events). Idle interactive saves use a correlated ack.
         ack: Option<ConfigAck>,
     },
     /// Apply a session-scoped Provider/model patch and confirm its commit.
@@ -246,18 +247,20 @@ pub fn gate_clear_all(running: bool) -> ClearAllGate {
     }
 }
 
-/// Gate for the worker-acknowledged config menus (`/config`, `/env`).
-/// Their outcomes (`ReloadConfig` / `ReloadEnv`) are acknowledged by the
-/// worker, which only drains commands between turns — the whole LLM turn
-/// runs inside one `process_cmd`. Opening or applying one while busy would
-/// park the single UI event loop on the ack until the turn ends, and
-/// deadlock outright once the event forwarder's bounded queue fills (the
-/// parked UI is its only drainer). Refuse with the busy flash; the user
-/// retries when idle — the same contract as `gate_switch`. `/model` is NOT
-/// gated here: its session-only selection bypasses the command channel
-/// entirely (the session's `ModelSwitchQueue`, applied by the runner when the
-/// current LLM round completes), while `/config` and `/env` still require
-/// the idle ack.
+/// Gate for the worker-acknowledged `/env` menu. Its `ReloadEnv` outcome is
+/// acknowledged by the worker, which only drains commands between turns —
+/// the whole LLM turn runs inside one `process_cmd`. Opening or applying it
+/// while busy would park the single UI event loop on the ack until the turn
+/// ends, and deadlock outright once the event forwarder's bounded queue
+/// fills (the parked UI is its only drainer). Refuse with the busy flash;
+/// the user retries when idle — the same contract as `gate_switch`.
+///
+/// `/model` and `/config` are NOT gated here: `/model`'s session-only pick
+/// bypasses the command channel entirely (the session's `ModelSwitchQueue`,
+/// applied by the runner when the current LLM round completes), and a
+/// mid-turn `/config` Save queues an ack-free `ReloadConfig` the worker
+/// applies at the turn boundary (`handle_model_outcome`). Only the
+/// worker-acked `/model` provider Save stays behind the busy refusal.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConfigMenuGate {
     Run,

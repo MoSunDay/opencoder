@@ -100,15 +100,18 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   连续压缩只留最新摘要；孙代理 `Subagent` 卡片随折叠重挂在派生消息之下（派生消息已
   折叠的按 orphan 追加），计数与可见卡片一致、运行中事件仍可路由
   （见 [changelog](../../../features/changelog/2026-11-27/subagent-compaction-fold.md)）
-- [src/model_menu/](../../../crates/tui/src/model_menu/mod.rs) — `/model` 只选择
-  Act/Plan，`/config` 选择 Shared/Act/Plan；Act/Plan 分别编辑
-  `modes.act`/`modes.plan`，两行始终显示有效模型值（未单独覆盖时继承 Shared
-  基值），生成参数表单的 `i`/Delete 以显式 `null` 恢复继承。
+- [src/model_menu/](../../../crates/tui/src/model_menu/mod.rs) — `/model` 与 `/config`
+  都只选择 Act/Plan（Shared 是配置文件中的继承基值，不再是菜单 scope；原 `/config`
+  顶层生成参数表单——fps/tmux/subagent/阈值/base 参数——随之移除，只在配置文件维护，
+  见 [changelog](../../../features/changelog/2026-11-28/tui-config-aligns-with-model.md)）；
+  Act/Plan 分别编辑 `modes.act`/`modes.plan`，两行始终显示有效模型值（未单独覆盖时
+  继承 Shared 基值），生成参数表单的 `i`/Delete 以显式 `null` 恢复继承。
   Provider 新增、编辑、删除统一进入保存范围确认：`y`/`Y` 或 Enter 写磁盘，
   `n`/`N` 仅改会话，Esc 取消本次变更且不切换模型；菜单显示 `Active Env` 与
   解析后的 `Save target`。`/model` 没有 Shared 语义：菜单 scope、切换 patch
   （`modes.act|plan.model`）与会话覆盖写入都只涉及 Act/Plan；顶层 `model`（Shared
-  默认）仅由 onboarding / `/config` 写入，`selection_from_patch` 不把它当作会话选择。
+  默认）仅由 onboarding 与 `/model` Provider 列表的保存确认写入，`selection_from_patch`
+  不把它当作会话选择。
   会话层保留 legacy Shared 基值：首次 Act/Plan 选择把 Shared 与另一模式钉到 legacy
   基值（显示副本 `display_overrides` 镜像同一规则）；`{}` 或字段缺省表示继承配置，
   整体 `NULL` 保持 legacy 单模型语义。
@@ -135,8 +138,9 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   成功 `ModelSwitch`。`/cli`、`/skill` 投递失败不提交 live config，明确报告磁盘已保存
   但 reload 投递失败。`ModelSwitch` 事件只同步 `chat.model`、不插入 `[model] …` 转录行。
   worker 只在 turn 之间 ack 这些命令，UI 同步等待 ack 会冻结事件循环（转发器有界队列满后
-  死锁），因此任务运行中 `/config`、`/env` 由 `gate_config_menu`（`worker.rs`）在派发层拒绝并
-  显示 `config_menu_busy_flash`；菜单已打开后 turn 才开始时，`handle_model_outcome(.., running)`
+  死锁），因此任务运行中 `/env` 由 `gate_config_menu`（`worker.rs`）在派发层拒绝并
+  显示 `config_menu_busy_flash`（`/model` 的 Provider 保存与 `/config` 的保存由
+  `handle_model_outcome` 的 running 兜底分别拒绝 / 放行）；菜单已打开后 turn 才开始时，`handle_model_outcome(.., running)`
   / `drain_pending_env(.., running)` 再兜底一次；Env 菜单的 pending 命令在 `handle_model_key`
   执行前即被拒绝、保持 pending（见
   [changelog](../../../features/changelog/2026-11-27/tui-model-switch-marker-and-busy-gate.md)）。
@@ -149,7 +153,14 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   `shared_model` / `chat.model`，与 `ModelSwitch` 同批折叠，左上角模型即下一次请求使用的
   模型；失败的 pick 携带 error、显示保持旧模型、后续 pick 继续。含 `providers` 的 patch
   运行中仍拒绝（见
-  [changelog](../../../features/changelog/2026-11-28/tui-model-switch-at-llm-boundary.md)）
+  [changelog](../../../features/changelog/2026-11-28/tui-model-switch-at-llm-boundary.md)）。
+  运行中 `/config` 同样直接打开（Act/Plan 生成参数表单）：Save 立即写盘，用与 worker 相同的
+  `build_session_client` 预建 client 后以 `try_send` 投递无 ack 的
+  `ReloadConfig { scope: Full, ack: None }`（worker 在当前轮次结束时应用），随即经
+  `commit_saved_config` 乐观提交外层 config/client/chat，标记
+  `[/config] saved → {path} (applies when the current turn ends)`；通道满/关闭时不提交并标记
+  `reload not queued`。`/model` 的 Provider 保存（List/Form）运行中仍在写盘前拒绝
+  （见 [changelog](../../../features/changelog/2026-11-28/tui-config-aligns-with-model.md)）
 - [app_display.rs](../../../crates/tui/src/app_display.rs) — `compute_display`
   展示标题优先取会话内当前模型（`chat.model`），空态才回退配置默认
 - [agent_menu.rs](../../../crates/tui/src/agent_menu.rs)、

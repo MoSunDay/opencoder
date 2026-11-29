@@ -1,4 +1,4 @@
-//! Act/Plan selector for `/model` and Shared/Act/Plan selector for `/config`.
+//! Act/Plan scope selector shared by `/model` and `/config`.
 
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
-use super::config_form::ConfigForm;
 use super::list::ProviderList;
 use super::mode_config_form::ModeConfigForm;
 use super::state::{ModelMenu, ModelOutcome};
@@ -23,16 +22,11 @@ pub enum ModeMenuKind {
 }
 
 impl ModeMenuKind {
-    /// `/model` only edits Act/Plan models; Shared remains a config-file
-    /// fallback and is still selectable for `/config` generation settings.
+    /// Both menus only edit Act/Plan: Shared is the config-file default they
+    /// inherit from, never a selectable scope.
     pub fn modes(self) -> &'static [ConfigMode] {
-        const MODEL_MODES: [ConfigMode; 2] = [ConfigMode::Act, ConfigMode::Plan];
-        const CONFIG_MODES: [ConfigMode; 3] =
-            [ConfigMode::Shared, ConfigMode::Act, ConfigMode::Plan];
-        match self {
-            Self::Model => &MODEL_MODES,
-            Self::Config => &CONFIG_MODES,
-        }
+        const MODES: [ConfigMode; 2] = [ConfigMode::Act, ConfigMode::Plan];
+        &MODES
     }
 }
 
@@ -54,8 +48,9 @@ pub struct SaveTargetInfo {
 
 impl SaveTargetInfo {
     pub fn resolve(workdir: &Path, requested: ConfigSaveRoute) -> Self {
-        // The active Env is display state, not the save destination. Legacy
-        // Shared config saves intentionally retain their project/global route.
+        // `EnvAware` resolves to the active Env file or, without one, to the
+        // legacy project/global target; the active Env is also surfaced for
+        // the menu's save-target line.
         let active_env = opencoder_core::config_env_status()
             .ok()
             .and_then(|status| status.active);
@@ -88,13 +83,10 @@ pub struct ModeSelection {
     workdir: PathBuf,
 }
 
-fn save_route(kind: ModeMenuKind, mode: ConfigMode) -> ConfigSaveRoute {
-    match (kind, mode) {
-        (ModeMenuKind::Config, ConfigMode::Shared) => ConfigSaveRoute::Auto,
-        (ModeMenuKind::Model, _) | (ModeMenuKind::Config, ConfigMode::Act | ConfigMode::Plan) => {
-            ConfigSaveRoute::EnvAware
-        }
-    }
+/// Both menus only write Act/Plan overrides, which always target the active
+/// local Env when one exists.
+fn save_route() -> ConfigSaveRoute {
+    ConfigSaveRoute::EnvAware
 }
 
 impl ModeSelection {
@@ -106,7 +98,7 @@ impl ModeSelection {
         session_models: Option<SessionModelOverrides>,
     ) -> Self {
         let selected = normalize_mode(kind, selected);
-        let save_target = SaveTargetInfo::resolve(workdir, save_route(kind, selected));
+        let save_target = SaveTargetInfo::resolve(workdir, save_route());
         Self {
             save_target,
             config,
@@ -119,8 +111,7 @@ impl ModeSelection {
 
     fn refresh_save_target(&mut self) {
         self.selected = normalize_mode(self.kind, self.selected);
-        self.save_target =
-            SaveTargetInfo::resolve(&self.workdir, save_route(self.kind, self.selected));
+        self.save_target = SaveTargetInfo::resolve(&self.workdir, save_route());
     }
 
     /// Display value for a scope row. Act/Plan inherit the effective base
@@ -150,15 +141,10 @@ impl ModeSelection {
 
     fn enter(mut self) -> ModelMenu {
         self.refresh_save_target();
-        match (self.kind, self.selected) {
-            (ModeMenuKind::Model, mode) => ModelMenu::List(ProviderList::for_mode(self, mode)),
-            (ModeMenuKind::Config, ConfigMode::Shared) => {
-                let mut form = ConfigForm::new(&self.config);
-                form.save_target = Some(self.save_target.clone());
-                form.return_scope = Some(Box::new(self));
-                ModelMenu::Config(form)
-            }
-            (ModeMenuKind::Config, mode) => ModelMenu::ModeConfig(ModeConfigForm::new(self, mode)),
+        let mode = self.selected;
+        match self.kind {
+            ModeMenuKind::Model => ModelMenu::List(ProviderList::for_mode(self, mode)),
+            ModeMenuKind::Config => ModelMenu::ModeConfig(ModeConfigForm::new(self, mode)),
         }
     }
 }
@@ -220,10 +206,7 @@ pub(crate) fn render(f: &mut Frame, area: Rect, composer_top: u16, selection: &M
         ModeMenuKind::Model => " Model scope ",
         ModeMenuKind::Config => " Config scope ",
     };
-    let prompt = match selection.kind {
-        ModeMenuKind::Model => "Choose Act or Plan",
-        ModeMenuKind::Config => "Choose Shared, Act, or Plan",
-    };
+    let prompt = "Choose Act or Plan";
     let mut lines = vec![Line::styled(
         prompt,
         Style::default().add_modifier(Modifier::BOLD),
@@ -307,7 +290,7 @@ mod tests {
         );
         assert_eq!(
             ModeMenuKind::Config.modes(),
-            &[ConfigMode::Shared, ConfigMode::Act, ConfigMode::Plan]
+            &[ConfigMode::Act, ConfigMode::Plan]
         );
     }
 
@@ -330,7 +313,7 @@ mod tests {
             dir.path(),
             Some(SessionModelOverrides::default()),
         );
-        assert_eq!(config.selected, ConfigMode::Shared);
+        assert_eq!(config.selected, ConfigMode::Act);
     }
 
     #[test]

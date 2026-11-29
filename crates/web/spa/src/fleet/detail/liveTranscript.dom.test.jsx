@@ -48,11 +48,14 @@ describe('execution transcript subscription lifecycle', () => {
     await waitFor(() => expect(openStream).toHaveBeenCalledTimes(2));
     expect(openStream.mock.calls[1][0].after).toBe(3);
     act(() => openStream.mock.calls[1][0].onFrame({ seq: 4, event: 'text_delta', data: { text: 'second' } }));
+    // A streaming Say accumulates in pendingSay and lands in turns at the next flush boundary.
+    expect(value().state.pendingSay).toBe('second');
+    act(() => openStream.mock.calls[1][0].onFrame({ seq: 5, event: 'done', data: {} }));
     expect(value().state.turns.filter((turn) => turn.kind === 'text').map((turn) => turn.text)).toEqual(['first', 'second']);
-    expect(await openStream.mock.calls[1][0].onResync()).toBe(4);
+    expect(await openStream.mock.calls[1][0].onResync()).toBe(5);
     view.rerender(<Harness status="running" revision={1} />);
     await waitFor(() => expect(openStream).toHaveBeenCalledTimes(3));
-    expect(openStream.mock.calls[2][0].after).toBe(4);
+    expect(openStream.mock.calls[2][0].after).toBe(5);
   });
   it('ignores old execution frames after switching IDs and reports offline errors', async () => {
     const onError = vi.fn();

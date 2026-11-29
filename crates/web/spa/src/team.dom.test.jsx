@@ -102,8 +102,15 @@ const installApi = () => {
         : executionsFixture.executions;
       return Promise.resolve({ executions: rows });
     }
+    const detailHit = p.match(/^\/api\/executions\/([^/?]+)$/);
+    if (detailHit) {
+      // The drawer rejects a payload whose execution.id mismatches (执行详情响应格式错误)
+      // and then disarms its action buttons, so the detail GET must echo the row.
+      const row = executionsFixture.executions.find((e) => e.id === detailHit[1]);
+      return Promise.resolve({ execution: row || { id: detailHit[1], status: 'done' }, request: { kind: row?.kind || 'agent' } });
+    }
     if (p.startsWith('/api/executions/')) {
-      return Promise.resolve({}); // drawer detail GET / message pages: empty payloads are valid
+      return Promise.resolve({}); // message pages: empty payloads are valid
     }
     if (p.startsWith('/api/teams/t1/topics/tp1')) {
       return Promise.resolve(detailFixture);

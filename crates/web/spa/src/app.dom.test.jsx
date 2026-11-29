@@ -113,7 +113,10 @@ describe('App shell landmarks (antd 6 under jsdom)', () => {
     setCredentials('smoke-token', '');
     await mountApp();
     expect(await screen.findByText('smoke · 管理员')).toBeTruthy();
-    expect(await screen.findAllByRole('tab', { name: '后台管理' })).toHaveLength(2);
+    // The header entry is the brand popover (menuitem, mounted only while open);
+    // the mobile CategoryTabs carry the single always-mounted tab.
+    expect(await screen.findAllByRole('tab', { name: '后台管理' })).toHaveLength(1);
+    expect(screen.queryByRole('menuitem', { name: '后台管理' })).toBeNull();
     expect(getState().identity).toEqual({ name: 'smoke', role: 'admin' });
     // No login modal: the stored credential was accepted.
     expect(screen.queryByText('Opencoder Fleet · 登录')).toBeNull();

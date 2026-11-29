@@ -62,6 +62,10 @@ Rust 原生编码代理 workspace：`opencoder`（本地 CLI/TUI）、`opencoder
 - [agents/worker](agents/execution/worker/index.md) — 节点执行面：接受/恢复、资源快照、操作适配；默认 `Config::load` 均读取 active Env，显式 `Some(home)`/frozen/operator 加载保持隔离；配置缓存指纹覆盖活动 Env、发现目录身份及无活动 Env 时纯 XDG 三类文件的创建/同长编辑/删除，并区分 `Missing`/`Regular`/`Directory`/`Other`，元数据错误不得复用旧缓存；Operator 以一次严格 Config+raw-domain 同源快照初始化，私有按目录 `.bootstrap-lock` 串行化并在锁后复查 marker，完整 bootstrap 后才发布 completion marker，marker 存在即冻结、缺失时失败可重试；持久化闩锁指数退避自愈（成功派发周期即清双闩锁，读取统一走 node_error/error 访问器）。
 - [agents/computer-use](agents/execution/computer-use/index.md) — 可选 `opencoder-computer`：Cua 桌面任务 CLI、独立模型与运行产物。
 
+**发布与部署**
+
+- [scripts/platform/release](scripts/platform/release/) — 可复现发布与换装链路：`build.sh` 从干净提交构建 7 个二进制并写入 manifest / SHA256SUMS（commit、`spa_sha256` 注入 `--build-info`）；`deploy-local.sh` 校验包后带时间戳备份换装、`--data-dir` 在停单元后 / 起新二进制前快照数据目录、重启与探测，`rollback` 恢复 `.bak` + 快照，`list` 列记录；`rollback_drill.py` 在隔离目录演练「新写入 → 停 → 旧打开读回 → 新再打开」。约束：schema 升级（`SCHEMA_VERSION`）使旧二进制拒绝打开已迁移的数据目录，**仅换回二进制不能回滚**，回滚依赖 `.pre-deploy-<stamp>` 快照；`systemd-run` 瞬态单元 stop 即卸载，须按原属性重建而非 `systemctl start`。
+
 OpenCoder 能力入口见 [features/index.md](features/index.md)。
 
 ## 仓库规则

@@ -44,11 +44,13 @@ Commit: 0abfe0c77
   数，`drain_round_boundaries` 取走全部待应用项。
   **终态退出契约**：`run_loop` 的每条退出路径——循环头 / 工具批次 / steer 批次的硬取消、drain-mode
   与 idle 的 `Done`、manual-compact 门 / 压缩失败 / 持久化失败 / doom-loop / 工具失败守卫的 `Error`、
-  steer 哨兵与裸控制命令的 `Done`——都在终态帧（`Status("interrupted")` / `Done` / `Error`）之前调用
-  `apply_queued_model_switches`；`?` 传播退出的条目由 `run_loop_one_shot` 的 `Err` 分支应用（此时
-  session 侧尚未发终态）。回执因此永远先于终态帧，任何退出都不把条目带到下一 turn（否则下一 turn 首请求
-  返回后会用残留项覆盖用户空闲时的最新修改）；语义是「应用」而非「丢弃」——UI 已提交显示、配置已
-  落盘（见 [changelog](../../../features/changelog/2026-11-29/session-queued-changes-drain-before-terminal.md)）。
+  steer 哨兵与裸控制命令的 `Done`——都在终态 `Done` / `Error` 帧之前调用 `apply_queued_model_switches`
+  （`run_loop` 自身发出的 `Status("interrupted")` 同样在回执之后；LLM 流中取消与压缩中取消的 `Status`
+  由深层 helper 先发，回执仍先于其后的终态帧）；entry 的两处放在 `clear_on_run_end` 之前，不被 skill
+  清理失败的 `Error` 抢先；`?` 传播退出的条目由 `run_loop_one_shot` 的 `Err` 分支应用（此时 session 侧
+  尚未发终态）。回执因此永远先于终态 `Done` / `Error`，任何退出都不把条目带到下一 turn（否则下一 turn
+  首请求返回后会用残留项覆盖用户空闲时的最新修改）；语义是「应用」而非「丢弃」——UI 已提交显示、
+  配置已落盘（见 [changelog](../../../features/changelog/2026-11-29/session-queued-changes-drain-before-terminal.md)）。
 - [src/model.rs](../../../crates/session/src/model.rs) — 按请求解析 Shared/Act/Plan
   有效模型与生成参数；只有精确匹配的内置主 `act`/`plan` agent 使用对应覆盖，
   自定义 agent、build/subagent/workflow 与辅助会话使用 Shared。请求保留完整

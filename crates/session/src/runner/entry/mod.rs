@@ -61,16 +61,16 @@ async fn run_with_registry_scoped(
     // run_loop.
     if let Some((cmd, rest)) = crate::control_cmd::split_control_prefix(&user_text) {
         if let Err(e) = crate::control_cmd::apply(session, &cmd, &mut on_event).await {
-            // This path returns before the one-shot wrapper; honor the
-            // run-end skill contract before propagating. Non-task-plan
-            // skills must not survive a failed control-command run;
-            // task-plan does (aborted plan = never delivered).
+            // Terminal-exit contract (run_loop): this exit bypasses the
+            // one-shot wrapper, so apply the queue here — before the skill
+            // clear, which may report an `Error` of its own.
+            crate::model_switch::apply_queued_model_switches(session, &mut on_event).await;
+            // Honor the run-end skill contract before propagating.
+            // Non-task-plan skills must not survive a failed control-command
+            // run; task-plan does (aborted plan = never delivered).
             if !crate::skill_lifecycle::abort_keeps_skill(session, true) {
                 crate::skill_lifecycle::clear_on_run_end(session, &mut on_event).await;
             }
-            // Terminal-exit contract (run_loop): this exit bypasses the
-            // one-shot wrapper, so apply the queue here.
-            crate::model_switch::apply_queued_model_switches(session, &mut on_event).await;
             return Err(e);
         }
         // ClearContext with a preserved seed/directive falls through to
@@ -100,9 +100,10 @@ async fn run_with_registry_scoped(
             // wrapper, so clear the skill here too — otherwise a
             // crash-resume-armed skill survives a bare `/act` //`/sandbox`
             // and resurrects into every later run.
-            crate::skill_lifecycle::clear_on_run_end(session, &mut on_event).await;
-            // Terminal-exit contract (run_loop): queued changes apply first.
+            // Terminal-exit contract (run_loop): queued changes apply first,
+            // before the skill clear (it may report an `Error` of its own).
             crate::model_switch::apply_queued_model_switches(session, &mut on_event).await;
+            crate::skill_lifecycle::clear_on_run_end(session, &mut on_event).await;
             on_event(SessionEvent::Done);
             return Ok(());
         }

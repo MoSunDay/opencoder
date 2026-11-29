@@ -19,8 +19,10 @@
   - **应用而非丢弃**：用户 Save 已落盘、pick 已提交显示，取消 / 出错不撤销用户动作；「应用」是唯一与磁盘和 UI 自洽的
     语义。回执仍经 `ModelOverrideApplied` / `ConfigReloadApplied` / `ModelSwitch` 发出，TUI 现有折叠（含失败回滚
     `rollback_pick`）零改动即正确。
-  - 回执永远先于终态帧：终态之后的帧会落在已关闭的流上（Web SSE 在 `Done` 后关流），因此 drain 放在每个发射点的
-    终态帧之前，而不是 run loop 末尾。
+  - 回执永远先于终态 `Done` / `Error`：终态之后的帧会落在已关闭的流上（Web SSE 在 `Done` 后关流），因此 drain 放在
+    每个发射点的终态帧之前，而不是 run loop 末尾。`run_loop` 自身发出的 `Status("interrupted")` 也在回执之后；
+    LLM 流中取消（`llm_call`）与压缩中取消（`compaction`）的 `Status` 由深层 helper 先发，回执仍先于其后的终态帧
+    （TUI 对该 `Status` 无专门折叠，无功能影响）。
   - 否决：B）TUI 在 `cancel_running_turn` 清空队列——丢弃语义需额外 UI 回滚，且与 runner drain 竞争，Web `/stop`
     不经过该函数；C）序号 / 代次戳让 runner 丢弃过期项——需改队列结构、两端配合；D）worker 轮次边界顺手丢弃——
     只在特定空闲操作后清理，不变量不闭合；E）run loop 末尾 / 下一 turn 开头补 drain——末尾在 `Done` 之后发事件，
@@ -40,7 +42,8 @@
 - `crates/session/src/runner/steer.rs`：`apply_steer_batch` 的批次中硬取消（`Status` 前）、ClearContext 哨兵 `Done`、
   裸控制命令 `Done` 三处之前 drain。
 - `crates/session/src/runner/entry/mod.rs`：裸控制命令的 `Done` 与控制命令应用失败的 `return Err`（两者都在 one-shot
-  包装之外退出）之前 drain。
+  包装之外退出）之前 drain；drain 放在 `clear_on_run_end` 之前——skill 清理失败会先发 `Error`，与
+  `run_loop_one_shot` 的顺序一致（收尾评审修正）。
 - `crates/session/src/skill_lifecycle.rs`：`run_loop_one_shot` 的 `Err` 分支 drain（覆盖全部 `?` 传播；`reabsorb_tail`
   复用同一包装，自然覆盖）。
 - `agents/runtime/session/index.md`、`agents/frontend/tui/index.md`、`repo-memory.md` 同步说明。
@@ -72,6 +75,12 @@
 - `cargo test -p opencoder-tui --lib -- cancel_receipts_before_done model_midturn_switch config_busy_gate config_midturn_save cancel_keep_pending stale_turn_done` → 26 passed / 0 failed
 - `cargo clippy -p opencoder-session --all-targets -- -D warnings` → 零诊断；`cargo fmt -p opencoder-session --check` → 通过
 - `cargo clippy -p opencoder-tui --all-targets -- -D warnings` → 零诊断；`cargo fmt -p opencoder-tui --check` → 通过
+- 收尾修正（entry 两处 drain 前移到 `clear_on_run_end` 之前、契约文案收窄为「先于终态 `Done` / `Error`」）后复跑：
+  `cargo test -p opencoder-session --lib -- exit_drain_tests skill_lifecycle` → 14 passed / 0 failed；
+  `--test bare_steer_short_circuit --test control_cmd --test skill_early_exit_clear --test skill_tail_cleared_after_run_end
+  --test skill_one_shot --test clear_context_skill_compound --test clear_context_regression` → 25 passed / 0 failed；
+  `cargo clippy -p opencoder-session --all-targets -- -D warnings` → 零诊断；`cargo fmt -p opencoder-session --check` → 通过。
+  entry 顺序修正未配新测试（需 skill 已武装 + store 三次失败 + 队列非空的组合），由既有 entry / skill 用例核验无回归。
 - `runner/mod.rs` 732 行（≤ 800）；新增文件均 ≤ 400 行
 - 测试范围：本次修改及其直接影响链路；未运行全量测试。TUI 折叠层未改动（回执仍走既有对账），仅加保险测试。
 

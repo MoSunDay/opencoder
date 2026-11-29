@@ -68,10 +68,14 @@ pub use entry::{run, run_with_images, run_with_registry};
 /// Terminal-exit contract: every exit from this loop — each `Done` emission,
 /// each `Error` emission, and each `?` propagation — applies the queued
 /// round-boundary changes (`model_switch::apply_queued_model_switches`)
-/// BEFORE its terminal frame, so the receipts (`ModelSwitch` /
-/// `ModelOverrideApplied` / `ConfigReloadApplied`) always precede
-/// `Status("interrupted")` / `Done` / `Error` and no entry survives into the
-/// next turn, where it would silently overwrite a later idle change. The
+/// BEFORE its terminal `Done` / `Error` frame, so the receipts
+/// (`ModelSwitch` / `ModelOverrideApplied` / `ConfigReloadApplied`) always
+/// precede the frame that ends the stream and no entry survives into the
+/// next turn, where it would silently overwrite a later idle change. Where
+/// this loop emits `Status("interrupted")` itself the receipts precede it
+/// too; the two deep helpers that emit it on their own (`llm_call` on a
+/// mid-stream cancel, `compaction` on a cancelled summary) report it first,
+/// and the receipts still land before the loop's terminal frame. The
 /// frontend already committed the display and the config is on disk, so the
 /// entries are applied, never discarded. The in-loop `Error` sites drain
 /// inline; the `?` sites emit no terminal frame and are covered by the `Err`

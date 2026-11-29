@@ -96,4 +96,5 @@ antd 配置按模式由 `buildTheme(mode)` 生成，`--oc-*` token 以 `:root`�
 
 - [2026-11-27 server-web-dark-theme.md](../2026-11-27/server-web-dark-theme.md)
 - [2026-11-29 fleet-local-release-9e70ce71d.md](fleet-local-release-9e70ce71d.md)
+- [2026-11-29 fleet-local-release-5acdbc6d0.md](fleet-local-release-5acdbc6d0.md)（本提交的线上换装记录）
 - [rules/02-regression-gate.md](../../../rules/02-regression-gate.md)

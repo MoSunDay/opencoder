@@ -277,9 +277,12 @@ pub fn gate_config_menu(busy: bool) -> ConfigMenuGate {
     }
 }
 
-/// Gate for control-command dispatch (`/act`, `/plan`,
-/// `/act_clear_context` — and Shift+Tab, which arms the countdown guard from
-/// plan mode and switches straight back to plan from act mode).
+/// Gate for the bare mode-switch commands (`/act`, `/plan` — and Shift+Tab
+/// from act mode, which switches straight back to plan). The clear-context
+/// fold (`/act_clear_context`, Shift+Tab from plan mode) is NOT covered by
+/// this gate: it has its own, stricter admission (`clear_confirm::gate` —
+/// plan mode while idle only) and is refused while running with the same
+/// busy flash instead of being queued.
 /// Busy (`running` — the caller passes the parent session's state; a live
 /// subagent does NOT count: the parent is idle, exactly when steer/queue
 /// entries are consumed automatically) means the worker is mid-

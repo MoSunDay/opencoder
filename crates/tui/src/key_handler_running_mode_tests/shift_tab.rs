@@ -188,6 +188,110 @@ fn backtab_in_act_mode_switches_to_plan() {
     }
 }
 
+/// Plan mode + a turn in flight: the clear-context fold must not race the
+/// running turn — Shift+Tab (either spelling) is refused with
+/// `ModeSwitchBlocked` (the shared busy flash in app.rs) instead of arming,
+/// and the draft stays in the composer untouched for an idle retry.
+#[test]
+fn backtab_in_plan_mode_while_running_is_blocked() {
+    fn run(code: KeyCode, mods: KeyModifiers, input_text: &str) -> (KeyAction, String, usize) {
+        let mut input = input_text.to_string();
+        let mut cursor = input.chars().count();
+        let mut hist_idx = None;
+        let mut scroll = 0;
+        let mut follow = true;
+        let mut last_esc = None;
+        let mut skill_menu = None;
+        let mut undo_state = crate::undo::init(&input, cursor);
+        let mut queue_scroll = 0;
+        let action = handle_key(
+            KeyEvent::new(code, mods),
+            &crate::keymap::KeyBindings::from_config(&opencoder_core::Config::default()),
+            &mut input,
+            &mut cursor,
+            &[],
+            &mut hist_idx,
+            true, // running
+            false,
+            "plan",
+            &mut scroll,
+            &mut follow,
+            &mut last_esc,
+            &mut skill_menu,
+            80,
+            2,
+            false,
+            false,
+            false,
+            &mut undo_state,
+            &mut queue_scroll,
+            &mut None,
+            None,
+        );
+        (action, input, cursor)
+    }
+
+    for (code, mods) in [
+        (KeyCode::BackTab, KeyModifiers::NONE),
+        (KeyCode::Tab, KeyModifiers::SHIFT),
+    ] {
+        let (action, input, cursor) = run(code, mods, "some draft");
+        assert!(
+            matches!(action, KeyAction::ModeSwitchBlocked),
+            "{code:?} in plan mode while running must be blocked, got {action:?}"
+        );
+        assert_eq!(
+            input, "some draft",
+            "a blocked arm leaves the composer untouched"
+        );
+        assert_eq!(cursor, 10, "the cursor stays at the end of the draft");
+    }
+}
+
+/// The fold is plan-only: in a custom (non-plan) agent Shift+Tab takes the
+/// plain switch to plan — same as act mode — instead of arming the guard.
+#[test]
+fn backtab_in_custom_agent_switches_to_plan() {
+    let mut input = "some draft".to_string();
+    let mut cursor = input.chars().count();
+    let mut hist_idx = None;
+    let mut scroll = 0;
+    let mut follow = true;
+    let mut last_esc = None;
+    let mut skill_menu = None;
+    let mut undo_state = crate::undo::init(&input, cursor);
+    let mut queue_scroll = 0;
+    let action = handle_key(
+        KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE),
+        &crate::keymap::KeyBindings::from_config(&opencoder_core::Config::default()),
+        &mut input,
+        &mut cursor,
+        &[],
+        &mut hist_idx,
+        false,
+        false,
+        "agent:custom",
+        &mut scroll,
+        &mut follow,
+        &mut last_esc,
+        &mut skill_menu,
+        80,
+        2,
+        false,
+        false,
+        false,
+        &mut undo_state,
+        &mut queue_scroll,
+        &mut None,
+        None,
+    );
+    assert!(
+        matches!(action, KeyAction::SwitchAgent(ref to) if to == "plan"),
+        "custom agent + Shift+Tab must switch to plan, got {action:?}"
+    );
+    assert_eq!(input, "some draft", "mode switch preserves the composer");
+}
+
 /// Shift+Tab spelled as (Tab, SHIFT) — some terminals report the chord this
 /// way — must take the same mode-aware path
 /// as BackTab: arm the countdown in plan mode, switch to plan in act mode.

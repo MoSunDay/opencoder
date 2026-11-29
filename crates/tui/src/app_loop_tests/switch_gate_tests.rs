@@ -65,7 +65,8 @@ async fn drive_mode_switch(
 /// A turn in flight refuses the switch outright: no `UiCmd` is sent,
 /// `running`/`sys_tokens` stay untouched, nothing is queued, and the shared
 /// busy flash ("任务运行中不可切换状态") names the refusal. (ClearContext is
-/// not here — it arms the countdown guard; firing while running queues, see
+/// not here — it is gated by `clear_confirm::gate` (plan mode while idle)
+/// and refuses with the same shared busy flash while running, see
 /// `app_loop_dispatch_cmd_tests/act_clear.rs`.)
 #[tokio::test]
 async fn mode_switch_while_running_refuses_with_busy_flash() {

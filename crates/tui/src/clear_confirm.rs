@@ -8,7 +8,11 @@
 //! typed during the window, and a submission (`Enter`) — or a second
 //! Shift+Tab, the guard's own chord doubling as its confirm — fires early
 //! with the typed text folded into the compound rest; `Esc` cancels (回撤) and
-//! restores any swallowed draft. Pure state + key/tick decisions —
+//! restores any swallowed draft. Arming is gated ([`gate`]): only an idle
+//! (`!running`) plan-mode session may arm — a running parent turn or a
+//! non-plan agent is refused with a flash and arms nothing, and the same
+//! gate is re-checked when the armed guard fires ([`fire_refusal`]).
+//! Pure state + key/tick decisions —
 //! no I/O — so the misop guard is trivially testable.
 
 use std::time::Instant;
@@ -146,6 +150,105 @@ pub(crate) fn maybe_arm(
         }
         None => false,
     }
+}
+
+/// Admission gate for the clear-context fold: only a plan-mode session with
+/// no parent turn in flight may arm the countdown guard. `running` is the
+/// parent's own turn only — a live subagent drain does not count as busy
+/// (same reading as `worker::gate_switch`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ClearGate {
+    Arm,
+    RefuseRunning,
+    RefuseMode,
+}
+
+/// Fixed refusal text for a non-plan session — the fold-and-restart is a
+/// plan-mode affordance only.
+pub(crate) const CLEAR_MODE_FLASH: &str = "\u{26a0} 清空上下文仅 plan 模式空闲时可用";
+
+/// Decide the admission gate. `running` takes precedence over the mode: the
+/// fold would race the in-flight turn, so that refusal is reported first.
+pub(crate) fn gate(running: bool, agent: &str) -> ClearGate {
+    if running {
+        ClearGate::RefuseRunning
+    } else if agent != "plan" {
+        ClearGate::RefuseMode
+    } else {
+        ClearGate::Arm
+    }
+}
+
+/// Flash for a refused arm. Running reuses the shared busy flash
+/// (`mode_switch_busy_flash`); the mode refusal is the fixed
+/// [`CLEAR_MODE_FLASH`]. `Arm` carries no refusal and falls back to the mode
+/// text — callers only raise a flash on a refusal.
+pub(crate) fn refusal_flash(gate: ClearGate, anim_tick: u32) -> (String, u32) {
+    match gate {
+        ClearGate::RefuseRunning => crate::app_helpers::mode_switch_busy_flash(anim_tick),
+        ClearGate::RefuseMode | ClearGate::Arm => (CLEAR_MODE_FLASH.to_string(), anim_tick),
+    }
+}
+
+/// True when `text` heads with the clear-context command (either spelling,
+/// compound tail included) — the key handler's pre-consume gate.
+pub(crate) fn is_clear_context(text: &str) -> bool {
+    head_rest(text).is_some()
+}
+
+/// Gate + arm in one step for the command/text path. `None` when `text` is
+/// not a clear-context command (the caller continues its own flow);
+/// `Some(true)` when armed (delegates to [`engage`] with the rest from
+/// [`head_rest`]); `Some(false)` when refused — raises [`refusal_flash`] in
+/// `mode_flash`, arms nothing and does not touch drafts. The agent is read
+/// from `chat.agent`.
+pub(crate) fn arm_or_refuse(
+    cc: &mut Option<ClearConfirm>,
+    chat: &mut ChatView,
+    mode_flash: &mut Option<(String, u32)>,
+    anim_tick: u32,
+    running: bool,
+    text: &str,
+    restore_draft: Option<String>,
+) -> Option<bool> {
+    let rest = head_rest(text)?;
+    match gate(running, &chat.agent) {
+        ClearGate::Arm => {
+            engage(cc, chat, mode_flash, anim_tick, rest, restore_draft);
+            Some(true)
+        }
+        refused => {
+            *mode_flash = Some(refusal_flash(refused, anim_tick));
+            Some(false)
+        }
+    }
+}
+
+/// Fire-time re-check: the guard may have been armed before a turn was
+/// kicked off (idle rekick) or the mode may have changed while armed.
+/// `Some(flash)` when the fold must not run; `None` when it may proceed.
+pub(crate) fn fire_refusal(running: bool, agent: &str, anim_tick: u32) -> Option<(String, u32)> {
+    match gate(running, agent) {
+        ClearGate::Arm => None,
+        refused => Some(refusal_flash(refused, anim_tick)),
+    }
+}
+
+/// Fire-time refusal with the side effect the fire paths need: the merged
+/// command text (compound rest + anything typed during the window) goes to
+/// history so ↑ recalls it — a refusal must lose nothing. Returns the
+/// refusal flash for the caller to raise, `None` when the fold may proceed.
+pub(crate) fn refuse_fire(
+    cc: &ClearConfirm,
+    running: bool,
+    chat: &ChatView,
+    history: &mut Vec<String>,
+    hist_idx: &mut Option<usize>,
+    anim_tick: u32,
+) -> Option<(String, u32)> {
+    let flash = fire_refusal(running, &chat.agent, anim_tick)?;
+    crate::app_helpers::push_history(history, hist_idx, &command_text(cc));
+    Some(flash)
 }
 
 /// Keys stay live while armed: a submission (`Enter`) — or a second
@@ -297,6 +400,10 @@ pub(crate) fn push_cancel_marker(chat: &mut ChatView) {
 fn marker_line(text: String) -> Line<'static> {
     Line::from(Span::styled(text, Style::default().fg(theme::warn_color())))
 }
+
+#[cfg(test)]
+#[path = "clear_confirm_tests/gate.rs"]
+mod gate_tests;
 
 #[cfg(test)]
 mod tests {

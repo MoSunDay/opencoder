@@ -44,13 +44,16 @@ pub(crate) enum KeyAction {
     /// (destroy-on-entry: the previous conversation is reset and the empty
     /// panel shows its enter hint).
     SidecarAsk(String),
-    /// A bare act/plan switch (`/act`, `/plan`) was submitted while the
-    /// parent turn runs — refused with the busy flash: a mode switch never
-    /// applies mid-flight and is never queued. While a running subagent is
-    /// focused every mode command is blocked too (subagents have no mode
-    /// concept, so it can neither steer the child nor be deferred to a
-    /// parent boundary). The input remains untouched so the user can retry
-    /// at an idle boundary.
+    /// A bare act/plan switch (`/act`, `/plan`) — or a clear-context text
+    /// (`/act_clear_context…` / legacy `/clear_context…`, bare or compound),
+    /// or Shift+Tab in plan mode — was entered while the parent turn runs:
+    /// refused with the busy flash. A mode switch never applies mid-flight
+    /// and is never queued, and the plan-only clear-context fold must not
+    /// race the in-flight turn either. While a running subagent is focused
+    /// every mode command is blocked too (subagents have no mode concept,
+    /// so it can neither steer the child nor be deferred to a parent
+    /// boundary). The input remains untouched so the user can retry at an
+    /// idle boundary.
     ModeSwitchBlocked,
     SelectAgent(String),
     OpenTask,
@@ -348,12 +351,17 @@ pub(crate) fn handle_key(
             // A bare act/plan switch while the parent turn runs is refused:
             // a mid-flight switch would re-aim the session the worker is
             // streaming into. Compound forms (`/plan review …`) are task
-            // submissions and steer as before. While a running subagent is
-            // focused every mode command stays blocked (subagents have no
-            // mode concept — it would otherwise steer the child as plain
-            // text). Either way the typed text stays for an idle retry.
+            // submissions and steer as before — except the clear-context
+            // fold (either spelling, bare or compound): it is plan-only and
+            // must never race the in-flight turn, so it is refused here
+            // BEFORE the text is consumed, keeping the draft for an idle
+            // retry. While a running subagent is focused every mode command
+            // stays blocked (subagents have no mode concept — it would
+            // otherwise steer the child as plain text). Either way the typed
+            // text stays for an idle retry.
             if running
                 && (is_bare_mode_switch(&text)
+                    || crate::clear_confirm::is_clear_context(&text)
                     || (subagent_focused && opencoder_session::control_cmd::is_mode_control(&text)))
             {
                 return KeyAction::ModeSwitchBlocked;
@@ -421,6 +429,7 @@ pub(crate) fn handle_key(
         {
             shift_tab_action(
                 agent,
+                running,
                 input,
                 cursor_idx,
                 hist_idx,
@@ -472,9 +481,14 @@ pub(crate) fn handle_key(
                 return KeyAction::QueueUnsupported;
             }
             // A bare act/plan switch never queues mid-flight: it would land
-            // at the next idle boundary unannounced. Refuse and keep the
-            // typed text (Enter on the same input shows the same flash).
-            if running && is_bare_mode_switch(&text) {
+            // at the next idle boundary unannounced. Clear-context text
+            // (either spelling, bare or compound) is refused the same way:
+            // the fold is plan-only and must not race the in-flight turn.
+            // Refuse and keep the typed text (Enter on the same input shows
+            // the same flash).
+            if running
+                && (is_bare_mode_switch(&text) || crate::clear_confirm::is_clear_context(&text))
+            {
                 return KeyAction::ModeSwitchBlocked;
             }
             input.clear();
@@ -499,6 +513,7 @@ pub(crate) fn handle_key(
         {
             shift_tab_action(
                 agent,
+                running,
                 input,
                 cursor_idx,
                 hist_idx,
@@ -614,18 +629,24 @@ fn is_agent_command(text: &str) -> bool {
 }
 
 /// Shared Shift+Tab action — both spellings (`BackTab`, and `(Tab, SHIFT)`
-/// as reported by some terminals) route here. Mode-aware: in act mode it
-/// switches back to the read-only plan agent — a non-destructive switch
-/// (context preserved), so no countdown guard is needed; the busy gate in
-/// the dispatcher still defers it to an idle boundary. In plan mode it arms
-/// the clear-context countdown (see `ArmClearConfirm`): keep the plan, fold
-/// into act and execute. The arm is a PARENT-session operation: while a
-/// running subagent or the sidecar box is focused it must not arm — the
-/// armed guard would swallow the next Enter (merging the steer / sidecar-ask
-/// text meant for the focused pane into the compound clear command), so the
-/// chord is inert there, mirroring the plain Tab arm's QueueUnsupported gate.
+/// as reported by some terminals) route here. Mode-aware: in any non-plan
+/// agent (act, or a custom agent) it switches to the read-only plan agent
+/// — a non-destructive switch (context preserved), so no countdown guard
+/// is needed; the busy gate in the dispatcher still defers it to an idle
+/// boundary. Only in plan mode does it arm the clear-context countdown
+/// (see `ArmClearConfirm`): keep the plan, fold into act and execute — gated
+/// like the typed command (`clear_confirm::gate`): while the parent turn
+/// runs the chord is refused with `ModeSwitchBlocked` (the fold must never
+/// race the in-flight turn; the draft stays in the composer untouched).
+/// The arm is also a PARENT-session operation: while a running subagent or
+/// the sidecar box is focused it must not arm — the armed guard would
+/// swallow the next Enter (merging the steer / sidecar-ask text meant for
+/// the focused pane into the compound clear command), so the chord is inert
+/// there, mirroring the plain Tab arm's QueueUnsupported gate.
+#[allow(clippy::too_many_arguments)]
 fn shift_tab_action(
     agent: &str,
+    running: bool,
     input: &mut String,
     cursor_idx: &mut usize,
     hist_idx: &mut Option<usize>,
@@ -633,11 +654,18 @@ fn shift_tab_action(
     sidecar_focused: bool,
     undo_state: &mut crate::undo::UndoState,
 ) -> KeyAction {
-    if agent == "act" {
+    // The fold is plan-only: every other agent takes the plain switch to
+    // plan (custom agents included) instead of arming.
+    if agent != "plan" {
         return KeyAction::SwitchAgent("plan".into());
     }
     if subagent_focused || sidecar_focused {
         return KeyAction::None;
+    }
+    // Plan mode + a turn in flight: refuse like the typed command — the
+    // draft is not consumed, so the user can retry at an idle boundary.
+    if running {
+        return KeyAction::ModeSwitchBlocked;
     }
     // Arm the clear-context countdown. The draft is forwarded as the
     // compound rest; it is cleared from the composer now. The raw text

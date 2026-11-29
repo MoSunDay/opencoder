@@ -35,6 +35,13 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   `turn_gen` 比对，旧代残留的 cancel/act/drain 结果直接丢弃；回合失败以
   per-turn `Arc<AtomicBool>` 去重 Error 事件（runner 已发则不再补发兜底）
 - `src/key_handler.rs`、`src/keymap.rs` — 键盘分发与映射（模式切换门禁）
+- [clear_confirm.rs](../../../crates/tui/src/clear_confirm.rs) — 清空上下文折叠
+  （`/act_clear_context`、`/clear_context` 与 plan 下 Shift+Tab）的 TUI 门禁单一来源
+  `gate(running, agent)`：父任务运行中拒绝（共享 busy flash，不再排队 / 不打断）、非 plan
+  拒绝（「仅 plan 模式空闲时可用」）、否则武装；`/` 弹窗、Enter / Tab、Shift+Tab 与触发时
+  复检同走此门，拒绝不武装不动草稿，触发复检拒绝把命令文本入 history。仅 TUI 侧门禁，
+  runner / Web API / CLI 仍任意状态可用（见
+  [changelog](../../../features/changelog/2026-11-29/tui-clear-context-plan-idle-gate.md)）
 - `src/composer.rs`、`src/chat.rs`、`src/render.rs` — 输入、消息渲染与渲染入口
 - `src/chat_step_render.rs` — Step 阶梯渲染：阶梯纯用户控制、默认折叠，
   且只渲染已落定 step（`chat_steps.rs::settled_steps` 同门控渲染、

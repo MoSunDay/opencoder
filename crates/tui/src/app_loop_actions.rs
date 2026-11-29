@@ -1,11 +1,10 @@
 //! Agent-switch slash-command dispatch (`/act`, `/plan`,
 //! `/act_clear_context`) extracted from `app_loop.rs` to keep that file under
-//! the 800-line iteration cap. The three commands share one gate-and-start
-//! flow: a running/subagent busy gate, then submission of the control-command
-//! text as a pure prompt. This is a pure move — the logic, signatures and doc
-//! comments are unchanged from their original inline location. The
-//! `pub(crate)` items are re-exported from `app_loop.rs`, so the call sites
-//! in `dispatch_command` stay thin.
+//! the 800-line cap. The two mode switches share one gate-and-start flow: a
+//! running busy gate, then submission of the control-command text as a pure
+//! prompt; the clear-context fold goes through the gated `clear_confirm`
+//! countdown guard (arm -> fire). The `pub(crate)` items are re-exported
+//! from `app_loop.rs`, so the call sites in `dispatch_command` stay thin.
 
 use crossterm::event::KeyEvent;
 use std::path::Path;
@@ -25,6 +24,7 @@ use opencoder_core::Config;
 use opencoder_store::Store;
 
 use crate::cache_salt_menu::CacheSaltMenu;
+use crate::clear_confirm::refuse_fire;
 use crate::command::SlashAction;
 use crate::local_cmd;
 use crate::model_menu::ModelMenu;
@@ -35,7 +35,8 @@ use crate::worker::{
 /// Which agent-switch command triggered the dispatch. Parameterizes the
 /// control-command prompt text submitted to the runner. The clear-context
 /// fold is NOT here: it is destructive, so it goes through the
-/// `clear_confirm` countdown guard (arm -> fire/cancel) instead.
+/// `clear_confirm` countdown guard (arm -> fire/cancel) instead — and that
+/// guard is itself gated (`clear_confirm::gate`: plan mode, idle).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ModeSwitch {
     Act,
@@ -122,8 +123,11 @@ pub(crate) async fn dispatch_mode_switch(
 }
 
 /// Shared dispatch for picker and typed slash commands. Menu/chrome commands
-/// return `Proceed`; mode switches return their gate-and-start flow and may
-/// queue while a turn is running (see `dispatch_mode_switch`).
+/// return `Proceed`; mode switches return their gate-and-start flow and are
+/// refused (never queued) while a turn is running (see
+/// `dispatch_mode_switch`); clear-context arms its countdown guard only in
+/// plan mode while idle (`clear_confirm::arm_or_refuse`) and refuses with a
+/// flash otherwise.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn dispatch_slash_action(
     action: SlashAction,
@@ -295,10 +299,18 @@ pub(crate) async fn dispatch_slash_action(
             .await;
         }
         SlashAction::ClearContext => {
-            // Destructive fold: arm the countdown guard instead of firing.
-            // The chip counts down; Esc cancels, Enter / window-elapsed fires
-            // via `fire_clear_confirm`.
-            crate::clear_confirm::engage(clear_confirm, chat, mode_flash, anim_tick, None, None);
+            // Destructive fold: gate (plan mode, idle) then arm the countdown
+            // guard; a refusal raises its flash and arms nothing. Armed: the
+            // chip counts down — Esc cancels, Enter / window-elapsed fires.
+            crate::clear_confirm::arm_or_refuse(
+                clear_confirm,
+                chat,
+                mode_flash,
+                anim_tick,
+                *running,
+                crate::clear_confirm::CLEAR_CONTEXT_CMD,
+                None,
+            );
             return LoopFlow::Proceed;
         }
         SlashAction::Annotation => {
@@ -423,12 +435,14 @@ pub(crate) async fn cancel_running_turn(
 }
 
 /// Fire an armed clear-context confirm at its (unattended) expiry or from
-/// idle. While running the compound command text queues verbatim (the runner
-/// applies it at the idle boundary, tail included) with an explicit queued
-/// marker so the fire is never silent; idle starts the control-command turn
-/// now, mirroring the `dispatch_mode_switch` Run arm. Manual confirmation
-/// (second Shift+Tab / Enter) routes through [`fire_clear_confirm_now`]
-/// instead — it interrupts the running turn rather than queueing.
+/// idle. The admission gate (`clear_confirm::gate`: plan mode, no parent
+/// turn in flight) is re-checked first: a guard armed while idle can meet a
+/// later idle-rekick turn or a mode change, and is then refused with a flash
+/// (no queue arm — running never arms, see [`crate::clear_confirm::arm_or_refuse`]).
+/// Admitted: the control-command turn starts now, mirroring the
+/// `dispatch_mode_switch` Run arm (queue params stay in the signature for
+/// the callers' single state set). Manual confirmation routes through
+/// [`fire_clear_confirm_now`] instead.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn fire_clear_confirm(
     cc: crate::clear_confirm::ClearConfirm,
@@ -442,46 +456,26 @@ pub(crate) async fn fire_clear_confirm(
     mode_flash: &mut Option<(String, u32)>,
     anim_tick: u32,
     workdir: &Path,
-    admit_tx: &mpsc::Sender<crate::queue_admitter::AdmitReq>,
-    admit_st: &mut crate::queue_admitter::AdmitUiState,
-    queue_items: &mut Vec<(i64, String)>,
-    pending_images: &mut Vec<(String, String)>,
-    session_id: &str,
+    _admit_tx: &mpsc::Sender<crate::queue_admitter::AdmitReq>,
+    _admit_st: &mut crate::queue_admitter::AdmitUiState,
+    _queue_items: &mut Vec<(i64, String)>,
+    _pending_images: &mut Vec<(String, String)>,
+    _session_id: &str,
     history: &mut Vec<String>,
     hist_idx: &mut Option<usize>,
     body_refresh_pending: &mut bool,
 ) -> LoopFlow {
-    let text = crate::clear_confirm::command_text(&cc);
-    if *running {
-        // Failed hand-off flashes; temp row/images already rolled back.
-        crate::app_helpers::queue_submit_flash(
-            &text,
-            admit_tx,
-            admit_st,
-            queue_items,
-            pending_images,
-            session_id,
-            *turn_gen,
-            anim_tick,
-            mode_flash,
-        );
-        // Unattended expiry is conservative (queue at the idle boundary), so
-        // the queue panel row alone could read as a swallowed key — echo the
-        // deferral into the transcript explicitly.
-        chat.push_marker(Line::from(Span::styled(
-            "[clear] 已排队——当前轮结束后执行\u{2026}",
-            Style::default().fg(theme::warn_color()),
-        )));
-        // The marker changed the transcript body: re-cache on the next loop
-        // turn instead of waiting for the 333ms body ticker.
-        *body_refresh_pending = true;
-        crate::app_helpers::push_history(history, hist_idx, &text);
+    if let Some(flash) = refuse_fire(&cc, *running, chat, history, hist_idx, anim_tick) {
+        *mode_flash = Some(flash);
         return LoopFlow::Proceed;
     }
+    let text = crate::clear_confirm::command_text(&cc);
     // Echo discipline for the fired command lives in
     // `echo_clear_context_fire`: the compound tail echoes and is remembered;
     // a BARE command drops any echo residue from the interrupted turn.
     crate::app_helpers::echo_clear_context_fire(chat, &text);
+    // ↑ recalls the fired command, same as the mode-switch dispatch.
+    crate::app_helpers::push_history(history, hist_idx, &text);
     let name = crate::clear_confirm::CLEAR_CONTEXT_CMD.trim_start_matches('/');
     *sys_tokens = sys_tokens_for(name, workdir, None);
     *mode_flash = Some((format!("\u{2192} {name} mode"), anim_tick));
@@ -499,13 +493,13 @@ pub(crate) async fn fire_clear_confirm(
 }
 
 /// Manual confirmation (a second Shift+Tab or Enter on the armed guard)
-/// fires NOW instead of queueing: a human explicitly asked for the fold, so
-/// the running turn is interrupted first — cancel token + child cancels +
-/// interrupted marker, the same `cancel_running_turn` semantics as the
-/// double-Esc hard-abort — and the clear turn starts immediately on the
-/// fresh idle path. The unattended expiry (`confirm_tick`) keeps the
-/// conservative queue-at-idle-boundary semantics: nobody confirmed, so the
-/// in-flight turn is never killed on a timer.
+/// fires NOW: a human explicitly asked for the fold. The admission gate is
+/// re-checked first — a parent turn in flight is refused (never interrupted
+/// into a fold), exactly like the unattended expiry. Only the subagent drain
+/// (parent idle, `subagents_running > 0`) is still interrupted — cancel
+/// token + child cancels + interrupted marker, the same `cancel_running_turn`
+/// semantics as the double-Esc hard-abort — so the clear turn starts
+/// immediately instead of waiting behind the draining turn.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn fire_clear_confirm_now(
     cc: crate::clear_confirm::ClearConfirm,
@@ -530,12 +524,16 @@ pub(crate) async fn fire_clear_confirm_now(
     cancelled: &mut bool,
     body_refresh_pending: &mut bool,
 ) -> LoopFlow {
-    // Interrupt on ANY in-flight work, not just `running`: during the
-    // subagent drain window the parent already reports
-    // idle while the worker is still inside its (continuing) turn — without
-    // this gate the manual confirm would queue the fold behind that turn
-    // instead of executing act immediately.
-    if *running || chat.subagents_running > 0 {
+    if let Some(flash) = refuse_fire(&cc, *running, chat, history, hist_idx, anim_tick) {
+        *mode_flash = Some(flash);
+        return LoopFlow::Proceed;
+    }
+    // Only the subagent drain is interrupted (a running parent was refused
+    // above): during the drain window the parent already reports idle while
+    // the worker is still inside its (continuing) turn — without this the
+    // manual confirm would wait behind that turn instead of executing act
+    // immediately.
+    if chat.subagents_running > 0 {
         cancel_running_turn(
             chat,
             cancel,
@@ -572,8 +570,9 @@ pub(crate) async fn fire_clear_confirm_now(
 }
 
 /// Armed-guard key handling with all side effects: fire early on Enter or a
-/// second Shift+Tab (`fire_clear_confirm_now` — a manual confirm interrupts
-/// the running turn and starts the clear turn immediately) — the composer
+/// second Shift+Tab (`fire_clear_confirm_now` — a manual confirm starts the
+/// clear turn immediately, interrupting a live subagent drain; a running
+/// parent turn is refused by the gate) — the composer
 /// text typed during the live window merges into the compound rest first, so
 /// a submission executes right away with what was typed — cancel on Esc (回撤
 /// marker + draft restore), let plain editing keys through. Returns true when

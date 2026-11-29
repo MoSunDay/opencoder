@@ -45,6 +45,46 @@ fn press_running_mode_command(command: &str, code: KeyCode) -> (KeyAction, Strin
     press_running_command(command, code, false)
 }
 
+/// Idle counterpart of [`press_running_command`] (`running = false`, no live
+/// subagents) for the given agent: the clear-context gate is a busy-only
+/// refusal, so the idle path must hand the text through untouched.
+fn press_idle_command(command: &str, code: KeyCode, agent: &str) -> (KeyAction, String, usize) {
+    let mut input = command.to_string();
+    let mut cursor = input.chars().count();
+    let mut hist_idx = None;
+    let mut scroll = 0;
+    let mut follow = true;
+    let mut last_esc = None;
+    let mut skill_menu = None;
+    let mut undo_state = crate::undo::init(&input, cursor);
+    let mut queue_scroll = 0;
+    let action = handle_key(
+        KeyEvent::new(code, KeyModifiers::NONE),
+        &crate::keymap::KeyBindings::from_config(&opencoder_core::Config::default()),
+        &mut input,
+        &mut cursor,
+        &[],
+        &mut hist_idx,
+        false,
+        false,
+        agent,
+        &mut scroll,
+        &mut follow,
+        &mut last_esc,
+        &mut skill_menu,
+        80,
+        2,
+        false,
+        false,
+        false,
+        &mut undo_state,
+        &mut queue_scroll,
+        &mut None,
+        None,
+    );
+    (action, input, cursor)
+}
+
 #[test]
 fn agent_selection_intercepts_enter_and_tab_even_while_running() {
     for command in ["/agent", "/agent self", "/agent server-operator"] {
@@ -133,10 +173,36 @@ fn running_enter_bare_mode_switch_blocked() {
 /// (the runner applies the command at the next turn boundary).
 #[test]
 fn running_enter_compound_mode_command_becomes_steer() {
-    for command in ["/plan review this", "/clear_context now"] {
-        let (action, input, _) = press_running_mode_command(command, KeyCode::Enter);
-        assert!(matches!(action, KeyAction::Steer(text) if text == command));
-        assert!(input.is_empty(), "steer clears the input line");
+    let command = "/plan review this";
+    let (action, input, _) = press_running_mode_command(command, KeyCode::Enter);
+    assert!(matches!(action, KeyAction::Steer(text) if text == command));
+    assert!(input.is_empty(), "steer clears the input line");
+}
+
+/// Enter on ANY clear-context text (either spelling, bare or compound)
+/// while the parent runs is refused with `ModeSwitchBlocked` BEFORE the
+/// text is consumed: the plan-only fold must never race the in-flight turn
+/// and it is not a steer either — the input stays for an idle retry.
+#[test]
+fn running_enter_clear_context_blocked() {
+    for command in ["/clear_context now", "/act_clear_context", "/clear_context"] {
+        let (action, input, cursor) = press_running_mode_command(command, KeyCode::Enter);
+        assert!(matches!(action, KeyAction::ModeSwitchBlocked), "{command}");
+        assert_eq!(input, command, "blocked clear-context keeps the input line");
+        assert_eq!(cursor, command.chars().count());
+    }
+}
+
+/// Tab on ANY clear-context text while running is refused like Enter — never
+/// queued (the fold would land unannounced at the idle boundary). The typed
+/// text stays.
+#[test]
+fn running_tab_clear_context_blocked() {
+    for command in ["/clear_context now", "/act_clear_context", "/clear_context"] {
+        let (action, input, cursor) = press_running_mode_command(command, KeyCode::Tab);
+        assert!(matches!(action, KeyAction::ModeSwitchBlocked), "{command}");
+        assert_eq!(input, command, "blocked clear-context keeps the input line");
+        assert_eq!(cursor, command.chars().count());
     }
 }
 
@@ -160,6 +226,36 @@ fn running_tab_compound_mode_command_becomes_queue() {
     let (action, input, _) = press_running_mode_command(command, KeyCode::Tab);
     assert!(matches!(action, KeyAction::Queue(text) if text == command));
     assert!(input.is_empty(), "queue clears the input line");
+}
+
+/// Idle: the key layer adds no gate of its own — Enter on a clear-context
+/// command (either spelling) in ACT mode still yields a plain `Submit(text)`
+/// so the downstream `arm_or_refuse` (app_submit) raises the mode refusal.
+#[test]
+fn idle_act_enter_clear_context_submits_for_gate_refusal() {
+    for command in ["/act_clear_context", "/clear_context now"] {
+        let (action, input, cursor) = press_idle_command(command, KeyCode::Enter, "act");
+        assert!(
+            matches!(action, KeyAction::Submit(text) if text == command),
+            "{command}"
+        );
+        assert!(
+            input.is_empty(),
+            "{command}: submit consumes the input line"
+        );
+        assert_eq!(cursor, 0);
+    }
+}
+
+/// Idle plan mode: Tab on a clear-context command is a normal submit (parent
+/// idle, no live subagents) — never a queue — so the command reaches the
+/// submit path that arms the guard.
+#[test]
+fn idle_plan_tab_clear_context_submits() {
+    let command = "/clear_context";
+    let (action, input, _) = press_idle_command(command, KeyCode::Tab, "plan");
+    assert!(matches!(action, KeyAction::Submit(text) if text == command));
+    assert!(input.is_empty(), "submit clears the input line");
 }
 
 /// Bug case: the parent turn already reports idle (`running = false`) while

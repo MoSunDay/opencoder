@@ -1,17 +1,19 @@
 //! Manual-confirm regression for the SUBAGENT-DRAIN busy window: while the
 //! parent already reports idle (`running == false`) its subagent batch may
-//! still be live (`chat.subagents_running > 0`). The second Shift+Tab must
-//! still interrupt (cancel) and fire the `/act_clear_context` turn right
-//! away — gating the interrupt on `running` alone made the manual confirm
-//! queue the fold behind the still-draining turn, so act mode did not
-//! execute immediately (the double-Shift+Tab "looks idle" bug).
+//! still be live (`chat.subagents_running > 0`). In a plan session (the only
+//! mode that may arm) the second Shift+Tab must still interrupt (cancel) and
+//! fire the `/act_clear_context` turn right away — gating the interrupt on
+//! `running` alone made the manual confirm wait behind the still-draining
+//! turn, so act mode did not execute immediately (the double-Shift+Tab
+//! "looks idle" bug).
 
 use super::*;
 
 #[tokio::test]
 async fn manual_confirm_during_subagent_drain_fires_now() {
+    // Idle plan session (the gate's admission) with a live subagent batch.
     let mut chat = ChatView {
-        agent: "act".into(),
+        agent: "plan".into(),
         subagents_running: 3,
         ..Default::default()
     };

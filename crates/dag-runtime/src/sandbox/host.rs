@@ -1,8 +1,9 @@
 //! Sandbox host mapping shared by both backends. Every DAG sandbox root is an
-//! empty per-run anchor carrying a tmpfs `/`; the host's system directories,
-//! their nested mounts, optional resolver files and the runners directory are
-//! bound read-only over it. Pure functions over `host` (the node passes
-//! `host_root()`, tests map a fixture directory).
+//! empty per-run anchor carrying a tmpfs `/` (a bundle entry for the clone3
+//! launcher, mounted on the anchor in the launch namespace of `runc run`); the
+//! host's system directories, their nested mounts, optional resolver files and
+//! the runners directory are bound read-only over it. Pure functions over
+//! `host` (the node passes `host_root()`, tests map a fixture directory).
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{
@@ -82,12 +83,24 @@ pub(crate) fn runners_source(config: &opencoder_core::Config) -> Result<PathBuf>
     Ok(path.to_path_buf())
 }
 
-/// OCI mounts of the sandbox root: the tmpfs `/` first, then the host system
-/// directories with their nested mounts, the resolver files that exist and the
-/// runners directory, every bind read-only and non-recursive.
+/// Options of the tmpfs `/` every sandbox root carries (`ROOT_TMPFS`): mount
+/// flags plus filesystem data, applied the same way by both backends.
+pub(crate) const ROOT_TMPFS_OPTIONS: [&str; 5] =
+    ["nosuid", "nodev", "noexec", "mode=755", "size=64m"];
+
+/// The tmpfs `/` as the first OCI mount of a clone3 bundle. runc bundles omit
+/// it: runc refuses a mount whose destination is the rootfs itself, so
+/// `run::launch` mounts the same tmpfs on the anchor in the mount namespace
+/// that starts `runc run`.
+pub(crate) fn root_tmpfs() -> Value {
+    json!({"destination":"/","type":"tmpfs","source":"tmpfs","options":ROOT_TMPFS_OPTIONS})
+}
+
+/// Read-only host binds of the sandbox root: the host system directories with
+/// their nested mounts, the resolver files that exist and the runners
+/// directory, every bind non-recursive.
 pub(crate) fn mounts(mountinfo: &str, host: &Path, runners: &Path) -> Result<Vec<Value>> {
-    let mut entries = vec![json!({"destination":"/","type":"tmpfs","source":"tmpfs",
-        "options":["nosuid","nodev","noexec","mode=755","size=64m"]})];
+    let mut entries = Vec::new();
     let mut seen = BTreeSet::new();
     for directory in HOST_DIRECTORIES {
         let source = directory_source(host, directory)?;

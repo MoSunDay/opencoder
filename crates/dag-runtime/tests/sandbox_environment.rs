@@ -31,6 +31,14 @@ impl Drop for BindMounts {
     }
 }
 
+fn mount_points() -> Vec<String> {
+    std::fs::read_to_string("/proc/self/mountinfo")
+        .unwrap()
+        .lines()
+        .map(|line| line.split_whitespace().nth(4).unwrap().to_owned())
+        .collect()
+}
+
 async fn probe(root: &Path, config: &opencoder_core::Config, script: &str) -> (i32, String) {
     let id = format!("runtime-environment-{}", ulid::Ulid::new());
     let run: DagClaimedRun = serde_json::from_value(json!({
@@ -42,6 +50,16 @@ async fn probe(root: &Path, config: &opencoder_core::Config, script: &str) -> (i
     .unwrap();
     let backend = opencoder_dag_runtime::sandbox::clone3::select(config).unwrap();
     let owner = RunContainer::start(root, config, &run).await.unwrap();
+    // Live sandbox, host view: the tmpfs `/` and every bind exist in the
+    // runtime's namespaces only, so the anchor is empty and unmounted here.
+    let anchor = root.join("bundle/root");
+    assert!(
+        !mount_points()
+            .iter()
+            .any(|point| point == &anchor.display().to_string()),
+        "root anchor carries a mount on the host while the sandbox runs"
+    );
+    assert!(std::fs::read_dir(&anchor).unwrap().next().is_none());
     let init = (backend == Backend::Clone3).then(|| {
         let record: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("private/clone3/init.json")).unwrap())

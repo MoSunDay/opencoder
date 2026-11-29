@@ -2,7 +2,7 @@ use super::mounts;
 #[cfg(test)]
 #[path = "config_tests.rs"]
 mod tests;
-use crate::sandbox::host;
+use crate::sandbox::{clone3::Backend, host};
 use anyhow::{ensure, Context, Result};
 use opencoder_dag::{DagClaimedRun, StepKind};
 use serde_json::{json, Value};
@@ -59,16 +59,22 @@ fn bind_knowledge(entries: &mut Vec<Value>, mountinfo: &str, source: &Path) -> R
 
 /// The OCI bundle of one run. `host_root` maps the host directories every
 /// sandbox binds read-only; `root` owns the run's workspace and private
-/// directories. Mountpoints are not created here: the root is a tmpfs.
+/// directories. Mountpoints are not created here: the root is a tmpfs, an
+/// entry of the clone3 bundle only; the runc launch namespace mounts it on the
+/// anchor (`launch`) because runc refuses a mount at the rootfs itself.
 pub(super) fn render(
     root: &Path,
     host_root: &Path,
     config: &opencoder_core::Config,
     run: &DagClaimedRun,
     agent_uid: u32,
+    backend: Backend,
 ) -> Result<Value> {
     let mountinfo = std::fs::read_to_string("/proc/self/mountinfo")?;
     let mut mounts = host::mounts(&mountinfo, host_root, &host::runners_dir(config)?)?;
+    if backend == Backend::Clone3 {
+        mounts.insert(0, host::root_tmpfs());
+    }
     mounts.extend([
         json!({"destination":"/proc","type":"proc","source":"proc","options":["nosuid","nodev","noexec"]}),
         json!({"destination":"/tmp","type":"tmpfs","source":"tmpfs","options":["rw","nosuid","nodev","mode=1777","size=256m"]}),
@@ -159,8 +165,8 @@ pub(super) fn render(
         "process":{"terminal":false,"user":{"uid":agent_uid,"gid":65532},"args":[runner,"init"],
             "env":[format!("PATH={}", host::GUEST_PATH)],"cwd":"/workspace","noNewPrivileges":true,
             "capabilities":capabilities()},
-        // `root` is the empty bundle anchor; the first mount is the tmpfs `/`
-        // and `readonly` seals it after every entry is mounted.
+        // `root` is the empty bundle anchor carrying the tmpfs `/`; `readonly`
+        // seals it after every entry is mounted.
         "root":{"path":"root","readonly":true},"mounts":mounts,
         "linux":{"namespaces":[{"type":"pid"},{"type":"ipc"},{"type":"uts"},{"type":"mount"}],
             "maskedPaths":["/proc/kcore","/proc/keys","/proc/timer_list"],

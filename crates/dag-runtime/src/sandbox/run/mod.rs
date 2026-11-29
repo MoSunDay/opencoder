@@ -1,4 +1,5 @@
 mod config;
+mod launch;
 pub(crate) mod mounts;
 mod output;
 mod process;
@@ -94,9 +95,12 @@ impl RunContainer {
         Ok(owner)
     }
 
-    /// runc keeps the container's state under `runc-state`.
+    /// runc keeps the container's state under `runc-state`. Its rootfs is the
+    /// anchor carrying the tmpfs `/` mounted by the child's launch namespace
+    /// (`launch`), which disappears with `runc run`.
     async fn start_runc(&self, stderr: std::fs::File) -> Result<()> {
-        let status = Command::new("runc")
+        let mut command = Command::new("runc");
+        command
             .arg("--root")
             .arg(self.root.join("runc-state"))
             .args(["run", "--no-pivot", "--detach", "--bundle"])
@@ -104,16 +108,32 @@ impl RunContainer {
             .arg(&self.id)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(stderr)
-            .status()
-            .await
-            .context("start DAG container")?;
-        if status.success() {
-            return Ok(());
-        }
+            .stderr(stderr);
+        let setup = launch::root_tmpfs(&host::root_dir(&self.root))
+            .context("prepare DAG container launch")?;
+        // SAFETY: the setup runs between fork and exec of `runc` with only
+        // prepared arguments, raw syscalls and a write to stderr.
+        unsafe { command.pre_exec(setup) };
+        let failure = match command.status().await {
+            Ok(status) if status.success() => return Ok(()),
+            Ok(_) => None,
+            // A fork/exec callback only forwards its errno; the setup names
+            // the failed step in start.log before returning it.
+            Err(error) => Some(error.to_string()),
+        };
         let diagnostic = self.root.join("private/start.log");
         let bytes = super::output_limit::read_file_bounded(&diagnostic, "DAG startup", 64 * 1024)?;
-        anyhow::bail!("DAG container failed: {}", String::from_utf8_lossy(&bytes))
+        let mut details = String::from_utf8_lossy(&bytes).trim().to_owned();
+        if let Some(error) = &failure {
+            if !details.is_empty() {
+                details.push(' ');
+            }
+            details.push_str(&format!("({error})"));
+        }
+        if details.is_empty() {
+            details.push_str("without diagnostics");
+        }
+        anyhow::bail!("DAG container failed: {details}")
     }
 
     /// The clone3 sandbox is the runners directory's launcher process, whose
@@ -188,7 +208,7 @@ impl RunContainer {
             &self.root.join("workspace"),
         )?;
         mounts::permissions(&self.root.join("workspace"), uid, 0o2770)?;
-        let value = config::render(&self.root, host::host_root(), config, run, uid)?;
+        let value = config::render(&self.root, host::host_root(), config, run, uid, backend)?;
         opencoder_core::atomic_write(
             &self.root.join("bundle/config.json"),
             &serde_json::to_vec_pretty(&value)?,

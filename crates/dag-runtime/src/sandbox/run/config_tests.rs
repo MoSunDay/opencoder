@@ -73,7 +73,15 @@ fn codex_steps_share_one_home_at_the_original_node_path() {
         ]}
     }))
     .unwrap();
-    let spec = render(root, &host, &config, &run, root.metadata().unwrap().uid()).unwrap();
+    let spec = render(
+        root,
+        &host,
+        &config,
+        &run,
+        root.metadata().unwrap().uid(),
+        Backend::Clone3,
+    )
+    .unwrap();
     // The root is the empty anchor sealed read-only behind a tmpfs `/`
     // carrying the host mapping and the runners.
     assert_eq!(spec["root"], json!({"path":"root","readonly":true}));
@@ -149,7 +157,15 @@ fn run_uses_shallow_binds_when_knowledge_has_no_submounts() {
         ]}
     }))
     .unwrap();
-    let spec = render(root, &host, &config, &run, root.metadata().unwrap().uid()).unwrap();
+    let spec = render(
+        root,
+        &host,
+        &config,
+        &run,
+        root.metadata().unwrap().uid(),
+        Backend::Clone3,
+    )
+    .unwrap();
     let devices: Vec<_> = spec["mounts"]
         .as_array()
         .unwrap()
@@ -201,4 +217,40 @@ fn run_uses_shallow_binds_when_knowledge_has_no_submounts() {
         let writable = mount["destination"] == "/workspace";
         assert!(options.contains(&json!(if writable { "rw" } else { "ro" })));
     }
+}
+
+#[test]
+fn runc_bundle_leaves_the_tmpfs_root_to_the_launch_namespace() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for name in ["workspace", "private"] {
+        std::fs::create_dir_all(root.join(name)).unwrap();
+    }
+    let host = host(root);
+    let mut config = opencoder_core::Config::default();
+    config.dag.runners_dir = Some(root.join("runners"));
+    let run: DagClaimedRun = serde_json::from_value(json!({
+        "run_id":"run-runc", "dag_id":"run-runc", "created_at":0,
+        "spec":{"name":"binary", "steps":[
+            {"name":"binary","kind":{"type":"binary","resource":"fixture@v1","args":[]}}
+        ]}
+    }))
+    .unwrap();
+    let uid = root.metadata().unwrap().uid();
+    let clone3 = render(root, &host, &config, &run, uid, Backend::Clone3).unwrap();
+    let runc = render(root, &host, &config, &run, uid, Backend::Runc).unwrap();
+    // runc refuses a mount at the rootfs itself; the launch namespace of
+    // `runc run` mounts the same tmpfs on the anchor and the bundle only
+    // binds over it.
+    assert_eq!(clone3["mounts"][0], host::root_tmpfs());
+    let clone3 = clone3["mounts"].as_array().unwrap();
+    let runc_mounts = runc["mounts"].as_array().unwrap();
+    assert_eq!(runc_mounts.len() + 1, clone3.len());
+    assert_eq!(clone3[1..], runc_mounts[..]);
+    assert!(
+        !runc_mounts.iter().any(|mount| mount["destination"] == "/"),
+        "no bundle entry may target the runc rootfs"
+    );
+    assert_eq!(runc_mounts[0]["destination"], "/bin");
+    assert_eq!(runc["root"], json!({"path":"root","readonly":true}));
 }

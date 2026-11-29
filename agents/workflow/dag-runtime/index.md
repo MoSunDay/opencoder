@@ -16,7 +16,7 @@ Server 不链接此运行时。
 - [layout.rs](../../../crates/dag-runtime/src/layout.rs) — 单行 re-export
   （`pub use opencoder_dag::layout::run_parent`），实现锚点在
   [dag 模块](../dag/index.md)
-- [sandbox/run/](../../../crates/dag-runtime/src/sandbox/run/mod.rs) — 容器装配：运行器目录校验、宿主只读映射与挂载（`mounts.rs`、`config.rs`）
+- [sandbox/run/](../../../crates/dag-runtime/src/sandbox/run/mod.rs) — 容器装配：运行器目录校验、宿主只读映射与挂载（`mounts.rs`、`config.rs`）；runc 后端的 rootfs tmpfs 由 `runc run` 子进程的私有挂载命名空间挂到锚点（`launch.rs`），bundle 不含目标 `/` 的挂载（新版 runc 拒绝）
 - [sandbox/host.rs](../../../crates/dag-runtime/src/sandbox/host.rs) — 宿主映射：节点数据目录上的只读 tmpfs `/`，宿主 `/usr /etc /bin /sbin /lib /lib64` 与运行器目录（`/run/opencoder/bin`）只读绑定
 - [sandbox/supervisor.rs](../../../crates/dag-runtime/src/sandbox/supervisor.rs) — 步骤进程树监督
 - [sandbox/runc/](../../../crates/dag-runtime/src/sandbox/runc/cleanup.rs) — 容器删除回收与 init 退出核对

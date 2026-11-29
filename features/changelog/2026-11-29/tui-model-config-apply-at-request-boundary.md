@@ -89,6 +89,7 @@ Save、`/model` 落盘保存（默认模型 / Provider 表单）——都进入�
 | `worker_outcome_label` 只拦 `ReloadEnv`；`/model n` 运行中即时入队 + 标题即时；`/model` Shared 落盘 Save 运行中写盘 + 入队 + 提交；`/env` 门控（原 2 项） | `worker_outcome_label_marks_only_worker_acked_outcomes`、`session_only_switch_while_running_is_queued_and_committed_at_once`、`shared_save_while_running_writes_disk_queues_and_commits`、`drain_pending_env_while_running_keeps_command_pending`、`env_pending_command_while_running_is_refused_before_execution` | `crates/tui/src/app_loop_tests/config_busy_gate_tests.rs` |
 | `/config` Save 运行中：写盘、队列含 reload、无 ack 对账、外层提交、标记；通道满 / 关闭仍生效；空闲等 ack | `config_generation_save_while_running_writes_disk_queues_reload_and_commits`、`config_generation_save_while_running_with_full_channel_still_applies_at_the_next_request`、`config_generation_save_while_running_with_closed_channel_still_applies_at_the_next_request`、`config_generation_save_while_idle_waits_for_the_worker_ack` | `crates/tui/src/app_loop_tests/config_midturn_save_tests.rs` |
 | 标题即时：运行中 `/model n` 后 `compute_display` 标题为新模型、`/config` Act Save 后为新思考深度（回执未到） | `compute_display_title_shows_midturn_model_pick_and_config_save_at_once` | `crates/tui/src/app_loop_tests/display_title_tests.rs` |
+| TUI 侧 `ConfigReloadApplied` 回执：`error: None` 不加标记；`Some` 只追加 `request-boundary reload failed` 失败标记 | `config_reload_applied_only_marks_a_refusal` | `crates/tui/src/chat_tests/config_reload_marker.rs` |
 | `/model`、`/config` 运行中派发仍打开菜单、不发 worker 命令、无 busy flash | `slash_action_model_and_config_running_open_menus_without_worker_command` | `crates/tui/src/app_loop_slash_action_tests.rs` |
 | Ontology 目录描述与同步断言一致 | `platform_tui_entry_synchronizes_interactive_env_and_mode_model_configuration` | `crates/control/tests/ontology_catalog.rs` |
 
@@ -100,11 +101,15 @@ Save、`/model` 落盘保存（默认模型 / Provider 表单）——都进入�
 - `cargo test -p opencoder-tui --lib --no-run` 后直接运行测试二进制：
   - `config_busy_gate config_midturn_save model_midturn_switch display_title slash_action model_session_switch app::app_loop chat:: worker model_menu model_scope app_helpers app_tests` → 644 passed / 0 failed
   - `cargo check -p opencoder-local`（非 test）→ 通过
-- Clippy：`cargo clippy -p opencoder-session -p opencoder-tui -p opencoder-local -p opencoder-core --tests -- -D warnings` → 零警告
+- Clippy：`cargo clippy -p opencoder-session -p opencoder-tui -p opencoder-local -p opencoder-core --tests -- -D warnings` → 零警告；提交门 `cargo clippy -p opencoder-session -p opencoder-tui -p opencoder-local -p opencoder-core -p opencoder-control --all-targets -- -D warnings` → 零诊断
+- `cargo build --workspace` → Finished（dev，5m53s）
+- Ontology（规则 09）：`--test ontology_catalog` 即隔离环境下的等价 `sync check`；生产 `sync run` 未执行（按授权另行进行）
 - `cargo fmt -p opencoder-tui -p opencoder-session -p opencoder-local -p opencoder-core -p opencoder-control --check` → 通过
+- 收尾补记（提交 `2aeb340b5` 之后）：新增 `config_reload_applied_only_marks_a_refusal`；共享工作树上 `chat::` + 新用例 → 270 passed / 0 failed。同树 `cargo clippy -p opencoder-tui --all-targets` 唯一报错位于并行会话未提交的 `key_handler.rs`（`shift_tab_action` 参数过多），与本次无关、未处理；因此在独立 worktree（HEAD + 本次两个测试文件、独立 target）重跑 `cargo clippy -p opencoder-tui --tests -- -D warnings` → 零诊断，`cargo test -p opencoder-tui --lib -- config_reload_applied` → 1 passed / 0 failed。
 - 测试范围：本次修改及其直接影响链路；未运行全量测试。
 
 ## 遗留说明
 
 - Web `POST /sessions/:id/model` 在 drain 运行中仍 409；远端会话 `/model` 仍被拒绝，未改。
+- **队列残留条目（TODO）**：三处 drain 都在 LLM 调用返回后；硬取消分支在 `break` 前已发出终态 `Done`，循环后补 drain 的事件会落在已关闭的流之后，因此不能简单在 run loop 末尾加第 4 处 drain。场景：最后一步工具执行期间 Save / pick → 取消 turn → 空闲态再做另一处修改（Save B / `ApplySession` Y）→ 下一 turn 首请求返回后残留的 A 被应用，整份 config / 模型回退到 A 而 UI 显示 B/Y（pick 版本自 2026-11-28 已存在，本次扩展到 config）。候选修法：在取消分支 `Done` 之前 drain，或由 worker 轮次边界处理 `ReloadConfig` 时清掉队列中匹配的 `ConfigReload` 条目；需配 gated 取消测试。
 - 请求边界 reload 不同步 MCP（工具即将执行），MCP 变化仍等轮次边界的对齐 `ReloadConfig` 或下一次空闲 reload。

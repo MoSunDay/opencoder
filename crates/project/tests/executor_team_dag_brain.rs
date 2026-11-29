@@ -152,7 +152,46 @@ async fn seed_todo(
         .unwrap();
 }
 
+/// 失败诊断：DAG 运行时的错误文本（`run_finished` / 步骤事件的 error）
+/// 只落在以 run id 为 session 的事件表里，容器启动日志又随临时目录销毁，
+/// run 行只留 `DAG 终态 error`。断言消息带上两者，CI 失败摘要
+/// （`scripts/ci/brain.py`）才能定位到具体宿主差异。
+async fn failure_details(
+    store: &TursoStore,
+    run: &opencoder_store::ProjectTodoRunRecord,
+) -> String {
+    const LIMIT: usize = 8 * 1024;
+    let mut lines = Vec::new();
+    if let Ok(events) = store.events_after(&run.id, 0).await {
+        for event in events {
+            let Some(error) = event
+                .payload
+                .pointer("/payload/error")
+                .and_then(serde_json::Value::as_str)
+            else {
+                continue;
+            };
+            let kind = event.sse_kind.as_deref().unwrap_or("event");
+            let step = event
+                .payload
+                .get("step")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("-");
+            lines.push(format!("{kind} [{step}]: {error}"));
+        }
+    }
+    if let Some(root) = run.output_ref.as_deref() {
+        let log = PathBuf::from(root).join("private/start.log");
+        if let Ok(text) = std::fs::read_to_string(&log) {
+            let head: String = text.chars().take(LIMIT).collect();
+            lines.push(format!("{}: {head}", log.display()));
+        }
+    }
+    lines.join("\n")
+}
+
 async fn wait_run_done(
+    store: &TursoStore,
     projects: &Arc<dyn ProjectStore>,
     run_id: &str,
 ) -> opencoder_store::ProjectTodoRunRecord {
@@ -168,8 +207,9 @@ async fn wait_run_done(
         }
         assert!(
             Instant::now() < deadline,
-            "run {run_id} did not finish; last output {:?}",
-            run.output_md
+            "run {run_id} did not finish; last output {:?}\n{}",
+            run.output_md,
+            failure_details(store, &run).await
         );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
@@ -195,11 +235,12 @@ async fn dag_executor_runs_inline_spec_and_writes_artifacts() {
     .await;
 
     let run_id = h.service.start_execute(&todo_id).await.unwrap();
-    let run = wait_run_done(&h.projects, &run_id).await;
+    let run = wait_run_done(&h.store, &h.projects, &run_id).await;
+    let details = failure_details(&h.store, &run).await;
     assert_eq!(
         run.status,
         ProjectTodoRunStatus::Done,
-        "output_md: {:?}\noutput_ref: {:?}\nsession_id: {:?}",
+        "output_md: {:?}\noutput_ref: {:?}\nsession_id: {:?}\n{details}",
         run.output_md,
         run.output_ref,
         run.session_id
@@ -244,7 +285,7 @@ async fn dag_executor_rejects_an_unsupported_step_without_a_session() {
     .await;
 
     let run_id = h.service.start_execute(&todo_id).await.unwrap();
-    let run = wait_run_done(&h.projects, &run_id).await;
+    let run = wait_run_done(&h.store, &h.projects, &run_id).await;
 
     assert_eq!(run.status, ProjectTodoRunStatus::Failed);
     let output = run.output_md.as_deref().unwrap_or("");
@@ -292,7 +333,7 @@ async fn team_executor_runs_inline_spec_to_completion() {
     .await;
 
     let run_id = h.service.start_execute(&todo_id).await.unwrap();
-    let run = wait_run_done(&h.projects, &run_id).await;
+    let run = wait_run_done(&h.store, &h.projects, &run_id).await;
 
     assert_eq!(run.status, ProjectTodoRunStatus::Done);
     assert_eq!(run.executor_kind, ProjectExecutorKind::Team);
@@ -354,7 +395,7 @@ async fn dag_early_failure_leaves_no_dangling_session_id() {
     .await;
 
     let run_id = h.service.start_execute(&todo_id).await.unwrap();
-    let run = wait_run_done(&h.projects, &run_id).await;
+    let run = wait_run_done(&h.store, &h.projects, &run_id).await;
 
     assert_eq!(run.status, ProjectTodoRunStatus::Failed);
     assert!(

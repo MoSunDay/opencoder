@@ -38,6 +38,7 @@ pub(crate) fn auto_ack_commands(
 }
 
 mod cancel_keep_pending;
+mod cancel_receipts_before_done;
 mod cli_outcome_tests;
 mod mcp_outcome_tests;
 mod model_outcome_tests;

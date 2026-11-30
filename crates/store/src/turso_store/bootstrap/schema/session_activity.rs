@@ -91,8 +91,9 @@ async fn replace_legacy_index(conn: &Connection) -> Result<()> {
 /// under the probe name (left in place for the caller to drop).
 ///
 /// This is the only corruption probe that keeps the surrounding bootstrap
-/// transaction alive on failure: Turso 0.8.3 ends an explicit transaction as
-/// soon as a `SELECT` scan hits an unreadable row, while a failed DDL/DML
+/// transaction alive on failure: observed with Turso 0.8.3 (kept as a guard
+/// under newer pins), it ends an explicit transaction as soon as a `SELECT`
+/// scan hits an unreadable row, while a failed DDL/DML
 /// statement is rolled back statement-locally and the transaction continues.
 async fn probe_build(conn: &Connection) -> Result<bool> {
     match conn.execute(probe_index_ddl(), ()).await {

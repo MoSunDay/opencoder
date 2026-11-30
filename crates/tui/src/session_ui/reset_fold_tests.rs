@@ -179,3 +179,59 @@ async fn child_replay_keeps_grandchild_cards_across_the_folded_reset() {
     assert!(text.contains("tail prompt"));
     assert!(text.contains("continued work"));
 }
+
+/// `subagents_collapsed` / `live_collapsed` are the user's sticky disclosure
+/// choices (see `ChatView`): a reset rebuild — nested store-free fold, the
+/// parent's store-aware rebuild, or the fold reached through `apply` — must
+/// carry them instead of re-expanding what the user folded.
+#[test]
+fn store_free_rebuild_keeps_sticky_disclosure_choices() {
+    let mut view = ChatView {
+        subagents_collapsed: true,
+        live_collapsed: true,
+        ..Default::default()
+    };
+    super::rebuild_view_from_messages(&mut view, &[summary_message("s1", "folded history")]);
+    assert!(
+        view.subagents_collapsed,
+        "subagent groups stay folded across a reset"
+    );
+    assert!(
+        view.live_collapsed,
+        "the live region stays collapsed across a reset"
+    );
+
+    let mut expanded = ChatView::default();
+    expanded.apply(&SessionEvent::TranscriptReset(vec![Message::user(
+        "u1",
+        "retained tail",
+    )]));
+    assert!(!expanded.subagents_collapsed && !expanded.live_collapsed);
+}
+
+/// The parent's store-aware rebuild carries the same sticky choices.
+#[tokio::test]
+async fn store_aware_rebuild_keeps_sticky_disclosure_choices() {
+    let store: Arc<dyn opencoder_store::Store> =
+        Arc::new(opencoder_store::TursoStore::open_memory().await.unwrap());
+    let mut chat = ChatView {
+        subagents_collapsed: true,
+        live_collapsed: true,
+        ..Default::default()
+    };
+    super::rebuild_after_reset(
+        &mut chat,
+        &[Message::user("u1", "retained tail")],
+        &store,
+        "sess-disclosure",
+    )
+    .await;
+    assert!(
+        chat.subagents_collapsed,
+        "subagent groups stay folded across the parent rebuild"
+    );
+    assert!(
+        chat.live_collapsed,
+        "the live region stays collapsed across the parent rebuild"
+    );
+}

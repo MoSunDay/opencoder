@@ -37,10 +37,11 @@ pub fn is_storage_corruption(error: &anyhow::Error) -> bool {
 /// read: either reported as corruption ([`is_storage_corruption`]) or as a
 /// worker panic.
 ///
-/// Turso 0.8.3 asserts on damaged b-tree pages of a shape it does not
-/// expect instead of returning `SQLITE_CORRUPT`; the database executor
-/// surfaces the panic as a `JoinError`. Callers that can route around the
-/// damaged pages treat both alike.
+/// Observed with Turso 0.8.3 and kept as a guard under newer pins: it
+/// asserts on damaged b-tree pages of a shape it does not expect instead of
+/// returning `SQLITE_CORRUPT`; the database executor surfaces the panic as a
+/// `JoinError`. Callers that can route around the damaged pages treat both
+/// alike.
 pub fn is_unreadable_storage(error: &anyhow::Error) -> bool {
     is_storage_corruption(error)
         || error

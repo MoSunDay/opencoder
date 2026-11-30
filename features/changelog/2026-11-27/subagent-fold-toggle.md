@@ -100,7 +100,9 @@ subagent 块头部显示阶梯同款 `❯`/`▸`，点击任一头部同时开 /
   src/todo/review/session.dom.test.jsx` → 6 files，69 passed / 0 failed。
 - Clippy：`cargo clippy -p opencoder-tui --all-targets -- -D warnings` → 零警告；
   `cargo fmt -p opencoder-tui -- --check` 无差异。
-- 构建：Web dist 未改动（沿用上一轮 `scripts/build-spa.sh` 产物）。
+- 构建：本文件与 `subagent-section-above-say.md` 两项实际随同一提交 3e27f6502 落地；
+  `crates/web/spa/dist/static/app.js` 由该提交暂存树的隔离 worktree 构建回填（同时覆盖两项
+  改动，不含其他未提交 SPA 改动；`index.html` / `app.css` 与 HEAD 一致，未进 diff）。
 - 测试范围：本次修改及其直接影响链路；未运行全量 Rust / SPA 测试与浏览器验收。
 
 ## Impact Surface

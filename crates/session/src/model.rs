@@ -240,8 +240,11 @@ impl SessionState {
 
     /// Copy model inheritance when a frontend creates a related fresh task.
     /// Persistence occurs when that task's session row is first created.
+    /// A `None` source identifies a legacy (pre-mode) row; a fresh task is never
+    /// in that state, so it inherits an empty per-mode selection and its
+    /// `modes.*` overlays apply instead of being pinned to the legacy model.
     pub fn inherit_model_overrides(&mut self, overrides: Option<&SessionModelOverrides>) {
-        self.model_overrides = overrides.cloned();
+        self.model_overrides = Some(overrides.cloned().unwrap_or_default());
         self.reset_effective_model_label();
         self.active_model = self.effective_model();
     }

@@ -299,10 +299,11 @@ async fn resume_with_repairs(
         )
     };
 
-    // A row that still has no title and no user text is an eagerly created,
-    // never-used startup row: keep it pending so its first user message
-    // backfills the title. Any other resumed row keeps the title it was
-    // persisted with.
+    // A row that still has no title and no user text was created before any
+    // input (`ensure_session_row` from a front-end that needs the row early,
+    // or a startup row from versions that inserted one eagerly): keep it
+    // pending so its first user message backfills the title. Any other
+    // resumed row keeps the title it was persisted with.
     let title_pending = meta.title.is_none() && crate::first_user_text(&messages).is_none();
     let s = SessionState {
         env_passthrough: harness
@@ -346,6 +347,10 @@ async fn resume_with_repairs(
         ts_origin: false,
         cancel: None,
         turn_cancel: Some(Arc::new(Mutex::new(CancellationToken::new()))),
+        // The in-memory twin of `repairs.cancel_task_ids`: until the caller
+        // applies the deferred cancel, the store still reads `Running`, so the
+        // runner must consult this set to treat the task as Cancelled.
+        stuck_task_ids: repairs.cancel_task_ids.iter().cloned().collect(),
         child_turn_cancels: Arc::new(Mutex::new(HashMap::new())),
         child_steer_gates: Arc::new(Mutex::new(HashMap::new())),
         steer_gate: None,

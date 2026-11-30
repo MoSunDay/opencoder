@@ -264,7 +264,7 @@ pub(crate) fn render_composer_clean(
 /// Draw the "COPY MODE" status chip into `area`: the notepad fullscreen
 /// branch in render.rs returns before the shared status-chip pass runs, so
 /// without this copy mode over the notepad would be invisible. Minimal
-/// replica of render.rs's private `render_status_chip` styling, pinned to
+/// replica of `render_composer.rs`'s private `render_status_chip` styling, pinned to
 /// the last row (right-aligned) so file text at column 0 stays selectable.
 fn render_copy_chip(f: &mut Frame, area: Rect) {
     let text = "COPY MODE: Ctrl+G/Esc";

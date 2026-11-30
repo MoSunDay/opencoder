@@ -28,7 +28,8 @@ Commit: 6c3491fd94ec48f28aa51058feb4dd7c9e3daf83
 - `crates/worker/tests/brain_closed_loop.rs` — 原生闭环与版本传递回归
 - `crates/worker/tests/brain_contracts.rs`、`brain_dispatch_failures.rs` —
   输出契约与拒绝回执回归
-- `scripts/ci/brain.py` — CI 入口
+- `scripts/ci/brain.py` — CI 入口；失败归集同时识别 libtest 的 `---- name stdout ----` 与
+  `---- name stderr ----` 输出块（`LIBTEST_FAILURE`），回归 `scripts/ci/test_brain.py`
 - `scripts/acceptance/brain/README.md` — 验收说明
 - `scripts/maintenance/brain_cleanup/` — 历史数据清理维护脚本
 

@@ -240,6 +240,26 @@ describe("observation loading and selection", () => {
     expect(result.current.data).toEqual(graph);
     expect(apiMock.entityPage).toHaveBeenCalledTimes(2);
   });
+
+  it("requests offset 100 right after the short first page instead of skipping ahead to 500", async () => {
+    const firstPage: Entity[] = Array.from({ length: 100 }, (_, index) => ({
+      id: `row-${index}`, env_num: 1, entity_type_id: "service", name: `实体 ${index}`, description: "", revision: 1, is_deleted: false,
+    }));
+    const secondPage: Entity[] = [entities[0], entities[2]];
+    apiMock.entityPage.mockImplementation(async (_env: string, query: { offset: number; limit: number }) => (
+      query.offset === 0 ? { items: firstPage } : query.offset === 100 ? { items: secondPage } : { items: [] }
+    ));
+    const { result } = renderHook(() => useGraphObservation("debug"));
+    await waitFor(() => expect(result.current.catalogReady).toBe(true));
+    expect(apiMock.entityPage.mock.calls.map(([, query]) => [query.offset, query.limit])).toEqual([[0, 100], [100, 500]]);
+    expect(result.current.entities).toHaveLength(102);
+    act(() => result.current.changeSelection({ entityTypeIds: ["service"], centerIds: ["a"] }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.selection.centerIds).toEqual(["a"]);
+    expect(apiMock.graph).toHaveBeenLastCalledWith("debug", {
+      entityTypeIds: ["service"], centerIds: ["a"], upstreamDepth: 3, downstreamDepth: 3,
+    });
+  });
 });
 
 it("keeps the last graph visible while updating and after a failed update", async () => {

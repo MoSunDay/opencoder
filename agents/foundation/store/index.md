@@ -58,7 +58,9 @@ Commit: 0abfe0c77
 - [sessions.rs](../../../crates/store/src/turso_store/conversation/sessions.rs)
   — 会话读写；活跃索引维护
   [sessions/activity.rs](../../../crates/store/src/turso_store/conversation/sessions/activity.rs)
-  （`IdxDelete` 重建并重试一次，重建先建探针索引再换名；重建撞上不可读存储时跳过活跃时间戳降级写入）、列表分页/坏行降级
+  （`IdxDelete` 重建并重试一次，重建先建探针索引再换名；重建撞上不可读存储时跳过活跃时间戳降级写入）、列表分页/坏行降级；
+  part 删除 / input 删除 / 活跃索引重建的裸写统一包 `busy::run_tx(BEGIN IMMEDIATE)`，与 `BUSY_TIMEOUT` 2 s 池并行写者串行
+  （`tests/write_lock_contention.rs`）
   [sessions/listing.rs](../../../crates/store/src/turso_store/conversation/sessions/listing.rs)
   （`updated_at` 活跃时间、点查 fallback 跳过坏行）；行解码对
   `id` / `created_at` / `updated_at` 保持严格（不默认、不跳行），失败带

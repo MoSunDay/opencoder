@@ -1,4 +1,6 @@
 use super::*;
+use opencoder_core::{ModeConfig, ModesConfig};
+use opencoder_store::SessionModelOverrides;
 
 #[tokio::test]
 async fn resume_then_new_preserves_shared_for_legacy_and_mode_aware_sessions() {
@@ -8,6 +10,13 @@ async fn resume_then_new_preserves_shared_for_legacy_and_mode_aware_sessions() {
     let mut client: Arc<dyn ChatStream> = Arc::new(MockChatClient::new());
     let mut config = Config {
         model: "outer/stale-shared".into(),
+        modes: ModesConfig {
+            act: Some(ModeConfig {
+                model: Some("outer/act".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
         ..Default::default()
     };
     config.provider.api_key = Some("test-key".into());
@@ -135,10 +144,18 @@ async fn resume_then_new_preserves_shared_for_legacy_and_mode_aware_sessions() {
         "New must inherit the resumed session's Shared model, not the stale outer config"
     );
     assert_eq!(
-        chat.model, "resumed/shared",
-        "NULL metadata keeps legacy Act/Plan inheritance on the Shared model"
+        chat.model, "outer/act",
+        "a fresh task is mode-aware even when the previous row was legacy: the Act overlay applies"
     );
-    assert_eq!(chat.model_overrides, None);
+    assert_eq!(
+        chat.model_overrides,
+        Some(SessionModelOverrides::default()),
+        "NULL metadata marks a legacy row and is never inherited by a fresh task"
+    );
+    assert_eq!(
+        config.model, "resumed/shared",
+        "the Shared choice stays the base model"
+    );
     assert!(
         store.get_session(&session_id).await.unwrap().is_none(),
         "opening New remains lazy and does not persist inherited metadata"

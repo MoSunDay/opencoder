@@ -175,9 +175,9 @@ async fn periodic_checkpoint_reuses_the_pool_handle() {
 
 /// The resident handle owns ONE dedicated connection: pool establishment
 /// primes it, and no successful pass calls `connect()` again (only a failed
-/// pass discards it). Turso 0.8.3 runs its shared-WAL authority repair on
-/// every `connect()`, which is the transient zero-page trigger, so
-/// "connections opened" must stay at exactly one.
+/// pass discards it). Observed with Turso 0.8.3: it runs its shared-WAL
+/// authority repair on every `connect()`, which is the transient zero-page
+/// trigger, so "connections opened" must stay at exactly one.
 #[tokio::test]
 async fn periodic_checkpoint_keeps_one_connection_per_handle() {
     let directory = tempfile::tempdir().unwrap();

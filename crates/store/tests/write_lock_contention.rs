@@ -1,6 +1,7 @@
 //! Store-level cross-process write-lock contention: single-statement write
-//! paths (session insert, token insert, schedule upsert) must queue past an
-//! external write lease instead of failing instantly with `Busy`.
+//! paths (session insert / delete, input delete, token insert, schedule
+//! upsert) must queue past an external write lease instead of failing
+//! instantly with `Busy`.
 //!
 //! An independent database open on the same file holds `BEGIN IMMEDIATE`
 //! for 300 ms. Turso takes the cross-process write lock with one
@@ -10,7 +11,7 @@
 
 use opencoder_core::config::{ScheduleJob, ScheduleKind, ScheduleOverlap};
 use opencoder_core::identity::{token_hash, Role};
-use opencoder_store::{AccessToken, SessionMeta, Store, TursoStore};
+use opencoder_store::{AccessToken, Delivery, SessionInput, SessionMeta, Store, TursoStore};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -38,10 +39,20 @@ async fn external_connection(path: &std::path::Path) -> Connection {
 /// Hold the cross-process write lease for 300 ms through a second database
 /// open (the OFD locks are per open file description), then commit.
 async fn external_write_lease(path: &std::path::Path) -> tokio::task::JoinHandle<()> {
+    external_write_lease_for(path, Duration::from_millis(300)).await
+}
+
+/// A lease longer than the pool's 2 s `busy_timeout`: a bare statement can
+/// only wait that long before surfacing `Busy`, while the bounded begin retry
+/// inside a `run_tx` write path still queues past it.
+async fn external_write_lease_for(
+    path: &std::path::Path,
+    hold: Duration,
+) -> tokio::task::JoinHandle<()> {
     let holder = external_connection(path).await;
     holder.execute("BEGIN IMMEDIATE", ()).await.unwrap();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        tokio::time::sleep(hold).await;
         holder.execute("COMMIT", ()).await.unwrap();
     })
 }
@@ -120,4 +131,67 @@ async fn schedule_upsert_queues_past_external_write_lease() {
     let def = store.get_schedule("nightly").await.unwrap().unwrap();
     assert_eq!(def.job.id, "nightly");
     assert_eq!(def.updated_at, 1_000);
+}
+
+/// Session deletion is a writer like any other: a lease outliving the pool's
+/// bare-statement timeout must be queued past, not surfaced to the user.
+#[tokio::test]
+async fn delete_session_queues_past_external_write_lease() {
+    let (_dir, path, store) = fresh().await;
+    store
+        .create_session(&SessionMeta {
+            id: "doomed".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let lease = external_write_lease_for(&path, Duration::from_millis(2_500)).await;
+    store
+        .delete_session("doomed")
+        .await
+        .expect("session delete must retry past the external lease");
+    lease.await.unwrap();
+
+    assert!(store.get_session("doomed").await.unwrap().is_none());
+}
+
+/// Pending-input deletion (queue panel) takes the same write-lock admission.
+#[tokio::test]
+async fn delete_input_queues_past_external_write_lease() {
+    let (_dir, path, store) = fresh().await;
+    store
+        .create_session(&SessionMeta {
+            id: "owner".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let seq = store
+        .admit_input(&SessionInput {
+            seq: None,
+            id: "in-1".into(),
+            session_id: "owner".into(),
+            delivery: Delivery::Queue,
+            prompt: "queued".into(),
+            images: Vec::new(),
+            display_text: None,
+            admitted_seq: 1,
+            promoted_seq: None,
+        })
+        .await
+        .unwrap();
+
+    let lease = external_write_lease_for(&path, Duration::from_millis(2_500)).await;
+    store
+        .delete_input(seq)
+        .await
+        .expect("input delete must retry past the external lease");
+    lease.await.unwrap();
+
+    assert!(store
+        .pending_inputs("owner", Delivery::Queue)
+        .await
+        .unwrap()
+        .is_empty());
 }

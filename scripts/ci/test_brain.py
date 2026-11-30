@@ -67,6 +67,23 @@ class BrainRunnerTests(unittest.TestCase):
         self.assertNotIn('rust_backtrace::capture', priority)
         self.assertTrue(tail.endswith('test result: FAILED. 4 passed; 1 failed; 0 ignored;'))
 
+    def test_libtest_stderr_block_is_collected_like_stdout(self):
+        header = '---- fixture_test stderr ----'
+        log = '\n'.join(['running 1 tests', header,
+                         "thread 'fixture_test' panicked at tests/fixture.rs:2:2:",
+                         'fixture stderr panic', 'stack backtrace:',
+                         *['frame'] * 50, 'FAILED'])
+        priority = brain.failure_excerpt(log).split('\nLast output:\n')[0]
+        self.assertTrue(priority.startswith(header))
+        self.assertIn('fixture stderr panic', priority)
+        self.assertNotIn('frame', priority)
+
+    def test_annotation_consumes_carriage_returns_with_splitlines(self):
+        # str.splitlines() already ends a line at CR, CRLF and LF: no raw CR ever
+        # reaches a line, so no %0D escape is needed (or produced).
+        self.assertEqual(brain.annotation('a\r\nb\nc\r\n'), 'a%0Ab%0Ac')
+        self.assertNotIn('\r', brain.annotation('a\rb'))
+
     def test_uncaptured_panic_keeps_its_message_line(self):
         log = '\n'.join(["thread 'brain_browser' panicked at crates/worker/tests/brain_browser.rs:99:5:",
                          'timed out waiting for the canvas', 'ok'])

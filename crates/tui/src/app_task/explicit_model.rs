@@ -124,7 +124,7 @@ fn explicit_request() -> ChatRequest {
 }
 
 #[tokio::test]
-async fn explicit_model_survives_resume_and_fork_without_losing_generation_overlays() {
+async fn explicit_model_survives_new_resume_and_fork_without_losing_generation_overlays() {
     let dir = tempfile::tempdir().unwrap();
     let _scope = opencoder_core::scoped_config_home(dir.path().join("config-home"));
     write_config(&dir, &disk_config());
@@ -258,6 +258,44 @@ async fn explicit_model_survives_resume_and_fork_without_losing_generation_overl
     assert_eq!(
         client.request_body(&explicit_request()).unwrap()["model"],
         "explicit"
+    );
+
+    // A later Shared pick in the current task must not leak into New past the
+    // process-level model: New re-applies the explicit selection like Resume.
+    let previous_session = session_id.clone();
+    chat.model_overrides = Some(SessionModelOverrides {
+        shared: Some("picked/shared".into()),
+        ..Default::default()
+    });
+    chat.shared_model = "picked/shared".into();
+    chat.model = "picked/shared".into();
+    let state = switch!(crate::task::TaskPick::New, &explicit)
+        .await
+        .unwrap();
+    assert_ne!(session_id, previous_session);
+    assert_eq!(state.model, "cli/explicit");
+    assert_eq!(state.shared_model, "cli/explicit");
+    assert_eq!(
+        state.model_overrides,
+        Some(SessionModelOverrides::default())
+    );
+    assert_eq!(chat.model, "cli/explicit");
+    assert_eq!(chat.shared_model, "cli/explicit");
+    assert_eq!(
+        state.client.request_body(&explicit_request()).unwrap()["model"],
+        "explicit"
+    );
+    assert!(
+        store.get_session(&session_id).await.unwrap().is_none(),
+        "New keeps lazy creation while re-applying the explicit model in memory"
+    );
+    assert!(
+        store
+            .get_session_model_overrides(&session_id)
+            .await
+            .unwrap()
+            .is_none(),
+        "nothing is persisted for the untouched new task"
     );
     cmd_tx.send(UiCmd::Quit).await.unwrap();
 }

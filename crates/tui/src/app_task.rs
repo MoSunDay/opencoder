@@ -211,15 +211,13 @@ pub(crate) async fn switch_session(
         }
     };
     let (mut new_session, pending_replay) = (new_session, pending_replay);
-    if matches!(
-        pick,
-        crate::task::TaskPick::Resume(_) | crate::task::TaskPick::Fork(_)
-    ) && new_session.harness.remote.is_none()
-    {
+    if new_session.harness.remote.is_none() {
         // Resume first to learn the durable model, then construct the client
         // from the restored active mode's effective config. An explicit
-        // process-level selection still wins below. No old-task cancellation
-        // or worker replacement happens until every fallible step succeeds.
+        // process-level selection still wins below — for New as much as for
+        // Resume/Fork, so the previous task's Shared pick never overrides a
+        // `--model` launch. No old-task cancellation or worker replacement
+        // happens until every fallible step succeeds.
         let mut client_config = new_session.effective_config();
         if let Some(model) = explicit_model {
             client_config.apply_explicit_model(model);

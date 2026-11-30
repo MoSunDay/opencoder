@@ -60,10 +60,11 @@ pub struct TaskPicker {
 }
 
 /// Sessions a picker may list: only those carrying a persisted user message.
-/// A freshly started `opencoder tui` owns a durable row before its first
-/// input; that row stays out of `/task` and `/fork` until the message lands.
-/// Shared by construction and in-place refresh so a refresh can never
-/// re-admit an empty row.
+/// A row without one -- created ahead of the first input through
+/// `SessionState::ensure_session_row`, or left by a version that inserted a
+/// row at startup -- has nothing to switch to, so it stays out of `/task` and
+/// `/fork` until a message lands. Shared by construction and in-place refresh
+/// so a refresh can never re-admit an empty row.
 fn visible(sessions: Vec<SessionListItem>) -> Vec<SessionListItem> {
     sessions
         .into_iter()
@@ -73,10 +74,9 @@ fn visible(sessions: Vec<SessionListItem>) -> Vec<SessionListItem> {
 
 impl TaskPicker {
     /// Build a picker over the sessions that carry at least one persisted user
-    /// message (see [`visible`]). Empty sessions -- a freshly started
-    /// `opencoder tui` whose durable row already exists -- are dropped here,
-    /// so neither `/task` nor `/fork` (which builds on this constructor) can
-    /// list or select one.
+    /// message (see [`visible`]). Empty rows are dropped here, so neither
+    /// `/task` nor `/fork` (which builds on this constructor) can list or
+    /// select one.
     pub fn new(sessions: Vec<SessionListItem>, current_session_id: String) -> Self {
         TaskPicker {
             sessions: visible(sessions),

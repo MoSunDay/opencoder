@@ -28,12 +28,15 @@
 #   --dest-dir DIR     Flat destination directory. Default: /usr/local/bin.
 #   --unit NAME        systemd unit to restart and wait for; repeatable.
 #                      rollback without --unit takes the units from the record.
+#                      With --data-dir a transient unit (systemd-run) is refused:
+#                      stop unloads it, so a later start finds no unit.
 #   --data-dir DIR     Existing directory of persistent state owned by the units;
 #                      repeatable; requires --unit. deploy: stop units, copy DIR to
 #                      DIR.pre-deploy-STAMP, start units. rollback: move DIR to
 #                      DIR.rollback-aside-STAMP (kept for inspection), copy the
 #                      snapshot back. DIR must be a plain directory that can be
-#                      renamed (no symlink or mount point). Skipped with --no-restart.
+#                      renamed (no symlink or mount point; mountpoint(1) required).
+#                      Skipped with --no-restart.
 #                      rollback without --data-dir takes the snapshots from the record.
 #   --probe URL        http(s) endpoint to probe after the restart; repeatable.
 #                      Each probe uses the most recently given --token-file.
@@ -46,13 +49,17 @@
 #                      skipped as well (a copy of a running unit's state is inconsistent).
 #   -h, --help         Show this help.
 #
+# Layout: this entry file holds usage, argument parsing, environment checks and the
+#   command flow; deploy-local.lib/{bundle,data,record,units}.sh hold the function
+#   libraries it sources.
+#
 # Record (JSON, one per deploy): schema, stamp, bundle, dest_dir, commit, timestamp,
 #   binaries        {name: backup path or null}
 #   units           [unit, ...]
 #   data_snapshots  {data dir: pre-deploy copy path}; {} when none was taken
 #
 # Environment:
-#   SYSTEMCTL, CURL            Command overrides (PATH stubbing also works).
+#   SYSTEMCTL, CURL, MOUNTPOINT  Command overrides (PATH stubbing also works).
 #   DEPLOY_LOCAL_RETRY_DELAY   Seconds between retries (default 1).
 #
 # Exit codes: 0 ok | 1 usage | 2 verification | 3 install or data copy | 4 unit stop/start | 5 probe
@@ -60,9 +67,11 @@
 set -euo pipefail
 
 PROGNAME="$(basename "$0")"
-SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$PROGNAME"
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SELF="$SELF_DIR/$PROGNAME"
 SYSTEMCTL="${SYSTEMCTL:-systemctl}"
 CURL="${CURL:-curl}"
+MOUNTPOINT="${MOUNTPOINT:-mountpoint}"
 RETRY_DELAY="${DEPLOY_LOCAL_RETRY_DELAY:-1}"
 RESTART_RETRIES=10
 PROBE_RETRIES=20
@@ -86,6 +95,18 @@ probe_urls=()
 probe_tokens=()
 plan_names=()
 plan_backups=()
+
+# Function libraries next to this script. They only define functions and share
+# the globals above plus the helpers below, so the order of the source lines
+# does not matter.
+# shellcheck source=deploy-local.lib/bundle.sh
+source "$SELF_DIR/deploy-local.lib/bundle.sh"
+# shellcheck source=deploy-local.lib/data.sh
+source "$SELF_DIR/deploy-local.lib/data.sh"
+# shellcheck source=deploy-local.lib/record.sh
+source "$SELF_DIR/deploy-local.lib/record.sh"
+# shellcheck source=deploy-local.lib/units.sh
+source "$SELF_DIR/deploy-local.lib/units.sh"
 
 usage() { sed -n '/^# Usage:/,/^# Exit codes:/ s/^# \{0,1\}//p' "$0"; }
 log() { echo "$PROGNAME: $*"; }
@@ -176,264 +197,6 @@ retry() { # attempts command...: run COMMAND until it succeeds, at most ATTEMPTS
   return 1
 }
 
-in_sums() { awk -v entry="bin/$1" '$1 ~ /^[0-9a-fA-F]+$/ && length($1) == 64 && $2 == entry { found = 1 } END { exit !found }' "$BUNDLE/SHA256SUMS"; }
-
-# (1) manifest + checksums, (2) build info of every selected binary.
-verify_bundle() {
-  local manifest="$BUNDLE/manifest.json" name src info
-  [[ -f "$manifest" ]] || die 2 "manifest not found: $manifest"
-  [[ -f "$BUNDLE/SHA256SUMS" ]] || die 2 "SHA256SUMS not found: $BUNDLE/SHA256SUMS"
-  (cd "$BUNDLE" && sha256sum -c SHA256SUMS --quiet) || die 2 "bundle checksum verification failed: $BUNDLE"
-  MANIFEST_COMMIT="$(python3 -c '
-import json, sys
-try:
-    commit = json.load(open(sys.argv[1], encoding="utf-8"))["commit"]
-except (OSError, ValueError, KeyError, TypeError) as error:
-    sys.exit(f"cannot read commit from manifest: {error}")
-if not isinstance(commit, str) or not commit:
-    sys.exit("manifest commit is empty")
-print(commit)' "$manifest")" || die 2 "invalid manifest: $manifest"
-  log "manifest commit: $MANIFEST_COMMIT"
-  for name in "${binaries[@]}"; do
-    src="$BUNDLE/bin/$name"
-    [[ -f "$src" && ! -L "$src" && -x "$src" ]] || die 2 "bundle binary missing, not a regular file or not executable: $src"
-    in_sums "$name" || die 2 "bin/$name is not listed in $BUNDLE/SHA256SUMS"
-    info="$("$src" --build-info 2>/dev/null)" || die 2 "cannot read build info: $src --build-info"
-    python3 - "$name" "$MANIFEST_COMMIT" "$ALLOW_DIRTY" "$info" <<'PY' || die 2 "build info verification failed for $name"
-import json, sys
-name, expected, raw = sys.argv[1], sys.argv[2], sys.argv[4]
-allow_dirty = sys.argv[3] == "1"
-try:
-    info = json.loads(raw)
-except ValueError as error:
-    sys.exit(f"{name}: --build-info did not print JSON: {error}")
-if not isinstance(info, dict):
-    sys.exit(f"{name}: --build-info did not print a JSON object")
-if info.get("git_commit") != expected:
-    sys.exit(f"{name}: git_commit {info.get('git_commit')!r} differs from manifest commit {expected!r}")
-if not allow_dirty and info.get("git_dirty") is not False:
-    sys.exit(f"{name}: build info reports a dirty build (use --allow-dirty to accept it)")
-PY
-  done
-}
-
-# Copy SRC over DEST through DEST.new.$$ (same directory, so mv is a rename).
-# MODE, when given, is applied to the new file; otherwise the source mode is kept.
-replace_file() { # src dest [mode]
-  local tmp="$2.new.$$"
-  [[ ! -e "$tmp" && ! -L "$tmp" ]] || { echo "$PROGNAME: temporary path already exists: $tmp" >&2; return 1; }
-  TMP_FILE="$tmp"
-  cp -a "$1" "$tmp" || return 1
-  if [[ -n "${3:-}" ]]; then chmod "$3" "$tmp" || return 1; fi
-  sync "$tmp" 2>/dev/null || sync
-  mv -f "$tmp" "$2" || return 1
-  TMP_FILE=""
-}
-
-# (4) Decide backups up front so nothing is touched when any destination is unusable.
-plan_install() {
-  local name dest backup
-  for name in "${binaries[@]}"; do
-    dest="$DEST_DIR/$name"
-    if [[ -L "$dest" ]]; then
-      die 3 "destination is a symlink; the versioned layout is not supported here: $dest"
-    fi
-    if [[ -e "$dest" && ! -f "$dest" ]]; then
-      die 3 "destination exists but is not a regular file: $dest"
-    fi
-    backup=""
-    if [[ -f "$dest" ]]; then backup="$dest.bak.$STAMP"; fi
-    [[ -z "$backup" || ! -e "$backup" ]] || die 3 "backup for stamp $STAMP already exists: $backup"
-    plan_names+=("$name"); plan_backups+=("$backup")
-  done
-}
-
-# (4) Validate every --data-dir up front: a plain directory with a writable parent
-# whose PATH.pre-deploy-STAMP sibling does not exist yet. Fills data_paths and
-# data_snaps; both stay empty without --data-dir or with --no-restart.
-plan_data_dirs() {
-  local path snap parent i
-  data_paths=(); data_snaps=()
-  [[ ${#data_dirs[@]} -gt 0 ]] || return 0
-  if [[ "$NO_RESTART" == 1 ]]; then
-    log "data snapshots skipped (--no-restart: units keep running, a copy would be inconsistent)"
-    return 0
-  fi
-  for path in "${data_dirs[@]}"; do
-    [[ -d "$path" ]] || die 3 "data dir is not a directory: $path"
-    [[ ! -L "$path" ]] || die 3 "data dir is a symlink; pass the real directory: $path"
-    path="$(cd "$path" && pwd)"
-    snap="$path.pre-deploy-$STAMP"; parent="$(dirname "$path")"
-    [[ -w "$parent" ]] || die 3 "cannot create data snapshot, parent directory is not writable: $parent"
-    [[ ! -e "$snap" && ! -L "$snap" ]] || die 3 "data snapshot for stamp $STAMP already exists: $snap"
-    for i in "${!data_paths[@]}"; do [[ "${data_paths[$i]}" != "$path" ]] || usage_error "--data-dir given twice: $path"; done
-    data_paths+=("$path"); data_snaps+=("$snap")
-  done
-}
-
-# (5) Units are stopped: copy every data dir next to itself. A partial copy is left
-# in place when cp fails; it is not in any record, so rollback never uses it.
-snapshot_data_dirs() {
-  local i path snap
-  for i in "${!data_paths[@]}"; do
-    path="${data_paths[$i]}"; snap="${data_snaps[$i]}"
-    if [[ "$DRY_RUN" == 1 ]]; then log "[dry-run] would snapshot $path -> $snap"; continue; fi
-    [[ ! -e "$snap" && ! -L "$snap" ]] || { echo "$PROGNAME: data snapshot path exists: $snap" >&2; return 1; }
-    log "snapshotting $path -> $snap"
-    cp -a "$path" "$snap" || { echo "$PROGNAME: data snapshot failed: $path" >&2; return 1; }
-  done
-  return 0
-}
-
-# (4) rollback: explicit --data-dir wins over the record. Either way every snapshot
-# must exist and no rollback-aside path may exist yet, all before a unit is stopped.
-plan_rollback_data() {
-  local path snap aside i
-  if [[ ${#data_dirs[@]} -gt 0 ]]; then
-    data_paths=(); data_snaps=()
-    for path in "${data_dirs[@]}"; do
-      [[ -d "$path" && ! -L "$path" ]] || usage_error "--data-dir is not a directory: $path"
-      path="$(cd "$path" && pwd)"; snap="$path.pre-deploy-$STAMP"
-      [[ -d "$snap" && ! -L "$snap" ]] || usage_error "no data snapshot for --data-dir $path (expected $snap)"
-      data_paths+=("$path"); data_snaps+=("$snap")
-    done
-  fi
-  for i in "${!data_paths[@]}"; do
-    path="${data_paths[$i]}"; snap="${data_snaps[$i]}"; aside="$path.rollback-aside-$STAMP"
-    [[ -d "$path" ]] || die 1 "data dir from the deploy record is missing: $path"
-    [[ -d "$snap" && ! -L "$snap" ]] || die 1 "data snapshot from the deploy record is missing: $snap"
-    [[ ! -e "$aside" && ! -L "$aside" ]] || die 3 "rollback-aside path already exists: $aside"
-  done
-}
-
-# (8) Keep the current (possibly migrated) data dir for inspection, then put the
-# pre-deploy copy back under the original path. Both stay inside the parent directory.
-restore_data_dirs() {
-  local i path snap aside
-  for i in "${!data_paths[@]}"; do
-    path="${data_paths[$i]}"; snap="${data_snaps[$i]}"; aside="$path.rollback-aside-$STAMP"
-    if [[ "$DRY_RUN" == 1 ]]; then
-      log "[dry-run] would move $path -> $aside and copy $snap -> $path"; continue
-    fi
-    log "moving $path -> $aside"
-    mv "$path" "$aside" || { echo "$PROGNAME: cannot move data dir aside: $path" >&2; return 1; }
-    log "restoring data snapshot $snap -> $path"
-    cp -a "$snap" "$path" || { echo "$PROGNAME: cannot restore data snapshot: $snap" >&2; return 1; }
-  done
-  return 0
-}
-
-write_record() { # record path; argv groups: name=backup..., "--", units..., "--", path snap...
-  local i entries=() pairs=()
-  for i in "${!plan_names[@]}"; do entries+=("${plan_names[$i]}=${plan_backups[$i]}"); done
-  for i in "${!data_paths[@]}"; do pairs+=("${data_paths[$i]}" "${data_snaps[$i]}"); done
-  python3 - "$1" "$STAMP" "$BUNDLE" "$DEST_DIR" "$MANIFEST_COMMIT" "${entries[@]}" -- "${units[@]}" -- "${pairs[@]}" <<'PY'
-import datetime, json, os, sys
-record, stamp, bundle, dest_dir, commit = sys.argv[1:6]
-rest = sys.argv[6:]
-split = rest.index("--")
-units = rest[split + 1:]
-pairs = []
-if "--" in units:
-    cut = units.index("--")
-    units, pairs = units[:cut], units[cut + 1:]
-value = {
-    "schema": 1, "stamp": stamp, "bundle": bundle, "dest_dir": dest_dir, "commit": commit,
-    "binaries": {name: backup or None for name, _, backup in (e.partition("=") for e in rest[:split])},
-    "units": units, "data_snapshots": dict(zip(pairs[0::2], pairs[1::2])),
-    "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-}
-temporary = f"{record}.tmp.{os.getpid()}"
-with open(temporary, "w", encoding="utf-8") as stream:
-    json.dump(value, stream, indent=2, sort_keys=True)
-    stream.write("\n")
-os.replace(temporary, record)
-PY
-}
-
-read_record_units() { # record path -> fills `units`
-  local listed
-  listed="$(python3 -c '
-import json, sys
-try:
-    units = json.load(open(sys.argv[1], encoding="utf-8")).get("units", [])
-except (OSError, ValueError, AttributeError) as error:
-    sys.exit(f"cannot read deploy record: {error}")
-if not isinstance(units, list) or not all(isinstance(unit, str) for unit in units):
-    sys.exit("deploy record has invalid units")
-print("\n".join(units))' "$1")" || die 1 "invalid deploy record: $1"
-  units=()
-  if [[ -n "$listed" ]]; then mapfile -t units <<<"$listed"; fi
-}
-
-read_record_snapshots() { # record path -> fills data_paths and data_snaps (path and snapshot per line)
-  local listed i
-  listed="$(python3 -c '
-import json, sys
-try:
-    snapshots = json.load(open(sys.argv[1], encoding="utf-8")).get("data_snapshots", {})
-except (OSError, ValueError, AttributeError) as error:
-    sys.exit(f"cannot read deploy record: {error}")
-if not isinstance(snapshots, dict) or not all(isinstance(p, str) and isinstance(s, str) for p, s in snapshots.items()):
-    sys.exit("deploy record has invalid data_snapshots")
-for path, snap in sorted(snapshots.items()):
-    print(path)
-    print(snap)' "$1")" || die 1 "invalid deploy record: $1"
-  data_paths=(); data_snaps=()
-  [[ -n "$listed" ]] || return 0
-  local lines=()
-  mapfile -t lines <<<"$listed"
-  for ((i = 0; i + 1 < ${#lines[@]}; i += 2)); do
-    data_paths+=("${lines[$i]}"); data_snaps+=("${lines[$i + 1]}")
-  done
-}
-
-# (6) Apply a systemctl verb (restart, stop or start) to every unit. restart and
-# start wait until the unit reports active; stop does not. --no-restart skips all.
-unit_action() { # verb
-  local verb="$1" doing="" unit
-  case "$verb" in restart) doing=restarting ;; stop) doing=stopping ;; start) doing=starting ;; esac
-  if [[ "$NO_RESTART" == 1 ]]; then log "unit ${verb}s skipped (--no-restart)"; return 0; fi
-  for unit in "${units[@]}"; do
-    if [[ "$DRY_RUN" == 1 ]]; then log "[dry-run] would $verb unit: $unit"; continue; fi
-    log "$doing unit: $unit"
-    "$SYSTEMCTL" "$verb" "$unit" || { echo "$PROGNAME: systemctl $verb failed for unit: $unit" >&2; return 1; }
-    if [[ "$verb" != stop ]] && ! retry "$RESTART_RETRIES" "$SYSTEMCTL" is-active --quiet "$unit"; then
-      echo "$PROGNAME: unit did not become active after $RESTART_RETRIES checks: $unit" >&2
-      return 1
-    fi
-  done
-  return 0
-}
-restart_units() { unit_action restart; }
-stop_units() { unit_action stop; }
-start_units() { unit_action start; }
-
-probe_once() { # url token_file
-  local args=(-fsS -m 5)
-  if [[ -n "$2" ]]; then args+=(-H "Authorization: Bearer $(cat "$2")"); fi
-  "$CURL" "${args[@]}" "$1"
-}
-
-# (7) curl's own stderr is shown (it never contains request headers).
-run_probes() {
-  local i url token_file
-  for i in "${!probe_urls[@]}"; do
-    url="${probe_urls[$i]}"; token_file="${probe_tokens[$i]}"
-    if [[ "$DRY_RUN" == 1 ]]; then
-      log "[dry-run] would probe $url${token_file:+ (bearer token from $token_file)}"
-      continue
-    fi
-    log "probing $url${token_file:+ (bearer token from $token_file)}"
-    if ! retry "$PROBE_RETRIES" probe_once "$url" "$token_file" >/dev/null; then
-      echo "$PROGNAME: probe failed after $PROBE_RETRIES attempts: $url" >&2
-      return 1
-    fi
-    log "probe ok: $url"
-  done
-  return 0
-}
-
 cmd_deploy() {
   local i name dest backup
   [[ -n "$BUNDLE" ]] || usage_error "deploy requires --bundle DIR"
@@ -447,6 +210,7 @@ cmd_deploy() {
   verify_bundle
   plan_install
   plan_data_dirs
+  if [[ ${#data_paths[@]} -gt 0 ]]; then refuse_transient_units; fi
   for i in "${!plan_names[@]}"; do
     name="${plan_names[$i]}"; dest="$DEST_DIR/$name"; backup="${plan_backups[$i]}"
     if [[ "$DRY_RUN" == 1 ]]; then
@@ -483,7 +247,7 @@ cmd_deploy() {
   done
   log "  units: $(describe_list "${units[@]}") (restarted, or stopped and started around the data snapshots; skipped with --no-restart)"
   log "  data snapshots: $(describe_list "${data_snaps[@]}")"
-  log "  probes ok: ${#probe_urls[@]}"
+  if [[ "$DRY_RUN" == 1 ]]; then log "  probes planned: ${#probe_urls[@]} (not run)"; else log "  probes ok: ${#probe_urls[@]}"; fi
   log "  rollback with: $(rollback_command)"
 }
 
@@ -506,6 +270,7 @@ cmd_rollback() {
   if [[ ${#restorable[@]} -eq 0 ]]; then die 1 "no backup files match stamp $STAMP in $DEST_DIR"; fi
   plan_rollback_data
   if [[ ${#data_paths[@]} -gt 0 ]]; then
+    refuse_transient_units
     if [[ "$NO_RESTART" == 1 ]]; then
       log "warning: units keep running while data dirs are restored (--no-restart); the result may be inconsistent"
     fi

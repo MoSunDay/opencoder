@@ -305,6 +305,47 @@ async fn explicit_model_is_lazy_until_a_later_menu_selection() {
     );
 }
 
+/// A fresh task inheriting from a legacy (NULL metadata) row must not become
+/// legacy itself: it keeps an empty per-mode selection, so `modes.*` overlays
+/// apply and the first row write persists an empty object rather than NULL.
+#[tokio::test]
+async fn fresh_task_inheriting_from_a_legacy_row_becomes_mode_aware() {
+    let store = Arc::new(TursoStore::open_memory().await.unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = state(
+        "legacy-child",
+        "act",
+        config("provider/shared", "provider/act", "provider/plan"),
+        store.clone(),
+        dir.path(),
+    );
+    child.inherit_model_overrides(None);
+    assert_eq!(
+        child.model_overrides(),
+        Some(&SessionModelOverrides::default()),
+        "NULL is a legacy marker and is never inherited by a fresh task"
+    );
+    assert_eq!(child.effective_model(), "provider/act");
+    assert_eq!(child.effective_config().context_limit(), 6_000);
+
+    child
+        .set_mode_model_override(ConfigMode::Plan, "provider/menu-plan")
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .get_session_model_overrides("legacy-child")
+            .await
+            .unwrap(),
+        Some(SessionModelOverrides {
+            act: None,
+            plan: Some("provider/menu-plan".into()),
+            shared: None,
+        }),
+        "the first row write persists an empty object plus the later selection"
+    );
+}
+
 #[tokio::test]
 async fn inheritance_and_fork_copy_per_mode_selections() {
     let store = Arc::new(TursoStore::open_memory().await.unwrap());

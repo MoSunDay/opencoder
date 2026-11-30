@@ -44,9 +44,10 @@ subagent 行、一个空行，然后才是 `Say(n steps)` 头行与正文；suba
 - `crates/web/spa/src/stepsBlock.dom.test.jsx`：顺序断言同步（block → 头行 → 正文，流式 /
   done 两态），并锁定段包装的 `marginBottom: 8`（段与 Say 之间的留白；jsdom 无布局，
   以样式为契约）。
-- 构建：`npm run build`（`scripts/build-spa.sh` 的 vite build 步骤，跳过其 `npm ci`）刷新
-  `crates/web/spa/dist`（内嵌产物与源码一致；dist 是共享工作树的整体构建，含同期未提交的
-  其他 SPA 改动）。
+- 构建：开发期间 `npm run build`（`scripts/build-spa.sh` 的 vite build 步骤，跳过其 `npm ci`）
+  刷新本地 `crates/web/spa/dist`；**进入提交的** `dist/static/app.js` 则由暂存树的隔离 worktree
+  构建回填（内嵌产物与源码一致，不含共享工作树里同期未提交的其他 SPA 改动；`index.html` /
+  `app.css` 与 HEAD 一致）。
 
 ## 测试覆盖
 
@@ -77,7 +78,8 @@ subagent 行、一个空行，然后才是 `Say(n steps)` 头行与正文；suba
   → 5 files，82 passed / 0 failed。
 - Clippy：`cargo clippy -p opencoder-tui --all-targets -- -D warnings` → 零警告；
   `cargo fmt -p opencoder-tui -- --check` 无差异。
-- 构建：`npm run build` → 成功（`dist/static/app.js` / `app.css` 刷新）。
+- 构建：`npm run build` → 成功（本地 `dist/static/app.js` / `app.css` 刷新；提交时仅 `app.js`
+  有差异，`index.html` / `app.css` 与 HEAD 一致）。
 - 变异验证：把 `lead` 临时挪回 `StepsContent` 之后、或把 `firstSay` 恢复为「非空」判据，
   各恰好只有对应 SPA 用例失败，恢复后 `cmp` 字节一致。
 - 测试范围：本次修改及其直接影响链路；未运行全量 Rust / SPA 测试与浏览器验收。
@@ -85,7 +87,7 @@ subagent 行、一个空行，然后才是 `Say(n steps)` 头行与正文；suba
 ## 收尾核实（评审遗留）
 
 - **R2 dist 一致性**：`npm run build` 于收尾时重跑成功（9793 modules，49s），
-  `dist/index.html` / `app.js` / `app.css` 刷新；此前 dist（23:07）已含本改动与同期的
+  本地 `dist/index.html` / `app.js` / `app.css` 刷新（提交仅含 `app.js` 差异）；此前 dist（23:07）已含本改动与同期的
   subagent 分组头改动，重跑只为兑现 R3 修正后的源码一致性。
 - **R3 SPA 空 Say 瞬间（原 P3 假设）→ 成立，已修**：TUI 任何 TextDelta 都新建 `Assistant`
   块并立刻提升段；SPA 原 `firstSay` 要求 `trim().length > 0`，首个 delta 为空白（
@@ -97,8 +99,8 @@ subagent 行、一个空行，然后才是 `Say(n steps)` 头行与正文；suba
   与 `assert_line_accounting_matches` 同步。
 - **落地依赖（非逻辑缺陷）**：本改动与同期的 subagent 分组头 / 折叠开关改动在
   `chat_flatten.rs` 的 `flatten_with` 循环、`line_accounting.rs` 的 `prev_was_sub` 处交织，
-  且本改动的用例断言 `> subagents` 与收起态，**不能单独提交**——须折叠开关先提交、本改动
-  叠其上，`dist` 随第二个提交进入。
+  且本改动的用例断言 `> subagents` 与收起态，**不能脱离折叠开关单独成立**——原计划折叠开关
+  先提交、本改动叠其上；实际两项随同一提交 3e27f6502 一起落地，`dist/static/app.js` 随该提交进入。
 
 ## Impact Surface
 

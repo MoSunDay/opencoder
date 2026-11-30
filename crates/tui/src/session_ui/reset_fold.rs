@@ -88,7 +88,8 @@ pub(super) fn replay_messages_with(
 /// carry-over. `pending_turn_echo` follows the same rule as the parent:
 /// dropped on a compacting rebuild, kept otherwise. Grandchild cards AND
 /// their counters are carried over (see the module doc); lifetime tokens are
-/// floored so `[tok cost]` never regresses.
+/// floored so `[tok cost]` never regresses. The sticky disclosure choices are
+/// carried by the shared `carry::carry_view_state`.
 pub fn rebuild_view_from_messages(chat: &mut ChatView, msgs: &[Message]) {
     let agent = chat.agent.clone();
     let carried: Vec<ChatBlock> = chat
@@ -105,7 +106,9 @@ pub fn rebuild_view_from_messages(chat: &mut ChatView, msgs: &[Message]) {
     let saved_running = chat.subagents_running;
     let saved_total = chat.subagents_total;
     let compacting = has_compaction_summary(msgs);
-    *chat = replay_messages_with(&agent, msgs, carried);
+    let mut rebuilt = replay_messages_with(&agent, msgs, carried);
+    super::carry::carry_view_state(chat, &mut rebuilt);
+    *chat = rebuilt;
     chat.tokens_total = chat.tokens_total.max(saved_tokens_total);
     chat.annotation_text = saved_annotation_text;
     chat.submitted = saved_submitted;

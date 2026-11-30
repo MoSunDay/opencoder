@@ -41,11 +41,6 @@ impl ChatView {
     /// by `flatten()` (which passes `0`) for non-render callers (selection,
     /// scroll-counting, tests) — line counts are identical across tick values,
     /// so hit-rects and selection math stay aligned with the live render.
-    /// Flatten all blocks into a single `Vec<Line>` for rendering, using
-    /// `anim_tick` advances running subagent and step-progress spinners. Delegated to
-    /// by `flatten()` (which passes `0`) for non-render callers (selection,
-    /// scroll-counting, tests) — line counts are identical across tick values,
-    /// so hit-rects and selection math stay aligned with the live render.
     pub fn flatten_with(&self, anim_tick: u32, now_ms: i64) -> Vec<Line<'static>> {
         self.flatten_opts(anim_tick, now_ms, true)
     }

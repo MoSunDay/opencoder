@@ -321,9 +321,14 @@ pub async fn update(conn: &Connection, id: &str, patch: &SessionPatch) -> Result
 }
 
 pub async fn delete(conn: &Connection, id: &str) -> Result<()> {
-    conn.execute("DELETE FROM sessions WHERE id = ?", params![id])
-        .await?;
-    Ok(())
+    // Same admission as every other writer: a bare statement only gets the
+    // pool's short busy_timeout, so a foreign long transaction would surface
+    // as a user-visible failure instead of queuing on the write lock.
+    super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
+        conn.execute("DELETE FROM sessions WHERE id = ?", params![id]).await?;
+        Ok(())
+    })
+    .await
 }
 
 /// Delete all sessions except `keep_id`. Child rows (messages, inputs, events,

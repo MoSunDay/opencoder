@@ -319,12 +319,15 @@ pub async fn claim_next_queue(
 /// an already-drained audit row. Deleting a missing or already-promoted row
 /// matches 0 rows and is not an error (idempotent).
 pub async fn delete_input(conn: &Connection, seq: i64) -> Result<()> {
-    conn.execute(
-        "DELETE FROM session_inputs WHERE seq = ? AND promoted_seq IS NULL",
-        params![seq],
-    )
-    .await?;
-    Ok(())
+    super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
+        conn.execute(
+            "DELETE FROM session_inputs WHERE seq = ? AND promoted_seq IS NULL",
+            params![seq],
+        )
+        .await?;
+        Ok(())
+    })
+    .await
 }
 
 /// Swap the drain order of two pending inputs by exchanging their

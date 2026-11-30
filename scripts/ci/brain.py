@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parents[2]
 ANNOTATION_LIMIT = 4000
 PRIORITY_LIMIT = 12000
 TAIL_LINES = 40
-LIBTEST_FAILURE = re.compile(r'^---- (\S+) stdout ----$')
+LIBTEST_FAILURE = re.compile(r'^---- (\S+) (?:stdout|stderr) ----$')
 LIBTEST_BLOCK_END = ('stack backtrace:', 'note: run with', 'failures:')
 SUITES = {
     'project': ('opencoder-project', None, []),
@@ -43,9 +43,9 @@ def artifact(line, target):
 def libtest_failures(lines):
     """Panic messages of failed libtest tests, without the backtrace frames.
 
-    libtest prints each failure as a ``---- <name> stdout ----`` block ending
-    at ``stack backtrace:``; a panic raised outside capture keeps its message
-    on the following line.
+    libtest prints each failure as a ``---- <name> stdout ----`` or
+    ``---- <name> stderr ----`` block ending at ``stack backtrace:``; a panic
+    raised outside capture keeps its message on the following line.
     """
     blocks, index = [], 0
     while index < len(lines):
@@ -82,7 +82,7 @@ def annotation(text, limit=ANNOTATION_LIMIT):
     """Escape an excerpt for a workflow command, keeping whole lines."""
     kept, size = [], 0
     for line in text.splitlines():
-        escaped = line.replace('%', '%25').replace('\r', '%0D')
+        escaped = line.replace('%', '%25')
         if size + len(escaped) + len('%0A') > limit:
             break
         kept.append(escaped)

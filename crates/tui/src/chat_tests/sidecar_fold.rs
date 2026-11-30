@@ -1,6 +1,6 @@
 //! Folding tests for the `/sidecar` Q/A panel: Start/Child/Turn lifecycle,
 //! bare-`LlmUsage` cost accounting to the parent, focus semantics and the
-//! zero-lines flatten contract. Mirrors `chat_tests/subagent.rs` style.
+//! zero-lines flatten contract. Mirrors `chat_tests/subagent_fold.rs` style.
 
 use super::*;
 

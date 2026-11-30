@@ -79,8 +79,9 @@ impl TsRegistry {
         Self::open(":memory:").await
     }
 
-    /// Read-only registry for inspection: no writer lock, no schema install
-    /// and no writes; a live TUI owning the registry keeps working beside it.
+    /// Read-only registry for inspection: no maintenance lease, no schema
+    /// install and no writes; a live TUI writing the registry keeps working
+    /// beside it.
     pub async fn open_reader(path: impl AsRef<Path>) -> Result<Self> {
         Ok(Self {
             db: Database::open_reader(path).await?,

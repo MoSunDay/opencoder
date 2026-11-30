@@ -270,7 +270,8 @@ async fn next_candidates(
 /// b-tree, the largest table in the database and the one most likely to carry
 /// damaged pages alongside the unreadable session row; a damaged interior
 /// page there is not even reported as `Corrupt` by Turso 0.8.3 (its b-tree
-/// seek asserts instead), which would take the whole listing down. A list
+/// seek asserted instead; kept as a guard under newer pins), which would take
+/// the whole listing down. A list
 /// without previews beats no list; previews return once the database is
 /// repaired and the fast path serves the page again. The flag stays, as the
 /// index-only `HAS_MESSAGE_SUBQUERY` approximation: when even that cannot be

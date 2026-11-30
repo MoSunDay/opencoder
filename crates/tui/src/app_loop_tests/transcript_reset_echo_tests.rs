@@ -280,6 +280,8 @@ async fn remote_reset_still_replays_synchronously() {
     };
     chat.remote = true;
     chat.submitted = true;
+    chat.subagents_collapsed = true;
+    chat.live_collapsed = true;
     crate::app_helpers::push_user(
         &mut chat,
         &mut Vec::new(),
@@ -340,6 +342,10 @@ async fn remote_reset_still_replays_synchronously() {
     assert!(
         chat.remote && chat.submitted,
         "remote flags survive the inline replay"
+    );
+    assert!(
+        chat.subagents_collapsed && chat.live_collapsed,
+        "the user's sticky disclosure choices survive the inline remote replay"
     );
     let user_text = |b: &ChatBlock| match b {
         ChatBlock::User { rendered } => Some(

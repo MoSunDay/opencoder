@@ -67,7 +67,7 @@ const CREATE_INDEX_SESSION_TASK_TYPE: &str =
 // Plain column index: `updated_at` is kept >= `created_at` (insert clamp +
 // v41 backfill), so it IS the activity stamp. The previous expression index
 // on `MAX(updated_at, created_at)` put every message-append UPDATE on a
-// derived-index maintenance path that Turso 0.8.3 does not roll back
+// derived-index maintenance path that Turso 0.8.3 did not roll back
 // atomically; a single desync made every later touch fail with
 // `IdxDelete: no matching index entry found` (see sessions::activity).
 const CREATE_INDEX_SESSION_ACTIVITY: &str =

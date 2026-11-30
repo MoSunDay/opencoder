@@ -11,7 +11,7 @@ pub(super) async fn migrate(conn: &Connection, from: i64) -> Result<()> {
         // v41: replace the derived expression index `idx_sessions_activity`
         // (`MAX(updated_at, created_at)`) with a plain `(updated_at, id)`
         // index and backfill `updated_at >= created_at`, which makes the plain
-        // column the activity stamp. Turso 0.8.3 does not maintain derived
+        // column the activity stamp. Turso 0.8.3 did not maintain derived
         // indexes atomically across a rolled-back/aborted transaction; the
         // index can end up holding a newer activity value than its table row,
         // after which every `UPDATE sessions SET updated_at = ...` fails with

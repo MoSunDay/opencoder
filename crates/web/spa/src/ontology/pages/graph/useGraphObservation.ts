@@ -23,12 +23,15 @@ function requestEntityTypes(env: string, force: boolean): Promise<EntityType[]> 
 /** Publish every entity page as it arrives so a large catalog can be browsed before its last page. */
 async function requestEntities(env: string, publish: (items: Entity[]) => void, current: () => boolean): Promise<Entity[]> {
   let items: Entity[] = [];
-  for (let offset = 0; ; offset += PAGE_SIZE) {
+  // The server applies LIMIT/OFFSET, so the cursor advances by what the page actually held;
+  // stepping by PAGE_SIZE after the shorter first page would skip rows 100..499.
+  for (let offset = 0; ; ) {
     const limit = offset === 0 ? FIRST_PAGE : PAGE_SIZE;
     const page = await api.entityPage(env, { offset, limit });
     items = appendEntities(items, page.items);
     if (page.items.length && current()) publish(page.items);
     if (page.items.length < limit) return items;
+    offset += page.items.length;
   }
 }
 

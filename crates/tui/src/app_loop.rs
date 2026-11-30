@@ -192,7 +192,9 @@ pub(crate) async fn fold_ui_events(
                 if let SessionEvent::TranscriptReset(msgs) = &sev {
                     if chat.remote {
                         let label = chat.agent.clone();
-                        *chat = crate::session_ui::replay_messages(&label, msgs);
+                        let mut rebuilt = crate::session_ui::replay_messages(&label, msgs);
+                        crate::session_ui::carry_view_state(chat, &mut rebuilt);
+                        *chat = rebuilt;
                         chat.remote = true;
                         chat.submitted = true;
                     } else {
@@ -742,12 +744,19 @@ pub(crate) use app_loop_paste::{handle_paste_event, paste_clipboard_image};
 #[path = "app_loop_actions.rs"]
 mod app_loop_actions;
 
-#[cfg(test)]
-pub(crate) use app_loop_actions::fire_clear_confirm;
 pub(crate) use app_loop_actions::{
-    append_subtask_result, cancel_running_turn, confirm_tick, dispatch_mode_switch,
-    dispatch_slash_action, handle_confirm_key, steer_submit_after_mouse, ModeSwitch,
+    append_subtask_result, cancel_running_turn, dispatch_mode_switch, dispatch_slash_action,
+    steer_submit_after_mouse, ModeSwitch,
 };
+
+/// Armed clear-context guard (fire / key / tick), split out of
+/// `app_loop_actions.rs` to keep that file under the iteration line cap.
+#[path = "app_loop_confirm.rs"]
+mod app_loop_confirm;
+
+#[cfg(test)]
+pub(crate) use app_loop_confirm::fire_clear_confirm;
+pub(crate) use app_loop_confirm::{confirm_tick, handle_confirm_key};
 
 /// Keymap-modal outcome handling (moved out to keep this file under the
 /// iteration line cap; see `app_loop_keymap.rs`).

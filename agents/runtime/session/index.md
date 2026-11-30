@@ -101,7 +101,9 @@ Commit: 0abfe0c77
   Shared/Act/Plan 可选覆盖及整体 `NULL`。legacy 行首次转为模式感知元数据时，会为
   未选择的模式显式保留原 legacy 模型，不追溯套用新的模式配置覆盖
 - [src/resume_replay.rs](../../../crates/session/src/resume_replay.rs) — resume 的子任务
-  replay 编排（`resume_and_replay`、`replay_cancelled_tasks`）；
+  replay 编排（`resume_and_replay`、`replay_cancelled_tasks`）；`SessionState::stuck_task_ids`
+  记录 repairs 标记 Cancelled 的任务 id，`is_replay_candidate` 在 `resume_deferred` 首轮
+  （repairs 未落地）只把这些 Running 任务当回放候选，其余 Running 留给活跃子进程；
   [src/resume_replay_child.rs](../../../crates/session/src/resume_replay_child.rs) — 单个子任务
   replay（`replay_child`）
 - [src/process/](../../../crates/session/src/process) — 进程身份与平台进程树

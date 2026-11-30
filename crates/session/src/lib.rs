@@ -242,6 +242,15 @@ pub struct SessionState {
     /// (TUI `>` or web POST /prompt) can cancel running children without
     /// ending the parent's own `run_loop`.
     pub child_cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    /// Subagent tasks this process found stuck `Running` at resume (the
+    /// previous process died mid-child): resume decided to cancel each one
+    /// and handed that decision back as `ResumeRepairs::cancel_task_ids`, which
+    /// an interactive frontend applies off its first-frame path. Until that
+    /// write lands the store still reads `Running`, so the runner must treat
+    /// these ids as `Cancelled` (replayed / abandoned on the next user turn)
+    /// — no live child for them can exist in this process. Empty for fresh
+    /// sessions; a terminal store status always wins over this set.
+    pub stuck_task_ids: HashSet<String>,
     /// Compaction summary text, persisted to the store so resume can
     /// reconstruct the compacted transcript.
     pub summary: Option<String>,
@@ -336,6 +345,7 @@ impl SessionState {
             child_steer_gates: Arc::new(Mutex::new(HashMap::new())),
             steer_gate: None,
             child_cancels: Arc::new(Mutex::new(HashMap::new())),
+            stuck_task_ids: HashSet::new(),
             summary: None,
             summary_seq: None,
             summary_images: Vec::new(),
@@ -610,8 +620,9 @@ impl SessionState {
     }
 
     /// Fill the durable row's `title` from the first user text once that text
-    /// exists. The eager startup row is inserted before any message, so its
-    /// `INSERT OR IGNORE` stored `title = NULL` and no later write rewrites
+    /// exists. A row created before any user text (the row is otherwise
+    /// materialized lazily by the first persisted record, with the title set
+    /// from that record) stored `title = NULL`, and no later write rewrites
     /// it. Cosmetic: a failed backfill is logged and retried on the next
     /// persist instead of failing the turn.
     async fn backfill_title(&mut self, store: &Arc<dyn Store>) {

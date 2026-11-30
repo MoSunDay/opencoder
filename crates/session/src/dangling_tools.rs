@@ -17,7 +17,10 @@
 //! `Cancelled`) are deliberately excluded: their results are backfilled by
 //! `replay_cancelled_tasks` / `resume_and_replay` on the next user turn, and
 //! synthesizing an error result would permanently answer an id that replay
-//! depends on staying open.
+//! depends on staying open. A row the store still reports `Running` but this
+//! process found stuck at resume (`SessionState::stuck_task_ids`) is treated
+//! as `Cancelled` by `replay_cancelled_tasks`, so it is answered there before
+//! the provider sees the transcript.
 //!
 //! The pure pairing predicates here (`tool_use_ids` / `tool_result_ids` /
 //! `tool_use_ids_without_result`) are the shared use/result pairing algebra:

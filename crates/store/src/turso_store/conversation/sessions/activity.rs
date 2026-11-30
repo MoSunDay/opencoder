@@ -5,10 +5,13 @@
 //! the append transaction, so the activity index is on the hottest write
 //! path in the store.
 //!
-//! Turso 0.8.3 does not maintain indexes atomically across a rolled-back or
-//! aborted transaction: index changes from a failed statement can survive
-//! the rollback while the table row keeps its old value (its own regression
-//! suite documents this — `test_update_multiple_unique_columns_partial_rollback`).
+//! Turso 0.8.3 — the release these defects were observed on; the dependency
+//! has since moved on and the repair stays as a safety net until the
+//! behaviour is re-verified there — does not maintain indexes atomically
+//! across a rolled-back or aborted transaction: index changes from a failed
+//! statement can survive the rollback while the table row keeps its old
+//! value (its own regression suite documents this —
+//! `test_update_multiple_unique_columns_partial_rollback`).
 //! Once `idx_sessions_activity` holds a newer stamp than its table row, every
 //! later `UPDATE sessions SET updated_at = ...` seeks an index entry that no
 //! longer exists and fails with `SQLITE_CORRUPT` ("IdxDelete: no matching
@@ -106,8 +109,14 @@ where
 /// half-rolled-back attempt converges.
 pub(super) async fn rebuild_activity_index(conn: &Connection) -> Result<()> {
     // A probe left by an interrupted swap would skip the readability proof.
-    conn.execute(&format!("DROP INDEX IF EXISTS {REBUILD_INDEX}"), ())
-        .await?;
+    // The drop is a write like the create below: it takes the write lock
+    // through the same bounded admission instead of the pool's bare timeout.
+    super::super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
+        conn.execute(&format!("DROP INDEX IF EXISTS {REBUILD_INDEX}"), ())
+            .await?;
+        Ok(())
+    })
+    .await?;
     let ddl = rebuild_index_ddl();
     retry_on_unreadable(&REBUILD_BACKOFF, || {
         let ddl = ddl.clone();
@@ -151,8 +160,8 @@ async fn restore_after_failed_swap(conn: &Connection) {
 
 /// The swap step: drop the stale listing index, create the real one from
 /// table data, drop the probe. Every statement is idempotent, so re-running
-/// the swap after a half-rolled-back attempt (Turso 0.8.3 does not roll DDL
-/// back atomically) converges on `idx_sessions_activity` alone.
+/// the swap after a half-rolled-back attempt (observed on Turso 0.8.3: DDL
+/// is not rolled back atomically) converges on `idx_sessions_activity` alone.
 async fn swap_activity_index(conn: &Connection) -> Result<()> {
     super::super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
         conn.execute(&format!("DROP INDEX IF EXISTS {ACTIVITY_INDEX}"), ())

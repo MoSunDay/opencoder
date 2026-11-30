@@ -505,8 +505,9 @@ fn push_subagent_block(chat: &mut ChatView, block: ChatBlock) {
 
 /// Rebuild the chat view after a mid-run `TranscriptReset` (compaction /
 /// clear-context), carrying over cross-reset UI state: saved annotation,
-/// submitted flag, first prompt, and the session-lifetime
-/// token accumulation (floored via `preserve_tokens_total`).
+/// submitted flag, first prompt, the session-lifetime token accumulation
+/// (floored via `preserve_tokens_total`) and the sticky disclosure choices
+/// (`carry::carry_view_state`).
 pub async fn rebuild_after_reset(
     chat: &mut ChatView,
     msgs: &[Message],
@@ -520,7 +521,7 @@ pub async fn rebuild_after_reset(
     let saved_tokens_total = chat.tokens_total;
     let saved_turn_echo = chat.pending_turn_echo.clone();
     let compacting = has_compaction_summary(msgs);
-    *chat = replay_into_chat_inner(
+    let mut rebuilt = replay_into_chat_inner(
         &agent,
         msgs,
         store,
@@ -529,6 +530,8 @@ pub async fn rebuild_after_reset(
         saved_turn_echo.as_deref(),
     )
     .await;
+    super::carry::carry_view_state(chat, &mut rebuilt);
+    *chat = rebuilt;
     chat.annotation_text = saved_annotation_text;
     chat.submitted = saved_submitted;
     chat.first_prompt = saved_first_prompt;

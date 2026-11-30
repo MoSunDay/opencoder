@@ -6,7 +6,11 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
 
 ## 索引
 
-- `src/app.rs`、`src/app_loop.rs` — App 状态与主事件循环
+- `src/app.rs`、`src/app_loop.rs` — App 状态与主事件循环；
+  [app_loop_actions.rs](../../../crates/tui/src/app_loop_actions.rs)（slash 分发、steer、cancel、
+  subtask 回填）与 [app_loop_confirm.rs](../../../crates/tui/src/app_loop_confirm.rs)（清空上下文
+  武装守卫的 fire / key / tick）按 800 行上限拆出，`pub(crate)` 项仍由 `app_loop.rs` 再导出，
+  调用点保持 `app_loop::…` 路径（见 [changelog](../../../features/changelog/2026-11-30/audit-p0-p3-fixes.md)）
 - [app_switch.rs](../../../crates/tui/src/app_switch.rs) — 会话切换意图原子化：
   `PendingSwitch` 把 `TaskPick` 与切换成功后采用的父会话绑在一起；显式切换
   （含 `/subtasks` Enter 下钻）先丢弃在途 `/agent` 查询，晚到的查询结果只在
@@ -20,6 +24,8 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   `providers`（含 session-only 新增/编辑/删除），其他设置重新从磁盘加载；新 client
   基于同一个 `new_config` 构造，不沿用旧 client 的 provider 路由快照。继承先只写入
   新会话内存，首条输入持久化前不落 session 行，模型请求前不会出现空 task。
+  显式选模（`/model` 等 picker）后的 New 同样继承该显式覆盖：`inherit_model_overrides` 对
+  显式选择返回 `Some`（legacy 行回退默认覆盖），remote 拾取才不继承。
   `/task` Resume/Fork 先恢复持久化选择，再按 startup 相同优先级重应用显式胜者，
   并从覆盖后的 effective config 构造 client；只有恢复、client 构造、模型持久化及
   新 worker 准备全部成功后才同步外层 config/client/chat/context，任一失败保留原
@@ -61,7 +67,9 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   子代理 steer 会被 runner 直接应用，越过门禁。仅 TUI 侧门禁，
   runner / Web API / CLI 仍任意状态可用（见
   [changelog](../../../features/changelog/2026-11-29/tui-clear-context-plan-idle-gate.md)）
-- `src/composer.rs`、`src/chat.rs`、`src/render.rs` — 输入、消息渲染与渲染入口
+- `src/composer.rs`、`src/chat.rs`、`src/render.rs` — 输入、消息渲染与渲染入口；
+  [render_composer.rs](../../../crates/tui/src/render_composer.rs)（composer 区绘制与状态 chip）、
+  `render_status.rs` / `render_hits.rs` / `render_popups.rs` 为其按职责拆出的子模块
 - `src/chat_step_render.rs` — Step 阶梯渲染：阶梯纯用户控制、默认折叠，
   且只渲染已落定 step（`chat_steps.rs::settled_steps` 同门控渲染、
   行数镜像 `chat_headers.rs` 与点击目标 `chat.rs`
@@ -125,7 +133,10 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   回放共用——子转录压缩后 `[Compaction, 保留尾段, 续跑]` 同序、一个摘要块恒在头部，
   连续压缩只留最新摘要；孙代理 `Subagent` 卡片随折叠重挂在派生消息之下（派生消息已
   折叠的按 orphan 追加），计数与可见卡片一致、运行中事件仍可路由
-  （见 [changelog](../../../features/changelog/2026-11-27/subagent-compaction-fold.md)）
+  （见 [changelog](../../../features/changelog/2026-11-27/subagent-compaction-fold.md)）；
+  [session_ui/carry.rs](../../../crates/tui/src/session_ui/carry.rs) `carry_view_state` 是
+  重建视图唯一携带集合：`subagents_collapsed` / `live_collapsed` 随重建带过去，重建不再
+  把用户已折叠的组头 / 实时区重新展开（replay / reset_fold / app_loop 三条重建路径同用）
 - [src/model_menu/](../../../crates/tui/src/model_menu/mod.rs) — `/model` 与 `/config`
   都只选择 Act/Plan（Shared 是配置文件中的继承基值，不再是菜单 scope；原 `/config`
   顶层生成参数表单——fps/tmux/subagent/阈值/base 参数——随之移除，只在配置文件维护，
@@ -238,7 +249,8 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   `max(回放用量, 快照 + 休眠期注册表增量)`，不回退也不重复计数
 - [task.rs](../../../crates/tui/src/task.rs) — `/task` 列表；行内任务文本优先
   preview，缺失时回退 title；文本经终端安全清洗后按显示宽度判空，二者皆空
-  （含仅控制字符/零宽字符）显示 ≥10 列占位；`src/app_submit.rs` 提交
+  （含仅控制字符/零宽字符）显示 ≥10 列占位；`src/app_submit.rs` 提交前对原始文本复检
+  清空上下文门禁（`clear_confirm::arm_or_refuse`），拒绝时不做 skill 持久化
 - `/task`/`/fork` 会话可见性 — 只列出已持久化用户消息的会话（`SessionListItem.has_user_message`），
   首条用户消息前对两个选择器隐藏；会话行默认惰性创建——纯 `opencoder tui` 启动路径无写事务
   （`app_bootstrap.rs` 的 `startup_path_performs_no_synchronous_session_writes` 源码级守住），

@@ -52,17 +52,32 @@ printf '%s\\n' "$@" >>"${SYSTEMCTL_LOG:?}"
 if [ -n "${SYSTEMCTL_STATE_FILE:-}" ]; then
   if [ -f "$SYSTEMCTL_STATE_FILE" ]; then echo "state:$(cat "$SYSTEMCTL_STATE_FILE")" >>"$SYSTEMCTL_LOG"; else echo "state:missing" >>"$SYSTEMCTL_LOG"; fi
 fi
+if [ "$1" = show ]; then  # `show -p Transient --value UNIT`: "yes" for units in SYSTEMCTL_TRANSIENT_UNITS, else "no"
+  for unit in ${SYSTEMCTL_TRANSIENT_UNITS:-}; do
+    if [ "$unit" = "$5" ]; then echo yes; exit 0; fi
+  done
+  echo no
+fi
 """
-UNIT_VERBS = ("stop", "start", "restart", "is-active")
+UNIT_VERBS = ("stop", "start", "restart", "is-active", "show")
+STUB_MOUNTPOINT = """#!/bin/sh
+printf '%s\\n' "$@" >>"${MOUNTPOINT_LOG:?}"
+for path in ${MOUNTPOINT_DIRS:-}; do  # `mountpoint -q PATH`: mount point for paths in MOUNTPOINT_DIRS
+  if [ "$path" = "$2" ]; then exit 0; fi
+done
+exit 1
+"""
 
 
 def write_stubs(bin_dir, active=True):
     """systemctl/curl stand-ins: log argv to a file (never stdout) and exit as told by env.
     systemctl appends the content of SYSTEMCTL_STATE_FILE (or 'missing') after every call,
-    so a test can tell whether a marker existed at the moment of the call."""
+    so a test can tell whether a marker existed at the moment of the call. mountpoint
+    answers -q per MOUNTPOINT_DIRS, so no test depends on the host's mounts."""
     bin_dir.mkdir()
     inactive = "" if active else '\n[ "$1" = is-active ] && exit 3'
     write_executable(bin_dir / "systemctl", STUB_SYSTEMCTL + inactive + "\nexit 0\n")
+    write_executable(bin_dir / "mountpoint", STUB_MOUNTPOINT)
     write_executable(bin_dir / "curl", '#!/bin/sh\nprintf "%s\\n" "$@" >>"${CURL_LOG:?}"\nexit "${CURL_EXIT:-0}"\n')
 
 
@@ -88,6 +103,7 @@ def scenario(tmp_path, dirty=False, old=(MAIN, "svc-b"), active=True):
         **os.environ,
         "PATH": f"{tmp_path / 'stub-bin'}:{os.environ['PATH']}",
         "SYSTEMCTL_LOG": str(tmp_path / "systemctl.log"),
+        "MOUNTPOINT_LOG": str(tmp_path / "mountpoint.log"),
         "CURL_LOG": str(tmp_path / "curl.log"),
         "DEPLOY_LOCAL_RETRY_DELAY": "0",
     }
@@ -267,9 +283,10 @@ def test_deploy_with_data_dir_snapshots_after_stop_before_start(tmp_path):
     record = json.loads((dest / ".opencoder-local-deploy-t1.json").read_text())
     assert record["data_snapshots"] == {str(data): str(snapshot)}
     calls = systemctl_calls(env)
-    assert [call[0] for call in calls] == ["stop", "start", "is-active"], calls  # no restart
-    assert calls[0] == ["stop", "svc-a.service", "state:missing"], calls  # stop: no snapshot yet
-    assert calls[1] == ["start", "svc-a.service", "state:old"], calls  # start: snapshot taken
+    assert [call[0] for call in calls] == ["show", "stop", "start", "is-active"], calls  # no restart
+    assert calls[0] == ["show", "-p", "Transient", "--value", "svc-a.service", "state:missing"], calls  # transient check
+    assert calls[1] == ["stop", "svc-a.service", "state:missing"], calls  # stop: no snapshot yet
+    assert calls[2] == ["start", "svc-a.service", "state:old"], calls  # start: snapshot taken
     assert "data snapshots: " + str(snapshot) in result.stdout
     listing = run("list", "--dest-dir", str(dest), env=env)
     assert listing.returncode == 0 and "data-snapshots=1 " in listing.stdout
@@ -324,9 +341,9 @@ def test_rollback_restores_data_snapshot_and_binaries(tmp_path):
     assert (snapshot / "marker").read_text() == "old\n" and not (snapshot / "migrated.db").exists()
     assert (dest / MAIN).read_text() == old_binary(MAIN) and (dest / "svc-b").read_text() == old_binary("svc-b")
     calls = systemctl_calls(env)
-    assert [call[0] for call in calls] == ["stop", "start", "is-active"], calls
-    assert calls[0] == ["stop", "svc-a.service", "state:new"], calls  # stop: migrated state still live
-    assert calls[1] == ["start", "svc-a.service", "state:old"], calls  # start: snapshot restored
+    assert [call[0] for call in calls] == ["show", "stop", "start", "is-active"], calls
+    assert calls[1] == ["stop", "svc-a.service", "state:new"], calls  # stop: migrated state still live
+    assert calls[2] == ["start", "svc-a.service", "state:old"], calls  # start: snapshot restored
 
 
 def test_rollback_with_explicit_data_dir_but_no_snapshot(tmp_path):

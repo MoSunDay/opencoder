@@ -4,6 +4,7 @@
 //! in-process via [`replay_cancelled_tasks`]), backfills their `tool_result`s
 //! into the parent transcript, then hands off to [`resume`].
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -191,7 +192,23 @@ async fn filter_replay_candidates(
         .collect()
 }
 
-/// Replay subagent tasks left in `Cancelled` status, then mark them complete.
+/// Runner-side view of a task record: `true` when the next user turn must
+/// replay or abandon it. A store-`Cancelled` row always qualifies; a
+/// store-`Running` row qualifies only when this process found it stuck at
+/// resume (`SessionState::stuck_task_ids`) — the frontend may still be
+/// applying the deferred cancel write, and no live child for such a task
+/// exists in this process. Every other status is terminal and never a
+/// candidate. Pure.
+fn is_replay_candidate(task: &SubagentTaskRecord, stuck_task_ids: &HashSet<String>) -> bool {
+    match task.status {
+        SubagentStatus::Cancelled => true,
+        SubagentStatus::Running => stuck_task_ids.contains(&task.task_id),
+        _ => false,
+    }
+}
+
+/// Replay subagent tasks the runner must treat as `Cancelled`, then mark them
+/// complete.
 ///
 /// Called from `run_with_registry` before the main loop runs, so a continued
 /// session resumes each cancelled child (run to completion), backfills the
@@ -232,7 +249,11 @@ pub async fn replay_cancelled_tasks(session: &mut SessionState, has_new_input: b
             // summarized out of the in-memory transcript, so replay backfilled
             // a `tool_result` answering a `tool_use` the provider never sees —
             // a wire-level orphan rejected with HTTP 400.
-            t.status == SubagentStatus::Cancelled
+            // A store-`Running` row this process found stuck at resume counts
+            // as Cancelled: the deferred `ResumeRepairs` cancel may not have
+            // landed yet, and nothing else would ever answer its `task`
+            // tool_use before the provider sees it (HTTP 400).
+            is_replay_candidate(t, &session.stuck_task_ids)
                 && !answered.contains(t.task_id.as_str())
                 && crate::dangling_tools::task_tool_use_visible(t, &session.messages)
         })

@@ -111,6 +111,32 @@ pub(crate) async fn handle_submit_action(
     ) {
         return LoopFlow::Proceed;
     }
+    // Clear-context arm (both spellings, compound included) runs on the RAW
+    // text BEFORE any skill side effect: gate — plan mode while idle — then
+    // the countdown guard. A refused command never runs, and an armed one
+    // only runs when it fires (the runner resolves and persists a `$skill`
+    // in the compound tail at that point), so neither may activate or
+    // persist the skill now. `None` = not a clear command, continue. Armed →
+    // chip counts down; Esc restores this verbatim draft. Refused → flash
+    // already raised; ↑ recalls the text like any submitted input.
+    if !chat.remote {
+        match crate::clear_confirm::arm_or_refuse(
+            clear_confirm,
+            chat,
+            mode_flash,
+            anim_tick,
+            *running,
+            &text,
+            Some(text.trim().to_string()),
+        ) {
+            Some(true) => return LoopFlow::Proceed,
+            Some(false) => {
+                push_history(history, hist_idx, &text);
+                return LoopFlow::Proceed;
+            }
+            None => {}
+        }
+    }
     // Idle submit: the turn starts now, so eager skill
     // activation (and persistence) is the correct timing.
     let clean = if chat.remote {
@@ -134,29 +160,6 @@ pub(crate) async fn handle_submit_action(
     *plan_skill_active = act_plan_highlight(active_skill.as_deref());
     let clean = clean.trim().to_string();
     let clean = crate::control_helpers::forward_skill_if_compound(&text, &clean);
-    // Clear-context arm (both spellings, compound included): gate — plan
-    // mode while idle — then the countdown guard; unlike command::parse
-    // this keeps the compound tail (previously leaked verbatim). `None` =
-    // not a clear command, continue. Armed → chip counts down. Refused →
-    // flash already raised; ↑ recalls the text like any submitted input.
-    if !chat.remote {
-        match crate::clear_confirm::arm_or_refuse(
-            clear_confirm,
-            chat,
-            mode_flash,
-            anim_tick,
-            *running,
-            &clean,
-            Some(clean.clone()),
-        ) {
-            Some(true) => return LoopFlow::Proceed,
-            Some(false) => {
-                push_history(history, hist_idx, &clean);
-                return LoopFlow::Proceed;
-            }
-            None => {}
-        }
-    }
     // Intercept /annotation: open the editor instead of submitting
     if let Some(action) = crate::command::parse(&clean) {
         // Unified slash-command dispatch: route recognized `/cmd`
@@ -311,3 +314,7 @@ fn mention_dispatch(
     *hist_idx = None;
     true
 }
+
+#[cfg(test)]
+#[path = "app_submit_tests/clear_gate_skill.rs"]
+mod tests;

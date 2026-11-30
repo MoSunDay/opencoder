@@ -16,6 +16,7 @@ import {
   compactionSummaryOf,
   emptyStream,
   ensurePendingEcho,
+  foldedMessages,
   reduceFrame,
   resyncState,
   snapshotTurns,
@@ -206,6 +207,53 @@ describe('(b) snapshot fold — turnsFromMessages / snapshotTurns', () => {
     const cleared = resyncState({ messages: [text('assistant', 'fresh')], draining: true, headSeq: 7, pendingEcho: 'kept' });
     expect(cleared.turns[cleared.turns.length - 1]).toEqual({ kind: 'text', role: 'user', text: 'kept' });
     expect(cleared.pendingEcho).toBe('kept');
+  });
+});
+
+describe('(b2) store snapshot fold — foldedMessages(messages, meta) / resume.rs parity', () => {
+  // What GET /api/sessions/:id really returns after a compaction (real-browser
+  // acceptance): the RAW rows (summarized head included) plus the summary on
+  // the session row; summary_seq is the OFFSET of the head inside `messages`.
+  const rows = () => [
+    text('user', 'e2e-compaction'),
+    { role: 'assistant', blocks: [{ kind: 'tool_use', id: 'c1', name: 'bash', input: { cmd: 'ls' } }, { kind: 'text', text: 'before' }] },
+    { role: 'tool', blocks: [{ kind: 'tool_result', tool_use_id: 'c1', output: 'E2E' }] },
+    text('assistant', 'after compaction'),
+  ];
+  const meta = { summary: '- summary line', summary_seq: 3 };
+
+  it('rebuilds [summary message, tail] from the session row and drops the summarized head', () => {
+    const folded = foldedMessages(rows(), meta);
+    expect(folded).toHaveLength(2);
+    expect(compactionSummaryOf(folded[0])).toBe('- summary line');
+    expect(folded[1]).toMatchObject({ role: 'assistant' });
+    const snapshot = snapshotTurns(rows(), meta);
+    expect(snapshot.turns.map((t) => t.kind)).toEqual(['compaction', 'text']);
+    expect(snapshot.turns[1]).toMatchObject({ text: 'after compaction' });
+    expect(snapshot.compactedPrompt).toBe(true); // the echo sat inside the head
+    expect(snapshotTurns(rows()).turns.map((t) => t.kind)).not.toContain('compaction');
+  });
+
+  it('keeps the rows untouched without a usable boundary (no meta / summary_seq <= 0 / handoff)', () => {
+    for (const m of [undefined, null, {}, { summary_seq: 0, summary: 's' }, { summary_seq: null }, { summary: 's' }, { ...meta, handoff_seq: 2 }]) {
+      expect(foldedMessages(rows(), m)).toEqual(rows());
+    }
+    expect(foldedMessages(null)).toEqual([]);
+    expect(compactionSummaryOf(foldedMessages(null, meta)[0])).toBe('- summary line'); // empty tail: the block alone
+  });
+
+  it('without summary text the head still drops and no block renders (resume loads only the tail)', () => {
+    const snapshot = snapshotTurns(rows(), { summary_seq: 3 });
+    expect(snapshot.turns.map((t) => t.kind)).toEqual(['text']);
+    expect(snapshot.turns[0]).toMatchObject({ role: 'assistant', text: 'after compaction' });
+  });
+
+  it('resyncState folds the same way and never mutates the snapshot rows', () => {
+    const input = rows();
+    const state = resyncState({ messages: input, meta, draining: true, headSeq: 9, pendingEcho: 'e2e-compaction' });
+    expect(state.turns.map((t) => t.kind)).toEqual(['compaction', 'text']);
+    expect(state.pendingEcho).toBeNull();
+    expect(input).toHaveLength(4); // the caller's list (usage footer) is intact
   });
 });
 

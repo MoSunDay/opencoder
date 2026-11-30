@@ -181,7 +181,7 @@ export function SubagentContent({ turn }) {
             if (closed) {
               return;
             }
-            const snapshot = snapshotTurns((j && j.messages) || []);
+            const snapshot = snapshotTurns((j && j.messages) || [], j && j.meta);
             setChild((s) => ({ ...s, turns: snapshot.turns }));
           })
           .catch(() => {});

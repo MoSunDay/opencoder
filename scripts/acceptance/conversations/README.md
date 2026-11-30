@@ -1,6 +1,6 @@
 # 远端会话验收
 
-`browser.js` 验证真实 Web 的 Agent 与 Operator 会话：节点选择、身份核对、只读工具调用、续聊和重开。
+`browser.js` 验证真实 Web 的 Agent 与 Operator 会话：节点选择、身份核对、只读工具调用、续聊和重开；`transcript.js` 验证会话转录渲染对齐 TUI（阶梯 / 模型切换 / Compaction，见下文）。
 
 ```sh
 node scripts/acceptance/conversations/browser.js \
@@ -11,3 +11,19 @@ node scripts/acceptance/conversations/browser.js \
 ```
 
 执行节点需已就绪并具备所选身份的模型配置。脚本通过页面提交请求，核对持久化工具结果、受理耗时、浏览器错误及 HTTP 响应。输出目录须不存在；`result.json` 与截图保存验收结果。
+
+## 转录渲染 e2e（`transcript.js`）
+
+真实浏览器 × 真实 `opencoder-server` + `opencoder-agent`，模型由脚本化回环 LLM（`llmScript.js`）扮演：脚本用命名闸门把模型卡在流中，逐个核对 TUI 对齐的中间态——阶梯（首个 in-flight step 零行 → `1 Step` → Say 退役阶梯与实时区 → 封口 `2 Steps` 可下钻）、运行中切换模型被拒（409 + 提示、无标记）与空闲切换后下一轮走新模型、Compaction（摘要流式为单个展开块 → 快照重建折叠为 `📝 Compaction (N lines)`、被概括的头部消失）。
+
+```sh
+PLATFORM_BIN_DIR=<含 opencoder-server 与 opencoder-agent 的目录> \
+CHROME_PATH=/usr/bin/google-chrome \
+node scripts/acceptance/conversations/transcript.js --output /absolute/new-directory
+```
+
+- 二进制须按 `scripts/platform/release/build.sh` 的方式从当前检出构建（注入 `OPENCODER_BUILD_COMMIT` 与 `OPENCODER_SPA_SHA256`）；脚本核对 `--build-info` 与当前 `dist/` 摘要。
+- `CHROME_PATH` 仅在 Playwright 自带 Chromium 未安装时需要（`rules/05-ui-acceptance.md`）。
+- 输出目录须不存在；`result.json`（构建信息、每场景事件计数、LLM 请求、页面重建所用的会话快照）与逐步证据 `.txt/.html/.png` 保存在其中；失败时附 `failure.*` 与 `failure-events.json`。
+- 闸门目录是输出目录的 0o755 同级目录（节点 bash 工具以非特权 uid 运行，需可遍历）。
+- 已登记为 `scripts/acceptance/ui/scope.js` 的 `chat-transcript` 用例，由 `ui/main.js` 统一调度。

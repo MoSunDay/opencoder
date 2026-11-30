@@ -7,7 +7,7 @@ export function completionState(previous, detail, snapshot) {
   const status = detail?.execution?.status;
   const error = detail?.error || ({ error: '执行失败，未返回错误详情', cancelled: '执行已取消', interrupted: '执行已中断' }[status] || null);
   const messages = snapshot?.messages || [];
-  const rebuilt = messages.length ? snapshotTurns(messages) : null;
+  const rebuilt = messages.length ? snapshotTurns(messages, snapshot.meta) : null;
   return {
     ...previous,
     status: error ? 'error' : 'done',

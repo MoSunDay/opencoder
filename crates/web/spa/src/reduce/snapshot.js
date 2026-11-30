@@ -55,6 +55,35 @@ export function compactionSummaryOf(m) {
   return text.slice(COMPACTION_SUMMARY_PREFIX.length + 1);
 }
 
+/// Store snapshot -> the message list a RESUMED session holds (TUI
+/// `resume.rs` + `session_ui/replay.rs` parity). The server keeps a compaction
+/// summary on the SESSION ROW: `meta.summary` text plus `meta.summary_seq`,
+/// the OFFSET of the summarized head inside `messages` (`load_messages_after`),
+/// never as a message row, so a raw snapshot still carries the whole
+/// pre-compaction history. A compacted session (summary_seq set, no handoff
+/// boundary) resumes as `[summary message, tail]`: rebuild exactly that list
+/// so `turnsFromMessages` folds like the TUI's in-memory transcript after
+/// `compact`. Without summary text the head still drops (resume loads only the
+/// tail); the handoff path (its own boundary message) keeps the raw rows.
+/// Pure; the input is never mutated.
+export function foldedMessages(messages, meta) {
+  const list = Array.isArray(messages) ? messages : [];
+  const m = meta && typeof meta === 'object' ? meta : {};
+  const skip = num(m.summary_seq);
+  if (!(skip > 0) || m.handoff_seq != null) {
+    return list;
+  }
+  const summary = typeof m.summary === 'string' ? m.summary : '';
+  const head = summary ? [{
+    id: 'compaction-summary',
+    role: 'user',
+    synthetic: true,
+    blocks: [{ kind: 'text', text: COMPACTION_SUMMARY_PREFIX + '\n' + summary }],
+    created_at: num(list[0] && list[0].created_at) || 0,
+  }] : [];
+  return head.concat(list.slice(skip));
+}
+
 export function blockToTurns(role, b) {
   if (!b || typeof b !== 'object') {
     return [];
@@ -248,14 +277,15 @@ function isUserEchoMessage(m) {
   return !m.synthetic || (typeof m.display === 'string' && m.display !== '');
 }
 
-/// Snapshot → `{ turns, compactedPrompt }`. `turns` is turnsFromMessages;
+/// Snapshot → `{ turns, compactedPrompt }`. `turns` is turnsFromMessages over
+/// `foldedMessages(messages, meta)` (a compacted session folds here);
 /// `compactedPrompt` is true when the LAST summary message comes AFTER the
 /// last user echo — the in-flight prompt was summarized away, so a rebuild
 /// must NOT re-push the remembered echo below the summary (TUI
 /// `rebuild_after_reset`: compacting drops `pending_turn_echo`, a
 /// clear-context reset keeps it). Pure.
-export function snapshotTurns(messages) {
-  const list = Array.isArray(messages) ? messages : [];
+export function snapshotTurns(messages, meta) {
+  const list = foldedMessages(messages, meta);
   let summaryIndex = -1;
   let userIndex = -1;
   for (let i = 0; i < list.length; i += 1) {
@@ -362,10 +392,10 @@ export function ensurePendingEcho(turns, echo, options) {
 /// releases busy instead of latching 'streaming' forever. The in-flight
 /// turn's partial text truncates at the watermark (its message row lands
 /// only at turn end) and converges on the done → snapshot reload. Pure.
-export function resyncState({ messages, draining, headSeq, pendingEcho }) {
+export function resyncState({ messages, meta, draining, headSeq, pendingEcho }) {
   const msgs = Array.isArray(messages) ? messages : [];
   const echo = typeof pendingEcho === 'string' ? pendingEcho : null;
-  const snapshot = snapshotTurns(msgs);
+  const snapshot = snapshotTurns(msgs, meta);
   return {
     ...emptyStream(),
     status: draining ? 'streaming' : 'done',

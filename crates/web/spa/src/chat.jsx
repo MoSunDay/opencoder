@@ -18,7 +18,7 @@ import { apiDel, apiGet, apiPost } from './api.js';
 import { canUseNode, newId } from './fleet/model.js';
 import { useNodes } from './fleet/useNodes.js';
 import { useTranscriptStream } from './chat/useTranscriptStream.js';
-import { consumedEchoText, emptyStream, turnsFromMessages, usageFromMessages } from './reduce.js';
+import { consumedEchoText, emptyStream, foldedMessages, turnsFromMessages, usageFromMessages } from './reduce.js';
 import { TranscriptView } from './transcript.jsx';
 import { StreamingSay, TurnLiveRegion } from './stepsBlock.jsx';
 import { DialogSidebar } from './chatSidebar.jsx';
@@ -364,12 +364,15 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       if (current()) {
         const agentLane = modeKind === 'agent' ? registeredAgents : agentCatalog;
         setSessionAgent(agentLane.some((item) => item.name === agent) ? agent : agentLane[0]?.name || '');
-        setStream({ ...emptyStream(), turns: turnsFromMessages(msgs), usage: usageFromMessages(msgs) });
+        // A compacted session folds like the TUI resume (foldedMessages); the
+        // usage footer keeps summing the raw rows.
+        const folded = turnsFromMessages(foldedMessages(msgs, j && j.meta));
+        setStream({ ...emptyStream(), turns: folded, usage: usageFromMessages(msgs) });
         if (j.initializing || j.draining) {
           if (cursorError) throw cursorError;
           setBusy(true);
           setConnecting(true);
-          await openSessionStream(sid, j.initializing ? 0 : q?.seq || 0, turnsFromMessages(msgs));
+          await openSessionStream(sid, j.initializing ? 0 : q?.seq || 0, folded);
         }
       }
     } catch (e) {

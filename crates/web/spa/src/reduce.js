@@ -21,6 +21,7 @@ import {
 import {
   ensurePendingEcho,
   findOpenTool,
+  foldedMessages,
   fmtValue,
   num,
   resyncState,
@@ -33,6 +34,7 @@ export {
   COMPACTION_SUMMARY_PREFIX,
   compactionSummaryOf,
   ensurePendingEcho,
+  foldedMessages,
   emptyStream,
   resyncState,
   snapshotTurns,

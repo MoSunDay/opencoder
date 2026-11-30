@@ -157,7 +157,8 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。
 - 验收入口：[ui/main.js](../../../scripts/acceptance/ui/main.js)、
   [project/](../../../scripts/acceptance/project/README.md)、
   [brain/ui/](../../../scripts/acceptance/brain/ui/history.js)、
-  [conversations](../../../scripts/acceptance/conversations/README.md)
+  [conversations](../../../scripts/acceptance/conversations/README.md)（会话 e2e：`browser.js`
+  身份 / 工具 / 续聊；`transcript.js` 转录渲染对齐 TUI——阶梯、模型切换、Compaction）
 
 ## 相关
 

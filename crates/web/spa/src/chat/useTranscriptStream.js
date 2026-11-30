@@ -18,7 +18,7 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
       const msgs = (j && j.messages) || [];
       if (msgs.length && current()) {
         setStream((s) => {
-          const snapshot = snapshotTurns(msgs);
+          const snapshot = snapshotTurns(msgs, j && j.meta);
           return {
             ...s,
             // TUI rebuild_after_reset parity: a clear-context reset fires
@@ -142,6 +142,7 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
           }
           setStream((s) => resyncState({
             messages: (j && j.messages) || [],
+            meta: j && j.meta,
             draining: !!(j && j.draining),
             headSeq: head,
             pendingEcho: s.pendingEcho,

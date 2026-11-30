@@ -112,7 +112,9 @@ describe('turnsFromMessages', () => {
   });
 
   it('skips synthetic user messages unless they carry display text', () => {
-    // Internal markers (handoff/compaction): skipped, like the TUI replay.
+    // Internal markers without the summary prefix (handoff): skipped, like
+    // the TUI replay. A compaction SUMMARY folds the head instead — see
+    // reduce/compaction.test.js.
     const internal = turnsFromMessages([
       { role: 'user', synthetic: true, blocks: [{ kind: 'text', text: 'internal' }] },
     ]);
@@ -272,18 +274,24 @@ describe('reduceFrame', () => {
     expect(bare.turns.length).toBe(s.turns.length);
   });
 
-  // Agent surfaces render the wire value verbatim: the sandbox->plan rename
-  // (legacy "sandbox" is gone, resolve_agent("sandbox") is None server-side)
-  // must show "plan" as-is, and any unknown future value must degrade to an
-  // empty name rather than crash the stream.
-  it('renders agent_switched sys turns for plan and unknown values', () => {
+  // Agent/model switches add NO transcript marker (TUI chat.rs parity:
+  // ModelSwitch/AgentSwitch only finalize the assistant). Any value — the
+  // known plan/act names, a model id or an unknown/empty payload — must
+  // degrade to "no row" rather than crash the stream or render `agent → X`.
+  it('agent_switched and model_switched add no transcript marker', () => {
     let s = emptyStream();
     s = reduceFrame(s, { event: 'agent_switched', data: { agent: 'plan' } }, 0);
-    expect(s.turns[0]).toEqual({ kind: 'sys', text: 'agent → plan' });
     s = reduceFrame(s, { event: 'agent_switched', data: { agent: 'act' } }, 1);
-    expect(s.turns[1]).toEqual({ kind: 'sys', text: 'agent → act' });
-    s = reduceFrame(s, { event: 'agent_switched', data: {} }, 2);
-    expect(s.turns[2]).toEqual({ kind: 'sys', text: 'agent → ' });
+    s = reduceFrame(s, { event: 'model_switched', data: { model: 'm-1' } }, 2);
+    s = reduceFrame(s, { event: 'agent_switched', data: {} }, 3);
+    expect(s.turns).toEqual([]);
+    // A streaming Say still lands at the boundary (finalize_assistant seals
+    // the open Say); no `model → X` row is inserted.
+    s = reduceFrame(s, { event: 'text_delta', data: { text: 'partial say' } }, 4);
+    expect(s.pendingSay).toBe('partial say');
+    s = reduceFrame(s, { event: 'model_switched', data: { model: 'm-2' } }, 5);
+    expect(s.pendingSay).toBe('');
+    expect(s.turns).toEqual([{ kind: 'text', role: 'assistant', text: 'partial say', open: true }]);
   });
 
   it('ignores unknown events without mutating state', () => {
@@ -398,9 +406,14 @@ describe('nestedEventOf', () => {
 });
 
 describe('status-line frames', () => {
-  it('compaction_delta renders a sys line', () => {
-    const st = reduceFrame(emptyStream(), { event: 'compaction_delta', data: { text: 'folding 40 turns' } }, 0);
-    expect(st.turns[0]).toMatchObject({ kind: 'sys', text: '🗜 folding 40 turns' });
+  it('compaction_delta streams ONE expanded compaction block (never a sys row)', () => {
+    let st = reduceFrame(emptyStream(), { event: 'compaction_delta', data: { text: 'folding ' } }, 0);
+    expect(st.turns).toEqual([{ kind: 'compaction', text: 'folding ', streaming: true }]);
+    st = reduceFrame(st, { event: 'compaction_delta', data: { text: '40 turns' } }, 1);
+    expect(st.turns).toEqual([{ kind: 'compaction', text: 'folding 40 turns', streaming: true }]);
+    expect(st.turns.some((t) => t.kind === 'sys')).toBe(false);
+    // Nested wire form maps to the same frame (reduce/compaction.test.js).
+    expect(nestedEventOf({ CompactionDelta: 'x' })).toEqual({ event: 'compaction_delta', data: { text: 'x' } });
   });
 
   it('interrupted renders a sys line', () => {

@@ -591,6 +591,9 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const menuEntries = hasNode
     ? commandsForInput(input, skills, modeKind === 'agent' ? registeredAgents : agentCatalog)
     : [];
+  // A Say is streaming (non-blank pendingSay): the running ladder and the
+  // live region retire with it until the Say seals (TUI parity).
+  const sayStreaming = (stream.pendingSay || '').trim().length > 0;
 
   return (
     <div className="oc-chat-layout" style={{ display: 'flex', flexDirection: 'row', height: '100%', minHeight: 0, gap: 16 }}>
@@ -685,12 +688,13 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
               usage={stream.usage}
               status={stream.status}
               error={stream.error}
+              sayStreaming={sayStreaming}
               emptyText={dialogSel ? '该对话暂无消息，输入提示词开始' : '选中节点后输入提示词，即新建对话'}
             />
           </Spin>
           {/* STREAMING SAY → live region — both ride the transcript scroll. */}
           <StreamingSay text={stream.pendingSay} />
-          <TurnLiveRegion turns={stream.turns} />
+          <TurnLiveRegion turns={stream.turns} sayStreaming={sayStreaming} />
         </div>
 
         <QueuePanel sessionId={hasNode ? dialogSel : null} refreshSignal={queueVersion} />

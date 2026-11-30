@@ -2,7 +2,7 @@
 import { useCallback } from 'react';
 import { apiGet } from '../api.js';
 import { openStream } from '../sse.js';
-import { emptyStream, ensurePendingEcho, reduceFrame, resyncState, turnsFromMessages, usageFromMessages } from '../reduce.js';
+import { emptyStream, ensurePendingEcho, reduceFrame, resyncState, snapshotTurns, usageFromMessages } from '../reduce.js';
 import { err } from '../notice.js';
 import { completionState } from './stream/completion.js';
 
@@ -17,17 +17,22 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
       const j = await apiGet('/api/sessions/' + encodeURIComponent(sid));
       const msgs = (j && j.messages) || [];
       if (msgs.length && current()) {
-        setStream((s) => ({
-          ...s,
-          // TUI /act_clear_context <tail> parity (rebuild_after_reset): the
-          // reset fires inside the admitted turn, so the store snapshot has
-          // NOT recorded the echo yet — re-push the user boundary if the
-          // rebuilt turns lack it. The functional update reads the LIVE
-          // pendingEcho; on the done path it is already null and the snapshot
-          // itself carries the echo → no-op, behavior unchanged.
-          turns: ensurePendingEcho(turnsFromMessages(msgs), s.pendingEcho),
-          usage: usageFromMessages(msgs),
-        }));
+        setStream((s) => {
+          const snapshot = snapshotTurns(msgs);
+          return {
+            ...s,
+            // TUI rebuild_after_reset parity: a clear-context reset fires
+            // inside the admitted turn, so the store snapshot has NOT
+            // recorded the echo yet — re-push the user boundary if the
+            // rebuilt turns lack it. A COMPACTING rebuild folds the in-flight
+            // prompt into the summary (compactedPrompt): the echo is neither
+            // in the snapshot nor re-pushed. The functional update reads the
+            // LIVE pendingEcho; on the done path it is already null and the
+            // snapshot itself carries the echo → no-op, behavior unchanged.
+            turns: ensurePendingEcho(snapshot.turns, s.pendingEcho, { dropEcho: snapshot.compactedPrompt }),
+            usage: usageFromMessages(msgs),
+          };
+        });
       }
     } catch (e) {
       if (current()) onNotice?.(err('刷新会话记录失败: ' + e.message));

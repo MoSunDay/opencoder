@@ -13,7 +13,7 @@ import { openStream } from '../sse.js';
 import { StatusTag } from '../ui/statusTag.jsx';
 import { TimeText } from '../ui/timeText.jsx';
 import { KIND_LABELS, appendMessagePage, executionActions, messagePagePath } from './model.js';
-import { TranscriptView } from '../transcript.jsx';
+import { LiveTranscriptFlow } from '../transcript.jsx';
 import { turnsFromMessages } from '../reduce.js';
 import { useExecutionTranscript } from './detail/liveTranscript.js';
 import { Artifacts } from './artifacts.jsx';
@@ -38,9 +38,18 @@ function eventText(data) {
   return text.length <= EVENT_TEXT_CHARS ? text : `${text.slice(0, EVENT_TEXT_CHARS)}…`;
 }
 
+// Same reducer and live surfaces as the chat console: the streaming Say
+// and the turn live region (in-flight step) ride below the list.
 export function ExecutionTranscript({ messages, live }) {
   const turns = useMemo(() => turnsFromMessages(messages), [messages]);
-  return <TranscriptView turns={live?.turns || turns} />;
+  return (
+    <LiveTranscriptFlow
+      turns={live?.turns || turns}
+      pendingSay={live?.pendingSay || ''}
+      usage={live?.usage || null}
+      status={live?.status}
+    />
+  );
 }
 
 export function appendEvent(rows, frame) {

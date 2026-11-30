@@ -9,9 +9,12 @@
 // items carry the whole turn as `content` and the per-role contentRender in
 // transcript.jsx unpacks it.
 
+import { ladderHidden } from './steps/ladder.js';
+
 /// Map a turn to a Bubble.List role key. Text turns split by chat role
 /// (user → right-aligned 'user', everything else → 'ai'); think/tool/steps/
-/// sys pass through so each keeps its own borderless content renderer.
+/// sys/compaction pass through so each keeps its own borderless content
+/// renderer.
 export function roleOfTurn(turn) {
   const kind = (turn && turn.kind) || 'text';
   if (kind === 'text') {
@@ -55,11 +58,20 @@ function isSayPart(part) {
 /// `say`, block order) instead of ending it: a `task` call never enters the
 /// ladder, so the subagent block it opens sits between the ladder and the
 /// Say that closes it — transparent to the pair, exactly like the TUI
-/// (`chat_steps.rs::say_after_group`). Always returns an array and never
-/// throws on null/undefined.
-export function itemsFromTurns(turns) {
+/// (`chat_steps.rs::say_after_group`). A `compaction` block (the 📝
+/// summary, reduce.js) is NEVER absorbed: it ends the open run and renders
+/// as its own borderless bubble — pre-compaction ladders sit above it,
+/// the continued run below it (TUI `[Compaction, tail, continued run]`).
+/// Always returns an array and never throws on null/undefined.
+export function itemsFromTurns(turns, sayStreaming = false) {
   const list = Array.isArray(turns) ? turns : [];
   const items = [];
+  // A running ladder that renders zero rows (first in-flight step, or the
+  // whole ladder retired while the follower Say streams — steps/ladder.js,
+  // TUI chat_steps.rs::settled_steps / chat_flatten.rs) leaves an EMPTY
+  // bubble: drop it unless it still carries other parts (a subagent block
+  // absorbed before the Say keeps its place, like the TUI's own blocks).
+  const hiddenLadder = (turn) => ladderHidden(turn, sayStreaming);
   // Live-only status rows are absent from persisted message snapshots.
   // They must not renumber later ladders and reset the user's disclosure.
   let semanticIndex = 0;
@@ -67,7 +79,9 @@ export function itemsFromTurns(turns) {
   for (let index = 0; index < list.length;) {
     const turn = list[index];
     if (!isAssistantTurnPart(turn)) {
-      items.push({ key: turnKey(turn, positions[index]), role: roleOfTurn(turn), content: turn });
+      if (!(turn && turn.kind === 'steps' && hiddenLadder(turn))) {
+        items.push({ key: turnKey(turn, positions[index]), role: roleOfTurn(turn), content: turn });
+      }
       index += 1;
       continue;
     }
@@ -98,6 +112,8 @@ export function itemsFromTurns(turns) {
         parts.push(part);
         end += 1;
       } else {
+        // Anything else (user echo, compaction block, flat tool row) ends
+        // the run: the next Say belongs to the ladder below that boundary.
         break;
       }
     }
@@ -121,13 +137,12 @@ export function itemsFromTurns(turns) {
       // terminal boundary retires the flag. Stays false without any flag
       // (snapshot replay turns never carry one).
       const sayActive = stepParts.some((part) => part.sayStreaming === true);
-      items.push({
-        key: 'assistant-turn:' + positions[index],
-        role: 'assistantTurn',
-        content: {
-          kind: 'assistant_turn', role: 'assistant', steps, say, progressActive, sayActive,
-        },
-      });
+      const content = {
+        kind: 'assistant_turn', role: 'assistant', steps, say, progressActive, sayActive,
+      };
+      if (!(say.length === 0 && hiddenLadder(content))) {
+        items.push({ key: 'assistant-turn:' + positions[index], role: 'assistantTurn', content });
+      }
     } else {
       parts.forEach((part, offset) => {
         const partIndex = index + offset;

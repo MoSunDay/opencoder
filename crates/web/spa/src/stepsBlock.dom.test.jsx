@@ -57,9 +57,12 @@ const mount = (turns) => render(
 /// 💬 Say marker; it lands as a message at flush), then the TURN LIVE
 /// REGION (steps ONLY; it clears on settle). The Say block mirrors
 /// chat.jsx's `data-turn-streaming-say` div — it NEVER enters the region.
+/// `sayStreaming` is threaded to BOTH surfaces like chat.jsx does (a Say
+/// streaming below the list retires every running ladder + the region).
+const sayStreamingOf = (say) => !!say && say.trim().length > 0;
 const mountWithLiveRegion = (turns, say) => render(
   <>
-    <TranscriptView turns={turns || [stepsTurn()]} usage={null} status="streaming" error={null} emptyText="无" />
+    <TranscriptView turns={turns || [stepsTurn()]} usage={null} status="streaming" error={null} emptyText="无" sayStreaming={sayStreamingOf(say)} />
     {say ? (
       <div
         data-turn-streaming-say
@@ -68,14 +71,14 @@ const mountWithLiveRegion = (turns, say) => render(
         {say}
       </div>
     ) : null}
-    <TurnLiveRegion turns={turns || [stepsTurn()]} />
+    <TurnLiveRegion turns={turns || [stepsTurn()]} sayStreaming={sayStreamingOf(say)} />
   </>,
 );
 
 /// Rerender BOTH surfaces together (same shape as mountWithLiveRegion).
 const rerenderWithLiveRegion = (mounted, turns, say) => mounted.rerender(
   <>
-    <TranscriptView turns={turns} usage={null} status="streaming" error={null} emptyText="无" />
+    <TranscriptView turns={turns} usage={null} status="streaming" error={null} emptyText="无" sayStreaming={sayStreamingOf(say)} />
     {say ? (
       <div
         data-turn-streaming-say
@@ -84,7 +87,7 @@ const rerenderWithLiveRegion = (mounted, turns, say) => mounted.rerender(
         {say}
       </div>
     ) : null}
-    <TurnLiveRegion turns={turns} />
+    <TurnLiveRegion turns={turns} sayStreaming={sayStreamingOf(say)} />
   </>,
 );
 
@@ -425,9 +428,12 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
 
   it('running turn streams the last step in the live region below the list, not in a bubble', () => {
     mountWithLiveRegion([runningTurn()]);
-    // The summary stays folded and keeps its own running tag.
-    expect(itemActive('2 Steps')).toBe(false);
-    expect(within(summaryHeader('2 Steps')).getByText('running')).toBeTruthy();
+    // TUI chat_steps.rs::settled_steps parity: the in-flight LAST step
+    // lives only in the live region, so the folded row counts the settled
+    // steps (2 - 1) and keeps its own running tag.
+    expect(itemActive('1 Step')).toBe(false);
+    expect(screen.queryByText('2 Steps')).toBeNull();
+    expect(within(summaryHeader('1 Step')).getByText('running')).toBeTruthy();
     // The LAST step's header + thinking + call row stream in the LIVE
     // REGION without a click; the transcript keeps ONLY the folded ladder.
     const region = screen.getByText('reading the entrypoint')
@@ -440,7 +446,7 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     // The region is NOT inside any transcript bubble.
     expect(region.closest('.ant-bubble')).toBeNull();
     // The region sits AFTER the transcript's summary row in document order.
-    const summary = screen.getByText('2 Steps');
+    const summary = screen.getByText('1 Step');
     const liveRow = screen.getByText('reading the entrypoint');
     expect(summary.compareDocumentPosition(liveRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -533,8 +539,10 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
       }],
     });
     rerenderWithLiveRegion(mounted, [grown]);
-    expect(screen.getByText('3 Steps')).toBeTruthy();
-    expect(itemActive('3 Steps')).toBe(false);
+    // The freshly opened in-flight step stays out of the folded count too.
+    expect(screen.getByText('2 Steps')).toBeTruthy();
+    expect(screen.queryByText('3 Steps')).toBeNull();
+    expect(itemActive('2 Steps')).toBe(false);
     const region = screen.getByText('fresh reasoning')
       .closest('[data-turn-live-region]');
     expect(within(region).getByText(/🔧 grep/)).toBeTruthy();
@@ -548,7 +556,9 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     fallback.steps[1].thinking = 'reading the entrypoint';
     fallback.steps[1].calls[0].output = null;
     mountWithLiveRegion([fallback]);
-    expect(itemActive('2 Steps')).toBe(false);
+    // Same settled-steps count through the fallback (2 - 1).
+    expect(itemActive('1 Step')).toBe(false);
+    expect(screen.queryByText('2 Steps')).toBeNull();
     expect(screen.getByText('reading the entrypoint')).toBeTruthy();
     expect(screen.getByText(/🔧 read/)).toBeTruthy();
   });
@@ -569,20 +579,21 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     expect(screen.queryByText('💭 Thinking')).toBeNull();
   });
 
-  it('the running step body is the region\'s ONLY content — the streaming Say stays in the flow above it', () => {
-    mountWithLiveRegion([runningTurn()], 'answering while the call runs');
-    const region = screen.getByText('reading the entrypoint')
-      .closest('[data-turn-live-region]');
-    expect(region).toBeTruthy();
-    expect(within(region).getByText(/🔧 read/)).toBeTruthy();
-    // Steps ONLY: neither the Say text nor the 💬 Say marker ever enters.
-    expect(within(region).queryByText('answering while the call runs')).toBeNull();
-    expect(within(region).queryByText('💬 Say')).toBeNull();
-    // Flow order: the streaming Say block FIRST, the live region UNDER it
-    // (chat.jsx: TranscriptView → streaming Say → TurnLiveRegion).
-    const sayText = screen.getByText('answering while the call runs');
-    const stepBody = screen.getByText('reading the entrypoint');
-    expect(sayText.compareDocumentPosition(stepBody) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  it('a streaming Say RETIRES the running ladder and the region — only the Say block stays in the flow', () => {
+    // TUI chat_flatten.rs parity: while the follower Say streams the whole
+    // ladder folds away (zero rows → its empty bubble drops too) and the
+    // region clears in the same frame (chat_live_turn.rs). Steps ONLY:
+    // neither the Say text nor the 💬 Say marker ever enters a region.
+    // Full lifecycle coverage: ladderRetire.dom.test.jsx.
+    const { container } = mountWithLiveRegion([runningTurn()], 'answering while the call runs');
+    expect(screen.getByText('answering while the call runs').closest('[data-turn-streaming-say]')).toBeTruthy();
+    expect(container.querySelector('[data-turn-live-region]')).toBeNull();
+    expect(screen.queryByText('reading the entrypoint')).toBeNull();
+    expect(screen.queryByText(/🔧 read/)).toBeNull();
+    expect(screen.queryByText('1 Step')).toBeNull();
+    expect(screen.queryByText('2 Steps')).toBeNull();
+    expect(screen.queryByText('running')).toBeNull();
+    expect(screen.queryByText('💬 Say')).toBeNull();
   });
 
   it('the region ignores a leftover `say` prop — steps only, no Say marker anywhere', () => {
@@ -596,9 +607,13 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
   });
 
   it('settle clears the live region and the ladder stays folded', () => {
-    const mounted = mountWithLiveRegion([runningTurn()], 'partial answer');
+    const mounted = mountWithLiveRegion([runningTurn()]);
     expect(screen.getByText('reading the entrypoint')).toBeTruthy();
+    // Say begins: ladder + region retire, only the Say block remains.
+    rerenderWithLiveRegion(mounted, [runningTurn()], 'partial answer');
     expect(screen.getByText('partial answer')).toBeTruthy();
+    expect(screen.queryByText('reading the entrypoint')).toBeNull();
+    expect(screen.queryByText('1 Step')).toBeNull();
     // Terminal settle: the turns settled AND pendingSay flushed — the Say
     // block leaves the transcript flow (it lands as a message in the list)
     // and the region empties completely: steps only, cleared on settle.
@@ -617,13 +632,15 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
 
   it('opening the ladder keeps the live region and the open state survives streaming rerenders', () => {
     const mounted = mountWithLiveRegion([runningTurn()]);
-    fireEvent.click(screen.getByText('2 Steps'));
-    expect(itemActive('2 Steps')).toBe(true);
-    // TWO SEPARATE AREAS coexisting: the ladder's own Step(2) row renders
-    // in the transcript bubble AND the pinned live region outside it still
-    // streams the same running step's rows (thinking + call, NO step
-    // counter — nothing suppressed in either direction).
-    expect(screen.getAllByText(/Step\(2\)/)).toHaveLength(1);
+    fireEvent.click(screen.getByText('1 Step'));
+    expect(itemActive('1 Step')).toBe(true);
+    // TWO SEPARATE AREAS coexisting: the ladder's own SETTLED Step(1) row
+    // renders in the transcript bubble (the in-flight Step(2) is the live
+    // region's alone — settled_steps parity) AND the pinned live region
+    // outside it still streams the running step's rows (thinking + call,
+    // NO step counter — nothing suppressed in either direction).
+    expect(screen.getAllByText(/Step\(1\)/)).toHaveLength(1);
+    expect(screen.queryByText(/Step\(2\)/)).toBeNull();
     const region = screen.getByText('reading the entrypoint')
       .closest('[data-turn-live-region]');
     expect(region).toBeTruthy();
@@ -634,8 +651,9 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     rerenderWithLiveRegion(mounted, [still]);
     // The user's open state survives the streaming rerender AND the live
     // region keeps streaming — no coupling in either direction.
-    expect(itemActive('2 Steps')).toBe(true);
-    expect(screen.getAllByText(/Step\(2\)/)).toHaveLength(1);
+    expect(itemActive('1 Step')).toBe(true);
+    expect(screen.getAllByText(/Step\(1\)/)).toHaveLength(1);
+    expect(screen.queryByText(/Step\(2\)/)).toBeNull();
     expect(screen.getByText('reading the entrypoint')).toBeTruthy();
     expect(screen.getByText(/🔧 read/)).toBeTruthy();
   });

@@ -22,6 +22,8 @@ vi.mock('./api.js', () => ({
 }));
 
 import './test/setup-dom.js';
+import { apiGet } from './api.js';
+import { COMPACTION_SUMMARY_PREFIX } from './reduce.js';
 import { TranscriptView } from './transcript.jsx';
 import { childLines, statusColorOf, usageTextOf } from './subagentBlock.jsx';
 
@@ -153,6 +155,80 @@ describe('SubagentContent in the transcript', () => {
     await waitFor(() => {
       expect(abortMock).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('a child compaction block is ONE closed header line (TUI subagent compact density)', async () => {
+    const lines = childLines({
+      events: [
+        { kind: 'text', role: 'assistant', text: 'before' },
+        { kind: 'compaction', text: '- a\n- b\n', streaming: false },
+        { kind: 'compaction', text: 'streaming summary', streaming: true },
+      ],
+      usage: null,
+    });
+    expect(lines[1]).toEqual({ key: 'compaction:1', kind: 'compaction', text: '📝 Compaction (2 lines)' });
+    expect(lines[2].text).toBe('📝 Compaction (1 lines)');
+    // In the fold body: the summary body text never shows, the header does
+    // (secondary small text, like sys/usage rows).
+    render(
+      <TranscriptView
+        turns={[{ ...turn(), events: [{ kind: 'text', role: 'assistant', text: 'child says hi' }, { kind: 'compaction', text: '- a\n- b', streaming: false }] }]}
+        usage={null}
+        status="done"
+        error={null}
+        emptyText="无"
+      />,
+    );
+    fireEvent.click(screen.getByText(/🤖 explore · done/));
+    expect(screen.getByText('📝 Compaction (2 lines)').closest('.ant-typography-secondary')).toBeTruthy();
+    expect(screen.queryByText('- a')).toBeNull();
+    expect(screen.getByText('child says hi')).toBeTruthy();
+  });
+
+  it('a child transcript_reset rebuilds the replay from the child store snapshot (compaction folded)', async () => {
+    apiGet.mockResolvedValueOnce({
+      messages: [
+        { role: 'user', blocks: [{ kind: 'text', text: 'old child prompt' }] },
+        { role: 'assistant', blocks: [{ kind: 'text', text: 'old child answer' }] },
+        { role: 'user', synthetic: true, blocks: [{ kind: 'text', text: `${COMPACTION_SUMMARY_PREFIX}\n- summarized child work` }] },
+        { role: 'assistant', blocks: [{ kind: 'text', text: 'child continued' }] },
+      ],
+    });
+    mount();
+    fireEvent.click(screen.getByText('[→ view]'));
+    await waitFor(() => {
+      expect(openStreamMock).toHaveBeenCalledTimes(1);
+    });
+    const cfg = openStreamMock.mock.calls[0][0];
+    expect(await screen.findByText(/子会话回放/)).toBeTruthy();
+    // Streamed tail BEFORE the reset stays until the snapshot lands.
+    await act(async () => {
+      cfg.onFrame({ event: 'text_delta', data: { text: 'pre-reset line' } });
+      cfg.onFrame({ event: 'llm_round_end', data: {} });
+    });
+    expect(screen.getByText('pre-reset line')).toBeTruthy();
+    await act(async () => {
+      cfg.onFrame({ event: 'transcript_reset', data: {} });
+    });
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenCalledWith('/api/sessions/child-9');
+    });
+    await waitFor(() => {
+      expect(screen.getByText('child continued')).toBeTruthy();
+    });
+    // The streamed tail is replaced by the snapshot rebuild; the summarized
+    // head is folded into ONE 📝 header line at the top of the replay.
+    expect(screen.queryByText('pre-reset line')).toBeNull();
+    expect(screen.queryByText('old child prompt')).toBeNull();
+    expect(screen.queryByText('old child answer')).toBeNull();
+    expect(screen.queryByText('- summarized child work')).toBeNull();
+    expect(screen.getByText('📝 Compaction (1 lines)')).toBeTruthy();
+    // Frames after the reset keep folding on top of the rebuilt turns.
+    await act(async () => {
+      cfg.onFrame({ event: 'text_delta', data: { text: 'post-reset line' } });
+      cfg.onFrame({ event: 'llm_round_end', data: {} });
+    });
+    expect(screen.getByText('post-reset line')).toBeTruthy();
   });
 
   it('hides the drill-in link when the child session id is missing', () => {

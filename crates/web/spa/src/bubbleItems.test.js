@@ -47,10 +47,12 @@ describe('itemsFromTurns', () => {
   it('wraps a steps segment as one visual assistant Turn', () => {
     expect(roleOfTurn({ kind: 'steps' })).toBe('steps');
     expect(roleOfTurn({ kind: 'steps', role: 'assistant' })).toBe('steps');
+    // A SETTLED ladder (finished call, no progress flag): a running one with
+    // zero settled rows has no bubble at all (see the retire cases below).
     const turn = {
       kind: 'steps',
       role: 'assistant',
-      steps: [{ thinking: 'round one', calls: [{ kind: 'tool', name: 'bash', output: null, isError: false }] }],
+      steps: [{ thinking: 'round one', calls: [{ kind: 'tool', name: 'bash', output: 'ok', isError: false }] }],
     };
     const items = itemsFromTurns([{ kind: 'text', role: 'user', text: 'go' }, turn]);
     expect(items).toHaveLength(2);
@@ -76,11 +78,59 @@ describe('itemsFromTurns', () => {
     // ownership MOVED to the Say row (sayActive), progress stays frozen.
     expect(items[0].content.progressActive).toBe(false);
     // A live (still-working, say-less) ladder keeps progressActive true and
-    // sayActive false.
-    const armed = { kind: 'steps', role: 'assistant', progressActive: true, steps: [] };
+    // sayActive false (two steps: the in-flight last one leaves one row).
+    const armed = {
+      kind: 'steps', role: 'assistant', progressActive: true,
+      steps: [{ thinking: 't', calls: [] }, { thinking: 'u', calls: [] }],
+    };
     const armedItems = itemsFromTurns([armed]);
     expect(armedItems[0].content.progressActive).toBe(true);
     expect(armedItems[0].content.sayActive).toBe(false);
+  });
+
+  describe('running-ladder bubble filtering (steps/ladder.js, TUI settled_steps / chat_flatten parity)', () => {
+    const running = (steps) => ({ kind: 'steps', role: 'assistant', progressActive: true, steps });
+
+    it('the first in-flight step renders zero rows: no assistantTurn bubble at all', () => {
+      expect(itemsFromTurns([running([{ thinking: 't', calls: [] }])])).toEqual([]);
+      // Older hand-built turns: the open-call fallback drives the same gate.
+      const legacy = { kind: 'steps', role: 'assistant', steps: [{ thinking: 't', calls: [{ output: null }] }] };
+      expect(itemsFromTurns([legacy])).toEqual([]);
+      // A standalone `steps` item (defensive role) drops the same way.
+      expect(itemsFromTurns([{ ...running([{ thinking: 't', calls: [] }]), role: 'user' }])).toEqual([]);
+    });
+
+    it('a Say streaming below the list retires EVERY running ladder (sayStreaming)', () => {
+      const ladder = running([{ thinking: 't', calls: [] }, { thinking: 'u', calls: [] }]);
+      // Without a streaming Say the settled prefix renders (one row).
+      expect(itemsFromTurns([ladder])).toHaveLength(1);
+      expect(itemsFromTurns([ladder], true)).toEqual([]);
+      // Not running (settled) ladders never drop, whatever sayStreaming says.
+      const settled = { ...ladder, progressActive: false };
+      expect(itemsFromTurns([settled], true)).toHaveLength(1);
+      // A ladder with its own Say (sayActive) is not in the running phase.
+      const withSay = { ...ladder, progressActive: false, sayStreaming: true };
+      expect(itemsFromTurns([withSay, { kind: 'text', role: 'assistant', text: 'say' }], true)).toHaveLength(1);
+    });
+
+    it('keeps the bubble when another part still renders (a subagent block absorbed in the run)', () => {
+      const subagent = { kind: 'subagent', id: 'sa1', name: 'explore', prompt: 'look', status: 'done', ok: true, summary: 'found', events: [] };
+      const items = itemsFromTurns([running([{ thinking: 't', calls: [] }]), subagent], true);
+      expect(items).toHaveLength(1);
+      expect(items[0].role).toBe('assistantTurn');
+      expect(items[0].content.say).toEqual([subagent]);
+    });
+
+    it('other turns keep their place around a dropped ladder (keys stay stable)', () => {
+      const items = itemsFromTurns([
+        { kind: 'text', role: 'user', text: 'go' },
+        running([{ thinking: 't', calls: [] }]),
+        { kind: 'compaction', text: 'summary' },
+      ], true);
+      // The dropped ladder still owns its position: neighbours keep the
+      // keys they had before the retire (no remount of the user's bubbles).
+      expect(items.map((i) => [i.key, i.role])).toEqual([['text:0', 'user'], ['compaction:2', 'compaction']]);
+    });
   });
 
   it('ends the run at its Say: steps + presentation parts + Say are ONE assistant Turn item', () => {

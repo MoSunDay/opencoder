@@ -9,7 +9,11 @@
 //         from reasoning/tool activity until Say begins, then red on any
 //         error. L0 is fully UNCONTROLLED (no useState, no auto effects):
 //         antd keeps its own open state across streaming rerenders, so a
-//         user-opened ladder survives them.
+//         user-opened ladder survives them. While the ladder runs it lists
+//         SETTLED history only — the in-flight LAST step streams in the
+//         live region below and is sliced off the count (`N-1`, zero rows
+//         for the first step); the whole row RETIRES the moment a Say
+//         starts streaming (SayStreamingContext) and returns on seal.
 //         With the turn's own Say: the header becomes the Say row
 //           `❯ N Steps: {first-line preview}` and the running tag
 //           rides THERE (driven by sayActive, the sayStreaming ladder flag)
@@ -32,7 +36,9 @@
 //         only inside the turn's folded ladder; if the next turn is already
 //         running the region simply shows it. Gated ONLY on running state —
 //         zero coupling with any ladder's disclosure
-//         (opening L0 never changes it; TUI parity with chat_live_turn.rs).
+//         (opening L0 never changes it; TUI parity with chat_live_turn.rs)
+//         — and cleared the moment a Say starts streaming (same frame the
+//         ladder retires; the Say's first chunk disarms the progress).
 //   L1    ❯ Step(1) [error]        ← per-step Collapse (uncontrolled);
 //         red tag when any of THIS step's calls failed
 //   L2      💭 Thinking (text)      ← thinking renders DIRECTLY (mono grey
@@ -56,9 +62,10 @@
 // (identical rows everywhere). The import is one-way (transcript →
 // stepsBlock), no cycle.
 
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { Collapse, Tag, Typography } from 'antd';
 import { fmtDuration } from './format.js';
+import { ladderTurnRunning, settledSteps, turnHasSay } from './steps/ladder.js';
 import { sayPresentation } from './transcript/markdown.js';
 import { MONO_VAR } from './ui/mono.js';
 
@@ -70,6 +77,14 @@ const { Text, Paragraph } = Typography;
 // row of the transcript — ladder levels and subagent headers alike — shows
 // the same ❯ / ▸ glyph.
 export const disclosureIcon = ({ isActive }) => <span aria-hidden="true">{isActive ? '❯' : '▸'}</span>;
+
+/// Whether a Say is STREAMING right now (the reducer's pendingSay is
+/// non-blank). Provided by TranscriptView from chat.jsx's stream state so
+/// every ladder in the list retires together — the flag is transcript-wide
+/// (one streaming Say per stream), not a property of any single turn.
+/// Default false keeps standalone mounts (tests, defensive `steps` rows)
+/// on the settled rendering.
+export const SayStreamingContext = createContext(false);
 
 /// Reasoning row for standalone `think` turns (pure-text rounds): ghost
 /// collapse, renders even with empty text so a reasoning-only frame still
@@ -241,6 +256,13 @@ function StepCollapse({ step, index }) {
 /// pre-wrap, tertiary), no marker; the flush boundary turns it into a message
 /// in the list above and drops this block. Shares the scrollbar by living in
 /// the same scroll container (chat.jsx).
+/// chat.jsx's derivation, shared by every transcript flow: a Say is
+/// streaming while `pendingSay` holds non-blank text — the running ladders
+/// and the live region retire with it until the Say seals (TUI parity).
+export function sayStreamingOf(pendingSay) {
+  return typeof pendingSay === 'string' && pendingSay.trim().length > 0;
+}
+
 export function StreamingSay({ text }) {
   if (!text) return null;
   return (
@@ -276,8 +298,8 @@ export function StreamingSay({ text }) {
 /// running turn's array position: streaming rerenders keep the collapse
 /// state, while a new turn (or a settle followed by a new run) remounts
 /// expanded.
-export function TurnLiveRegion({ turns }) {
-  const found = findRunningStepsTurn(turns);
+export function TurnLiveRegion({ turns, sayStreaming = false }) {
+  const found = findRunningStepsTurn(turns, sayStreaming);
   if (!found || !found.step) return null;
   return <LiveRegionBody key={found.index} step={found.step} />;
 }
@@ -342,31 +364,21 @@ function LiveRegionBody({ step }) {
 
 /// The newest steps turn that is still running its ladder (no Say yet,
 /// `progressActive` true — falling back to the open-call test for older
-/// hand-built turns), if any. Mirrors StepsContent's `ladderRunning` logic;
-/// kept beside it so the two can never drift apart.
-function findRunningStepsTurn(turns) {
-  if (!Array.isArray(turns)) return null;
+/// hand-built turns), if any — or null the moment a Say starts streaming
+/// (TUI chat_stream.rs: the Say's first chunk disarms `progress_active`, so
+/// the region clears in the same frame the ladder retires). Mirrors
+/// StepsContent's `ladderRunning` logic; kept beside it so the two can
+/// never drift apart.
+function findRunningStepsTurn(turns, sayStreaming) {
+  if (!Array.isArray(turns) || sayStreaming) return null;
   for (let i = turns.length - 1; i >= 0; i -= 1) {
     const turn = turns[i];
     if (!turn || turn.kind !== 'steps') continue;
-    const say = Array.isArray(turn.say) ? turn.say : [];
-    const hasSay = say.some((part) => (
-      part && part.kind === 'text' && !part.image
-        && typeof part.text === 'string' && part.text.trim().length > 0
-    ));
-    if (hasSay) return null; // the newest turn already settled
-    const calls = (Array.isArray(turn.steps) ? turn.steps : [])
-      .flatMap((st) => ((st && Array.isArray(st.calls)) ? st.calls : []));
-    const openCall = calls.some((c) => c && c.output === null);
-    const running = typeof turn.progressActive === 'boolean'
-      ? turn.progressActive === true
-      : openCall;
-    if (running) {
-      const steps = Array.isArray(turn.steps) ? turn.steps : [];
-      const step = steps.length > 0 ? steps[steps.length - 1] : null;
-      return step ? { index: i, step } : null;
-    }
-    return null; // newest steps turn exists but is not running
+    // null: closed by its Say, or not running — either way no live payload.
+    if (settledSteps(turn, false) === null) return null;
+    const steps = Array.isArray(turn.steps) ? turn.steps : [];
+    const step = steps.length > 0 ? steps[steps.length - 1] : null;
+    return step ? { index: i, step } : null;
   }
   return null;
 }
@@ -395,18 +407,27 @@ function findRunningStepsTurn(turns) {
 /// the full Say body renders outside, as this component's sibling (see the
 /// header comment).
 export function StepsContent({ turn, preview }) {
+  const sayStreaming = useContext(SayStreamingContext);
   const steps = turn && Array.isArray(turn.steps) ? turn.steps : [];
   const calls = steps.flatMap((s) => ((s && Array.isArray(s.calls)) ? s.calls : []));
-  const openCall = calls.some((c) => c && c.output === null);
-  const say = turn && Array.isArray(turn.say) ? turn.say : [];
   // Same Say test bubbleItems.js uses for its progressActive freeze (image
-  // markers count — they ride in the say segment like any non-step part).
-  const hasSay = say.some((part) => (
-    part && part.kind === 'text' && !part.image && typeof part.text === 'string' && part.text.trim().length > 0
-  ));
-  const running = hasSay
-    ? turn.sayActive === true
-    : (typeof turn.progressActive === 'boolean' ? turn.progressActive : openCall);
+  // markers count — they ride in the say segment like any non-step part);
+  // the running flag and the settled-rows gate live in steps/ladder.js.
+  const hasSay = turnHasSay(turn);
+  const running = ladderTurnRunning(turn);
+  // Ladder lifecycle (TUI chat_flatten.rs + chat_steps.rs::settled_steps):
+  // while the sub-turn runs (no Say yet, progress armed) the LAST step is
+  // IN FLIGHT — it streams only in the turn live region below and enters
+  // the ladder once it settles; the first in-flight step therefore renders
+  // ZERO ladder rows (the region is the turn's only surface). The moment a
+  // Say starts streaming the whole ladder RETIRES with the region — the
+  // transcript shows only the streaming Say — and returns on seal as
+  // `N Steps: preview`. Pure render-time gating: disclosure state is
+  // untouched (the Collapse below is uncontrolled).
+  const settled = settledSteps(turn, sayStreaming);
+  if (settled !== null && settled.length === 0) return null;
+  const ladderRunning = settled !== null;
+  const visibleSteps = settled || steps;
   // The TURN LIVE REGION rides the ladder's OWN pre-Say activity (TUI
   // parity: Say's first chunk settles the ladder even while the running tag
   // rides the Say row), so `sayActive` must NOT keep it alive — its running
@@ -426,12 +447,12 @@ export function StepsContent({ turn, preview }) {
           key: 'steps',
           label: (
             <span style={{ fontFamily: MONO_VAR, fontSize: 12 }}>
-              {`${steps.length} Step${steps.length === 1 ? '' : 's'}${hasSay && headingPreview ? ': ' + headingPreview : ''}`}
+              {`${visibleSteps.length} Step${visibleSteps.length === 1 ? '' : 's'}${hasSay && headingPreview ? ': ' + headingPreview : ''}`}
               {running ? <Tag color="processing" style={{ marginLeft: 12 }}>running</Tag> : null}
               {!running && errored ? <Tag color="red" style={{ marginLeft: 12 }}>error</Tag> : null}
             </span>
           ),
-          children: steps.map((step, i) => (
+          children: visibleSteps.map((step, i) => (
             <StepCollapse key={'step:' + (i + 1)} step={step} index={i} />
           )),
         }]}

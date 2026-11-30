@@ -4,19 +4,41 @@
 //     (Message { role, blocks: ContentBlock[] }) into render turns;
 //   * reduceFrame(state, frame, nowMs) — fold one SSE frame into the live
 //     stream state. Both return NEW state objects (no mutation).
+// The snapshot half (store replay, compaction fold, resync rebuild, the
+// shared value/state primitives) lives in reduce/snapshot.js and is
+// re-exported here so every caller keeps this ONE import path.
 
 import {
   absorbSegmentThinking,
   appendStepCall,
-  appendStepTurn,
   appendThinkDelta,
-  backfillBufferedCall,
   backfillStepsCall,
   clearSayStreaming,
   closeOpenText,
   flushPendingThink,
   settleTurnProgress,
 } from './steps/reducer.js';
+import {
+  ensurePendingEcho,
+  findOpenTool,
+  fmtValue,
+  num,
+  resyncState,
+  snapshotTurns,
+  turnsFromMessages,
+  usageFromMessages,
+} from './reduce/snapshot.js';
+
+export {
+  COMPACTION_SUMMARY_PREFIX,
+  compactionSummaryOf,
+  ensurePendingEcho,
+  emptyStream,
+  resyncState,
+  snapshotTurns,
+  turnsFromMessages,
+  usageFromMessages,
+} from './reduce/snapshot.js';
 
 /// Payload of text/reasoning deltas: the server (runner/event.rs) uses `text`;
 /// node worker uploads may carry `delta` (node_protocol.rs) — accept both.
@@ -70,228 +92,6 @@ function subagentIndex(turns, id) {
   return -1;
 }
 
-export function emptyStream() {
-  // pendingSay: the STREAMING Say buffer while text_delta chunks arrive.
-  // It is NOT transcript content yet — chat.jsx renders it as raw
-  // `StreamingSay` text in the transcript flow, ABOVE the turn live region
-  // (never inside it), and lands in `turns` at the next boundary (round end /
-  // next tool or thinking activity / terminal settle / new input) via
-  // flushPendingSay. The nested subagent fold carries the same field on the
-  // subagent turn so a child's streaming Say survives across frames.
-  // pendingEcho: the in-flight turn's user echo (TUI chat_types.rs
-  // pending_turn_echo parity) — remembered from submit/steer/queue echo until
-  // done/error, kept across transcript_reset so the store-snapshot rebuild
-  // can re-push the user boundary (ensurePendingEcho).
-  // applySeq: the persisted-seq watermark — the highest event seq whose
-  // effects are already folded into `turns` (null = no seq'd frame folded
-  // yet). Resync (sse.js onResync → resyncState) sets it from the /seq head
-  // so a replay at/below the watermark can never double-fold; live broadcast
-  // frames carry no seq and never move it.
-  return { turns: [], usage: null, status: 'idle', error: null, pendingSay: '', pendingEcho: null, applySeq: null };
-}
-
-function blockToTurns(role, b) {
-  if (!b || typeof b !== 'object') {
-    return [];
-  }
-  // Wire blocks are serde-tagged `kind` (core Message ContentBlock); older
-  // fixtures used `type`. Accept both — mismatch silently produced EMPTY
-  // transcripts from every store snapshot (real-browser acceptance).
-  const kind = b.kind || b.type;
-  if (kind === 'text') {
-    return [{ kind: 'text', role, text: b.text || '' }];
-  }
-  if (kind === 'reasoning') {
-    return [{ kind: 'think', role, text: b.text || '' }];
-  }
-  if (kind === 'tool_use') {
-    return [{ kind: 'tool', role, id: b.id || b.tool_use_id || null, name: b.name || 'tool', input: fmtValue(b.input), output: null, isError: false, durationMs: null }];
-  }
-  if (kind === 'tool_result') {
-    const out = b.output !== undefined && b.output !== null ? b.output : (b.content || []);
-    return [{ kind: 'tool', role, id: b.tool_use_id || b.id || null, name: 'result', input: null, output: fmtValue(out), isError: !!b.is_error, durationMs: null }];
-  }
-  if (kind === 'image' || kind === 'image_url') {
-    // Presentation marker, never a Say: `image:true` keeps it from closing
-    // the sub-turn (TUI parity: Image blocks never close a turn).
-    return [{ kind: 'text', role, text: '[image]', image: true }];
-  }
-  return [];
-}
-
-/// Snapshot messages → turns. Message-pair semantics now mirror the TUI
-/// replay's BLOCK-ORDER walk (replay.rs): one user input owns one or MORE
-/// pairs of (n Steps + Say) - a non-empty assistant Text block is a Say that
-/// CLOSES the current sub-turn, so its buffered round (and any dangling
-/// reasoning) flushes into the ladder ABOVE the Say, and every tool_use
-/// after it opens a NEW ladder BELOW it. Empty assistant text blocks vanish
-/// like in the replay; image markers render but never close. Reasoning
-/// buffers into a pending-think that the next round's first tool_use
-/// consumes (cross-message), else folds as a call-less step at the next
-/// Say/boundary/walk end. The user/synthetic/display echo contracts are
-/// unchanged.
-export function turnsFromMessages(messages) {
-  const turns = [];
-  const list = Array.isArray(messages) ? messages : [];
-  let pendingThink = '';
-  const blocksOf = (m) => (m && m.blocks) || [];
-  for (let mi = 0; mi < list.length; mi += 1) {
-    const m = list[mi];
-    const role = (m && m.role) || 'assistant';
-    // Echo contract (mirrors the TUI replay): synthetic user messages are
-    // internal and skipped, UNLESS they carry a verbatim `display` text —
-    // skill triggers record the raw `$name` input there. Real user turns
-    // prefer `display` over the recorded blocks so the transcript shows the
-    // user's input verbatim (`$skill` tokens included), never the resolved
-    // clean text the LLM consumes.
-    if (role === 'user' && m && m.synthetic && !m.display) {
-      continue;
-    }
-    const displayText = role === 'user' && m && typeof m.display === 'string' && m.display !== ''
-      ? m.display
-      : null;
-    let roundCalls = [];
-    let roundThinking = '';
-    const blocks = blocksOf(m);
-    for (let bi = 0; bi < blocks.length; bi += 1) {
-      const b = blocks[bi];
-      const bkind = (b && (b.kind || b.type)) || '';
-      if (bkind === 'reasoning') {
-        pendingThink += (b && b.text) || '';
-        continue;
-      }
-      if (bkind === 'text') {
-        const text = typeof (b && b.text) === 'string' ? b.text : '';
-        if (role === 'assistant') {
-          if (text.trim() === '') {
-            // Mirror the TUI replay: empty Say blocks vanish - they neither
-            // render nor close the sub-turn.
-            continue;
-          }
-          // A non-empty assistant Text block is a Say: it CLOSES the current
-          // sub-turn (TUI replay walks blocks in order - a Text block closes
-          // the turn; tool_uses after it belong to the NEXT ladder). Flush
-          // the buffered round into the ladder ABOVE the Say first.
-          if (roundCalls.length > 0) {
-            appendStepTurn(turns, roundThinking || pendingThink, roundCalls);
-            roundThinking = '';
-            roundCalls = [];
-            pendingThink = '';
-          } else if (pendingThink) {
-            appendStepTurn(turns, pendingThink, []);
-            pendingThink = '';
-          }
-        } else if (pendingThink) {
-          // A user text block is a segment boundary: the previous segment's
-          // dangling reasoning folds into ITS ladder (floor-aware - below
-          // the last Say, above the echo), never into the next segment's
-          // round.
-          appendStepTurn(turns, pendingThink, []);
-          pendingThink = '';
-        }
-        if (displayText) {
-          turns.push({ kind: 'text', role, text: displayText });
-          continue;
-        }
-        turns.push(...blockToTurns(role, b));
-        continue;
-      }
-      if (bkind === 'tool_use') {
-        const name = (b && b.name) || 'tool';
-        if (name === 'task') {
-          // Subagent handle keeps today's flat tool turn.
-          turns.push(...blockToTurns(role, b));
-          continue;
-        }
-        // The FIRST tool_use of the message consumes the pending thinking as
-        // the step's thinking (coalesce absorbs a trailing thinking run into
-        // the next group's first step).
-        if (roundCalls.length === 0) {
-          roundThinking = pendingThink;
-          pendingThink = '';
-        }
-        roundCalls.push({
-          kind: 'tool',
-          role,
-          id: (b && (b.id || b.tool_use_id)) || null,
-          name,
-          input: fmtValue(b && b.input),
-          output: null,
-          isError: false,
-          durationMs: null,
-          startedAt: null,
-        });
-        continue;
-      }
-      if (bkind === 'tool_result') {
-        const rid = (b && (b.tool_use_id || b.id)) || null;
-        const out = fmtValue(b && b.output !== undefined && b.output !== null ? b.output : b.content);
-        const patch = (c) => ({ ...c, output: out, isError: !!(b && b.is_error) });
-        // Same-message results land in the round buffer before the step is
-        // flushed; older groups backfill by id newest-first; task rows keep
-        // the legacy flat path.
-        const buffered = backfillBufferedCall(roundCalls, rid, patch);
-        if (buffered) {
-          roundCalls = buffered;
-          continue;
-        }
-        if (backfillStepsCall(turns, rid, patch)) {
-          continue;
-        }
-        const open = findOpenTool(turns, rid);
-        if (open >= 0) {
-          turns[open] = { ...turns[open], output: out, isError: !!(b && b.is_error) };
-          continue;
-        }
-      }
-      turns.push(...blockToTurns(role, b));
-    }
-    // End of assistant message: its whole round is ONE step (n calls).
-    if (role === 'assistant' && roundCalls.length > 0) {
-      appendStepTurn(turns, roundThinking, roundCalls);
-    }
-  }
-  // Trailing reasoning no tool round ever consumes (a pure-text round, or a
-  // turn cut off before its Say): a call-less step into the current group,
-  // or a NEW group below the last Say via the floor-aware insert.
-  if (pendingThink) {
-    appendStepTurn(turns, pendingThink, []);
-    pendingThink = '';
-  }
-  return turns;
-}
-
-function findOpenTool(turns, id) {
-  for (let i = turns.length - 1; i >= 0; i -= 1) {
-    const t = turns[i];
-    if (t.kind !== 'tool') {
-      continue;
-    }
-    if (t.output === null && (!id || !t.id || t.id === id)) {
-      return i;
-    }
-  }
-  return -1;
-}
-
-function fmtValue(v) {
-  if (v === undefined || v === null) {
-    return '';
-  }
-  if (typeof v === 'string') {
-    return v;
-  }
-  try {
-    return JSON.stringify(v, null, 2);
-  } catch {
-    return String(v);
-  }
-}
-
-function num(v) {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null;
-}
-
 function withTurns(state, turns) {
   return { ...state, turns };
 }
@@ -340,30 +140,6 @@ function flushPendingSay(state) {
 
 // Turn/Step transforms are isolated in `steps/reducer.js` and shared by
 // snapshot replay plus live SSE folding.
-
-/// Snapshot messages → aggregated usage for the footer. Store rows carry
-/// per-message usage; a reloaded console has no llm_usage frame to remember,
-/// so sum the rows (all-zero/absent → null, no empty footer).
-export function usageFromMessages(messages) {
-  const list = Array.isArray(messages) ? messages : [];
-  let input = 0;
-  let output = 0;
-  let seen = false;
-  for (const m of list) {
-    const u = (m && m.usage) || {};
-    const i = num(u.input_tokens) || 0;
-    const o = num(u.output_tokens) || 0;
-    if (i > 0 || o > 0) {
-      seen = true;
-    }
-    input += i;
-    output += o;
-  }
-  if (!seen) {
-    return null;
-  }
-  return { input, output, total: input + output, contextWindow: null };
-}
 
 function usageOf(data) {
   const d = data || {};
@@ -578,16 +354,33 @@ function foldFrame(state, frame, nowMs) {
       return withTurns(state, flushPendingThink(state.turns).concat([{ kind: 'sys', text }]));
     }
     case 'compaction': {
+      // Finalize the 📝 Compaction block with the complete summary (TUI
+      // compaction_block.rs::finalize_compaction). A still-streaming block
+      // (compaction_delta) is overwritten in place — its disclosure state is
+      // the user's. A snapshot rebuild that already landed (transcript_reset →
+      // reloadAfterDone) may have rendered the SAME summary as a replay twin
+      // (not necessarily last: continued output can land after it) — keep
+      // that one instead of stacking a duplicate. The streaming Say lands
+      // first so the sealed sub-turn precedes the block.
       const summary = typeof data.summary === 'string' ? data.summary : 'compacted';
-      // The compaction marker closes the open text: any streaming Say lands
-      // first so the sealed sub-turn precedes the 🗜 sys row.
       const base = flushPendingSay(state);
-      return withTurns(base, closeOpenText(flushPendingThink(base.turns)).concat([{ kind: 'sys', text: '🗜 ' + summary }]));
+      const turns = closeOpenText(flushPendingThink(base.turns));
+      const last = turns[turns.length - 1];
+      if (last && last.kind === 'compaction' && last.streaming === true) {
+        return withTurns(base, turns.slice(0, -1).concat([{ ...last, text: summary, streaming: false }]));
+      }
+      const twin = turns.some((t) => t && t.kind === 'compaction' && t.streaming === false && t.text === summary);
+      return twin ? base : withTurns(base, turns.concat([{ kind: 'compaction', text: summary, streaming: false }]));
     }
     case 'agent_switched':
-      return withTurns(state, flushPendingThink(state.turns).concat([{ kind: 'sys', text: 'agent → ' + String(data.agent || '') }]));
     case 'model_switched':
-      return withTurns(state, flushPendingThink(state.turns).concat([{ kind: 'sys', text: 'model → ' + String(data.model || '') }]));
+      // No transcript marker (TUI chat.rs parity — ModelSwitch / AgentSwitch
+      // only run finalize_assistant): the streaming Say lands, the legacy
+      // top-level think run folds into the ladder, and nothing is appended —
+      // the pick was announced when it was handed to the runner and the
+      // header reads the live value.
+      const flushed = flushPendingSay(state);
+      return withTurns(flushed, flushPendingThink(flushed.turns));
     case 'subagent_start': {
       // Foldable block per subagent (TUI chat.rs parity), keyed by the
       // tool-call id; `subagent_child` frames fold into it via reduceFrame.
@@ -661,8 +454,24 @@ function foldFrame(state, frame, nowMs) {
       return withTurns(state, turns);
     }
     case 'compaction_delta': {
+      // Stream the summary into ONE expanded 📝 Compaction block (TUI
+      // compaction_block.rs::open_compaction_streaming) so it is visible
+      // while the summarizing call runs — never one sys row per chunk; the
+      // `compaction` frame replaces the text. The streaming Say lands first
+      // so the sealed sub-turn precedes the block.
       const text = typeof data.text === 'string' ? data.text : '';
-      return text ? withTurns(state, state.turns.concat([{ kind: 'sys', text: '🗜 ' + text }])) : state;
+      if (!text) {
+        return state;
+      }
+      const base = flushPendingSay(state);
+      const turns = closeOpenText(flushPendingThink(base.turns)).slice();
+      const last = turns[turns.length - 1];
+      if (last && last.kind === 'compaction' && last.streaming === true) {
+        turns[turns.length - 1] = { ...last, text: (last.text || '') + text };
+      } else {
+        turns.push({ kind: 'compaction', text, streaming: true });
+      }
+      return withTurns(base, turns);
     }
     case 'interrupted': {
       // Terminal settle: the streaming Say lands first (flushPendingSay),
@@ -741,52 +550,3 @@ export function consumedEchoText(prompt) {
   return trimmed.slice(head.length).trim();
 }
 
-/// Mirror of the TUI's rebuild_after_reset echo re-push
-/// (session_ui/replay.rs): after a mid-run TranscriptReset the transcript is
-/// rebuilt from the store snapshot, but the admitted turn's echo (e.g. the
-/// tail of a compound `/act_clear_context <tail>`) is recorded only AFTER the
-/// reset fired — the snapshot lacks it, and without re-pushing, the running
-/// turn loses its user boundary (its steps merge into the previous turn).
-/// If `echo` is non-empty and the LAST user text turn in `turns` does not
-/// already carry it, append a user echo turn; otherwise return `turns`
-/// unchanged (including an empty echo — nothing to anchor).
-export function ensurePendingEcho(turns, echo) {
-  const text = typeof echo === 'string' ? echo : '';
-  if (!text.trim()) {
-    return turns;
-  }
-  const list = Array.isArray(turns) ? turns : [];
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    if (list[i] && list[i].kind === 'text' && list[i].role === 'user') {
-      return list[i].text === text ? list : list.concat([{ kind: 'text', role: 'user', text }]);
-    }
-  }
-  return list.concat([{ kind: 'text', role: 'user', text }]);
-}
-
-/// Resync rebuild (round-2 #5): a reconnecting stream must NOT fold its
-/// replay tail into the dirty live state — live frames carry no seq, so the
-/// client cannot tell which of them the replay re-delivers, and every frame
-/// consumed since the last id'd one would double-fold. Instead the fold state
-/// is rebuilt from the store snapshot at a watermark: `headSeq` is the /seq
-/// head read BEFORE the snapshot fetch, so (i) everything persisted ≤ head
-/// has its message effects in the snapshot and is never replayed, (ii) the
-/// replay stream opens after=head and only carries the future tail. The
-/// snapshot's `draining` flag closes the finished-while-disconnected gap: a
-/// run that ended during the outage has its terminal frame at seq ≤ head
-/// (never replayed), so a non-draining rebuild lands terminal `done` and
-/// releases busy instead of latching 'streaming' forever. The in-flight
-/// turn's partial text truncates at the watermark (its message row lands
-/// only at turn end) and converges on the done → snapshot reload. Pure.
-export function resyncState({ messages, draining, headSeq, pendingEcho }) {
-  const msgs = Array.isArray(messages) ? messages : [];
-  const echo = typeof pendingEcho === 'string' ? pendingEcho : null;
-  return {
-    ...emptyStream(),
-    status: draining ? 'streaming' : 'done',
-    turns: ensurePendingEcho(turnsFromMessages(msgs), echo),
-    usage: usageFromMessages(msgs),
-    applySeq: Number.isFinite(headSeq) ? headSeq : null,
-    pendingEcho: draining ? echo : null,
-  };
-}

@@ -16,6 +16,10 @@
 //            only for `task` — the subagent handle; renderer lives in
 //            stepsBlock.jsx alongside the ladder)
 //   sys    → placement start, variant borderless, centered secondary text
+//   compaction → placement start, variant borderless, 📝 Compaction ghost
+//            collapse (default closed, `📝 Compaction (N lines)` header; the
+//            summary body in the mono streaming-Say style) — TUI
+//            compaction_block.rs parity
 //   subagent → placement start, variant borderless, 🤖 fold block with
 //            status tag + child replay drill-in (subagentBlock.jsx); its
 //            header shows the shared disclosure glyph (❯ / ▸) and ALL
@@ -35,9 +39,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Bubble } from '@ant-design/x';
 import { RobotOutlined, UserOutlined } from '@ant-design/icons';
-import { Avatar, Empty, Tag, Typography } from 'antd';
+import { Avatar, Collapse, Empty, Tag, Typography } from 'antd';
 import { isEmptyTranscript, itemsFromTurns, usageLine } from './bubbleItems.js';
-import { StepsContent, ThinkContent, ToolContent } from './stepsBlock.jsx';
+import { disclosureIcon, SayStreamingContext, sayStreamingOf, StepsContent, StreamingSay, ThinkContent, ToolContent, TurnLiveRegion } from './stepsBlock.jsx';
+import { compactionHeader } from './transcript/compaction.js';
 import { sayPresentation } from './transcript/markdown.js';
 import { AssistantText, TextRows } from './transcript/text.jsx';
 import { Markdown } from './project/markdown.jsx';
@@ -172,6 +177,49 @@ function SysContent({ turn }) {
   );
 }
 
+/// 📝 Compaction block (TUI compaction_block.rs::render_collapsible parity):
+/// ONE ghost Collapse — closed, the header is `📝 Compaction (N lines)`
+/// (the count of hidden summary lines); open, `📝 Compaction` with every
+/// line in the mono 12px pre-wrap body (the StreamingSay text style). The
+/// disclosure is the user's own local state: default CLOSED, except a
+/// still-streaming block (`streaming: true`, the compaction_delta fold)
+/// which opens by default so the summary is visible while the summarizing
+/// call runs, and keeps the user's state through the finalize rerender
+/// (TUI finalize_compaction preserves it). Ctrl/Cmd+L remounts the bubble
+/// (epoch key above) and resets it closed like every other level.
+function CompactionContent({ turn }) {
+  const text = turn && typeof turn.text === 'string' ? turn.text : '';
+  const [open, setOpen] = useState(turn && turn.streaming === true);
+  return (
+    <div data-compaction-block style={{ marginTop: 8 }}>
+      <Collapse
+        expandIcon={disclosureIcon}
+        size="small"
+        ghost
+        activeKey={open ? ['compaction'] : []}
+        onChange={() => setOpen((value) => !value)}
+        items={[{
+          key: 'compaction',
+          label: <span style={{ fontFamily: MONO_VAR, fontSize: 12 }}>{compactionHeader(text, open)}</span>,
+          children: (
+            <div
+              data-compaction-body
+              style={{
+                fontFamily: MONO_VAR,
+                fontSize: 12,
+                whiteSpace: 'pre-wrap',
+                color: 'var(--oc-text-tertiary)',
+              }}
+            >
+              {text}
+            </div>
+          ),
+        }]}
+      />
+    </div>
+  );
+}
+
 /// Per-role Bubble config. Keys beyond the built-in ai/system/user are X's
 /// documented extension point (RoleType = Record<AnyStr, RoleProps>).
 const BUBBLE_ROLES = {
@@ -220,6 +268,14 @@ const BUBBLE_ROLES = {
     variant: 'borderless',
     contentRender: (content) => <SysContent turn={content} />,
   },
+  // 📝 Compaction summary block: its own borderless bubble (itemsFromTurns
+  // never absorbs it into an assistant run) at the summary message's
+  // persisted position — the head of the folded transcript.
+  compaction: {
+    placement: 'start',
+    variant: 'borderless',
+    contentRender: (content) => <CompactionContent turn={content} />,
+  },
   // Subagent fold block: header + status + drill-in replay live in
   // subagentBlock.jsx; the bubble itself stays borderless like tool rows.
   // Its ❯ / ▸ disclosure is the ONE transcript-wide flag (SubagentFoldContext
@@ -267,7 +323,7 @@ export function EmptyHint({ text }) {
   return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text} style={{ marginBlock: 24 }} />;
 }
 
-export function TranscriptView({ turns, usage, status, error, emptyText, active = true, autoScroll = true }) {
+export function TranscriptView({ turns, usage, status, error, emptyText, active = true, autoScroll = true, sayStreaming = false }) {
   const empty = isEmptyTranscript(turns, usage);
   // Collapse-all epoch: Ctrl/Cmd+L (or the ⤒ link) bumps the key on
   // Bubble.List, remounting every bubble so the uncontrolled Collapses
@@ -312,12 +368,41 @@ export function TranscriptView({ turns, usage, status, error, emptyText, active 
             </Typography.Link>
           </div>
           <SubagentFoldContext.Provider value={fold}>
-            <Bubble.List key={epoch} items={itemsFromTurns(turns)} role={BUBBLE_ROLES} autoScroll={autoScroll} />
+            {/* `sayStreaming` (a Say is streaming below the list): every
+                running ladder retires with the live region until the Say
+                seals — TUI chat_flatten.rs parity. A ladder left with zero
+                rows drops its (empty) bubble too (itemsFromTurns). */}
+            <SayStreamingContext.Provider value={sayStreaming === true}>
+              <Bubble.List key={epoch} items={itemsFromTurns(turns, sayStreaming)} role={BUBBLE_ROLES} autoScroll={autoScroll} />
+            </SayStreamingContext.Provider>
           </SubagentFoldContext.Provider>
         </>
       )}
       <UsageFooter usage={usage} />
       <StatusTag status={status} error={error} />
     </div>
+  );
+}
+
+/// The console transcript FLOW shared by the execution replays (fleet detail,
+/// DAG agent step) and shaped exactly like chat.jsx's scroll container: the
+/// message list, then the STREAMING Say (raw pendingSay, no marker), then the
+/// TURN LIVE REGION — the same reducer as chat, so the same live surfaces
+/// (TUI parity: both ride the transcript scroll, never inside a bubble).
+export function LiveTranscriptFlow({ turns, pendingSay = '', usage, status, error, emptyText }) {
+  const sayStreaming = sayStreamingOf(pendingSay);
+  return (
+    <>
+      <TranscriptView
+        turns={turns}
+        usage={usage}
+        status={status}
+        error={error}
+        emptyText={emptyText}
+        sayStreaming={sayStreaming}
+      />
+      <StreamingSay text={pendingSay} />
+      <TurnLiveRegion turns={turns} sayStreaming={sayStreaming} />
+    </>
   );
 }

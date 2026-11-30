@@ -42,13 +42,24 @@ it('folds agent child-session frames into a TUI say/tool transcript', async () =
     stream.onFrame({ seq: 2, event: 'tool_start', data: { id: 't1', name: 'bash', input: { resource: 'ls' } } });
     stream.onFrame({ seq: 3, event: 'tool_end', data: { id: 't1', name: 'bash', output: 'ok' } });
   });
-  // The Say stays visible (body or ladder-header preview), never folded away.
+  // The Say landed at the tool boundary and stays visible, never folded away.
   expect(screen.getAllByText(/inspecting artifacts/).length).toBeGreaterThan(0);
-  // Drill the ladder: L0 turn → L1 step → L2 calls aggregate → tool row.
+  // While the ladder runs its ONLY step is in flight: no `N Steps` row yet —
+  // the live region below the list streams the call row (TUI settled_steps).
+  expect(screen.queryByText(/1 Step/)).toBeNull();
+  const region = screen.getByText('🔧 bash').closest('[data-turn-live-region]');
+  expect(region).toBeTruthy();
+  // The terminal frame settles the ladder; drill it: L0 turn → L1 step →
+  // L2 calls aggregate → tool row.
+  act(() => {
+    stream.onFrame({ seq: 4, event: 'done', data: {} });
+  });
+  expect(document.querySelector('[data-turn-live-region]')).toBeNull();
   fireEvent.click(screen.getByText(/1 Step/));
   fireEvent.click(screen.getByText('Step(1)'));
   fireEvent.click(screen.getByText('1 Function call'));
   expect(screen.getByText('🔧 bash')).toBeTruthy();
+  expect(document.querySelector('[data-turn-live-region]')).toBeNull();
 });
 
 it('shows the receipt kind, status and session in the drawer and opens the run logs', async () => {

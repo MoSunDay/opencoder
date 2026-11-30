@@ -38,7 +38,9 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。
   流结束后合并执行结果与会话快照
 - [stepsBlock.jsx](../../../crates/web/spa/src/stepsBlock.jsx) — Step 阶梯
   三级展开：纯用户控制、默认折叠（L0–L3 全部非受控）；运行中
-  （`ladderRunning`，Say 之前）的最后一步由 **`TurnLiveRegion`** 流式
+  （`ladderRunning`，Say 之前）阶梯本身只渲染已落定 step
+  （`steps/ladder.js::settledSteps` → `steps[..len-1]`；首个 in-flight step 期间零行、
+  气泡也不出现——TUI `chat_steps.rs::settled_steps`），最后一步由 **`TurnLiveRegion`** 流式
   渲染（头部 `> streaming` 展开 / `▸ streaming` 收起，dim warn；
   默认展开，点击头行或 Ctrl/Cmd+L 收起，每个新 turn 重新展开；折叠仅
   用 `display: none` 隐藏主体，保留嵌套 `ToolContent` 的开合状态。主体
@@ -49,12 +51,34 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。
   滚动流的列表与面板之间，flush 边界落地为消息（text_delta 只累积
   不动 turns）；auto-stick 仅在贴近底部时跟随（手动上滚优先）；
   `findRunningStepsTurn` 从最新 turn 往回找 running steps turn（最新已
-  settle 即无），settle 后实时区清空；与 TUI `chat_live_turn.rs` 同契约；夹在
+  settle 即无），settle 后实时区清空；与 TUI `chat_live_turn.rs` 同契约；Say 开始流式
+  （`sayStreamingOf(pendingSay)`，首个**非空**分片）即退役整个 running 阶梯与实时区、
+  只留原始 Say（TUI `chat_flatten.rs`）：`bubbleItems.js::itemsFromTurns(turns, sayStreaming)`
+  丢弃零行的阶梯气泡（run 内仍有其它部件如吸收的 subagent 块时保留，位置 key 不变），
+  封口后以 `N Steps` 行 + Say 回归；夹在
   阶梯与其 Say 之间的 subagent 块对配对透明：`bubbleItems.js::itemsFromTurns`
   把 run 内 `subagent` 部分与 `sys` 同样吸收进同一气泡（保持块序），
   `transcript.jsx::AssistantTurnContent` 把该段渲染在头行**上方**（不切入 Say：
   头行与正文连续，见
   [changelog](../../../features/changelog/2026-11-27/subagent-section-above-say.md)）
+- [steps/ladder.js](../../../crates/web/spa/src/steps/ladder.js) — 阶梯生命周期的
+  纯函数门（`turnHasSay` / `ladderTurnRunning` / `settledSteps` / `ladderHidden`），
+  stepsBlock 渲染、bubbleItems 过滤与 node 测试共用；对 null / 畸形 turn 全定义
+- [reduce.js](../../../crates/web/spa/src/reduce.js)、
+  [reduce/snapshot.js](../../../crates/web/spa/src/reduce/snapshot.js) — SSE 帧折叠
+  （直播半边）与 store 快照回放（快照半边：`turnsFromMessages`、`snapshotTurns`、
+  `resyncState`、`compactionSummaryOf`；`reduce.js` re-export 全部快照符号）。
+  `📝 Compaction` 块：快照折叠为 `[Compaction, tail, continued]`（多个 summary 取最后，
+  compacting 重建丢 `pendingEcho`），直播 `compaction_delta` 为单个展开块、`compaction`
+  原位定稿保留 disclosure 并去掉快照孪生；`model_switched` / `agent_switched` 不留转录
+  标记（TUI `compaction_block.rs` / `chat.rs` 同契约）
+- [transcript.jsx](../../../crates/web/spa/src/transcript.jsx)、
+  [transcript/compaction.js](../../../crates/web/spa/src/transcript/compaction.js) —
+  `TranscriptView`（`sayStreaming`）、`CompactionContent`（折叠头 `📝 Compaction (N lines)` /
+  展开头 `📝 Compaction`，正文展开前不挂载，Ctrl/Cmd+L 重置）与 `LiveTranscriptFlow`
+  （TranscriptView + `StreamingSay` + `TurnLiveRegion`：ChatPanel、`fleet/detail.jsx` 执行
+  详情、`dag/step/agentTranscript.jsx` 共用的直播流）；见
+  [changelog](../../../features/changelog/2026-11-30/spa-tui-render-parity.md)
 - [subagentFold.js](../../../crates/web/spa/src/subagentFold.js)、
   [subagentBlock.jsx](../../../crates/web/spa/src/subagentBlock.jsx) — subagent 块的
   转录级统一披露（TUI `toggle_subagents` 同契约）：`TranscriptView` 持有唯一的

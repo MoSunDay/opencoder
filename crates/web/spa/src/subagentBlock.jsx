@@ -4,17 +4,23 @@
 // parity: one collapsible block per subagent, plus a drill-in modal that
 // replays the child session read-only from /events after=0 (same authenticated
 // stream as the main console, folded by the same reduceFrame — NOT a
-// Bubble.List, the block stays light). The disclosure state comes from
-// subagentFold.js (useSubagentFold): every block shares ONE transcript-wide
-// `open` flag, so any subagent header toggles all of them (TUI
-// toggle_subagents); the header glyph is the ladder's own ❯ / ▸
+// Bubble.List, the block stays light). The child's own `transcript_reset`
+// (compaction) rebuilds the replay from the child session's store snapshot
+// through snapshotTurns — `[Compaction, tail, continued run]`, one 📝
+// block at the head, the pre-compaction history folded away like the parent
+// (TUI session_ui/reset_fold.rs) — then keeps folding the live frames. The
+// disclosure state comes from subagentFold.js (useSubagentFold): every block
+// shares ONE transcript-wide `open` flag, so any subagent header toggles all
+// of them (TUI toggle_subagents); the header glyph is the ladder's own ❯ / ▸
 // (disclosureIcon, stepsBlock.jsx). No props drilled in from chat state.
 
 import { Collapse, Modal, Tag, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
-import { emptyStream, reduceFrame } from './reduce.js';
+import { apiGet } from './api.js';
+import { emptyStream, reduceFrame, snapshotTurns } from './reduce.js';
 import { openStream } from './sse.js';
 import { disclosureIcon } from './stepsBlock.jsx';
+import { compactionHeader } from './transcript/compaction.js';
 import { useSubagentFold } from './subagentFold.js';
 import { MONO_VAR } from './ui/mono.js';
 import { statusColor } from './ui/statusTag.jsx';
@@ -72,6 +78,12 @@ export function childLines(turn) {
       lines.push({ key: 'sys:' + i, kind: 'sys', text: (ev && ev.text) || '' });
       return;
     }
+    if (kind === 'compaction') {
+      // Compacted density: the 📝 block is ONE closed header line (the
+      // summary body is the parent transcript's drill-down, not this list's).
+      lines.push({ key: 'compaction:' + i, kind: 'compaction', text: compactionHeader((ev && ev.text) || '', false) });
+      return;
+    }
     lines.push({ key: 'text:' + i, kind: 'text', text: (ev && ev.text) || '' });
   });
   const usage = usageTextOf(t.usage);
@@ -93,7 +105,7 @@ function LineRow({ line }) {
   if (line.kind === 'think') {
     return <Paragraph style={{ fontStyle: 'italic', color: 'var(--oc-text-tertiary)', fontSize: 12, whiteSpace: 'pre-wrap', marginBottom: 0 }}>{line.text}</Paragraph>;
   }
-  if (line.kind === 'sys' || line.kind === 'usage') {
+  if (line.kind === 'sys' || line.kind === 'usage' || line.kind === 'compaction') {
     return <Text type="secondary" style={{ fontSize: 12 }}>{line.text}</Text>;
   }
   return (
@@ -149,14 +161,34 @@ export function SubagentContent({ turn }) {
     if (!viewing || !childSessionId) {
       return undefined;
     }
+    let closed = false;
     setChild(emptyStream());
     streamRef.current = openStream({
       path: '/api/sessions/' + encodeURIComponent(childSessionId) + '/events',
       sessionId: childSessionId,
       after: 0,
-      onFrame: (f) => setChild((s) => reduceFrame(s, f, Date.now())),
+      onFrame: (f) => {
+        setChild((s) => reduceFrame(s, f, Date.now()));
+        // The wire payload is {} (runner/event.rs): only the child's store
+        // snapshot knows the folded transcript. Best-effort: a failed read
+        // keeps the streamed turns; a read landing after the modal closed
+        // is dropped. Live frames after it keep folding on top.
+        if (!f || f.event !== 'transcript_reset') {
+          return;
+        }
+        apiGet('/api/sessions/' + encodeURIComponent(childSessionId))
+          .then((j) => {
+            if (closed) {
+              return;
+            }
+            const snapshot = snapshotTurns((j && j.messages) || []);
+            setChild((s) => ({ ...s, turns: snapshot.turns }));
+          })
+          .catch(() => {});
+      },
     });
     return () => {
+      closed = true;
       if (streamRef.current) {
         streamRef.current.abort();
         streamRef.current = null;

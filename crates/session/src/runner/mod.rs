@@ -19,7 +19,6 @@ use crate::skill_lifecycle::run_loop_one_shot;
 use crate::SessionState;
 use registry::build_full_registry;
 
-pub(crate) mod bg;
 mod dedup;
 mod drain;
 mod event;

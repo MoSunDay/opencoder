@@ -44,28 +44,28 @@ Commit: b5385a8a9
   `--dry-run` 核对 stop → 快照 → 换装 → start → 探测计划，再以同一 `--stamp` 执行。
 - 18080（`opencoder-server.service`，`/usr/local/bin/opencoder-server`）：
   `deploy-local.sh deploy --stamp 20261201205811 --binaries opencoder-server --dest-dir /usr/local/bin
-  --unit opencoder-server.service --data-dir /root/.local/share/opencoder/41f4b558559c2238/server-v2
-  --probe http://127.0.0.1:18080/api/health --token-file /root/.opencoder/fleet-18080.token`，exit 0。
+  --unit opencoder-server.service --data-dir <18080 数据目录>
+  --probe http://127.0.0.1:18080/api/health --token-file <18080 token 文件>`，exit 0。
   备份 `/usr/local/bin/opencoder-server.bak.20261201205811`（`5acdbc6d0`）、数据快照
   `server-v2.pre-deploy-20261201205811`（448K）、记录 `/usr/local/bin/.opencoder-local-deploy-20261201205811.json`；
   首次探测连接拒绝、重试即 OK（20:58:18 起，journal）。
 - 8091（`opencoder-server-acceptance.service`，直接运行 `target/release/` 下二进制）：同 stamp、同参数，
-  `--dest-dir /root/opencoder/target/release --data-dir /root/.local/share/opencoder/6f0f04fa0d80be99/server-v2
-  --probe http://127.0.0.1:8091/api/health --token-file /root/.opencoder/server-acceptance/server.token`，
+  `--dest-dir /root/opencoder/target/release --data-dir <8091 数据目录>
+  --probe http://127.0.0.1:8091/api/health --token-file <8091 token 文件>`，
   exit 0。备份 `opencoder-server.bak.20261201205811`（`5acdbc6d0`）、快照（355K）、记录
   `/root/opencoder/target/release/.opencoder-local-deploy-20261201205811.json`；首次探测连接拒绝、
   重试即 OK（20:58:23 起）。
-- 18081（瞬态单元 `oc-cg-server.service`，二进制路径与 18080 同为 `/usr/local/bin/opencoder-server`，
+- 18081（瞬态单元，二进制路径与 18080 同为 `/usr/local/bin/opencoder-server`，
   已随 18080 换装）：`systemctl stop` → `cp -a` 数据目录为
-  `/data2/cg-llm/.local/share/opencoder-cg-server.pre-deploy-20261201205811`（430K，owner `oc-cg` 保持，
-  停机后拷贝以保证一致）→ 以原属性 `systemd-run` 重建：User/Group=`oc-cg`、
-  `EnvironmentFile=/data2/cg-llm/token.env`、`HOME=/data2/cg-llm`、`WorkingDirectory=/data2/cg-llm`、
+  `<数据目录>.pre-deploy-20261201205811`（430K，owner 保持，
+  停机后拷贝以保证一致）→ 以原属性 `systemd-run` 重建：User/Group、
+  `EnvironmentFile`、`HOME`、`WorkingDirectory`（均取自 P0 捕获的单元属性）、
   `Restart=on-failure` / `RestartSec=3s`、`CollectMode=inactive`、同一条 ExecStart（`--token` 仍为
-  `${OPENCODER_SERVER_TOKEN}` 由单元环境展开）。20:58:38 起监听，探测 OK。挂靠它的节点 `cg-llm`
+  `${OPENCODER_SERVER_TOKEN}` 由单元环境展开）。20:58:38 起监听，探测 OK。挂靠它的节点
   断连后自动重连并上报 idle（protocol 10）。
 - 换装后：三实例 `/api/health` 的 `commit` 均为 `0.1.1 (b5385a8a9)`；两处安装文件 SHA256 与包内一致
   （`a1b4c3e1eb3eb8b3`），18081 进程 `/proc/555973/exe` 指向新 inode；18080 的 4 条执行换装后仍可见；
-  两节点与 cg-llm 重新上报 idle；三单元 journal 无 error / panic。
+  两节点与 18081 的节点重新上报 idle；三单元 journal 无 error / panic。
 - 未换装：`/usr/local/bin/opencoder`（TUI）、`opencoder-cli`、两节点的 `opencoder-agent`（protocol 10
   与新 server 兼容，重连正常）、`dag-runner` 等其余包内二进制（未安装为常驻服务）。
 

@@ -72,6 +72,9 @@ pick / `/config` 保存不再多等一整次请求，"下一次请求生效"的�
   `LlmRoundStart` 之后），恢复 drain 点后通过。
 - 用例夹具：gated 自定义工具（`execute` 发出 `started` 后阻塞在 `gate`）+ `run_with_registry`；测试在
   `started` 触发后（工具正在执行）`queue_model_switch(.., Act, "provider/after")`，再放行 `gate`。
+- 提交修正：`4028bce03` 对共享文件整文件暂存时，把另一并行改动流尚未入库的 `pub(crate) mod bg;`
+  （`crates/session/src/runner/mod.rs:22`）一并带入提交，该提交单独检出无法编译；修复提交 `dfe22ea4e`
+  仅改索引移除这一行，不触碰工作区中并行流的改动。
 
 ## 测试范围
 
@@ -84,7 +87,15 @@ pick / `/config` 保存不再多等一整次请求，"下一次请求生效"的�
   config_midturn_save_tests display_title_tests chat::tests::config_reload_marker` 定向通过（用例与文件的对应见
   上表，不另计数字；`src/app_loop_tests/` 下的用例模块路径为 `app::app_loop::tests::<文件名>`，须按该路径过滤，
   直接用 `app_loop_tests` 作过滤串匹配不到任何用例）。
-- 仅运行本次改动及其直接影响链路；未运行全量 Rust / SPA 测试与浏览器验收。
+- 干净检出验证（`git worktree add --detach /tmp/opencoder-head-verify dfe22ea4e`，不与脏工作树共享
+  target）：`cargo fmt --all -- --check` 通过；`cargo clippy --locked --workspace --all-targets --
+  -D warnings` → 零警告；`cargo test -p opencoder-session` → 118 个测试二进制 922 passed / 0 failed；
+  `cargo test -p opencoder-tui --lib -- app::app_loop::tests chat::tests model_session_switch::tests`
+  → 410 passed / 0 failed。
+- Clippy：同上干净检出命令 → 零警告，未用 `#[allow]` 绕过。
+- 仅运行本次改动及其直接影响链路；未运行全量 SPA 测试与全站 UI 验收（干净检出额外覆盖见上）。TUI 真终端
+  验收（pyte：`/model` 中途切换提示出现与回执淡出）所需的场景脚本与 mock LLM 尚在另一并行改动流中未入库，
+  待其合入后补做并另行记录。
 
 ## 说明
 
@@ -93,6 +104,9 @@ pick / `/config` 保存不再多等一整次请求，"下一次请求生效"的�
   无需变更。
 - Web `POST /sessions/:id/model` 在 drain 运行中仍 409；远端会话 `/model` 仍被拒绝，未改。
 - 请求边界 reload 仍不同步 MCP，由轮次边界的对账 `ReloadConfig` 完成（见 2026-11-29 记录）。
+- 过程记录：并行改动流共用同一工作树时，共享文件必须逐 hunk 暂存（`git add -p` / `git apply --cached`），
+  提交前逐文件核对 `git diff --cached`，推送前在干净 worktree 验证已提交树可独立编译；本次缺陷即源于
+  对共享文件整文件 `git add`。
 
 ## Impact Surface
 

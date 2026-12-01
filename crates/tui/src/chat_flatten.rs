@@ -357,6 +357,16 @@ impl ChatView {
         // transcript, above any subagent blocks. The region's header row is
         // clickable (`toggle_live_region`), and `collect_headers`
         // (`chat_headers.rs`) mirrors its count so hit-rects stay aligned.
+        // Below everything: the transient "the next request uses it" hints
+        // of mid-turn `/model` picks and `/config` saves that still await
+        // the runner's verdict (`pending_notice_lines`). They are UI, not
+        // transcript: rendered only when the live region is (`include_live`),
+        // so copy mode omits them, and gone once each receipt folds. No
+        // block backs them, so `collect_headers` (block-indexed) correctly
+        // ignores them.
+        if include_live {
+            out.extend(crate::model_session_switch::pending_notice_lines(self));
+        }
         out
     }
 

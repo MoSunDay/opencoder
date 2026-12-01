@@ -474,17 +474,11 @@ impl ChatView {
             SessionEvent::ModelOverrideApplied { .. } => {}
             SessionEvent::ConfigReloadApplied { error } => {
                 // A mid-turn `/config` save was committed optimistically when
-                // it was queued; only a refusal (the Shared base could not be
-                // persisted, runtime keeps the previous config) is reported.
-                // The turn-boundary reload retries it.
-                if let Some(error) = error {
-                    self.push_marker(Line::from(Span::styled(
-                        format!(
-                            "[/config] request-boundary reload failed: {error}; the runtime keeps the previous config until the turn-boundary reload retries"
-                        ),
-                        Style::default().fg(theme::err_color()),
-                    )));
-                }
+                // it was queued; the verdict clears its transient notice, and
+                // only a refusal (the Shared base could not be persisted,
+                // runtime keeps the previous config) also adds a marker. The
+                // turn-boundary reload retries it.
+                crate::model_session_switch::fold_config_reload_applied(self, error.clone());
             }
             SessionEvent::SidecarStart { .. }
             | SessionEvent::SidecarChild { .. }

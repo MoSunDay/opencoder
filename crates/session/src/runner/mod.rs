@@ -19,6 +19,7 @@ use crate::skill_lifecycle::run_loop_one_shot;
 use crate::SessionState;
 use registry::build_full_registry;
 
+pub(crate) mod bg;
 mod dedup;
 mod drain;
 mod event;
@@ -192,6 +193,20 @@ pub(crate) async fn run_loop(
             }
         }
 
+        // Second drain point: this is the last stop before the next request
+        // is built, with no request in flight (the previous one completed at
+        // the drain below). A model pick or a config save queued during TOOL
+        // execution — the most common moment for a mid-turn `/model` — or
+        // during the idle drain would otherwise wait a full extra request:
+        // the next LLM call would still run on the old model, and the pick
+        // would only be announced after it. Draining here keeps the "the
+        // next request uses it" promise: compaction bookkeeping and the
+        // upcoming `sync_request_model` both observe the new config, and the
+        // announcement lands before `LlmRoundStart`. Empty queue → no-op, so
+        // the drain after the completed request stays the only reporter for
+        // picks queued while a request streamed.
+        crate::model_switch::apply_queued_model_switches(session, on_event).await;
+
         crate::harness::prepare(session).await?;
         if session.harness.harness == opencoder_core::harness::Harness::Codex {
             reset_turn_cancel(session);
@@ -328,12 +343,13 @@ pub(crate) async fn run_loop(
                 return Err(e);
             }
         };
-        // The request above is complete, so a model picked or a config
-        // saved while this turn runs takes effect now: the next request
-        // (later round or next turn) is the first to use it, and the runner
-        // reports it before that request starts. Never applied before a
-        // round: the in-flight request always runs on the model and the
-        // generation parameters the display showed when it started.
+        // First of the two drain points: the request above is complete, so
+        // a model pick or a config saved WHILE IT STREAMED takes effect now,
+        // before the next request (later round or next turn) is built. The
+        // loop top holds the second one (after tool execution); between them
+        // the invariant holds: an in-flight request always runs on the model
+        // and the generation parameters the display showed when it started,
+        // and the runner reports each change before the request that uses it.
         crate::model_switch::apply_queued_model_switches(session, on_event).await;
         // Interrupt handling: turn-cancel (subagent steer) → reset + continue;
         // hard-cancel (web /stop) → break without persisting the empty turn

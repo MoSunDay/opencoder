@@ -215,7 +215,11 @@ pub(crate) async fn handle_model_outcome(
                     &reloaded,
                     new_client,
                 );
-                chat.push_marker(Line::from(Span::styled(
+                // TRANSIENT notice, not a transcript marker: the runner's
+                // `ConfigReloadApplied` verdict clears it (`fold_config_
+                // reload_applied`), so the hint only lives until the reload
+                // is applied or refused.
+                chat.pending_config_notice = Some(Line::from(Span::styled(
                     format!(
                         "[/config] saved \u{2192} {} (the next request uses it; the in-flight request finishes on the previous config)",
                         path.display()

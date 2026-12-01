@@ -8,7 +8,12 @@
 //! Contract: a pick made while a turn runs is shown at once — the next request
 //! already uses it, so the title must not lag a round behind the runtime —
 //! and the runner's verdict only drops the bookkeeping entry (applied) or
-//! restores the pre-pick snapshot (refused).
+//! restores the pre-pick snapshot (refused). The "switched" hint ("the next
+//! request uses it") is a TRANSIENT notice (`pending_notice_lines`: rendered
+//! by `flatten_with` below the transcript, omitted from `flatten_for_copy`)
+//! that travels with the pick and is gone once the verdict folds; only
+//! failures (a refused pick, a wire key outside Act/Plan) and verdicts
+//! without a queued pick become transcript markers.
 
 use std::sync::Arc;
 
@@ -20,7 +25,7 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio_util::sync::CancellationToken;
 
-use super::config_busy_gate_tests::{config, press};
+use super::config_busy_gate_tests::{config, notice_texts, press};
 use super::HOME_TEST_LOCK;
 use crate::app::app_loop::*;
 use crate::chat::{ChatBlock, ChatView};
@@ -121,9 +126,10 @@ async fn fold_applied(
 
 /// The full UI round trip for a mid-turn Act pick: `Enter` arms the prompt,
 /// `n` queues the pick on the session queue (no worker command) and commits
-/// the display at once with a "switched" marker; the runner's
-/// `ModelOverrideApplied` then only drops the pending entry — no second
-/// marker, same end state as the idle `ApplySession` path.
+/// the display at once with a transient "switched" notice (no marker); the
+/// runner's `ModelOverrideApplied` then only drops the pending entry and its
+/// notice; no marker at all, the same display end state as the idle
+/// `ApplySession` path.
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
 async fn queued_selection_commits_display_at_once_and_the_verdict_only_reconciles() {
@@ -191,20 +197,26 @@ async fn queued_selection_commits_display_at_once_and_the_verdict_only_reconcile
         1,
         "one bookkeeping entry waits for the runner's verdict"
     );
-    let text = markers(&chat).join("\n");
+    // The hint is transient UI, not a transcript marker: it renders below
+    // the transcript (`pending_notice_lines`) and leaves with the pick.
+    let notices = notice_texts(&chat);
+    assert_eq!(notices.len(), 1, "one transient notice: {notices:?}");
     assert!(
-        text.contains("[/model] Act switched (session only) \u{2192} deepseek/deepseek-chat"),
-        "{text}"
+        notices[0].contains("[/model] Act switched (session only) \u{2192} deepseek/deepseek-chat"),
+        "{notices:?}"
     );
-    assert!(text.contains("the next request uses it"), "{text}");
     assert!(
-        text.contains("in-flight request finishes on the previous model"),
-        "{text}"
+        notices[0].contains("the next request uses it"),
+        "{notices:?}"
     );
-    assert_eq!(
-        markers(&chat).len(),
-        1,
-        "one announcement, no separate queued marker: {text}"
+    assert!(
+        notices[0].contains("in-flight request finishes on the previous model"),
+        "{notices:?}"
+    );
+    assert!(
+        markers(&chat).is_empty(),
+        "the hint is transient UI, not a transcript marker: {:?}",
+        markers(&chat)
     );
     assert_eq!(
         outer.model, "openai/gpt-4o-mini",
@@ -212,7 +224,8 @@ async fn queued_selection_commits_display_at_once_and_the_verdict_only_reconcile
     );
 
     // The runner applied it: the display already matches, so only the
-    // bookkeeping entry goes and nothing is announced twice.
+    // bookkeeping entry (and with it the notice) goes; nothing is announced
+    // as a marker.
     fold_applied(&mut chat, &config(), "act", "deepseek/deepseek-chat", None).await;
     assert!(chat.pending_model_picks.is_empty(), "entry dropped");
     assert_eq!(
@@ -222,10 +235,14 @@ async fn queued_selection_commits_display_at_once_and_the_verdict_only_reconcile
         Some("deepseek/deepseek-chat")
     );
     assert_eq!(chat.model, "deepseek/deepseek-chat");
-    assert_eq!(
-        markers(&chat).len(),
-        1,
-        "no second marker: {:?}",
+    assert!(
+        notice_texts(&chat).is_empty(),
+        "the notice leaves with the pick: {:?}",
+        notice_texts(&chat)
+    );
+    assert!(
+        markers(&chat).is_empty(),
+        "the verdict never turns the hint into a marker: {:?}",
         markers(&chat)
     );
 }
@@ -276,7 +293,8 @@ async fn verdict_without_a_queued_pick_commits_in_the_fold() {
 
 /// A refused pick puts every display field back to the pre-pick snapshot
 /// (model, shared model, overrides) and explains that the runtime is
-/// unchanged — the optimistic commit never outlives the refusal.
+/// unchanged; the optimistic commit never outlives the refusal. Its
+/// transient notice leaves with the pick while the failure becomes a marker.
 #[tokio::test]
 async fn refused_pick_restores_the_pre_pick_display() {
     let config = config();
@@ -295,7 +313,13 @@ async fn refused_pick_restores_the_pre_pick_display() {
         &mut chat,
         &config,
     );
+    assert_eq!(notice_texts(&chat).len(), 1, "one notice per queued pick");
     fold_applied(&mut chat, &config, "plan", "openai/plan-1", None).await;
+    assert!(
+        notice_texts(&chat).is_empty(),
+        "the confirmed pick's notice leaves with it: {:?}",
+        notice_texts(&chat)
+    );
     queue_session_switch(
         serde_json::json!({"modes":{"act":{"model":"two/act"}}}),
         &queue,
@@ -304,6 +328,7 @@ async fn refused_pick_restores_the_pre_pick_display() {
     );
     assert_eq!(chat.model, "two/act", "committed optimistically");
     assert_eq!(chat.pending_model_picks.len(), 1);
+    assert_eq!(notice_texts(&chat).len(), 1);
 
     fold_applied(
         &mut chat,
@@ -341,13 +366,23 @@ async fn refused_pick_restores_the_pre_pick_display() {
         ),
         "{text}"
     );
+    assert!(
+        notice_texts(&chat).is_empty(),
+        "the refused pick's notice leaves with it: {:?}",
+        notice_texts(&chat)
+    );
     assert_eq!(
         markers(&chat)
             .iter()
             .filter(|line| line.contains("switched"))
             .count(),
-        2,
-        "only the two queue announcements: {text}"
+        0,
+        "queued picks announce through transient notices, never markers: {text}"
+    );
+    assert_eq!(
+        markers(&chat).len(),
+        1,
+        "only the failure marker remains: {text}"
     );
 }
 
@@ -374,6 +409,11 @@ async fn chained_picks_roll_back_in_submission_order() {
     }
     assert_eq!(chat.pending_model_picks.len(), 3);
     assert_eq!(chat.model, "three/act");
+    assert_eq!(
+        notice_texts(&chat).len(),
+        3,
+        "one transient notice per pick"
+    );
 
     fold_applied(&mut chat, &config, "act", "one/act", Some("refused")).await;
     let overrides = chat.model_overrides.as_ref().expect("re-applied picks");
@@ -384,6 +424,11 @@ async fn chained_picks_roll_back_in_submission_order() {
             .collect::<Vec<_>>(),
         vec!["two/plan", "three/act"],
         "only the refused entry is dropped"
+    );
+    assert_eq!(
+        notice_texts(&chat).len(),
+        2,
+        "the refused pick's notice leaves with it"
     );
     assert_eq!(
         overrides.get(ConfigMode::Plan),
@@ -400,6 +445,11 @@ async fn chained_picks_roll_back_in_submission_order() {
     fold_applied(&mut chat, &config, "plan", "two/plan", None).await;
     fold_applied(&mut chat, &config, "act", "three/act", None).await;
     assert!(chat.pending_model_picks.is_empty());
+    assert!(
+        notice_texts(&chat).is_empty(),
+        "every notice left with its pick: {:?}",
+        notice_texts(&chat)
+    );
     assert_eq!(
         chat.model_overrides
             .as_ref()
@@ -527,10 +577,15 @@ fn queued_picks_keep_submission_order() {
         expected
     );
     assert_eq!(opencoder_session::pending_model_switches(&queue), 0);
+    assert!(
+        markers(&chat).is_empty(),
+        "queued picks create no transcript markers: {:?}",
+        markers(&chat)
+    );
     assert_eq!(
-        markers(&chat).len(),
+        notice_texts(&chat).len(),
         expected.len(),
-        "one announcement per pick"
+        "one transient notice per pick"
     );
     assert_eq!(
         chat.pending_model_picks
@@ -583,4 +638,67 @@ fn commit_display_matches_the_idle_switch_end_state() {
         markers(&chat),
         vec!["[/model] Act switched (session only) \u{2192} openai/act-pick".to_string()]
     );
+}
+
+/// The notices are render-time UI: `flatten_with` shows them below the
+/// transcript (after every block), `flatten_for_copy` omits them entirely,
+/// and both counts fall back once the receipts fold.
+#[test]
+fn pending_notices_render_below_the_transcript_and_never_enter_copy() {
+    let config = config();
+    let queue = ModelSwitchQueue::default();
+    let mut chat = ChatView {
+        agent: "act".into(),
+        model: config.model.clone(),
+        shared_model: config.model.clone(),
+        ..Default::default()
+    };
+    let now = 1_000i64;
+    let with_before = chat.flatten_with(0, now).len();
+    let copy_before = chat.flatten_for_copy(0, now).len();
+
+    queue_session_switch(
+        serde_json::json!({"modes":{"act":{"model":"deepseek/deepseek-chat"}}}),
+        &queue,
+        &mut chat,
+        &config,
+    );
+    chat.pending_config_notice = Some(ratatui::text::Line::from(
+        "[/config] saved \u{2192} x (the next request uses it; the in-flight request finishes on the previous config)",
+    ));
+    let rendered = chat.flatten_with(0, now);
+    assert_eq!(
+        rendered.len(),
+        with_before + 2,
+        "exactly the two transient notices are added"
+    );
+    for line in &rendered[with_before..] {
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(text.contains("the next request uses it"), "{text}");
+    }
+    assert_eq!(
+        chat.flatten_for_copy(0, now).len(),
+        copy_before,
+        "copy mode never shows the notices"
+    );
+    assert_eq!(notice_texts(&chat).len(), 2);
+    assert!(
+        markers(&chat).is_empty(),
+        "neither notice is a transcript marker: {:?}",
+        markers(&chat)
+    );
+
+    // Receipts fold: verdict for the pick, applied reload for the save.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(fold_applied(
+        &mut chat,
+        &config,
+        "act",
+        "deepseek/deepseek-chat",
+        None,
+    ));
+    chat.apply(&SessionEvent::ConfigReloadApplied { error: None });
+    assert!(notice_texts(&chat).is_empty());
+    assert_eq!(chat.flatten_with(0, now).len(), with_before);
+    assert_eq!(chat.flatten_for_copy(0, now).len(), copy_before);
 }

@@ -66,6 +66,11 @@ pub struct PendingModelPick {
     pub(crate) mode: ConfigMode,
     pub(crate) model: String,
     pub(crate) snapshot: DisplaySnapshot,
+    /// The "the next request uses it" hint, shown (via
+    /// [`pending_notice_lines`]) only while this pick waits for the runner's
+    /// verdict: `commit_session_switch` drops the pick — applied or refused —
+    /// so the hint never becomes a transcript marker.
+    pub(crate) notice: Line<'static>,
 }
 
 /// Commit one session-only selection into the display metadata. Shared by the
@@ -83,12 +88,15 @@ fn commit_display(chat: &mut ChatView, config: &Config, mode: ConfigMode, model:
 /// Queue a session-only model selection while a turn runs. The pick goes
 /// straight onto the session's `ModelSwitchQueue` (never the serial worker
 /// command channel, which is only drained between turns): the runner applies
-/// it when the current LLM request completes and announces it through
-/// `SessionEvent::ModelOverrideApplied`, which the UI fold turns into
-/// [`commit_session_switch`]. The display is committed at once — the next
-/// request already uses the pick, so the title must not lag a round behind the
-/// runtime — and the pre-pick snapshot is kept with the pick so a refusal
-/// restores it. Provider edits are refused (they rebuild the client and
+/// it at its next round boundary (after the in-flight request, or before the
+/// next one) and announces it through `SessionEvent::ModelOverrideApplied`,
+/// which the UI fold turns into [`commit_session_switch`]. The display is
+/// committed at once — the next request already uses the pick, so the title
+/// must not lag a round behind the runtime — and the pre-pick snapshot is
+/// kept with the pick so a refusal restores it. The "the next request uses
+/// it" hint travels with the pick as a TRANSIENT notice (see
+/// [`pending_notice_lines`]) instead of a transcript marker, so it fades on
+/// the verdict. Provider edits are refused (they rebuild the client and
 /// belong to the idle `/model` path).
 pub(crate) fn queue_session_switch(
     json: serde_json::Value,
@@ -113,22 +121,59 @@ pub(crate) fn queue_session_switch(
         );
         return;
     };
-    chat.pending_model_picks.push_back(PendingModelPick {
-        mode,
-        model: model.clone(),
-        snapshot: DisplaySnapshot::of(chat),
-    });
-    opencoder_session::queue_model_switch(queue, mode, model.clone());
-    commit_display(chat, config, mode, &model);
-    marker(
-        chat,
+    let notice = Line::from(Span::styled(
         format!(
             "[/model] {} switched (session only) \u{2192} {} (the next request uses it; the in-flight request finishes on the previous model)",
             crate::model_scope::mode_name(mode),
             model
         ),
-        false,
-    );
+        Style::default().fg(theme::accent()),
+    ));
+    chat.pending_model_picks.push_back(PendingModelPick {
+        mode,
+        model: model.clone(),
+        snapshot: DisplaySnapshot::of(chat),
+        notice,
+    });
+    opencoder_session::queue_model_switch(queue, mode, model.clone());
+    commit_display(chat, config, mode, &model);
+}
+
+/// The transient "the next request uses it" hints of the mid-turn `/model`
+/// picks and `/config` save that have not received the runner's verdict yet,
+/// in submission order (config save last). Rendered below the transcript
+/// (`flatten_opts`) and never part of it: each hint disappears exactly when
+/// its receipt folds (`commit_session_switch` removes the pick,
+/// `fold_config_reload_applied` clears the config line), and copy mode
+/// (`flatten_for_copy`) omits the whole region.
+pub(crate) fn pending_notice_lines(chat: &ChatView) -> Vec<Line<'static>> {
+    let mut lines: Vec<Line<'static>> = chat
+        .pending_model_picks
+        .iter()
+        .map(|pick| pick.notice.clone())
+        .collect();
+    if let Some(notice) = &chat.pending_config_notice {
+        lines.push(notice.clone());
+    }
+    lines
+}
+
+/// Fold the runner's verdict for a mid-turn `/config` save. The save was
+/// committed to the display when it queued (`app_loop_model`), so an applied
+/// reload only drops its transient notice; a refusal drops the notice too and
+/// appends the failure marker — the display stays on the saved state until
+/// the turn-boundary reload retries.
+pub(crate) fn fold_config_reload_applied(chat: &mut ChatView, error: Option<String>) {
+    chat.pending_config_notice = None;
+    if let Some(error) = error {
+        marker(
+            chat,
+            format!(
+                "[/config] request-boundary reload failed: {error}; the runtime keeps the previous config until the turn-boundary reload retries"
+            ),
+            true,
+        );
+    }
 }
 
 /// Fold the runner's pick notification: `mode` is the `act`/`plan` wire key,

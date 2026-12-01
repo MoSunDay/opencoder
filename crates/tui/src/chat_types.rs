@@ -307,6 +307,12 @@ pub struct ChatView {
     /// it; a refusal restores the snapshot stored with it. Display-only
     /// bookkeeping, never persisted; a whole-view rebuild starts it empty.
     pub pending_model_picks: VecDeque<PendingModelPick>,
+    /// The "the next request uses it" hint of a mid-turn `/config` save until
+    /// the runner's `ConfigReloadApplied` verdict arrives (`None` then). Like
+    /// the pending picks' notices it is TRANSIENT UI, never a transcript
+    /// marker: an applied reload simply drops it. A whole-view rebuild starts
+    /// it `None`.
+    pub pending_config_notice: Option<Line<'static>>,
 }
 
 /// Locates a `Thinking` block's header line for mouse hit-testing.

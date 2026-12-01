@@ -8,9 +8,12 @@
 //! state optimistically through the same `commit_saved_config` as the idle
 //! path. An ack-free `ReloadConfig` is still queued for the worker as the
 //! turn-boundary reconcile (MCP sync; retry of a refused boundary apply). The
-//! UI loop never waits on the worker. When the command channel cannot take
-//! the reconcile (full or closed) the save, the queue entry and the commit all
-//! stand; only the marker notes that the reconcile is pending.
+//! UI loop never waits on the worker. The "saved" hint is a TRANSIENT notice
+//! (`pending_notice_lines`, rendered below the transcript and cleared by the
+//! runner's `ConfigReloadApplied` verdict), not a transcript marker. When the
+//! command channel cannot take the reconcile (full or closed) the save, the
+//! queue entry and the commit all stand; only the marker notes that the
+//! reconcile is pending.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -18,7 +21,7 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::config_busy_gate_tests::{config, markers, press};
+use super::config_busy_gate_tests::{config, markers, notice_texts, press};
 use super::HOME_TEST_LOCK;
 use crate::app::app_loop::*;
 use crate::chat::ChatView;
@@ -73,8 +76,8 @@ fn reloaded_max_tokens(command: &Option<UiCmd>) -> Option<Option<u64>> {
 
 /// Mid-turn Save: disk is written, the reloaded config is handed to the
 /// session's request-boundary queue, the ack-free `ReloadConfig` reconcile is
-/// queued, the outer config / client commit at once and the marker says when
-/// it applies.
+/// queued, the outer config / client commit at once and a transient notice
+/// (not a marker) says when it applies.
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
 async fn config_generation_save_while_running_writes_disk_queues_reload_and_commits() {
@@ -130,14 +133,23 @@ async fn config_generation_save_while_running_writes_disk_queues_reload_and_comm
         queued[0].is_config_reload(),
         "one config reload, no model pick"
     );
-    let text = markers(&chat).join("\n");
-    assert!(text.contains("[/config] saved"), "{text}");
+    // The "saved" hint is TRANSIENT UI (cleared by `ConfigReloadApplied`),
+    // never a transcript marker.
+    let notices = notice_texts(&chat);
+    assert_eq!(notices.len(), 1, "one transient notice: {notices:?}");
+    assert!(notices[0].contains("[/config] saved"), "{notices:?}");
     assert!(
-        text.contains(
+        notices[0].contains(
             "(the next request uses it; the in-flight request finishes on the previous config)"
         ),
-        "{text}"
+        "{notices:?}"
     );
+    assert!(
+        chat.pending_config_notice.is_some(),
+        "the save notice lives on the chat view"
+    );
+    let text = markers(&chat).join("\n");
+    assert!(!text.contains("[/config] saved"), "{text}");
     assert!(!text.contains("reconcile not queued"), "{text}");
     assert!(!text.contains("busy"), "{text}");
 }
@@ -151,8 +163,9 @@ enum Blocked {
 
 /// The reconcile is best-effort: a full or closed command channel only costs
 /// the turn-boundary pass. The save is on disk, the request-boundary reload is
-/// queued, the outer state is committed and the marker names the missing
-/// reconcile instead of pretending nothing was applied.
+/// queued, the outer state is committed, the transient "saved" notice is shown
+/// and the marker names the missing reconcile instead of pretending nothing
+/// was applied.
 #[allow(clippy::await_holding_lock)]
 async fn run_blocked_queue(blocked: Blocked, expected_detail: &str) {
     let _guard = HOME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -222,9 +235,18 @@ async fn run_blocked_queue(blocked: Blocked, expected_detail: &str) {
             "only the saturating command is in the channel"
         );
     }
+    // The save hint is a transient notice; the reconcile failure is a marker.
+    let notices = notice_texts(&chat);
+    assert_eq!(notices.len(), 1, "one transient notice: {notices:?}");
+    assert!(notices[0].contains("[/config] saved"), "{notices:?}");
+    assert!(
+        notices[0].contains(
+            "(the next request uses it; the in-flight request finishes on the previous config)"
+        ),
+        "{notices:?}"
+    );
     let text = markers(&chat).join("\n");
-    assert!(text.contains("[/config] saved"), "{text}");
-    assert!(text.contains("the next request uses it"), "{text}");
+    assert!(!text.contains("[/config] saved"), "{text}");
     assert!(
         text.contains("turn-boundary reconcile not queued"),
         "{text}"

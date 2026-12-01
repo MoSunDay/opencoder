@@ -29,8 +29,13 @@ Commit: 0abfe0c77
   `RoundBoundary::ModelPick { mode, model }`（`/model` session-only 选择，
   `queue_model_switch`）或 `RoundBoundary::ConfigReload { config, client }`（已落盘的
   `/config` 保存，`queue_config_reload`，client 由前端用与 worker 相同的构造器从 config
-  预建），runner 在 `run_one_llm_call` 返回后（Ok/Err 均调用，Codex harness `run_turn` 后
-  同样）`apply_queued_model_switches` 按提交顺序逐项应用，失败项报告 error、不中断后续项：
+  预建），runner 在**两个 drain 点**调用 `apply_queued_model_switches` 按提交顺序逐项应用（失败项
+  报告 error、不中断后续项）：① `run_one_llm_call` 返回后（Ok/Err 均调用，Codex harness
+  `run_turn` 后同样；覆盖请求在途期间入队的变更）；② `run_loop` 循环顶部、工具执行 / idle
+  drain 之后、`harness::prepare` / 硬限制 / 压缩门 / `sync_request_model` 之前（无请求在途；
+  工具阶段入队的 pick 不再晚一轮生效，压缩簿记与下一次请求同时看到新配置）。两处都先于使用
+  该变更的请求的 `LlmRoundStart` 上报；在途请求始终用它开始时显示的模型 / 生成参数
+  （见 [changelog](../../../features/changelog/2026-12-01/tui-model-pick-applies-before-next-request-and-notice-fades.md)）：
   - model pick 走与空闲 `/model` 相同的持久化路径 `set_mode_model_override` →
     `take_model_switch`（有效模型有变化才发 `ModelSwitch`）→ 发 display-only 的
     `SessionEvent::ModelOverrideApplied { mode, model, error }`；

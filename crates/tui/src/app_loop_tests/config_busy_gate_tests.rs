@@ -48,6 +48,21 @@ pub(super) fn markers(chat: &ChatView) -> Vec<String> {
         .collect()
 }
 
+/// The transient "the next request uses it" notices (`pending_notice_lines`):
+/// rendered below the transcript while the pick / save awaits the runner's
+/// verdict, never transcript markers.
+pub(super) fn notice_texts(chat: &ChatView) -> Vec<String> {
+    crate::model_session_switch::pending_notice_lines(chat)
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect()
+        })
+        .collect()
+}
+
 fn enter() -> KeyEvent {
     KeyEvent::new(KeyCode::Enter, KeyModifiers::empty())
 }
@@ -192,7 +207,8 @@ pub(super) async fn press(
 /// mid-turn); the `n` that confirms it never touches the worker command
 /// channel: the session-only pick lands on the `ModelSwitchQueue`, outer
 /// config / client / display selection stay unchanged until the runner's
-/// `ModelOverrideApplied`, and the marker says when the switch applies.
+/// `ModelOverrideApplied`, and the transient notice (not a marker) says when
+/// the switch applies.
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
 async fn session_only_switch_while_running_is_queued_and_committed_at_once() {
@@ -260,14 +276,28 @@ async fn session_only_switch_while_running_is_queued_and_committed_at_once() {
     );
     assert_eq!(chat.pending_model_picks.len(), 1);
     assert!(!client_changed, "client untouched");
-    let text = markers(&chat).join("\n");
+    // The "switched" hint is TRANSIENT UI (rendered by `flatten_with`), not a
+    // transcript marker: it disappears with the pick once the verdict folds.
+    let notices = notice_texts(&chat);
+    assert_eq!(notices.len(), 1, "one transient notice: {notices:?}");
     assert!(
-        text.contains("[/model] Act switched (session only) \u{2192} deepseek/deepseek-chat"),
-        "{text}"
+        notices[0].contains("[/model] Act switched (session only) \u{2192} deepseek/deepseek-chat"),
+        "{notices:?}"
     );
-    assert!(text.contains("the next request uses it"), "{text}");
-    assert!(!text.contains("Shared"), "{text}");
-    assert!(!text.contains("busy"), "{text}");
+    assert!(
+        notices[0].contains("the next request uses it"),
+        "{notices:?}"
+    );
+    assert!(!notices[0].contains("Shared"), "{notices:?}");
+    assert!(
+        markers(&chat).is_empty(),
+        "a queued pick creates no marker: {:?}",
+        markers(&chat)
+    );
+    assert!(
+        !notices.iter().any(|line| line.contains("busy")),
+        "{notices:?}"
+    );
 
     // Idle again: the very same keystrokes go through to the worker, and the
     // queue stays untouched.
@@ -365,9 +395,25 @@ async fn shared_save_while_running_writes_disk_queues_and_commits() {
     assert_eq!(outer.model, "openai/after", "outer config commits at once");
     assert!(client_changed, "the outer client is rebuilt");
     assert_eq!(chat.model, "openai/after", "the title follows at once");
+    // Mid-turn saves commit the display at once and show a TRANSIENT notice
+    // (cleared by the runner's `ConfigReloadApplied`), not a marker.
+    let notices = notice_texts(&chat);
+    assert_eq!(notices.len(), 1, "one transient notice: {notices:?}");
+    assert!(notices[0].contains("[/config] saved"), "{notices:?}");
+    assert!(
+        notices[0].contains("the next request uses it"),
+        "{notices:?}"
+    );
+    assert!(
+        !notices.iter().any(|line| line.contains("busy")),
+        "{notices:?}"
+    );
+    assert!(
+        chat.pending_config_notice.is_some(),
+        "the save notice lives on the chat view"
+    );
     let text = markers(&chat).join("\n");
-    assert!(text.contains("[/config] saved"), "{text}");
-    assert!(text.contains("the next request uses it"), "{text}");
+    assert!(!text.contains("[/config] saved"), "{text}");
     assert!(!text.contains("busy"), "{text}");
 }
 

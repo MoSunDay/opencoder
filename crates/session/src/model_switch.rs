@@ -1,8 +1,12 @@
 //! Round-boundary change queue: a frontend hands over session-only
 //! `(mode, model)` picks and persisted config reloads while a turn runs and
-//! the runner applies them at the next completed LLM round. The handle is
-//! plain shared state, so a frontend never needs the serial worker command
-//! channel (which is only drained between turns).
+//! the runner applies them at the next round boundary. Two drain points
+//! guarantee "the next request uses it": right after the in-flight LLM
+//! request completes (picks queued while it streamed) and again at the loop
+//! top before the next request is built (picks queued during tool execution
+//! or the idle drain). The handle is plain shared state, so a frontend never
+//! needs the serial worker command channel (which is only drained between
+//! turns).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -12,10 +16,11 @@ use opencoder_llm::ChatStream;
 
 use crate::{runner::SessionEvent, SessionState};
 
-/// One change queued while a turn runs. The runner applies it after the
-/// current LLM request completes, so that request keeps the model and the
-/// generation parameters the display showed when it started, and every later
-/// request observes the change.
+/// One change queued while a turn runs. The runner applies it at one of its
+/// two round boundaries (after the in-flight request completes, or right
+/// before the next request is built), so that request keeps the model and
+/// the generation parameters the display showed when it started, and every
+/// later request observes the change.
 pub enum RoundBoundary {
     /// A session-only `/model` pick for one mode.
     ModelPick { mode: ConfigMode, model: String },
@@ -49,8 +54,9 @@ impl RoundBoundary {
 #[derive(Clone, Default)]
 pub struct ModelSwitchQueue(Arc<Mutex<VecDeque<RoundBoundary>>>);
 
-/// Append one session-only model pick. The runner applies it after the
-/// current LLM round.
+/// Append one session-only model pick. The runner applies it at the next
+/// round boundary (after the in-flight request completes, or before the next
+/// request is built).
 pub fn queue_model_switch(queue: &ModelSwitchQueue, mode: ConfigMode, model: impl Into<String>) {
     if let Ok(mut pending) = queue.0.lock() {
         pending.push_back(RoundBoundary::ModelPick {
@@ -60,8 +66,9 @@ pub fn queue_model_switch(queue: &ModelSwitchQueue, mode: ConfigMode, model: imp
     }
 }
 
-/// Append one persisted config reload. The runner applies it after the
-/// current LLM round; `client` must already be built from `config`.
+/// Append one persisted config reload. The runner applies it at the next
+/// round boundary (after the current LLM request, or before the next one);
+/// `client` must already be built from `config`.
 pub fn queue_config_reload(queue: &ModelSwitchQueue, config: Config, client: Arc<dyn ChatStream>) {
     if let Ok(mut pending) = queue.0.lock() {
         pending.push_back(RoundBoundary::ConfigReload {

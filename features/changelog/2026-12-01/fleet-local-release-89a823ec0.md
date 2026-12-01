@@ -92,6 +92,16 @@ Commit: 89a823ec0
   `.rollback-aside-20261201214941` 并恢复 `.pre-deploy-20261201214941` 快照——**会丢弃换装后的
   执行记录**，仅在确需回到换装时刻数据状态时使用；18081 数据快照仅在需要时恢复。
 
+## 收尾（记录提交后）
+
+- 18081 token 收敛（本轮遗留可选项落地）：`ExecStart` 的 `--token ${OPENCODER_SERVER_TOKEN}` 改为
+  `--token-file /data2/cg-llm/.opencoder/server-18081.token`（600 / oc-cg 属主，由同目录既有
+  `token.env` 生成，内容不落记录），进程参数不再暴露 token 明文，与 18080 / 8091 的
+  `--token-file` 形态一致；其余单元属性不变，`EnvironmentFile` 属性刻意保留（如需回退 `--token`
+  形态可直接重建）。重建后 active、带 token 探测 `0.1.1 (89a823ec0)` / protocol 10、挂靠节点
+  cg-llm 自动重连并 idle、journal 0 error/panic。回滚预案中 18081 的「按原属性重建」自此指
+  token-file 形态。
+
 ## 遗留
 
 - **main 自 `4028bce03` 干净构建必失败**（并行会话提交引用未入库的 `bg.rs`）——修复归属该并行
@@ -99,7 +109,7 @@ Commit: 89a823ec0
   main 可构建后由该会话把 `d53d3f17f` 内容并入其自身历史即可消解。
 - 主工作区仍有并行会话的活跃未提交改动（tui / session / scripts 及未跟踪 `bg.rs` 等）——本轮
   发布基线以 worktree 干净状态保证；并行改动不在本次发布内容中。
-- 发布 worktree `/root/opencoder/.git/rel-d53d3f17f` 在本记录提交后移除（分支已保活）。
+- 发布 worktree `/root/opencoder/.git/rel-d53d3f17f` 已移除（分支 `release-hotfix-spa-copy-strip` 保活）。
 - 未换装 TUI / CLI / 节点 agent（见上）。
 
 ## 测试覆盖

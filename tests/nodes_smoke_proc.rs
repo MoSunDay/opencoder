@@ -8,7 +8,7 @@
 //! (`OPENCODER_SMOKE_PORT`, avoids colliding with parallel tests) and a
 //! scripted loopback LLM stub from `tests/support`
 //! (`OPENCODER_SMOKE_LLM_BASE`, so checkpoint 3 reaches `idle` in seconds
-//! instead of waiting out the LLM client's ~8.5 min pre-stream retry budget
+//! instead of waiting out the LLM client's ~28.5 min pre-stream retry budget
 //! against an unreachable provider), enforces an outer watchdog timeout (the
 //! script's internal curl polls never time out on their own), and verifies
 //! the success marker plus the stub's receipt of the node's model request.

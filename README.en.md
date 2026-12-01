@@ -208,7 +208,7 @@ OpenCoder is a Cargo workspace with layered dependencies. Its crates are grouped
 
 - **`Store` trait** (`crates/store/src/store.rs`) — unified CRUD for sessions, events, subagent tasks, and workbench domain tables; the only seam for swapping persistence.
 - **`ChatStream` trait** (`crates/llm/src/stream.rs`) — implemented by both `ChatClient` (real) and `MockChatClient`, enabling zero-token deterministic testing of the session runtime.
-- **drain semantics** (`crates/session/src/runner/mod.rs::run_loop`) — promotes steer at every turn boundary; when idle it consumes exactly one queued item; a doom-loop guard (`DOOM_THRESHOLD=20`) breaks consecutive empty turns.
+- **drain semantics** (`crates/session/src/runner/mod.rs::run_loop`) — promotes steer at every turn boundary; when idle it consumes exactly one queued item; a doom-loop guard (`DOOM_THRESHOLD=30`) trips on consecutive identical tool calls.
 
 ## 📖 Command Reference
 

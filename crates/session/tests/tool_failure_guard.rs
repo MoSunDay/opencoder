@@ -1,7 +1,7 @@
 //! Integration tests for the tool-failure threshold guard.
 //!
-//! NOTE: the pre-existing doom-loop guard (`DOOM_THRESHOLD=20`) keys on the
-//! `name:input` signature and fires on 20 identical signatures *before* tool
+//! NOTE: the pre-existing doom-loop guard (`DOOM_THRESHOLD=30`) keys on the
+//! `name:input` signature and fires on 30 identical signatures *before* tool
 //! execution. To isolate the tool-failure guard, every fixture below uses a
 //! distinct `input` per call (so the doom signature differs each turn) while
 //! keeping the same tool *name* (so the per-name consecutive-failure counter

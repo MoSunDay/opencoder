@@ -18,8 +18,8 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Total pre-stream connection attempts (1 initial + 9 retries).
-pub const MAX_ATTEMPTS: u8 = 10;
+/// Total pre-stream connection attempts (1 initial + 14 retries).
+pub const MAX_ATTEMPTS: u8 = 15;
 
 /// Total mid-stream attempts (1 initial + 2 retries). Capped low because each
 /// retry discards the partial response and regenerates it from scratch, so the
@@ -28,7 +28,10 @@ pub const MAX_STREAM_ATTEMPTS: u8 = 3;
 
 /// Base backoff in ms; actual delay is `BASE_BACKOFF_MS * 2^(attempt-1)` plus
 /// up to 250 ms jitter, giving roughly 0.5/1/2/4/8/16/32/64/128/256 s between
-/// attempts 1-10, clamped to [`BACKOFF_MAX_MS`].
+/// attempts 1-10 (the doubling portion of the [`MAX_ATTEMPTS`] budget). The
+/// next doubling (512 s, computed for attempt 11 onward) exceeds
+/// [`BACKOFF_MAX_MS`], so attempts 11-15 each wait the 5-minute ceiling — the
+/// jitter is clamped too, so a single wait never exceeds it.
 const BASE_BACKOFF_MS: u64 = 500;
 
 /// Hard ceiling on a single wait between attempts (5 minutes). Applies both to
@@ -210,7 +213,9 @@ mod tests {
     }
 
     /// The backoff curve doubles each attempt: 0.5/1/2/4/8/16/32/64/128/256 s
-    /// for attempts 1-10 (the full [`MAX_ATTEMPTS`] budget).
+    /// for attempts 1-10, the doubling portion of the [`MAX_ATTEMPTS`] budget.
+    /// Attempts 11-15 would double past 512 s, so each is clamped to
+    /// [`BACKOFF_MAX_MS`] instead.
     #[test]
     fn backoff_millis_doubles_each_attempt() {
         let expected = [
@@ -219,16 +224,25 @@ mod tests {
         for (idx, ms) in expected.iter().enumerate() {
             assert_eq!(backoff_millis(idx as u8 + 1), *ms, "attempt {}", idx + 1);
         }
-        assert_eq!(MAX_ATTEMPTS, 10);
+        assert_eq!(MAX_ATTEMPTS, 15);
+        // Every remaining in-budget attempt sits at the 5-minute ceiling.
+        for attempt in 11..=MAX_ATTEMPTS {
+            assert_eq!(
+                backoff_millis(attempt),
+                BACKOFF_MAX_MS,
+                "attempt {attempt} must be clamped to the ceiling"
+            );
+        }
         assert_eq!(MAX_STREAM_ATTEMPTS, 3);
     }
 
-    /// A single wait never exceeds [`BACKOFF_MAX_MS`] (5 minutes), even far
-    /// beyond the budget or at the extreme of the attempt counter.
+    /// A single wait never exceeds [`BACKOFF_MAX_MS`] (5 minutes): this holds
+    /// for the in-budget attempts past the doubling portion (11-15), for
+    /// attempts far beyond the budget, and at the extreme of the counter.
     #[test]
     fn backoff_is_capped_at_five_minutes() {
         assert_eq!(BACKOFF_MAX_MS, 300_000);
-        for attempt in [11u8, 12, 20, u8::MAX] {
+        for attempt in [11u8, 12, 13, 14, 15, 16, 20, u8::MAX] {
             assert_eq!(
                 backoff_millis(attempt),
                 BACKOFF_MAX_MS,

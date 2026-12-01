@@ -109,8 +109,9 @@ echo "== starting worker node '${NODE_NAME}' (opencoder-agent) =="
 # this machine's global config. With the wrapper-injected stub the run
 # completes (`idle`). Without it an unreachable loopback provider is used:
 # checkpoint 3 then accepts `error` as terminal, but only after the LLM
-# client's full pre-stream retry budget (MAX_ATTEMPTS = 10, ~8.5 min of
-# backoff) has elapsed, so the poll window is widened accordingly.
+# client's full pre-stream retry budget (MAX_ATTEMPTS = 15, ~28.5 min of
+# backoff) has elapsed — far beyond this script's poll window, so inject a
+# stub via OPENCODER_SMOKE_LLM_BASE for a deterministic run.
 LLM_BASE="${OPENCODER_SMOKE_LLM_BASE:-http://127.0.0.1:9/v1}"
 if [ -z "${OPENCODER_SMOKE_LLM_BASE:-}" ]; then
   echo "== no OPENCODER_SMOKE_LLM_BASE: the run ends in 'error' after the LLM retry budget =="

@@ -208,7 +208,7 @@ OpenCoder 是一个依赖分层的 Cargo workspace。主要 crate 按职责分�
 
 - **`Store` trait**（`crates/store/src/store.rs`）— 会话、事件、子代理任务及各工作台域表的统一 CRUD，切换存储实现的唯一接缝。
 - **`ChatStream` trait**（`crates/llm/src/stream.rs`）— `ChatClient` 与 `MockChatClient` 共同实现，使 session 运行时可零 token 确定性测试。
-- **drain 语义**（`crates/session/src/runner/mod.rs::run_loop`）— 每个 turn 边界提升 steer；idle 时消费恰好一条 queue；doom-loop 守卫（`DOOM_THRESHOLD=20`）打破连续空 turn。
+- **drain 语义**（`crates/session/src/runner/mod.rs::run_loop`）— 每个 turn 边界提升 steer；idle 时消费恰好一条 queue；doom-loop 守卫（`DOOM_THRESHOLD=30`）熔断连续相同的工具调用。
 
 ## 📖 命令参考
 

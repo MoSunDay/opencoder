@@ -1,6 +1,6 @@
 //! Bug 13 regression: a mid-run turn-cancel must clear the doom-loop signature
 //! deque so stale pre-cancel tool repetitions do not false-trip the doom guard
-//! (`DOOM_THRESHOLD = 20`) after the loop resumes.
+//! (`DOOM_THRESHOLD = 30`) after the loop resumes.
 //!
 //! The doom deque is local to `run_loop` and not directly observable, so this
 //! is a differential test over one `run` call. A custom `ChatStream` returns
@@ -26,11 +26,11 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-/// Identical `bash` turns before the cancel; must satisfy `0 < K_PRE < 20`.
-const K_PRE: usize = 15;
+/// Identical `bash` turns before the cancel; must satisfy `0 < K_PRE < 30`.
+const K_PRE: usize = 20;
 /// Identical `bash` turns after the cancel; must satisfy
-/// `M_POST < 20` and `K_PRE + M_POST > 20` so the buggy path would trip.
-const M_POST: usize = 10;
+/// `M_POST < 30` and `K_PRE + M_POST > 30` so the buggy path would trip.
+const M_POST: usize = 20;
 /// 0-based index of the `chat_stream` call that fires `turn_cancel`.
 const CANCEL_AT: usize = K_PRE;
 /// 0-based index of the final text-only turn ending the loop.

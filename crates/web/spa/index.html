@@ -5,19 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="./static/favicon.png" />
     <title>Opencoder 舰队控制台</title>
-    <script>
-      // Pre-paint theme mode: the stylesheet switches on <html data-theme>, so
-      // the persisted dark mode (localStorage `oc_theme_mode`, JSON-serialized
-      // by shell/themeMode.js) is applied before the first paint to avoid a
-      // light flash. Any storage failure leaves the default (light).
-      try {
-        if (JSON.parse(localStorage.getItem('oc_theme_mode')) === 'dark') {
-          document.documentElement.setAttribute('data-theme', 'dark');
-        }
-      } catch (error) {
-        /* storage unavailable: stay light */
-      }
-    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -708,7 +708,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
               style={{
                 position: 'absolute', bottom: '100%', left: 0, right: 0, marginBottom: 4,
                 background: 'var(--oc-panel-bg)', border: '1px solid var(--oc-border)', borderRadius: 8,
-                boxShadow: 'var(--oc-shadow-floating)', zIndex: 20,
+                boxShadow: '0 4px 16px rgba(0,0,0,0.08)', zIndex: 20,
                 maxHeight: 264, overflow: 'auto',
               }}
             >

@@ -191,24 +191,6 @@ describe('App shell landmarks (antd 6 under jsdom)', () => {
     expect(await screen.findByText('Opencoder Fleet · 登录')).toBeTruthy();
   });
 
-  it('flips the theme mode from the Header toggle: attribute and storage follow', async () => {
-    installFetchRouter({ authEnabled: false });
-    localStorage.removeItem('oc_theme_mode');
-    await mountApp();
-    expect(await screen.findByText('暂无 Opencoder 节点')).toBeTruthy();
-    // Light is the default; the switch sits first in the header side block.
-    expect(document.documentElement.dataset.theme).toBe('light');
-    const toggle = screen.getByRole('button', { name: '切换到深色主题' });
-    expect(toggle.closest('.fleet-header-side').firstElementChild).toBe(toggle);
-    fireEvent.click(toggle);
-    expect(document.documentElement.dataset.theme).toBe('dark');
-    expect(localStorage.getItem('oc_theme_mode')).toBe('"dark"');
-    expect(screen.queryByRole('button', { name: '切换到深色主题' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '切换到浅色主题' }));
-    expect(document.documentElement.dataset.theme).toBe('light');
-    expect(localStorage.getItem('oc_theme_mode')).toBe('"light"');
-  });
-
 
   it('does not render privileged navigation before identity confirmation', async () => {
     let reply;

@@ -66,7 +66,7 @@ Execution is split by node: the Server owns scheduling and global definitions, w
 - **Server control plane** — `opencoder-server`: Web console, auth and users/tokens, global definitions, execution index, scheduling, resource admission, cron, drain, and smooth release; see [Agent Platform](features/platform/agent-platform/index.md).
 - **Node execution plane** — `opencoder-agent`: stable Host + versioned Runtime, Bearer WS registration/heartbeat, capability declaration, execution journal, and result uplink; run details stay on the node.
 - **Scheduling and recovery** — admission and capability checks, node selection, resource requests, capacity health, result lookup by execution ID, interrupt/recovery, and smooth-release signals.
-- **Web console** — chat with SSE replay, all executions, schedules, DAG canvas, Brain run history, projects/tags, TODOs, Teams, Agent chat and configuration, five Ontology pages, nodes, and user permissions; light/dark themes.
+- **Web console** — chat with SSE replay, all executions, schedules, DAG canvas, Brain run history, projects/tags, TODOs, Teams, Agent chat and configuration, five Ontology pages, nodes, and user permissions.
 - **Management CLI** — `opencoder-cli` covers health/ready/drain, exec, session, nodes, dag, todo, project, brain, ontology, teams, agents, schedule, storage, and raw; one JSON document on stdout with stable exit codes.
 
 ### 🔀 Orchestration & workflows

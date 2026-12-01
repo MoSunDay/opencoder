@@ -66,7 +66,7 @@ OpenCoder 是一个完全独立、从零实现的 Rust 原生编码代理。`ope
 - **Server 控制面** — `opencoder-server`：Web 控制台、认证与用户/Token、全局定义、执行索引、调度、资源准入、cron、drain 与平滑发布；细节见 [Agent 调度平台](features/platform/agent-platform/index.md)。
 - **节点执行面** — `opencoder-agent`：稳定 Host + 版本化 Runtime、Bearer WS 注册/心跳、能力声明、执行日志与结果回传；运行明细保存在节点。
 - **调度与恢复** — 执行准入与能力校验、节点选择、资源请求、容量健康、按执行 ID 查询结果、中断/恢复与平滑发布信号。
-- **Web 控制台** — 会话聊天与 SSE 回放、全部执行、定时任务、DAG 画布、Brain 运行历史、项目/Tag、TODO、Team、Agent 会话与配置、Ontology 五页、节点与用户权限；支持浅/深色主题。
+- **Web 控制台** — 会话聊天与 SSE 回放、全部执行、定时任务、DAG 画布、Brain 运行历史、项目/Tag、TODO、Team、Agent 会话与配置、Ontology 五页、节点与用户权限。
 - **管理 CLI** — `opencoder-cli` 覆盖 health/ready/drain、exec、session、nodes、dag、todo、project、brain、ontology、teams、agents、schedule、storage 与 raw；stdout 单 JSON、稳定退出码。
 
 ### 🔀 编排与工作流

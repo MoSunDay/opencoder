@@ -1,5 +1,8 @@
 # SPA：浅色 / 深色主题可配置切换（默认浅色），去掉 Tag 页全局作用域说明文案
 
+> **已回滚**：服务端 Web 控制台的主题改动已于 2026-12-01 完整回滚，恢复主题改动之前的原版外观（单套浅色 antd 主题配置 + 原始 `app.css`，无 `--oc-*` token、无主题切换），见 [server-web-theme-rollback.md](../2026-12-01/server-web-theme-rollback.md)。
+> 以下保留当时的变更记录原文。
+
 一句话：控制台主题从「只有深色」变为浅色 / 深色双模式——首次访问为浅色，头部新增切换按钮，选择以
 `oc_theme_mode` 持久化并在首帧前由 `index.html` 内联脚本写到 `<html data-theme>`（无闪白 / 闪黑）；
 antd 配置按模式由 `buildTheme(mode)` 生成，`--oc-*` token 以 `:root`（浅色）+ `:root[data-theme="dark"]`

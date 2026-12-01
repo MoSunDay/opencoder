@@ -19,9 +19,6 @@ const DRIFT = process.argv.includes('--drift');
 const PORT = Number(arg('port', '0'));
 const SHOTS = arg('shots', '/tmp/uitest/responsive');
 const ONLY = arg('only', '');
-// Theme mode to seed (light | dark); the SPA persists it in localStorage
-// as a JSON string (src/shell/themeMode.js) and applies it before paint.
-const THEME = arg('theme', 'light') === 'dark' ? 'dark' : 'light';
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const { serve, bundleProvenance, runDriftCheck } = require('./ui/responsive/services')(REPO, TOKEN);
 const { labels, clickLabel, checkPage, pagesOf, pickPage } = require('./ui/responsive/probes')({ SHOTS, SEGMENT, SELECT, OPTIONS, TABS });
@@ -65,11 +62,10 @@ async function main() {
   let failed = false;
   try {
     await page.goto(base, { waitUntil: 'domcontentloaded' });
-    await page.evaluate(({ tok, theme }) => {
+    await page.evaluate((tok) => {
       localStorage.setItem('oc_token', tok);
       localStorage.setItem('oc_base', '');
-      localStorage.setItem('oc_theme_mode', JSON.stringify(theme));
-    }, { tok: TOKEN, theme: THEME });
+    }, TOKEN);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector(WIDTH < 768 ? '.fleet-mobile-nav' : '#fleet-page-menu', { timeout: 15000 });
     await pause(1200);
@@ -127,7 +123,7 @@ async function main() {
     const expected = NAV_CATEGORIES.flatMap((category) => category.items.map((item) => `${category.label}/${item.menu}`));
     if (!ONLY && (visited.length !== expected.length || expected.some((name) => !visited.includes(name)))) throw new Error('navigation coverage is incomplete');
     if (srv.fixtureMisses.length) throw new Error(`unhandled fixture requests: ${srv.fixtureMisses.join(', ')}`);
-    const receipt = { passed: !failed, viewport: { width: WIDTH, height: HEIGHT }, theme: THEME, visited, measurements: results, fixture_misses: srv.fixtureMisses, page_errors: pageErrors };
+    const receipt = { passed: !failed, viewport: { width: WIDTH, height: HEIGHT }, visited, measurements: results, fixture_misses: srv.fixtureMisses, page_errors: pageErrors };
     require('node:fs').writeFileSync(path.join(SHOTS, 'receipt.json'), JSON.stringify(receipt, null, 2));
   } finally {
     if (!KEEP) await browser.close();

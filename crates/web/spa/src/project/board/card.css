@@ -10,7 +10,7 @@
 .project-board-empty { display: grid; place-items: center; min-height: 108px; border: 1px dashed var(--oc-border-strong); border-radius: 8px; color: var(--oc-text-tertiary); font-size: 12px; }
 .project-todo-card { margin-bottom: 12px; min-width: 0; }
 .project-todo-card:last-child { margin-bottom: 0; }
-.project-task-card.ant-card { border: 1px solid var(--oc-border); border-radius: 10px; box-shadow: var(--oc-shadow-panel); transition: border-color .15s, box-shadow .15s; }
+.project-task-card.ant-card { border: 1px solid var(--oc-border); border-radius: 10px; box-shadow: 0 1px 3px rgba(16, 24, 40, 0.04); transition: border-color .15s, box-shadow .15s; }
 .project-task-card.ant-card:hover, .project-task-card.ant-card:focus-within { border-color: var(--oc-border-strong); box-shadow: var(--oc-shadow-panel); }
 .project-task-card.ant-card .ant-card-body { display: grid; gap: 12px; padding: 14px; min-width: 0; }
 .project-card-heading { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }

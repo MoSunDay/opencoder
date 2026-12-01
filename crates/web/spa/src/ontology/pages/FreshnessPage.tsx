@@ -18,7 +18,7 @@ function FreshnessContent({ env, canManage }: { env: string; canManage: boolean 
   const [tab, setTab] = useState("policies");
   const [focusRunId, setFocusRunId] = useState<string>();
   return <div className="admin-content">
-    <Tabs activeKey={tab} onChange={(key) => guard.run(() => setTab(key))} items={[
+    <Tabs className="ontology-tabs" activeKey={tab} onChange={(key) => guard.run(() => setTab(key))} items={[
       { key: "policies", label: "策略", children: <PolicyTable env={env} canManage={canManage}
         onTriggered={(runId) => { setFocusRunId(runId); setTab("runs"); }} /> },
       { key: "runs", label: "运行", children: <RunsTable env={env} canManage={canManage} focusRunId={focusRunId} /> },

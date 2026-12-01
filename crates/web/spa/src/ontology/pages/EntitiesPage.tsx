@@ -59,8 +59,8 @@ function EntitiesContent({ env, canManage }: { env: string; canManage: boolean }
       action={<Button loading={loadingMore} onClick={resume}>继续</Button>} /> : null}
     {!error && catalogError ? <Alert type="warning" showIcon message="目录信息加载失败" description={catalogError}
       action={<Button onClick={retryCatalog}>重试</Button>} /> : null}
-    <Tabs activeKey={tab} onChange={(key) => guard.run(() => setTab(key))} items={[
-      { key: "entities", label: "实体", children: <DataTable<Entity> scroll={{ x: 760 }} headerTitle="全部实体"
+    <Tabs className="ontology-tabs" activeKey={tab} onChange={(key) => guard.run(() => setTab(key))} items={[
+      { key: "entities", label: "实体", children: <DataTable<Entity> scroll={{ x: 760 }}
         rowKey="id" search={false} loading={loading} dataSource={visible}
         pagination={{ current: page, pageSize: 20, onChange: setPage, showSizeChanger: false }}
         options={{ reload: () => reload() }}

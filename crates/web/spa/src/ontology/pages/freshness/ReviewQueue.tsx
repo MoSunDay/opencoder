@@ -56,7 +56,7 @@ export default function ReviewQueue({ env, canManage }: { env: string; canManage
       action={<Button onClick={() => void detail.reload()}>重试</Button>} /> : null}
     <Select aria-label="选择运行" style={{ minWidth: 360 }} value={runId} onChange={setRunId} placeholder="选择要评审的运行"
       options={runList.map((run) => ({ value: run.id, label: `${formatRunTime(run.created_at)} · ${RUN_STATUS_LABELS[run.status]} · 成功 ${run.stats.succeeded}` }))} />
-    <DataTable<FreshnessRunItem> scroll={{ x: 820 }} headerTitle={runId ? `待评审候选 · ${runId}` : "待评审候选"}
+    <DataTable<FreshnessRunItem> scroll={{ x: 820 }}
       rowKey="entity_id" search={false} loading={detail.loading} dataSource={candidates}
       pagination={false} options={{ reload: () => detail.reload() }}
       locale={{ emptyText: <Empty description={runId ? "该运行暂无可评审的候选" : "请先选择运行"} /> }}
@@ -76,7 +76,7 @@ export default function ReviewQueue({ env, canManage }: { env: string; canManage
             onClick={() => { setComment(""); setRejecting(item); }}>驳回</Button> : null}
         </Space> },
       ]} />
-    <DataTable<FreshnessReview> headerTitle="评审记录" rowKey="id" search={false} loading={detail.loading}
+    <DataTable<FreshnessReview> rowKey="id" search={false} loading={detail.loading}
       dataSource={reviews} pagination={{ pageSize: 10, showSizeChanger: false }} options={{ reload: () => detail.reload() }}
       columns={[
         { title: "判定", width: 90, render: (_, review) => review.verdict === "approve" ? <Tag color="green">通过</Tag> : <Tag color="red">驳回</Tag> },

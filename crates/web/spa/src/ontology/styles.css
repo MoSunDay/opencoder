@@ -4,6 +4,12 @@
 .admin-filters .ant-input-affix-wrapper { width: 260px; max-width: 100%; }
 .admin-filters .ant-select { min-width: 140px; }
 .admin-content { min-width: 0; }
+/* Tabs 与图谱页（.graph-workspace）同款：导航条紧贴内容，窄屏收紧标签留白。 */
+.oc-page .ontology-tabs .ant-tabs-nav { margin-bottom: 8px; }
+@media (max-width: 767px) {
+  .oc-page .ontology-tabs .ant-tabs-nav { margin-bottom: 6px; }
+  .oc-page .ontology-tabs .ant-tabs-tab { padding-block: 8px; }
+}
 @media (max-width: 575px) {
   .oc-page .admin-content .ant-card-body { padding: 12px; }
   .admin-filters { gap: 8px; }

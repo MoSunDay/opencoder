@@ -42,7 +42,7 @@ function RelationshipTypesContent({ env, canManage }: { env: string; canManage: 
   const open = (id: string) => guard.run(() => setSelectedId(id));
   return <div className="admin-content">
     {resource.error ? <Alert type="error" showIcon message="关系类型加载失败" description={resource.error} action={<Button onClick={() => void resource.reload()}>重试</Button>} /> : null}
-    <DataTable<RelationshipType> headerTitle="关系类型" rowKey="id" search={false} dataSource={visible} loading={resource.loading} scroll={{ x: 840 }}
+    <DataTable<RelationshipType> rowKey="id" search={false} dataSource={visible} loading={resource.loading} scroll={{ x: 840 }}
       pagination={{ current: page, pageSize: 20, onChange: setPage, showSizeChanger: false }} options={{ reload: () => resource.reload() }}
       tableExtraRender={() => <ListFilters query={query} status={status} count={visible.length} onQuery={setQuery} onStatus={setStatus} />}
       toolBarRender={() => canManage ? [<RelationshipTypeForm key={env} env={env} types={types} onSaved={resource.reload} />] : []}

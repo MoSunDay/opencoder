@@ -77,7 +77,7 @@ export default function PolicyTable({ env, canManage, onTriggered }: Props) {
   return <div>
     {resource.error ? <Alert type="error" showIcon message={resource.data ? "更新失败，当前显示上次结果" : "策略加载失败"} description={resource.error}
       action={<Button onClick={() => void resource.reload()}>重试</Button>} /> : null}
-    <DataTable<FreshnessPolicy> scroll={{ x: 900 }} headerTitle="全部保鲜策略" rowKey="id" search={false}
+    <DataTable<FreshnessPolicy> scroll={{ x: 900 }} rowKey="id" search={false}
       loading={resource.loading} dataSource={visible}
       pagination={{ current: page, pageSize: 20, onChange: setPage, showSizeChanger: false }}
       options={{ reload: () => resource.reload() }}

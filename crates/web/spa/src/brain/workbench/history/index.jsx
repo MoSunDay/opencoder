@@ -6,8 +6,7 @@ import './style.css';
 export function RunHistory({ history, onOpen }) {
   const { rows, page, next, loading, error, load } = history;
   return <section className="brain-history" aria-label="运行历史">
-    <div className="brain-history-toolbar"><Typography.Text type="secondary">按创建时间倒序 · 每次执行独立记录</Typography.Text>
-      <Button aria-label="刷新运行" loading={loading} onClick={() => load()}>刷新运行</Button></div>
+    <div className="brain-history-toolbar"><Button aria-label="刷新运行" loading={loading} onClick={() => load()}>刷新运行</Button></div>
     {error && <Alert type="error" showIcon title={error} action={<Button aria-label="重试" onClick={() => load()}>重试</Button>} />}
     <Table rowKey="id" loading={loading} dataSource={rows} pagination={false} scroll={{ x: 760 }} columns={[
       { title: '执行计划', key: 'plan', width: 380, render: (_, row) => <div className="brain-history-identity">

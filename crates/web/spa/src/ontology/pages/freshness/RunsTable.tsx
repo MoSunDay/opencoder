@@ -64,7 +64,7 @@ export default function RunsTable({ env, focusRunId }: { env: string; canManage:
   return <div>
     {resource.error ? <Alert type="error" showIcon message={resource.data ? "更新失败，当前显示上次结果" : "运行加载失败"} description={resource.error}
       action={<Button onClick={() => void resource.reload()}>重试</Button>} /> : null}
-    <DataTable<FreshnessRun> scroll={{ x: 860 }} headerTitle="最近运行" rowKey="id" search={false}
+    <DataTable<FreshnessRun> scroll={{ x: 860 }} rowKey="id" search={false}
       loading={resource.loading} dataSource={items}
       pagination={{ current: page, pageSize: 20, onChange: setPage, showSizeChanger: false }}
       options={{ reload: () => resource.reload() }}

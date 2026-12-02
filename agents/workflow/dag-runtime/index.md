@@ -36,8 +36,16 @@ Server 不链接此运行时。
 取 `<rootfs_dir>/usr/bin`。Agent 步骤的 Codex 须安装在宿主映射路径（`/usr/...`）或运行器目录（`/run/opencoder/bin/...`）。
 已移除：`sandbox/oci.rs`、`sandbox/rootfs.rs`、`codex/bundle.rs` 与 `dag prepare-rootfs` CLI。
 - [prepare-dag-rootfs.sh](../../../scripts/prepare-dag-rootfs.sh) — 运行器镜像制备：构建并拷贝三个运行器到 `<out>/usr/bin`（即 `dag.runners_dir`）
+
 - [tests/](../../../crates/dag-runtime/tests/sandbox_environment.rs) — 沙箱、preflight 与 run_loop 集成测试
 - [runc_scheduling/main.py](../../../scripts/acceptance/runc_scheduling/main.py) — 两节点验收（`DAG_TEST_SANDBOX` 钉 `runc` / `clone3` 后端）
+
+## 测试环境操作序
+仓库改动后跑原生 e2e 前：先 `scripts/prepare-dag-rootfs.sh target/<profile>/dag-rootfs` 重建运行器镜像，
+再 `cargo build --workspace --bins` 刷新 workspace 可执行文件——夹具按 build-info 比对并拒绝陈旧镜像或
+陈旧 sibling 可执行文件（fail-fast 提示见 `dag-runtime/tests/support/container.rs` 与 worker `tests/support/mod.rs`）。
+后端由 `DAG_TEST_SANDBOX=runc|auto|clone3` 选择（缺省 `runc`）；断言 clone3 形态的夹具
+（如 bundle 首挂载为 tmpfs `/`）须以 `auto`（内核/euid 支持时解析 clone3）或 `clone3` 运行。
 
 ## 相关
 - [sandbox/codex](../../../crates/dag-runtime/src/sandbox/codex/mod.rs) 将固定的 Codex 启动脚本参数传入原生步骤；执行仍使用工作流容器和节点上的入口。

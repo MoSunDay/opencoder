@@ -166,9 +166,48 @@ async fn native_cancel_reaps_runc_and_descendants_without_model_calls() {
     })
     .await
     .expect("cancelled runc execution did not converge");
-    assert!(std::fs::read_dir(run.join("runc-state"))
-        .unwrap()
-        .next()
-        .is_none());
+
+    // Cancellation must reap the whole step process tree on every backend:
+    // the fixture forks a `pause` grandchild that only dies when its
+    // container (runc) or PID namespace (clone3) is torn down.
+    let fixture_processes = || {
+        let mut pids = Vec::new();
+        if let Ok(entries) = std::fs::read_dir("/proc") {
+            for entry in entries.flatten() {
+                let Ok(pid) = entry.file_name().to_string_lossy().parse::<i32>() else {
+                    continue;
+                };
+                if std::fs::read_to_string(format!("/proc/{pid}/comm"))
+                    .is_ok_and(|comm| comm.trim() == "hold")
+                {
+                    pids.push(pid);
+                }
+            }
+        }
+        pids
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !fixture_processes().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("cancelled step descendants did not get reaped");
+    assert!(
+        fixture_processes().is_empty(),
+        "fixture processes outlived the cancelled execution"
+    );
+    // Only the OCI backend keeps container state under the run root; the
+    // native backend tears its sandbox down instead (proven by the reaped
+    // process tree above).
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(run.join("container.json")).unwrap()).unwrap();
+    if receipt["backend"] == "runc" {
+        assert!(std::fs::read_dir(run.join("runc-state"))
+            .unwrap()
+            .next()
+            .is_none());
+    }
+
     worker.shutdown().await.unwrap();
 }

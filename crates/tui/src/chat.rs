@@ -346,11 +346,16 @@ impl ChatView {
                 cancelled,
                 summary,
             } => {
-                self.subagents_running = self.subagents_running.saturating_sub(1);
                 self.finalize_assistant();
                 // Mark done immediately — each subagent's status/summary should
                 // surface as soon as it finishes, not be buffered behind siblings.
-                self.mark_subagent_done(id, *ok, *cancelled, summary);
+                // Only a running->done flip counts against the running total:
+                // a frame for a child the user already cancelled optimistically
+                // (`mark_subagent_cancelled`), or a duplicate frame, must not
+                // decrement it a second time.
+                if self.mark_subagent_done(id, *ok, *cancelled, summary) {
+                    self.subagents_running = self.subagents_running.saturating_sub(1);
+                }
             }
             SessionEvent::Done => {
                 self.llm_round_started_at_ms = None;
@@ -696,11 +701,16 @@ impl ChatView {
         }
     }
 
-    /// Mark the subagent block matching `id` as done. If no block exists
-    /// (defensive), emit a fallback marker so the event stays visible.
-    /// `cancelled` renders a distinct interrupted badge.
-    fn mark_subagent_done(&mut self, id: &str, ok: bool, cancelled: bool, summary: &str) {
-        if let Some(ChatBlock::Subagent {
+    /// Mark the subagent block matching `id` as done, refreshing its status
+    /// / summary / elapsed time. Returns `true` ONLY when a block was found
+    /// AND this call flipped it from running to done - the signal callers
+    /// count against `subagents_running`; a frame for an already-done block
+    /// (after the optimistic `mark_subagent_cancelled`, or a duplicate) only
+    /// refreshes the fields and returns `false`. If no block exists
+    /// (defensive), emit a fallback marker so the event stays visible and
+    /// return `false`. `cancelled` renders a distinct interrupted badge.
+    fn mark_subagent_done(&mut self, id: &str, ok: bool, cancelled: bool, summary: &str) -> bool {
+        let Some(ChatBlock::Subagent {
             done,
             ok: bok,
             cancelled: bcan,
@@ -714,24 +724,7 @@ impl ChatView {
             .iter_mut()
             .rev()
             .find(|b| matches!(b, ChatBlock::Subagent { id: bid, .. } if bid == id))
-        {
-            *done = true;
-            *bok = ok;
-            *bcan = cancelled;
-            *smry = sanitize_multiline(summary).into_owned();
-            view.llm_round_started_at_ms = None;
-            view.frozen_round_ms = None;
-            // A cancelled/failed child never emits its own LlmRoundEnd/Done:
-            // finalize its open Say here or the focused child view keeps
-            // showing raw markdown forever.
-            view.finalize_assistant();
-            // Leftover child steer rows (steers queued while the child was
-            // running but never claimed) would otherwise sit on the pending
-            // panel forever — clear them with the block.
-            view.steer_items.clear();
-            *elapsed_ms =
-                Some(((opencoder_core::message::now_ms() - *started_at_ms).max(0)) as u64);
-        } else {
+        else {
             let (mark, color) = if cancelled {
                 ("\u{2298}", theme::muted())
             } else if ok {
@@ -743,7 +736,25 @@ impl ChatView {
                 Span::styled(format!("  {mark} subagent "), Style::default().fg(color)),
                 Span::styled(short(summary, 110), Style::default().fg(theme::muted())),
             ])]));
-        }
+            return false;
+        };
+        let flipped = !*done;
+        *done = true;
+        *bok = ok;
+        *bcan = cancelled;
+        *smry = sanitize_multiline(summary).into_owned();
+        view.llm_round_started_at_ms = None;
+        view.frozen_round_ms = None;
+        // A cancelled/failed child never emits its own LlmRoundEnd/Done:
+        // finalize its open Say here or the focused child view keeps
+        // showing raw markdown forever.
+        view.finalize_assistant();
+        // Leftover child steer rows (steers queued while the child was
+        // running but never claimed) would otherwise sit on the pending
+        // panel forever — clear them with the block.
+        view.steer_items.clear();
+        *elapsed_ms = Some(((opencoder_core::message::now_ms() - *started_at_ms).max(0)) as u64);
+        flipped
     }
 
     /// Self-heal a missing round anchor: if `LlmRoundStart` was dropped by the

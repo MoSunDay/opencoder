@@ -11,6 +11,14 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   subtask 回填）与 [app_loop_confirm.rs](../../../crates/tui/src/app_loop_confirm.rs)（清空上下文
   武装守卫的 fire / key / tick）按 800 行上限拆出，`pub(crate)` 项仍由 `app_loop.rs` 再导出，
   调用点保持 `app_loop::…` 路径（见 [changelog](../../../features/changelog/2026-11-30/audit-p0-p3-fixes.md)）
+- [sys_tokens_bg.rs](../../../crates/tui/src/sys_tokens_bg.rs) — 模式切换 /
+  清空折叠 / skill 镜像的 `[tok cost]` 估算移入后台：路径先折叠 chip（乐观换牌）
+  再发起估算请求（名字键控共享槽、最新请求胜出、槽深上限 16），`app.rs` 动画
+  ticker 每 tick 取最新就绪值回填（≤1 tick），热缓存 `peek` 当帧即得；
+  `dispatch_mode_switch` Run 臂、`fire_clear_confirm`、`refresh_skill_mirrors`
+  共用该契约——裸切换（Shift+Tab → `/plan`）chip 随按键翻转，不等 runner 回执、
+  持久化与 FS 估算（见
+  [changelog](../../../features/changelog/2026-12-02/mode-switch-instant-chip-bare-switch-io-skip.md)）
 - [app_switch.rs](../../../crates/tui/src/app_switch.rs) — 会话切换意图原子化：
   `PendingSwitch` 把 `TaskPick` 与切换成功后采用的父会话绑在一起；显式切换
   （含 `/subtasks` Enter 下钻）先丢弃在途 `/agent` 查询，晚到的查询结果只在
@@ -59,14 +67,15 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   [changelog](../../../features/changelog/2026-11-29/tui-startup-exit-three-second-budget.md)）
 - `src/key_handler.rs`、`src/keymap.rs` — 键盘分发与映射（模式切换门禁）
 - [clear_confirm.rs](../../../crates/tui/src/clear_confirm.rs) — 清空上下文折叠
-  （`/act_clear_context`、`/clear_context` 与 plan 下 Shift+Tab）的 TUI 门禁单一来源
-  `gate(running, agent)`：父任务运行中拒绝（共享 busy flash，不再排队 / 不打断）、非 plan
-  拒绝（「仅 plan 模式空闲时可用」）、否则武装；`/` 弹窗、Enter / Tab、Shift+Tab 与触发时
-  复检同走此门，拒绝不武装不动草稿，触发复检拒绝把命令文本入 history。Tab 处于排队臂
-  （父运行中或 subagent 仍 drain）与 subagent 聚焦时的 Enter 对清空文本一律在键层拒绝——队列项 /
-  子代理 steer 会被 runner 直接应用，越过门禁。仅 TUI 侧门禁，
-  runner / Web API / CLI 仍任意状态可用（见
-  [changelog](../../../features/changelog/2026-11-29/tui-clear-context-plan-idle-gate.md)）
+  （`/act_clear_context`、`/clear_context` 与 plan 下 Shift+Tab）的 TUI 直接武装/触发路径
+  门禁单一来源 `gate(running, agent)`：父任务运行中拒绝武装（共享 busy flash）、非 plan
+  拒绝（「仅 plan 模式空闲时可用」）、否则武装；`/` 弹窗、空闲 Enter / Tab、Shift+Tab 与
+  触发复检同走此门，拒绝不武装不动草稿，触发复检拒绝把命令文本入 history。运行中的键入
+  文本不走此门（提交与生效分离）：Enter 转 steer、Tab 入队，原始文本由 runner 在下一消费点
+  应用折叠；subagent 聚焦时的 Enter / Tab 仍在键层拒绝（命令会应用到子会话）。
+  仅 TUI 侧直接路径门禁，runner / Web API / CLI 仍任意状态可用（见
+  [changelog](../../../features/changelog/2026-11-29/tui-clear-context-plan-idle-gate.md) 与
+  [changelog](../../../features/changelog/2026-12-01/tui-clear-context-running-queue-steer.md)）
 - `src/composer.rs`、`src/chat.rs`、`src/render.rs` — 输入、消息渲染与渲染入口；
   [render_composer.rs](../../../crates/tui/src/render_composer.rs)（composer 区绘制与状态 chip）、
   `render_status.rs` / `render_hits.rs` / `render_popups.rs` 为其按职责拆出的子模块
@@ -115,6 +124,21 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   copy 模式保留分组头（转录结构，不同于瞬态 live 区）；Ctrl+L
   （`collapse_all_collapsible`）同样收起（见
   [changelog](../../../features/changelog/2026-11-27/subagent-fold-toggle.md)）
+- `render_hits.rs` record_subagent_cancel_hits / `render.rs` draw_subagent_cancel_btns /
+  `app_mouse.rs` CancelSubagent / `subagent_cancel.rs` — running 态 subagent 行右缘覆盖右对齐的
+  ` ✕ cancel ` 按钮（`SUBAGENT_CANCEL_BTN_LABEL`，宽 `SUBAGENT_CANCEL_BTN_W`＝10 格，warn 加粗，
+  紧贴正文右缘；正文宽 < `SUBAGENT_CANCEL_MIN_TEXT_W`＝30 不画不记）：`subagent_cancel_btns`
+  按行的屏幕行记录 `SubagentCancelBtn{call_id, rect, armed}`（仅 `done == false` 的行；收起态、
+  滚出视口、done / cancelled 行无按钮）。点击按钮在整行「进入子视图」目标之前命中，不动滚动 /
+  follow / focus，双击确认：首次点击进入武装态（`ChatView.cancel_arm` 记动画 tick，
+  `SUBAGENT_CANCEL_ARM_MS`＝1.5s 窗口；按钮换 ` ✕ again? `，flash "click ✕ again to cancel
+  this subagent"）；窗口内再点击返回 `MouseOutcome::CancelSubagent{call_id}`——`app_loop_actions::
+  after_mouse_outcome` 乐观 `chat_helpers::mark_subagent_cancelled`（行即刻置 cancelled、live
+  计数递减、按钮消失，不等事件回流）+ flash "✕ subagent cancelled"；已结束则两阶段都 flash
+  "subagent already finished" 不取消。`chat.rs mark_subagent_done` 仅在 running→done 翻转时
+  返回 true，`SubagentEnd{cancelled}` 回流只在翻转时递减——乐观标记不双递减；武装窗超时自动
+  失效（动画 tick 驱动）。同行其余区域仍是进入子视图（见
+  [changelog](../../../features/changelog/2026-12-02/tui-subagent-cancel-double-click-confirm.md)）
 - [chat_steps_replay.rs](../../../crates/tui/src/chat_steps_replay.rs) — 回放侧
   Step 阶梯归一：`coalesce_steps` 折叠 Thinking、按 Say 闭合并组（与
   `chat_steps.rs` 共用阶梯语义）

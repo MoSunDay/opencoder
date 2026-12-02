@@ -532,9 +532,10 @@ pub(super) async fn run_app(
                                 dirty = true;
                             }
                             KeyAction::Steer(text) => {
-                                // Clear-context text never reaches this arm: the key
-                                // layer refuses it before the text is consumed (the
-                                // fold is plan-mode-while-idle only, never a steer).
+                                // Clear-context text lands here like any running
+                                // steer: the raw text is admitted verbatim and the
+                                // runner applies the fold at its consumption point
+                                // (only the subagent-focused Enter arm refuses it).
                                 // Deferred steer keeps raw tokens for consumption-time
                                 // skill resolution and plan arming at the turn boundary.
                                 let raw = text.trim().to_string();
@@ -698,12 +699,10 @@ pub(super) async fn run_app(
                             store.as_ref(), &mut queue_scroll, &mut pending_images,
                         )
                         .await;
-                        if outcome == MouseOutcome::SteerSubmit {
-                            app_loop::steer_submit_after_mouse(
-                                &cmd_tx, &mut cancel, &mut turn_gen, subagent_focus, &mut running,
-                                &mut chat, &mut follow, &child_runtime, &turn_cancel,
-                            ).await;
-                        }
+                        app_loop::after_mouse_outcome(
+                            outcome, &cmd_tx, &mut cancel, &mut turn_gen, subagent_focus, &mut running,
+                            &mut chat, &mut follow, &child_runtime, &turn_cancel, &mut mode_flash, anim_tick,
+                        ).await;
                         dirty = true;
                     }
                     Event::Resize(_, _) => on_resize_event(terminal, &mut last_size)?,
@@ -761,6 +760,8 @@ pub(super) async fn run_app(
                     dirty = true;
                 }
                 if app_notepad::poll_bash(&mut bash_rx, &mut chat) { dirty = true; }
+                // Deferred `[tok cost]` estimates (sys_tokens_bg): land the off-thread value here.
+                if crate::sys_tokens_bg::apply(&mut sys_tokens) { dirty = true; }
                 // Subtask pollers: watcher deliveries, `@capability`
                 // dispatch completion, caps catalog and the open detail
                 // view's refresh/cancel requests (extracted to app_subtask).
@@ -791,7 +792,7 @@ pub(super) async fn run_app(
 pub(crate) use crate::app_helpers::{
     apply_force_redraw, handle_mouse, initial_chat_view, mode_switch_busy_flash, on_resize_event,
     poll_idle_resize, pre_key_intercept, push_history, queue_submit_flash, queue_unsupported_flash,
-    steer_submit_flash, worker_dead, MouseOutcome,
+    steer_submit_flash, worker_dead,
 };
 #[cfg(test)]
 #[path = "app_tests/mod.rs"]

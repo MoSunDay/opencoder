@@ -53,25 +53,23 @@ fn press(
 
 const CLEAR_TEXTS: [&str; 3] = ["/act_clear_context", "/clear_context", "/clear_context now"];
 
-/// Tab is the queue arm while live subagents drain (parent idle). A queued
-/// clear-context item would be applied by the runner at its next consumption
-/// point — skipping the plan-only gate AND the countdown guard — so it is
-/// refused before the text is consumed, in every agent. Bare `/act`/`/plan`
-/// keep their queue semantics.
+/// Tab is the queue arm while live subagents drain (parent idle). Clear
+/// context queues like any other submission — the runner applies the fold
+/// at its consumption point, in every agent. Bare `/act`/`/plan` keep their
+/// queue semantics.
 #[test]
-fn drain_window_tab_clear_context_blocked_in_every_agent() {
+fn drain_window_tab_clear_context_queues_in_every_agent() {
     for agent in ["act", "plan"] {
         for command in CLEAR_TEXTS {
-            let (action, input, cursor) = press(command, KeyCode::Tab, false, true, false, agent);
+            let (action, input, _) = press(command, KeyCode::Tab, false, true, false, agent);
             assert!(
-                matches!(action, KeyAction::ModeSwitchBlocked),
+                matches!(action, KeyAction::Queue(text) if text == command),
                 "{agent} {command}"
             );
-            assert_eq!(
-                input, command,
-                "{agent} {command}: blocked clear keeps the input line"
+            assert!(
+                input.is_empty(),
+                "{agent} {command}: queue consumes the input line"
             );
-            assert_eq!(cursor, command.chars().count());
         }
         let (action, input, _) = press("/plan", KeyCode::Tab, false, true, false, agent);
         assert!(

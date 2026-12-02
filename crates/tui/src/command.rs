@@ -50,7 +50,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/notepad", "IDE 式文件浏览/编辑 (文件树 + vim 编辑器)"),
     (
         "/act_clear_context",
-        "清空对话上下文并执行（仅 plan 模式空闲时可用；plan 下保留计划并切到 act；/clear_context 同效）",
+        "清空对话上下文并执行（空闲限 plan 模式并倒计时确认；运行中键入转向/排队、边界生效；plan 下保留计划并切到 act；/clear_context 同效）",
     ),
     ("/ps", "查看所有后台命令进程（不计入模型上下文）"),
     ("/stop", "强制结束所有后台命令进程（不计入模型上下文）"),

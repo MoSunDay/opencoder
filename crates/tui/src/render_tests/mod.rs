@@ -40,6 +40,8 @@ mod live;
 mod queue_panel;
 mod status_bar;
 mod status_ctx;
+mod subagent_cancel_armed;
+mod subagent_cancel_btn;
 mod subagent_group;
 mod thinking;
 mod timer;

@@ -744,9 +744,13 @@ pub(crate) use app_loop_paste::{handle_paste_event, paste_clipboard_image};
 #[path = "app_loop_actions.rs"]
 mod app_loop_actions;
 
+/// Only the mouse-outcome dispatcher calls this now; kept nameable for the
+/// steer-click regression tests in `app_loop_tests`.
+#[cfg(test)]
+pub(crate) use app_loop_actions::steer_submit_after_mouse;
 pub(crate) use app_loop_actions::{
-    append_subtask_result, cancel_running_turn, dispatch_mode_switch, dispatch_slash_action,
-    steer_submit_after_mouse, ModeSwitch,
+    after_mouse_outcome, append_subtask_result, cancel_running_turn, dispatch_mode_switch,
+    dispatch_slash_action, ModeSwitch,
 };
 
 /// Armed clear-context guard (fire / key / tick), split out of

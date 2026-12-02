@@ -391,6 +391,10 @@ pub(crate) fn worker_dead(chat: &mut ChatView) {
 /// caller's `plan_skill_active` value as-is: a yellow cleared by a steer/
 /// queued input taking effect must not be revived by a later idle mirror
 /// refresh. No-op while both sides agree.
+/// Returns the pending background estimate (`sys_tokens_bg`) when the body
+/// changed and one was requested, `None` on the no-op early return. The
+/// ticker delivers the value via the shared slot; callers may also peek the
+/// returned cell directly (tests do, for isolation).
 pub(crate) fn refresh_skill_mirrors(
     skill_handle: &Arc<Mutex<Option<String>>>,
     active_skill: &mut Option<String>,
@@ -399,17 +403,26 @@ pub(crate) fn refresh_skill_mirrors(
     agent_name: &str,
     workdir: &Path,
     plan_skill_active: &mut bool,
-) {
+) -> Option<crate::sys_tokens_bg::EstimateCell> {
     let body = skill_handle.lock().ok().and_then(|g| g.clone());
     if body == *active_skill_body {
-        return;
+        return None;
     }
     *active_skill = body
         .as_deref()
         .and_then(crate::skill_display::skill_name_from_body);
     *active_skill_body = body;
-    *sys_tokens = sys_tokens_for(agent_name, workdir, active_skill_body.as_deref());
+    // The estimate is plain FS IO — computed off the UI thread
+    // (`sys_tokens_bg`) so the idle boundary never blocks on it; the anim
+    // ticker backfills `sys_tokens` within one tick. A warm cache may
+    // already be done.
+    let estimate =
+        crate::sys_tokens_bg::request(agent_name, workdir, active_skill_body.as_deref());
+    if let Some(value) = crate::sys_tokens_bg::peek(&estimate) {
+        *sys_tokens = value;
+    }
     *plan_skill_active = crate::skill_persist::act_plan_highlight(active_skill.as_deref());
+    Some(estimate)
 }
 
 pub(crate) fn sys_tokens_for(agent_name: &str, workdir: &Path, skill: Option<&str>) -> u64 {
@@ -720,7 +733,7 @@ pub(crate) fn apply_force_redraw<B: ratatui::backend::Backend>(
 #[path = "app_mouse.rs"]
 mod app_mouse;
 
-pub(crate) use app_mouse::{handle_mouse, MouseOutcome};
+pub(crate) use app_mouse::{collapse_view, handle_mouse, MouseOutcome};
 
 #[cfg(test)]
 #[path = "app_helpers_tests/mod.rs"]

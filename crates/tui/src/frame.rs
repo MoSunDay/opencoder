@@ -6,7 +6,7 @@ use ratatui::text::Line;
 
 /// Lifetime (in animation ticks) of a transient mode flash shown in the
 /// status line (plan-edit / mode-switch hints).
-const MODE_FLASH_TICKS: u32 = 15;
+pub(crate) const MODE_FLASH_TICKS: u32 = 15;
 
 /// Whether a transient flash started at `start` is still visible at `now`,
 /// given a lifetime of `ticks` anim ticks. Uses wrapping subtraction so it

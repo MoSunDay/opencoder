@@ -127,6 +127,7 @@ busy flash「⚠ 任务运行中不可切换状态」，act 等非 plan 模式�
 ## Related Docs
 
 - [2026-08-22 defer-mode-command-admission.md](../2026-08-22/defer-mode-command-admission.md)
+- [2026-12-01 tui-clear-context-running-queue-steer.md](../2026-12-01/tui-clear-context-running-queue-steer.md)（运行中键入文本的拒绝范围由其收窄：Enter→steer、Tab→queue）
 - [2026-08-29 clear-context-countdown-guard.md](../2026-08-29/clear-context-countdown-guard.md)
 - [2026-09-01 act-shift-tab-mode-aware-switch.md](../2026-09-01/act-shift-tab-mode-aware-switch.md)
 - [2026-09-02 clear-confirm-manual-fire-interrupts-and-release-guard.md](../2026-09-02/clear-confirm-manual-fire-interrupts-and-release-guard.md)

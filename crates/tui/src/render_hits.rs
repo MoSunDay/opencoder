@@ -50,6 +50,11 @@ pub(crate) struct MouseHits {
     /// per running group currently visible in the body viewport. Clicking
     /// toggles the region between its detail rows and the collapsed header.
     pub live_btns: Vec<LiveBtn>,
+    /// Right-aligned ` ✕ cancel ` buttons overlaid on RUNNING Subagent-block
+    /// rows (one per visible running row, recomputed every frame). Keyed by
+    /// the child's `call_id` — the key of its hard-cancel token in the
+    /// worker's child-cancel registry — so a click cancels exactly that child.
+    pub subagent_cancel_btns: Vec<SubagentCancelBtn>,
     pub keymap_btns: Vec<Rect>,
     /// Cached total content rows from the last render_body call. Used by
     /// the scroll-wheel handler to clamp scroll without re-flattening.
@@ -102,6 +107,37 @@ pub(crate) struct ToolCallBtn {
 pub(crate) struct LiveBtn {
     pub rect: Rect,
 }
+
+/// The ` ✕ cancel ` button overlaid on a running Subagent-block row's right
+/// edge. `call_id` is the child's id (the key of its hard-cancel token in the
+/// worker's child-cancel registry); `rect` spans exactly the painted label.
+/// `armed` marks the first click of the two-click confirm
+/// (`subagent_cancel::armed_for`): the same rect then paints
+/// `SUBAGENT_CANCEL_BTN_LABEL_ARMED` instead - a label swap only, never a
+/// wider target.
+#[derive(Clone, Debug)]
+pub(crate) struct SubagentCancelBtn {
+    pub call_id: String,
+    pub rect: Rect,
+    pub armed: bool,
+}
+
+/// Label of the subagent cancel button; its display width is the button's
+/// rect width (`SUBAGENT_CANCEL_BTN_W`), flush with the body's right text
+/// edge so the paragraph over it overwrites every cell of the rect.
+pub(crate) const SUBAGENT_CANCEL_BTN_LABEL: &str = " \u{2715} cancel ";
+
+/// Label of the ARMED button (second click inside the window cancels): swaps
+/// into the very same rect, so it is exactly `SUBAGENT_CANCEL_BTN_W` (10)
+/// display cells wide like the plain label.
+pub(crate) const SUBAGENT_CANCEL_BTN_LABEL_ARMED: &str = " \u{2715} again? ";
+
+/// Cell width of `SUBAGENT_CANCEL_BTN_LABEL`.
+pub(crate) const SUBAGENT_CANCEL_BTN_W: u16 = 10;
+
+/// Minimum body text width that still leaves readable row text left of the
+/// button; narrower bodies neither paint nor record a cancel button.
+pub(crate) const SUBAGENT_CANCEL_MIN_TEXT_W: u16 = 30;
 
 /// Populate `out` with one `ThinkingBtn` per Thinking-block header line that is
 /// currently visible inside the body viewport. Uses the cached viewport layout
@@ -234,6 +270,55 @@ pub(super) fn record_subagent_hits(
             out.push(SubagentBtn {
                 block_idx: h.block_idx,
                 rect: Rect::new(x, screen_y, text_w, 1),
+            });
+        }
+    }
+}
+
+/// Populate `out` with one `SubagentCancelBtn` per visible RUNNING
+/// Subagent-block row (expanded state only — `subagent_headers` is empty
+/// while collapsed; finished / cancelled rows are skipped). Mirrors
+/// `record_subagent_hits`: same row mapping, but the rect is the
+/// right-aligned `SUBAGENT_CANCEL_BTN_W`-cell strip ending at the body's
+/// right text edge. Bodies narrower than `SUBAGENT_CANCEL_MIN_TEXT_W`
+/// record nothing.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn record_subagent_cancel_hits(
+    chat: &ChatView,
+    cache: &ViewportCache,
+    text_w: u16,
+    scroll_y: usize,
+    visible_h: usize,
+    x: u16,
+    y0: u16,
+    out: &mut Vec<SubagentCancelBtn>,
+) {
+    if text_w < SUBAGENT_CANCEL_MIN_TEXT_W {
+        return;
+    }
+    let headers = chat.subagent_headers();
+    if headers.is_empty() || visible_h == 0 || cache.total_rows() == 0 {
+        return;
+    }
+    let viewport_bottom = scroll_y + visible_h;
+    let btn_x = x + text_w - SUBAGENT_CANCEL_BTN_W;
+    for h in headers {
+        let Some(crate::chat::ChatBlock::Subagent {
+            id, done: false, ..
+        }) = chat.blocks.get(h.block_idx)
+        else {
+            continue;
+        };
+        let header_row = cache.row_of_line(h.header_line_idx);
+        if header_row >= viewport_bottom {
+            break;
+        }
+        if header_row >= scroll_y {
+            let screen_y = y0.saturating_add((header_row - scroll_y) as u16);
+            out.push(SubagentCancelBtn {
+                call_id: id.clone(),
+                rect: Rect::new(btn_x, screen_y, SUBAGENT_CANCEL_BTN_W, 1),
+                armed: crate::subagent_cancel::armed_for(chat, id),
             });
         }
     }

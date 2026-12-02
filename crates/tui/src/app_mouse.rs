@@ -11,16 +11,23 @@ use opencoder_store::Store;
 use super::sys_tokens_for;
 use crate::chat::ChatView;
 use crate::queue_panel;
-use crate::render::{in_rect, MouseHits};
+use crate::render::{MouseHits, in_rect};
 
 /// Outcome of a mouse event: `None` for normal handling (all effects are side
-/// effects on the caller's locals), or `SteerSubmit` when the user clicked the
+/// effects on the caller's locals); `SteerSubmit` when the user clicked the
 /// `>` submit-now button on a steer row, signalling the caller to interrupt the
-/// current turn and restart the drain loop to promote pending steers.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// current turn and restart the drain loop to promote pending steers;
+/// `CancelSubagentArmed` on the FIRST click on a running subagent row's
+/// `\u{2715} cancel` button (two-click confirm, `subagent_cancel`: the caller
+/// only flashes the click-again prompt); `CancelSubagent` on the second click
+/// inside the window, carrying that child's `call_id` for the caller to fire
+/// its hard-cancel token.
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum MouseOutcome {
     None,
     SteerSubmit,
+    CancelSubagentArmed,
+    CancelSubagent { call_id: String },
 }
 
 /// Which `ChatView` a header click toggles: the focused subagent's child view
@@ -45,8 +52,9 @@ pub(crate) fn collapse_view(chat: &mut ChatView, focus: Option<usize>) -> Option
 
 /// Mouse-event handler extracted from `app.rs`'s main event loop. Owns all the
 /// state it touches via mutable references, so most effects are side effects on
-/// the caller's locals; the exception is `SteerSubmit` which the caller must
-/// handle by restarting the drain loop. `async` because the queue-panel
+/// the caller's locals; the exceptions are `SteerSubmit`, `CancelSubagentArmed`
+/// and `CancelSubagent`, which the caller must handle (restart the drain loop /
+/// flash the click-again prompt / fire the child's cancel token). `async` because the queue-panel
 /// delete/swap paths call through the `Store` trait (`delete_input` /
 /// `swap_input_order`).
 #[allow(clippy::too_many_arguments)]
@@ -199,6 +207,35 @@ pub(crate) async fn handle_mouse(
                     break;
                 }
             }
+            // `\u{2715} cancel` on a RUNNING subagent row, two-click confirm
+            // (`subagent_cancel`): the first click ARMS that child's button
+            // (label `\u{2715} again?`, the caller flashes the prompt), a second
+            // click on the SAME child inside the window hard-cancels it (the
+            // caller fires its token). The arm lives on the view whose body is
+            // on screen (a focused child's, like the recorder that paints the
+            // label). Checked BEFORE the whole-row target below so the click
+            // never falls through to the enter-view ctx-switch; scroll /
+            // follow / focus stay untouched.
+            for btn in &hits.subagent_cancel_btns {
+                if in_rect(btn.rect, m.column, m.row) {
+                    let view = match collapse_view(chat, *subagent_focus) {
+                        Some(view) => view,
+                        None => chat,
+                    };
+                    return match crate::subagent_cancel::handle_cancel_click(
+                        view,
+                        &btn.call_id,
+                        opencoder_core::message::now_ms(),
+                    ) {
+                        crate::subagent_cancel::CancelClick::Armed => {
+                            MouseOutcome::CancelSubagentArmed
+                        }
+                        crate::subagent_cancel::CancelClick::Fire => MouseOutcome::CancelSubagent {
+                            call_id: btn.call_id.clone(),
+                        },
+                    };
+                }
+            }
             // Click on a visible Subagent-block row (expanded state only):
             // enter the subagent's perspective (ctx-switch) — no inline
             // expansion; the child view and its context stats are shown
@@ -221,6 +258,18 @@ pub(crate) async fn handle_mouse(
             }
             if consumed {
                 return MouseOutcome::None;
+            }
+            // Diagnostic for the "a click now and then does nothing" report:
+            // a left press inside the body that matched no target at all
+            // while subagents run. A stale or empty hit map shows up here.
+            if chat.subagents_running > 0 && hits.body.is_some_and(|r| in_rect(r, m.column, m.row))
+            {
+                tracing::debug!(
+                    column = m.column,
+                    row = m.row,
+                    running = chat.subagents_running,
+                    "left click in body matched no hit while subagents running"
+                );
             }
         }
         MouseEventKind::ScrollUp => {

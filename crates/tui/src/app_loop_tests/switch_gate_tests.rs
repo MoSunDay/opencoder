@@ -6,6 +6,13 @@
 //! safe. Ctrl+T and Shift+Tab (act→plan) feed this same dispatch after key
 //! handling; slash commands and the shortcuts therefore share persistence,
 //! gating, and status updates.
+//!
+//! The Run arm registers a `sys_tokens_bg` request in a process-wide shared
+//! slot, and the waiters below collect it from there. Every test that drives
+//! the dispatch (or waits on the slot) holds `test_slot_guard()`, so parallel
+//! slot-touching tests (`sys_tokens_bg_tests` slot-shape asserts, `skill_apply`
+//! mirror tests) cannot replace our same-name pending entry or `poll()`-clear
+//! the slot mid-wait — either would starve the waiter into a false failure.
 
 use super::*;
 
@@ -70,6 +77,8 @@ async fn drive_mode_switch(
 /// `app_loop_dispatch_cmd_tests/act_clear.rs`.)
 #[tokio::test]
 async fn mode_switch_while_running_refuses_with_busy_flash() {
+    // Serializes against other slot-touching tests (see the module docs).
+    let _slot = crate::sys_tokens_bg::test_slot_guard().lock().await;
     for (mode, prompt) in [(ModeSwitch::Act, "/act"), (ModeSwitch::Plan, "/plan")] {
         let (chat, running, sys_tokens, mode_flash, mut cmd_rx) =
             drive_mode_switch(mode, true, 0).await;
@@ -97,8 +106,13 @@ async fn mode_switch_while_running_refuses_with_busy_flash() {
 /// automatically — so the switch applies now via the Run arm.
 #[tokio::test]
 async fn mode_switch_with_live_subagent_runs_at_parent_idle_boundary() {
+    let _slot = crate::sys_tokens_bg::test_slot_guard().lock().await;
     for (mode, prompt) in [(ModeSwitch::Act, "/act"), (ModeSwitch::Plan, "/plan")] {
         let (chat, running, _, _, mut cmd_rx) = drive_mode_switch(mode, false, 1).await;
+        assert_eq!(
+            chat.agent, prompt.trim_start_matches('/'),
+            "the optimistic chip flip applies at the idle boundary too"
+        );
         assert!(
             running,
             "the switch turn starts at the idle parent boundary"
@@ -113,22 +127,48 @@ async fn mode_switch_with_live_subagent_runs_at_parent_idle_boundary() {
     }
 }
 
-/// From idle, each switch command submits its control-command prompt after
-/// the ResetCancel preamble, sets the sys-token baseline and the mode flash,
-/// and flips the local running/follow state.
+/// Wait (bounded) for the deferred sys-token estimate requested by the Run
+/// arm and assert it equals the synchronous estimator. Named delivery: a
+/// concurrent request for another agent must not mask (or replace) this
+/// value. The estimate is plain FS IO on the blocking pool — the chip value
+/// is the same number, only its landing frame moves (see
+/// `crate::sys_tokens_bg`).
+async fn wait_estimate(target: &str, mut sys_tokens: u64) -> u64 {
+    let want = crate::app_helpers::sys_tokens_for(target, Path::new("."), None);
+    for _ in 0..500 {
+        if let Some(v) = crate::sys_tokens_bg::poll_named(target) {
+            sys_tokens = v;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        sys_tokens, want,
+        "the deferred estimate must backfill the same value the sync path produced"
+    );
+    sys_tokens
+}
+
+/// From idle, each switch command flips the agent chip OPTIMISTICALLY (the
+/// worker round-trip — persist + harness prep — is pure latency for a
+/// brand-new session), submits its control-command prompt after the
+/// ResetCancel preamble, requests the sys-token estimate off-thread and sets
+/// the mode flash, then flips the local running/follow state.
 #[tokio::test]
 async fn mode_switch_from_idle_submits_control_prompt() {
+    let _slot = crate::sys_tokens_bg::test_slot_guard().lock().await;
     for (mode, prompt) in [(ModeSwitch::Act, "/act"), (ModeSwitch::Plan, "/plan")] {
+        let target = prompt.trim_start_matches('/');
         let (chat, running, sys_tokens, mode_flash, mut cmd_rx) =
             drive_mode_switch(mode, false, 0).await;
         assert!(running, "the switch turn starts immediately");
-        assert!(
-            sys_tokens != 42,
-            "sys_tokens baseline must be recomputed for {prompt}"
+        assert_eq!(
+            chat.agent, target,
+            "chip must flip with the keypress, not with the worker round-trip"
         );
         let flash = mode_flash.expect("mode flash shows the switch");
         assert!(
-            flash.0.contains(prompt.trim_start_matches('/')),
+            flash.0.contains(target),
             "flash should name the target mode; got {:?}",
             flash.0
         );
@@ -139,5 +179,34 @@ async fn mode_switch_from_idle_submits_control_prompt() {
             other => panic!("expected Prompt({prompt}), got {other:?}"),
         }
         assert!(chat.blocks.is_empty(), "no refusal marker on the Run path");
+        wait_estimate(target, sys_tokens).await;
     }
+}
+
+/// The Run arm also requests the sys-token estimate off the UI thread: the
+/// dispatch itself must not block on the FS walk (the landing value is
+/// asserted by `mode_switch_from_idle_submits_control_prompt`; here we pin
+/// that a request exists and lands into the shared slot).
+#[tokio::test]
+async fn mode_switch_request_defers_the_token_estimate() {
+    let _slot = crate::sys_tokens_bg::test_slot_guard().lock().await;
+    let (_, _, _, _, mut cmd_rx) = drive_mode_switch(ModeSwitch::Plan, false, 0).await;
+    match cmd_rx.try_recv().unwrap() {
+        UiCmd::ResetCancel(_, _) => {}
+        other => panic!("expected ResetCancel preamble, got {other:?}"),
+    }
+    let want = crate::app_helpers::sys_tokens_for("plan", Path::new("."), None);
+    let mut landed = None;
+    for _ in 0..500 {
+        if let Some(v) = crate::sys_tokens_bg::poll_named("plan") {
+            landed = Some(v);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        landed,
+        Some(want),
+        "the switch must have requested the estimate (slot delivers it)"
+    );
 }

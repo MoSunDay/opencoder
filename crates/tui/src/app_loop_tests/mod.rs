@@ -56,6 +56,7 @@ mod stale_turn_done_tests;
 
 mod quit_unblock_tests;
 mod steer_remote_interrupt_tests;
+mod subagent_cancel_mouse;
 
 mod plan_chip_consume_tests;
 

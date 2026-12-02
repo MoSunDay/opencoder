@@ -257,6 +257,12 @@ pub struct ChatView {
     pub subagents_running: u32,
     /// Total subagents dispatched this session (running + completed).
     pub subagents_total: u32,
+    /// Two-click confirm state of the `\u{2715} cancel` subagent row button
+    /// (`subagent_cancel`): the child whose button was clicked first, and
+    /// when. A second click on that child inside the window fires the
+    /// cancel and clears this; any other click re-arms on its own child.
+    /// Transient view state, never persisted or replayed.
+    pub cancel_arm: Option<crate::subagent_cancel::CancelArm>,
     /// Estimated tokens consumed by this view's own transcript (excludes
     /// child subagent tokens, which live on the child ChatView). Used to
     /// show context stats when viewing a subagent's perspective.

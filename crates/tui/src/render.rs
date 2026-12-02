@@ -45,8 +45,13 @@ pub(crate) use status_bar::SPINNER;
 /// button types live in `render_hits.rs` next to their recorders; re-exported
 /// here so `crate::render::MouseHits` paths stay stable.
 pub(crate) use hit_records::{
-    CompactionBtn, LiveBtn, MouseHits, SubagentBtn, SubagentGroupBtn, ThinkingBtn, ToolCallBtn,
+    CompactionBtn, LiveBtn, MouseHits, SubagentBtn, SubagentCancelBtn, SubagentGroupBtn,
+    ThinkingBtn, ToolCallBtn, SUBAGENT_CANCEL_BTN_LABEL, SUBAGENT_CANCEL_BTN_LABEL_ARMED,
 };
+/// Geometry constants for the test fixtures that build a cancel button rect
+/// by hand (mouse click tests live outside `render`).
+#[cfg(test)]
+pub(crate) use hit_records::{SUBAGENT_CANCEL_BTN_W, SUBAGENT_CANCEL_MIN_TEXT_W};
 
 pub(crate) fn in_rect(r: Rect, col: u16, row: u16) -> bool {
     col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height
@@ -207,6 +212,7 @@ pub(crate) fn render<B: Backend + 'static>(
         hits.tool_call_btns.clear();
         hits.compaction_btns.clear();
         hits.live_btns.clear();
+        hits.subagent_cancel_btns.clear();
         hits.keymap_btns.clear();
         if !plan_active {
             render_body(
@@ -227,6 +233,7 @@ pub(crate) fn render<B: Backend + 'static>(
                 &mut hits.tool_call_btns,
                 &mut hits.compaction_btns,
                 &mut hits.live_btns,
+                &mut hits.subagent_cancel_btns,
                 viewport,
                 is_top_level,
                 tail_ms,
@@ -383,6 +390,7 @@ fn clear_chat_hits(hits: &mut MouseHits) {
     hits.tool_call_btns.clear();
     hits.compaction_btns.clear();
     hits.live_btns.clear();
+    hits.subagent_cancel_btns.clear();
     hits.keymap_btns.clear();
 }
 
@@ -405,6 +413,7 @@ fn render_body(
     tool_call_btns: &mut Vec<ToolCallBtn>,
     compaction_btns: &mut Vec<CompactionBtn>,
     live_btns: &mut Vec<LiveBtn>,
+    subagent_cancel_btns: &mut Vec<SubagentCancelBtn>,
     viewport: &mut Option<ViewportCache>,
     is_top_level: bool,
     tail_ms: u64,
@@ -537,6 +546,16 @@ fn render_body(
         inner.y,
         live_btns,
     );
+    hit_records::record_subagent_cancel_hits(
+        chat,
+        cache,
+        text_w,
+        scroll_y,
+        content_vis,
+        inner.x,
+        inner.y,
+        subagent_cancel_btns,
+    );
 
     f.render_widget(block, area);
     let content_area = Rect {
@@ -556,6 +575,9 @@ fn render_body(
     }
     let para = Paragraph::new(window_lines).wrap(Wrap { trim: false });
     f.render_widget(para.scroll((top_skip as u16, 0)), content_area);
+    // Painted after the paragraph so the strip wins the cells; the hit
+    // rects recorded above come from the same geometry.
+    draw_subagent_cancel_btns(f, subagent_cancel_btns);
 
     if total_rows > visible_h {
         draw_scrollbar(f, inner, total_rows, visible_h, scroll_y);
@@ -611,6 +633,28 @@ fn render_body(
             top_rect,
         );
         *top_btn = Some(top_rect);
+    }
+}
+
+/// Paint the ` ✕ cancel ` label over each recorded subagent cancel rect —
+/// the same overlay technique as the follow / top-jump arrows: a one-row
+/// Paragraph exactly as wide as its rect, so every cell is overwritten. An
+/// armed button (first click of the two-click confirm) swaps in the equally
+/// wide ` ✕ again? ` label; the rect never changes.
+fn draw_subagent_cancel_btns(f: &mut Frame, btns: &[SubagentCancelBtn]) {
+    let style = Style::default()
+        .fg(theme::warn_color())
+        .add_modifier(Modifier::BOLD);
+    for btn in btns {
+        let label = if btn.armed {
+            SUBAGENT_CANCEL_BTN_LABEL_ARMED
+        } else {
+            SUBAGENT_CANCEL_BTN_LABEL
+        };
+        f.render_widget(
+            Paragraph::new(Line::from(vec![Span::styled(label, style)])),
+            btn.rect,
+        );
     }
 }
 

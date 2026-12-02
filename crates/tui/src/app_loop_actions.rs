@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::LoopFlow;
-use crate::app_helpers::{start_turn, sys_tokens_for, worker_dead};
+use crate::app_helpers::{MouseOutcome, collapse_view, start_turn, worker_dead};
 use crate::chat::ChatView;
 use crate::theme;
 use std::sync::Arc;
@@ -28,7 +28,7 @@ use crate::command::SlashAction;
 use crate::local_cmd;
 use crate::model_menu::ModelMenu;
 use crate::worker::{
-    gate_compact, gate_config_menu, gate_switch, CompactGate, ConfigMenuGate, SwitchGate, UiCmd,
+    CompactGate, ConfigMenuGate, SwitchGate, UiCmd, gate_compact, gate_config_menu, gate_switch,
 };
 
 /// Which agent-switch command triggered the dispatch. Parameterizes the
@@ -95,7 +95,23 @@ pub(crate) async fn dispatch_mode_switch(
     match gate_switch(*running) {
         SwitchGate::Run => {
             let name = mode.prompt().trim_start_matches('/');
-            *sys_tokens = sys_tokens_for(name, workdir, None);
+            // Optimistic chip flip: the worker round-trip (persist + harness
+            // prep) is pure latency before the first `[plan]` frame — on a
+            // brand-new session it degenerates into a zero-row UPDATE plus
+            // write-lock/fsync waits — so the chip belongs to the keypress,
+            // not to the DB write. The worker stays authoritative: its
+            // AgentSwitch event re-folds the same value, and the gen-guarded
+            // TurnDone of a FAILED turn snaps the chip back; a stale TurnDone
+            // (gen mismatch) is dropped without touching it.
+            chat.fold_agent_switch(name);
+            // The estimate reads instructions + skill dirs + tool schemas
+            // (plain FS IO): compute it on the blocking pool and keep the
+            // stale value until it lands (see `sys_tokens_bg`) — the flip
+            // frame must never wait on it. A warm cache may already be done.
+            let estimate = crate::sys_tokens_bg::request(name, workdir, None);
+            if let Some(value) = crate::sys_tokens_bg::peek(&estimate) {
+                *sys_tokens = value;
+            }
             *mode_flash = Some((format!("\u{2192} {name} mode"), anim_tick));
             if !start_turn(
                 cmd_tx,
@@ -397,6 +413,94 @@ pub(crate) async fn steer_submit_after_mouse(
         let _ = cmd_tx.try_send(UiCmd::Interrupt);
     }
     *follow = true;
+}
+
+/// Dispatch the event loop's mouse outcome (extracted from `app.rs`'s mouse
+/// arm to keep that file under the 800-line cap). `SteerSubmit` runs the
+/// queue-panel `>` flow (`steer_submit_after_mouse`); `CancelSubagentArmed`
+/// (first click of the two-click confirm) only flashes the click-again
+/// prompt; `CancelSubagent` (second click) spends the arm, fires that one
+/// running child's hard-cancel token and marks its row done right away, so
+/// the button vanishes with the running state instead of waiting for the
+/// real `SubagentEnd{cancelled}` frame. `None` does nothing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn after_mouse_outcome(
+    outcome: MouseOutcome,
+    cmd_tx: &mpsc::Sender<UiCmd>,
+    cancel: &mut CancellationToken,
+    turn_gen: &mut u64,
+    subagent_focus: Option<usize>,
+    running: &mut bool,
+    chat: &mut crate::chat::ChatView,
+    follow: &mut bool,
+    child_runtime: &crate::worker::ChildRuntimeHandles,
+    turn_cancel: &std::sync::Arc<std::sync::Mutex<CancellationToken>>,
+    mode_flash: &mut Option<(String, u32)>,
+    anim_tick: u32,
+) {
+    match outcome {
+        MouseOutcome::None => {}
+        MouseOutcome::SteerSubmit => {
+            steer_submit_after_mouse(
+                cmd_tx,
+                cancel,
+                turn_gen,
+                subagent_focus,
+                running,
+                chat,
+                follow,
+                child_runtime,
+                turn_cancel,
+            )
+            .await;
+        }
+        MouseOutcome::CancelSubagentArmed => {
+            // Same 1.5 s lifetime as the arm window (`SUBAGENT_CANCEL_ARM_MS` =
+            // MODE_FLASH_TICKS x ANIM_TICK_MS): prompt and arm lapse together.
+            *mode_flash = Some((
+                "click \u{2715} again to cancel this subagent".to_string(),
+                anim_tick,
+            ));
+        }
+        MouseOutcome::CancelSubagent { call_id } => {
+            // The view whose body is on screen (the one that armed the
+            // click and renders the row), like `handle_mouse` routes it.
+            let view = match collapse_view(chat, subagent_focus) {
+                Some(view) => view,
+                None => chat,
+            };
+            // Spent either way (token fired, or the child had already
+            // finished): the button must not keep its `again?` label.
+            view.cancel_arm = None;
+            *mode_flash = Some(subagent_cancel_flash(
+                view,
+                child_runtime,
+                &call_id,
+                anim_tick,
+            ));
+        }
+    }
+}
+
+/// Fire one child's hard-cancel token and shape the transient status flash.
+/// Token fired: the row is optimistically marked done (`cancelled`) so it
+/// stops showing the button on the next frame; the real
+/// `SubagentEnd{cancelled}` frame only refreshes the block's fields and
+/// leaves the running count alone (already counted by the optimistic mark).
+/// No token registered: the child already finished (e.g. the click landed
+/// on a frame rendered just before `SubagentEnd`): nothing is marked and
+/// the flash says so instead of claiming a cancel.
+fn subagent_cancel_flash(
+    chat: &mut ChatView,
+    child_runtime: &crate::worker::ChildRuntimeHandles,
+    call_id: &str,
+    anim_tick: u32,
+) -> (String, u32) {
+    if !opencoder_session::fire_child_cancel(&child_runtime.cancels, call_id) {
+        return ("subagent already finished".to_string(), anim_tick);
+    }
+    chat.mark_subagent_cancelled(call_id);
+    ("\u{2715} subagent cancelled".to_string(), anim_tick)
 }
 
 /// Hard-cancel the running turn (double-Esc / Ctrl+C arm in `app.rs`):

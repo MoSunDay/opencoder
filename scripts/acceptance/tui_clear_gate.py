@@ -13,10 +13,17 @@ screen (whitespace-insensitive matching):
   check-3  plan, running: draft + Shift+Tab during a SLOW mock turn -> busy flash
                          `任务运行中不可切换状态`; draft kept; no countdown.
   check-4  plan, running: `/act_clear_context` + Enter in the composer (bracketed
-                         paste, 4a) -> busy flash, command kept before AND after
-                         the turn. 4b (INFO) repeats it typed key-by-key, which the
-                         `/` command popup intercepts: only the gate (flash / no
-                         countdown) is asserted, the composer state is reported.
+                         paste) STEERS the running turn -> no busy flash, composer
+                         cleared, and the runner applies the fold at the next
+                         consumption point: `[plan]` flips to `[act]`, the steer
+                         row is consumed and the follow-up turn finishes there.
+                         The popup-picked command (typed key-by-key, the `/`
+                         command popup intercepts) is the DIRECT fire path and
+                         stays gated: busy flash, no countdown.
+  check-5  plan, running: `/act_clear_context` + Tab (bracketed paste) QUEUES
+                         the command -> no busy flash, `[queued]` row visible,
+                         and the runner consumes it at the idle boundary with
+                         the same `[plan]` -> `[act]` fold.
 
 Usage: python3 scripts/acceptance/tui_clear_gate.py [--bin target/debug/opencoder] [--verbose] [--timeout 20]
 Exit code 0 only when every check passes. Needs pyte + node. No real credentials (dummy
@@ -44,6 +51,8 @@ CANCEL = "已取消（回撤）"  # [clear] 已取消（回撤）— 上下文�
 LIVE_CHIP = re.compile("→[" + SPINNER + r"]\d+s" + COUNTDOWN)
 SLOW_VISIBLE = "Slowly"  # mock streams "Slowly done. 慢速完成" (10x600ms)
 SLOW_DONE = "慢速完成"
+STEER_ROW = "steer:" + CLEAR_CMD  # panel row `↳ steer: /act_clear_context`
+QUEUE_ROW = "[queued]:" + CLEAR_CMD  # panel row `[queued]: /act_clear_context`
 
 def norm(text):
     """Drop every whitespace char: pyte may pad wide glyphs, chips pad text."""
@@ -230,6 +239,24 @@ def wait_turn_finished(t):
             calm_since = None
     raise TimeoutError(f"turn did not finish; status={status_row(screen).strip()!r}")
 
+def wait_idle(t):
+    """Runner idle: no spinner for >= 0.6s straight (turn actually ended).
+
+    Unlike wait_turn_finished this does NOT key on the SLOW mock text: the
+    post-fold turn answers "Say-done" (the fold dropped the SLOW marker),
+    so idleness is observed from the status bar alone.
+    """
+    deadline, calm_since, screen = time.monotonic() + t["timeout"] + 10, None, ""
+    while time.monotonic() < deadline:
+        screen = pump(t, 0.1)
+        if not spinner_on(screen):
+            calm_since = calm_since or time.monotonic()
+            if time.monotonic() - calm_since >= 0.6:
+                return screen
+        else:
+            calm_since = None
+    raise TimeoutError(f"runner did not go idle; status={status_row(screen).strip()!r}")
+
 def submit_slow(t, prompt):
     type_text(t, prompt)
     send(t, "\r")
@@ -300,22 +327,9 @@ def check_plan_running_shift_tab(ctx):
 def check_plan_running_typed_command(ctx):
     t = begin(ctx, "plan")
     ready(t)
-    # 4a: composer path (bracketed paste), the spec's expectations.
-    submit_slow(t, "SLOW clear-command probe")
-    paste_text(t, CLEAR_CMD)
-    assert composer_has(pump(t, 0.3), CLEAR_CMD), "paste did not land in the composer"
-    send(t, "\r")
-    busy = wait_for(t, BUSY_FLASH, "busy flash for /act_clear_context (plan, running)")
-    show(t, "Enter on pasted /act_clear_context (plan, running)")
-    assert composer_has(busy, CLEAR_CMD), "typed command must stay in the composer"
-    assert COUNTDOWN not in norm(busy), "no countdown while running"
-    wait_turn_finished(t)
-    assert composer_has(pump(t, 0.2), CLEAR_CMD), "command must survive the turn (not consumed)"
-    assert "[plan]" in status_row(pump(t, 0.1)), "no mode switch"
-    # 4b: keystroke path -> the `/` command popup owns the keys; Enter dispatches
-    # into the same gate. Gate asserted; composer state reported (INFO) only.
-    send(t, "\x15")  # Ctrl+U clears the composer
-    assert not composer_has(pump(t, 0.3), CLEAR_CMD), "Ctrl+U did not clear the composer"
+    # Popup path FIRST (session still plan): typed key-by-key, the `/`
+    # command popup intercepts and dispatches the DIRECT fire path, which
+    # stays gated while running (busy flash, no countdown, no arm).
     submit_slow(t, "SLOW popup-path probe")
     type_text(t, CLEAR_CMD)
     show(t, "typing /act_clear_context while running (command popup)")
@@ -325,16 +339,67 @@ def check_plan_running_typed_command(ctx):
     show(t, "Enter on typed /act_clear_context (plan, running)")
     assert COUNTDOWN not in norm(busy) and not LIVE_CHIP.search(norm(busy)), "no countdown"
     kept = composer_has(busy, CLEAR_CMD)
-    print(f"INFO check-4b: command-popup path -> busy flash shown, no countdown; "
+    print(f"INFO check-4 popup: command-popup path -> busy flash shown, no countdown; "
           f"command left in composer: {kept}")
     wait_turn_finished(t)
-    assert "[plan]" in status_row(pump(t, 0.1)), "no mode switch after the turn"
+    assert "[plan]" in status_row(pump(t, 0.1)), "popup path must not switch mode"
+
+    # Composer path (bracketed paste -> the composer owns the text): Enter
+    # while running STEERS. No busy flash, the composer clears, the steer row
+    # is admitted, and the runner applies the fold at its next consumption
+    # point: [plan] -> [act], steer row consumed, follow-up turn finishes.
+    submit_slow(t, "SLOW clear-command probe")
+    paste_text(t, CLEAR_CMD)
+    assert composer_has(pump(t, 0.3), CLEAR_CMD), "paste did not land in the composer"
+    send(t, "\r")
+    admitted = wait_until(t, lambda s: not composer_has(s, CLEAR_CMD),
+                          "steer consumed the composer text")
+    show(t, "Enter on pasted /act_clear_context (plan, running)")
+    assert BUSY_FLASH not in norm(admitted), "steer must not be refused with the busy flash"
+    assert COUNTDOWN not in norm(admitted) and not LIVE_CHIP.search(norm(admitted)), "no countdown"
+    # The optimistic steer row can be transiently wiped by the authoritative
+    # mirror rebuild (the store write contends on db_lock with the running
+    # turn's flusher), so WAIT for the row instead of pinning this frame.
+    wait_until(t, lambda s: STEER_ROW in norm(s), "steer row shows the admitted command")
+    act = wait_for(t, "[act]", "fold applied at the boundary ([plan] -> [act])")
+    show(t, "fold applied ([act] chip)")
+    assert "[plan]" not in status_row(act), "plan chip must be gone after the fold"
+    final = wait_idle(t)
+    show(t, "post-fold turn finished (check-4)")
+    assert STEER_ROW not in norm(final), "steer row must be consumed"
+    assert BUSY_FLASH not in norm(final), "no late busy flash"
+    assert not composer_has(pump(t, 0.2), CLEAR_CMD), "command must not return to the composer"
+
+def check_plan_running_tab_queue(ctx):
+    t = begin(ctx, "plan")
+    ready(t)
+    submit_slow(t, "SLOW queue-path probe")
+    # Bracketed paste (the `/` popup owns typed keys, so paste is the only
+    # way to hold the command in the composer), then Tab = the queue arm.
+    paste_text(t, CLEAR_CMD)
+    assert composer_has(pump(t, 0.3), CLEAR_CMD), "paste did not land in the composer"
+    send(t, "\t")
+    queued = wait_until(t, lambda s: QUEUE_ROW in norm(s),
+                        "[queued] row for /act_clear_context")
+    show(t, "Tab on pasted /act_clear_context (plan, running)")
+    assert BUSY_FLASH not in norm(queued), "queueing must not be refused with the busy flash"
+    assert COUNTDOWN not in norm(queued), "no countdown while running"
+    assert composer_has(pump(t, 0.2), CLEAR_CMD) is False, "queue consumes the composer"
+    act = wait_for(t, "[act]", "queued fold applied at the idle boundary ([plan] -> [act])")
+    show(t, "queued fold applied ([act] chip)")
+    assert "[plan]" not in status_row(act), "plan chip must be gone after the fold"
+    final = wait_idle(t)
+    show(t, "post-fold turn finished (check-5)")
+    assert QUEUE_ROW not in norm(final), "queued row must be consumed"
+    assert BUSY_FLASH not in norm(final), "no late busy flash"
+    assert not composer_has(pump(t, 0.2), CLEAR_CMD), "command must not return to the composer"
 
 CHECKS = [
     ("check-1", "act idle: /act_clear_context -> plan-only mode flash, no countdown", check_act_idle_refuses),
     ("check-2", "plan idle: Shift+Tab arms the countdown, Esc cancels (回撤)", check_plan_idle_arm_cancel),
     ("check-3", "plan running: Shift+Tab -> busy flash, draft kept, no countdown", check_plan_running_shift_tab),
-    ("check-4", "plan running: /act_clear_context -> busy flash, command kept", check_plan_running_typed_command),
+    ("check-4", "plan running: Enter /act_clear_context steers, fold at boundary; popup path stays gated", check_plan_running_typed_command),
+    ("check-5", "plan running: Tab /act_clear_context queues, fold at idle boundary", check_plan_running_tab_queue),
 ]
 
 def run_checks(ctx):

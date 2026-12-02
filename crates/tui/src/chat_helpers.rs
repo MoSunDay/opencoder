@@ -92,6 +92,25 @@ pub(crate) fn push_duration_span(
     ));
 }
 
+/// Optimistic terminal state for a child the user just hard-cancelled from
+/// its row button (`subagent_cancel`): mark its block done as `cancelled`
+/// right away and - only when that flipped the block from running to done -
+/// count it against `subagents_running`, exactly like the real
+/// `SubagentEnd{cancelled}` frame would. That frame (which carries the same
+/// `cancelled` summary) then finds the block already done: it only refreshes
+/// the fields and leaves the running total alone. Returns whether the block
+/// flipped (a view without that child is left untouched apart from the
+/// defensive end marker).
+impl ChatView {
+    pub(crate) fn mark_subagent_cancelled(&mut self, id: &str) -> bool {
+        let flipped = self.mark_subagent_done(id, false, true, "cancelled");
+        if flipped {
+            self.subagents_running = self.subagents_running.saturating_sub(1);
+        }
+        flipped
+    }
+}
+
 /// Reconcile any subagent block left spinning because its `SubagentEnd` was
 /// dropped under UI-channel saturation (`forward_event` uses lossy `try_send`
 /// for non-delta lifecycle events). Marks such blocks interrupted so no

@@ -290,10 +290,30 @@ async fn apply_skill_tokens_combined_mixed_resolved_and_unresolved() {
     );
 }
 
-#[test]
-fn refresh_skill_mirrors_syncs_name_body_and_tokens_from_handle() {
+/// Wait (bounded) for the deferred estimate returned by
+/// `refresh_skill_mirrors`. The computation runs on the blocking pool (see
+/// `crate::sys_tokens_bg`): the mirror fields land synchronously, the token
+/// count lands when the FS walk finishes.
+fn wait_estimate(cell: &crate::sys_tokens_bg::EstimateCell) -> u64 {
+    for _ in 0..500 {
+        if let Some(v) = crate::sys_tokens_bg::peek(cell) {
+            return v;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("background estimate did not land in time");
+}
+
+/// `#[tokio::test]`: the mirror's deferred estimate (`sys_tokens_bg`) spawns
+/// on the blocking pool, which needs a runtime.
+#[tokio::test]
+async fn refresh_skill_mirrors_syncs_name_body_and_tokens_from_handle() {
     use crate::app_helpers::refresh_skill_mirrors;
     use std::sync::{Arc, Mutex};
+    // The mirror registers into the shared `sys_tokens_bg` slot; serialize
+    // against other slot-touching tests so a same-name replace or a slot
+    // clear cannot starve this waiter.
+    let _slot = crate::sys_tokens_bg::test_slot_guard().lock().await;
 
     let workdir = std::env::temp_dir();
     let skill_handle: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
@@ -304,7 +324,7 @@ fn refresh_skill_mirrors_syncs_name_body_and_tokens_from_handle() {
     // runner activated a skill at consumption time — mirror it.
     let body = "> Source: /skills/haiku/SKILL.md\n\nAlways answer in haiku form.".to_string();
     *skill_handle.lock().unwrap() = Some(body.clone());
-    refresh_skill_mirrors(
+    let estimate = refresh_skill_mirrors(
         &skill_handle,
         &mut active_skill,
         &mut active_skill_body,
@@ -312,21 +332,24 @@ fn refresh_skill_mirrors_syncs_name_body_and_tokens_from_handle() {
         "act",
         &workdir,
         &mut plan_flag,
-    );
+    )
+    .expect("a body change must request an estimate");
     assert_eq!(
         active_skill.as_deref(),
         Some("haiku"),
         "name from Source prefix"
     );
     assert_eq!(active_skill_body.as_deref(), Some(body.as_str()));
+    sys_tokens = wait_estimate(&estimate);
     assert!(
         sys_tokens > 0,
         "sys_tokens re-estimated from the new skill body"
     );
 
-    // No drift: an unchanged handle is a no-op (tokens not re-estimated).
+    // No drift: an unchanged handle is a no-op (no estimate requested, tokens
+    // untouched).
     sys_tokens = 0;
-    refresh_skill_mirrors(
+    let estimate = refresh_skill_mirrors(
         &skill_handle,
         &mut active_skill,
         &mut active_skill_body,
@@ -335,11 +358,12 @@ fn refresh_skill_mirrors_syncs_name_body_and_tokens_from_handle() {
         &workdir,
         &mut plan_flag,
     );
+    assert!(estimate.is_none(), "no-op must not request an estimate");
     assert_eq!(sys_tokens, 0, "no-op when handle matches the mirror");
 
     // Runner cleared the skill (plan handoff): mirrors clear too.
     *skill_handle.lock().unwrap() = None;
-    refresh_skill_mirrors(
+    let estimate = refresh_skill_mirrors(
         &skill_handle,
         &mut active_skill,
         &mut active_skill_body,
@@ -347,7 +371,9 @@ fn refresh_skill_mirrors_syncs_name_body_and_tokens_from_handle() {
         "act",
         &workdir,
         &mut plan_flag,
-    );
+    )
+    .expect("a cleared body still changes it: estimate requested");
+    wait_estimate(&estimate);
     assert_eq!(active_skill, None);
     assert_eq!(active_skill_body, None);
 }
@@ -357,10 +383,13 @@ fn refresh_skill_mirrors_syncs_name_body_and_tokens_from_handle() {
 /// cleared skill) disarms it, and an unchanged body (early return) must keep
 /// the caller's value: the yellow a steer/queued input just cleared must not
 /// be revived by a later idle mirror refresh.
-#[test]
-fn refresh_skill_mirrors_derives_plan_flag_only_on_body_change() {
+/// `#[tokio::test]`: a body change requests a deferred estimate, which spawns
+/// on the blocking pool (needs a runtime); no-op paths stay synchronous.
+#[tokio::test]
+async fn refresh_skill_mirrors_derives_plan_flag_only_on_body_change() {
     use crate::app_helpers::refresh_skill_mirrors;
     use std::sync::{Arc, Mutex};
+    let _slot = crate::sys_tokens_bg::test_slot_guard().lock().await;
 
     let workdir = std::env::temp_dir();
     let plan_body = "> Source: /skills/task-plan/SKILL.md\n\nplan".to_string();

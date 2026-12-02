@@ -26,8 +26,9 @@ pub const HELP: &str = "\
   Alt+回车            插入换行（多行输入）
   $                选择并插入技能 -> $name；提交时加载
   /                命令选择: /task（会话）, /config（设置）, /model（模型）, /compact（压缩）
-                   /plan（只读探索） /act（执行） /act_clear_context（清空上下文，
-                   仅 plan 模式空闲可用，倒计时确认） /sidecar（旁路快照问答:
+                   /plan（只读探索） /act（执行） /act_clear_context（清空上下文:
+                   空闲限 plan 模式并倒计时确认；运行中键入则转向/排队，边界生效）
+                   /sidecar（旁路快照问答:
                    不打断主任务，进入临时问询界面，ESC 返回即销毁不留痕（token
                    计入主任务），结果仅本端显示、不落库；同一面板内追问延续
                    同一旁路会话）
@@ -57,6 +58,7 @@ pub const HELP: &str = "\
                   用终端自带拖拽选择和复制快捷键取干净文本; Esc/Ctrl+G 退出恢复
                   SHIFT+拖拽 = 终端原生选择（Kitty/WezTerm 等透传 Shift 的终端）
                   转向面板: ✕ 删除, > 立即提交（中断并提升）
+                  子代理行: 双击 ✕ 取消单个子代理（1.5s 内再点一次）
 ";
 
 /// Word-wrap a single source line into multiple display lines that each fit

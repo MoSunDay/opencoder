@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::app_loop_actions::cancel_running_turn;
 use super::LoopFlow;
-use crate::app_helpers::{start_turn, sys_tokens_for, worker_dead};
+use crate::app_helpers::{start_turn, worker_dead};
 use crate::chat::ChatView;
 use crate::clear_confirm::refuse_fire;
 use crate::worker::UiCmd;
@@ -63,7 +63,13 @@ pub(crate) async fn fire_clear_confirm(
     // ↑ recalls the fired command, same as the mode-switch dispatch.
     crate::app_helpers::push_history(history, hist_idx, &text);
     let name = crate::clear_confirm::CLEAR_CONTEXT_CMD.trim_start_matches('/');
-    *sys_tokens = sys_tokens_for(name, workdir, None);
+    // Same defer-and-backfill contract as `dispatch_mode_switch`
+    // (`sys_tokens_bg`): the estimate is plain FS IO and must not gate the
+    // fire frame; the ticker lands it within one anim tick.
+    let estimate = crate::sys_tokens_bg::request(name, workdir, None);
+    if let Some(value) = crate::sys_tokens_bg::peek(&estimate) {
+        *sys_tokens = value;
+    }
     *mode_flash = Some((format!("\u{2192} {name} mode"), anim_tick));
     if !start_turn(cmd_tx, cancel, turn_gen, UiCmd::Prompt(text, Vec::new())).await {
         worker_dead(chat);

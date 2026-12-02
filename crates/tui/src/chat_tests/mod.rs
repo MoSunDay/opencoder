@@ -21,6 +21,7 @@ mod sidecar_fold;
 mod sidecar_stream_isolation;
 mod steer_echo;
 mod step_group;
+mod subagent_cancel_mark;
 mod subagent_dispatch_say;
 mod subagent_fold;
 mod subagent_steps_continue;

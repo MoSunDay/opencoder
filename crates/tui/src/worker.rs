@@ -279,10 +279,11 @@ pub fn gate_config_menu(busy: bool) -> ConfigMenuGate {
 
 /// Gate for the bare mode-switch commands (`/act`, `/plan` — and Shift+Tab
 /// from act mode, which switches straight back to plan). The clear-context
-/// fold (`/act_clear_context`, Shift+Tab from plan mode) is NOT covered by
-/// this gate: it has its own, stricter admission (`clear_confirm::gate` —
-/// plan mode while idle only) and is refused while running with the same
-/// busy flash instead of being queued.
+/// fold is NOT covered by this gate: typed text (`/act_clear_context…`)
+/// steers/queues verbatim while running and the runner applies the fold at
+/// its consumption point, while the DIRECT arm/fire path keeps its own
+/// admission (`clear_confirm::gate` — plan mode while idle; Shift+Tab
+/// itself refuses while running).
 /// Busy (`running` — the caller passes the parent session's state; a live
 /// subagent does NOT count: the parent is idle, exactly when steer/queue
 /// entries are consumed automatically) means the worker is mid-

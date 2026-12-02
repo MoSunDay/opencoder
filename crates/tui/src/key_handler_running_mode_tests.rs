@@ -1,9 +1,10 @@
 use super::*;
 
-fn press_running_command(
+fn press_running_command_on(
     command: &str,
     code: KeyCode,
     subagent_focused: bool,
+    agent: &str,
 ) -> (KeyAction, String, usize) {
     let mut input = command.to_string();
     let mut cursor = input.chars().count();
@@ -23,7 +24,7 @@ fn press_running_command(
         &mut hist_idx,
         true,
         false,
-        "act",
+        agent,
         &mut scroll,
         &mut follow,
         &mut last_esc,
@@ -41,8 +42,29 @@ fn press_running_command(
     (action, input, cursor)
 }
 
+fn press_running_command(
+    command: &str,
+    code: KeyCode,
+    subagent_focused: bool,
+) -> (KeyAction, String, usize) {
+    // Historical default: the running arms were first pinned on the act agent.
+    press_running_command_on(command, code, subagent_focused, "act")
+}
+
 fn press_running_mode_command(command: &str, code: KeyCode) -> (KeyAction, String, usize) {
     press_running_command(command, code, false)
+}
+
+/// Same keystroke for a NAMED agent (running turn, no focus): the
+/// clear-context steer/queue arms must behave identically on act and plan —
+/// the fold is applied by the runner either way, only the plan fold also
+/// switches the mode chip.
+fn press_running_mode_command_on(
+    command: &str,
+    code: KeyCode,
+    agent: &str,
+) -> (KeyAction, String, usize) {
+    press_running_command_on(command, code, false, agent)
 }
 
 /// Idle counterpart of [`press_running_command`] (`running = false`, no live
@@ -180,29 +202,43 @@ fn running_enter_compound_mode_command_becomes_steer() {
 }
 
 /// Enter on ANY clear-context text (either spelling, bare or compound)
-/// while the parent runs is refused with `ModeSwitchBlocked` BEFORE the
-/// text is consumed: the plan-only fold must never race the in-flight turn
-/// and it is not a steer either — the input stays for an idle retry.
+/// while the parent runs still STEERS: submission and effect are separate —
+/// the raw text is admitted verbatim and the runner applies the fold at its
+/// next consumption point, exactly like a compound `/plan …` steer.
 #[test]
-fn running_enter_clear_context_blocked() {
-    for command in ["/clear_context now", "/act_clear_context", "/clear_context"] {
-        let (action, input, cursor) = press_running_mode_command(command, KeyCode::Enter);
-        assert!(matches!(action, KeyAction::ModeSwitchBlocked), "{command}");
-        assert_eq!(input, command, "blocked clear-context keeps the input line");
-        assert_eq!(cursor, command.chars().count());
+fn running_enter_clear_context_steers_for_boundary_apply() {
+    for agent in ["act", "plan"] {
+        for command in ["/clear_context now", "/act_clear_context", "/clear_context"] {
+            let (action, input, _) = press_running_mode_command_on(command, KeyCode::Enter, agent);
+            assert!(
+                matches!(action, KeyAction::Steer(text) if text == command),
+                "{agent} {command}"
+            );
+            assert!(
+                input.is_empty(),
+                "{agent} {command}: steer consumes the input line"
+            );
+        }
     }
 }
 
-/// Tab on ANY clear-context text while running is refused like Enter — never
-/// queued (the fold would land unannounced at the idle boundary). The typed
-/// text stays.
+/// Tab on ANY clear-context text while running QUEUES it like any other
+/// follow-up: the raw text is admitted verbatim and the runner consumes it
+/// (and applies the fold) at the idle boundary.
 #[test]
-fn running_tab_clear_context_blocked() {
-    for command in ["/clear_context now", "/act_clear_context", "/clear_context"] {
-        let (action, input, cursor) = press_running_mode_command(command, KeyCode::Tab);
-        assert!(matches!(action, KeyAction::ModeSwitchBlocked), "{command}");
-        assert_eq!(input, command, "blocked clear-context keeps the input line");
-        assert_eq!(cursor, command.chars().count());
+fn running_tab_clear_context_queues() {
+    for agent in ["act", "plan"] {
+        for command in ["/clear_context now", "/act_clear_context", "/clear_context"] {
+            let (action, input, _) = press_running_mode_command_on(command, KeyCode::Tab, agent);
+            assert!(
+                matches!(action, KeyAction::Queue(text) if text == command),
+                "{agent} {command}"
+            );
+            assert!(
+                input.is_empty(),
+                "{agent} {command}: queue consumes the input line"
+            );
+        }
     }
 }
 

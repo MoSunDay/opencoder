@@ -55,7 +55,7 @@ Commit: 89a823ec0
   重试即 OK（21:50:06 起）。
 - 18081（瞬态单元，二进制路径与 18080 同为 `/usr/local/bin/opencoder-server`，已随 18080 换装）：
   `systemctl stop` → `cp -a` 数据目录为 `<数据目录>.pre-deploy-20261201214941`（430K，owner 保持，
-  停机后拷贝保证一致）→ 以原属性 `systemd-run` 重建：User/Group=`oc-cg`、
+  停机后拷贝保证一致）→ 以原属性 `systemd-run` 重建：User/Group、
   `EnvironmentFile`、`HOME`、`WorkingDirectory`（均取自停机前 `systemctl show` 捕获）、
   `Restart=on-failure` / `RestartSec=3s`、`CollectMode=inactive`、同一条 ExecStart（`--token` 仍为
   `${OPENCODER_SERVER_TOKEN}` 由单元环境展开）。21:50:18 起 active（pid 819226，
@@ -95,12 +95,11 @@ Commit: 89a823ec0
 ## 收尾（记录提交后）
 
 - 18081 token 收敛（本轮遗留可选项落地）：`ExecStart` 的 `--token ${OPENCODER_SERVER_TOKEN}` 改为
-  `--token-file /data2/cg-llm/.opencoder/server-18081.token`（600 / oc-cg 属主，由同目录既有
-  `token.env` 生成，内容不落记录），进程参数不再暴露 token 明文，与 18080 / 8091 的
+  `--token-file <18081 token 文件>`（600 属主，由同目录既有单元环境文件生成，内容不落记录），进程参数不再暴露 token 明文，与 18080 / 8091 的
   `--token-file` 形态一致；其余单元属性不变，`EnvironmentFile` 属性刻意保留（如需回退 `--token`
-  形态可直接重建）。重建后 active、带 token 探测 `0.1.1 (89a823ec0)` / protocol 10、挂靠节点
-  cg-llm 自动重连并 idle、journal 0 error/panic。回滚预案中 18081 的「按原属性重建」自此指
-  token-file 形态。
+  形态可直接重建）。重建后 active、带 token 探测 `0.1.1 (89a823ec0)` / protocol 10、挂靠节点自动重连并 idle、journal 0 error/panic。回滚预案中 18081 的「按原属性重建」自此指
+  token-file 形态。token 轮换需同步单元环境文件与 token 文件两处（或确认无回退需求后移除
+  `EnvironmentFile` 属性）。
 
 ## 遗留
 

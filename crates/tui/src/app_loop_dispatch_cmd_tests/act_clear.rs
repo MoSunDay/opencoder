@@ -80,7 +80,10 @@ async fn press_confirm_key(
 /// Fire an armed guard through `fire_clear_confirm` with the usual loop
 /// state, `chat` / `running` as given. Returns the flow, post-fire `running`,
 /// the cmd/admit receivers, the flash, the body-refresh flag and the history
-/// — the observable outcome of a fire.
+/// — the observable outcome of a fire. The fire registers a `sys_tokens_bg`
+/// request in the process-wide shared slot, so the whole helper holds
+/// `test_slot_guard()`: a concurrent slot-shape test could otherwise clear
+/// the slot or make this push the newest entry mid-assertion.
 #[allow(clippy::type_complexity)]
 async fn fire_armed(
     cc: crate::clear_confirm::ClearConfirm,
@@ -95,6 +98,7 @@ async fn fire_armed(
     bool,
     Vec<String>,
 ) {
+    let _slot = crate::sys_tokens_bg::test_slot_guard().lock().await;
     let mut running = running;
     let mut follow = false;
     let mut sys_tokens = 0u64;

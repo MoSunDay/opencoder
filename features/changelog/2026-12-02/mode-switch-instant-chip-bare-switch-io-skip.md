@@ -65,7 +65,7 @@ registry 构建（内含逐个 MCP 冷启动连接）；(4) MCP 池第二阶段�
 | 控制命令路径全新会话切换不落库 | `fresh_session_switch_materializes_no_row` | `crates/session/tests/control_cmd.rs` |
 | 裸 `/plan` 不等 MCP 冷启动连接（30s 假 server，<5s 完成）；复合输入仍等工具（>3s） | `bare_plan_switch_does_not_wait_for_mcp_connect` / `compound_plan_switch_still_waits_for_tools` | `crates/session/tests/bare_switch_skips_mcp_connect.rs` |
 | gen-mismatch TurnDone 不动 chip（既有，回归） | `stale_turn_done_tests` 各例 | `crates/tui/src/app_loop_tests/stale_turn_done_tests.rs` |
-| 槽共享测试互斥：触发/等待共享槽的测试全部持 `test_slot_guard()`，防同名替换/整槽清空饿死 waiter | switch_gate 4 例 + `sys_tokens_bg::tests` 7 例 + `refresh_skill_mirrors` 2 例（守卫为测试装置，非新用例） | `switch_gate_tests.rs` / `sys_tokens_bg_tests.rs` / `skill_apply.rs` |
+| 槽共享测试互斥：触发/等待共享槽的测试全部持 `test_slot_guard()`（含 `act_clear.rs::fire_armed` 辅助的清空触发路径），防同名替换/整槽清空饿死 waiter 或污染槽形状断言 | switch_gate 4 例 + `sys_tokens_bg::tests` 7 例 + `refresh_skill_mirrors` 2 例 + act_clear 全部经 `fire_armed` 的用例（守卫为测试装置，非新用例） | `switch_gate_tests.rs` / `sys_tokens_bg_tests.rs` / `skill_apply.rs` / `app_loop_dispatch_cmd_tests/act_clear.rs` |
 
 回归证据：临时移除 `entry_registry` 的裸切换短路 → `bare_plan_switch_does_not_wait_for_mcp_connect`
 失败（5.06s 超限 panic），恢复后 2/2 通过——证明测试钉住该跳过。
@@ -74,8 +74,9 @@ registry 构建（内含逐个 MCP 冷启动连接）；(4) MCP 池第二阶段�
   `cargo test -p opencoder-session --test control_cmd --test no_session_row_side_effects --test agent_switch_roundtrip --test mcp_integration --test agent_switch_file --test agent_skill_pools`
   → 10/8/2/7/6/2 passed, 0 failed；`cargo test -p opencoder-session --test bare_switch_skips_mcp_connect`
   → 2 passed / 0 failed；`cargo test -p opencoder-tui --lib -- switch_gate_tests sys_tokens_bg::tests refresh_skill_mirrors`
-  → 14 passed / 0 failed；改共享槽互斥后 `cargo test -p opencoder-tui --lib`（全 lib 并行一次，
-  验证守卫）→ 2034 passed / 0 failed。
+  → 14 passed / 0 failed；`cargo test -p opencoder-tui --lib -- act_clear sys_tokens_bg::tests`
+  → 20 passed / 0 failed；补齐共享槽互斥守卫后 `cargo test -p opencoder-tui --lib`（全 lib
+  并行一次，验证守卫）→ 2034 passed / 0 failed。
 - Clippy：`cargo clippy -p opencoder-session -p opencoder-tui` → 零警告；
   `cargo build -p opencoder-session -p opencoder-tui` 通过。
 - 测试范围：本次修改及其直接影响的链路（TUI 换牌/清空/估算槽、session 控制命令/落库/MCP 池/

@@ -1,6 +1,7 @@
 // vitest smoke tests for the pure transcript reducers (reduce.js).
 import { describe, expect, it } from 'vitest';
-import { consumedEchoText, deltaTextOf, emptyStream, ensurePendingEcho, nestedEventOf, reduceFrame, resyncState, turnsFromMessages } from './reduce.js';
+import { COMPACTION_SUMMARY_PREFIX, consumedEchoText, deltaTextOf, emptyStream, ensurePendingEcho, nestedEventOf, reduceFrame, resyncState, snapshotTurns, turnsFromMessages } from './reduce.js';
+import { mapSubagentStatus } from './reduce/snapshot.js';
 
 describe('turnsFromMessages', () => {
   it('flattens text/tool blocks and attaches tool_result to the open call', () => {
@@ -138,6 +139,111 @@ describe('turnsFromMessages', () => {
       { role: 'user', blocks: [{ kind: 'text', text: 'legacy prompt' }] },
     ]);
     expect(turns[0]).toMatchObject({ kind: 'text', role: 'user', text: 'legacy prompt' });
+  });
+});
+
+describe('turnsFromMessages subagent restore (snapshot + task records → 🤖 blocks)', () => {
+  // Store shape: the `task` tool_use with its reasoning in the assistant
+  // message, the result in a `tool` message, the closing Say after it.
+  const MESSAGES = [
+    { role: 'user', blocks: [{ kind: 'text', text: 'look around' }] },
+    { role: 'assistant', blocks: [
+      { kind: 'reasoning', text: 'delegate' },
+      { kind: 'tool_use', id: 'task-1', name: 'task', input: { prompt: 'scan the tree', kind: 'explore' } },
+    ] },
+    { role: 'tool', blocks: [{ kind: 'tool_result', tool_use_id: 'task-1', output: 'found 3 files', is_error: false }] },
+    { role: 'assistant', blocks: [{ kind: 'text', text: 'all set' }] },
+  ];
+  // GET /api/sessions/:id/subagents → {tasks: [task_json]} (api_subagents.rs).
+  const RECORDS = [{
+    id: 'task-1', kind: 'explore', status: 'completed', child_session_id: 'child-9',
+    prompt: 'scan the tree', parent_message_id: null, result: 'found 3 files', ok: true,
+    created_at: 1700000000123, updated_at: 1700000000456,
+  }];
+
+  it('rebuilds the 🤖 block from its task record and drops the task/result rows', () => {
+    const turns = turnsFromMessages(MESSAGES, RECORDS);
+    // The block is a boundary like the live subagent_start: the dangling
+    // reasoning lands in the ladder ABOVE it, the Say follows below.
+    expect(turns.map((t) => t.kind)).toEqual(['text', 'steps', 'subagent', 'text']);
+    expect(turns[1].steps).toEqual([{ thinking: 'delegate', calls: [] }]);
+    expect(turns[2]).toEqual({
+      kind: 'subagent',
+      id: 'task-1',
+      name: 'explore',
+      prompt: 'scan the tree',
+      childSessionId: 'child-9',
+      status: 'done',
+      ok: true,
+      summary: 'found 3 files',
+      events: [],
+      usage: null,
+      startedAt: 1700000000123,
+    });
+    // No flat `task` row and no `result` row survive for it.
+    expect(turns.filter((t) => t.kind === 'tool')).toEqual([]);
+    expect(turns[3]).toMatchObject({ kind: 'text', role: 'assistant', text: 'all set' });
+  });
+
+  it('keeps the legacy flat task rows byte-for-byte without a matching record (regression guard)', () => {
+    const legacy = turnsFromMessages(MESSAGES);
+    expect(legacy.map((t) => t.kind)).toEqual(['text', 'steps', 'tool', 'text']);
+    // The result merged into the open flat task row, exactly as before.
+    expect(legacy[2]).toEqual({
+      kind: 'tool', role: 'assistant', id: 'task-1', name: 'task', input: JSON.stringify({ prompt: 'scan the tree', kind: 'explore' }, null, 2),
+      output: 'found 3 files', isError: false, durationMs: null,
+    });
+    expect(legacy.some((t) => t.kind === 'subagent')).toBe(false);
+    // Every "no records" shape degrades to the same turns: undefined, an
+    // empty list, a non-array, a record for another id, a task_use without id.
+    expect(turnsFromMessages(MESSAGES, undefined)).toEqual(legacy);
+    expect(turnsFromMessages(MESSAGES, [])).toEqual(legacy);
+    expect(turnsFromMessages(MESSAGES, null)).toEqual(legacy);
+    expect(turnsFromMessages(MESSAGES, [{ ...RECORDS[0], id: 'task-other' }])).toEqual(legacy);
+    expect(turnsFromMessages(MESSAGES, ['junk', null])).toEqual(legacy);
+    const noId = MESSAGES.map((m) => (m.role === 'assistant' && m.blocks.some((b) => b.name === 'task')
+      ? { ...m, blocks: m.blocks.map((b) => (b.name === 'task' ? { ...b, id: undefined } : b)) }
+      : m));
+    expect(turnsFromMessages(noId, RECORDS).some((t) => t.kind === 'subagent')).toBe(false);
+  });
+
+  it('maps record statuses and ok flags; missing fields degrade', () => {
+    expect(mapSubagentStatus('running')).toBe('running');
+    expect(mapSubagentStatus('completed')).toBe('done');
+    expect(mapSubagentStatus('failed')).toBe('error');
+    expect(mapSubagentStatus('cancelled')).toBe('cancelled');
+    expect(mapSubagentStatus('unknown')).toBe('running');
+    expect(mapSubagentStatus(undefined)).toBe('running');
+    const blockOf = (record) => turnsFromMessages(MESSAGES, [record])[2];
+    expect(blockOf({ ...RECORDS[0], status: 'running', ok: null, result: null })).toMatchObject({ status: 'running', ok: false, summary: null });
+    expect(blockOf({ ...RECORDS[0], status: 'failed', ok: false, result: 'boom' })).toMatchObject({ status: 'error', ok: false, summary: 'boom' });
+    // A cancelled task never reads as ok, whatever the record says.
+    expect(blockOf({ ...RECORDS[0], status: 'cancelled', ok: true })).toMatchObject({ status: 'cancelled', ok: false });
+    expect(blockOf({ ...RECORDS[0], status: 'something-new', ok: true })).toMatchObject({ status: 'running', ok: true });
+    // Kind / prompt / summary / startedAt fall back; a non-string result is
+    // not a summary; the prompt prefers the tool input over the record.
+    expect(blockOf({ id: 'task-1', status: 'completed', child_session_id: 'c', kind: '', prompt: 'record prompt', result: 42 }))
+      .toMatchObject({ name: 'subagent', prompt: 'scan the tree', summary: null, startedAt: null });
+    const noPrompt = MESSAGES.map((m) => (m.role === 'assistant'
+      ? { ...m, blocks: m.blocks.map((b) => (b.name === 'task' ? { ...b, input: { kind: 'build' } } : b)) }
+      : m));
+    expect(turnsFromMessages(noPrompt, RECORDS)[2]).toMatchObject({ prompt: '', name: 'explore' });
+  });
+
+  it('snapshotTurns and resyncState thread the records through', () => {
+    expect(snapshotTurns(MESSAGES, {}, RECORDS).turns.map((t) => t.kind)).toEqual(['text', 'steps', 'subagent', 'text']);
+    expect(snapshotTurns(MESSAGES, {}).turns.some((t) => t.kind === 'subagent')).toBe(false);
+    const state = resyncState({ messages: MESSAGES, meta: {}, draining: false, headSeq: 3, pendingEcho: null, subagents: RECORDS });
+    expect(state.applySeq).toBe(3);
+    expect(state.turns.map((t) => t.kind)).toEqual(['text', 'steps', 'subagent', 'text']);
+    expect(resyncState({ messages: MESSAGES, meta: {}, draining: false, headSeq: 3, pendingEcho: null }).turns.some((t) => t.kind === 'subagent')).toBe(false);
+    // The compaction fold still owns the head: a summary drops the block
+    // like every other turn of the summarized segment.
+    const summarized = MESSAGES.slice(0, 3).concat([
+      { role: 'user', synthetic: true, blocks: [{ kind: 'text', text: `${COMPACTION_SUMMARY_PREFIX}\n- done earlier` }] },
+      { role: 'user', blocks: [{ kind: 'text', text: 'next' }] },
+    ]);
+    expect(snapshotTurns(summarized, {}, RECORDS).turns.map((t) => t.kind)).toEqual(['compaction', 'text']);
   });
 });
 

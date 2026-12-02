@@ -416,4 +416,30 @@ describe('ChatPanel resync (lag → snapshot rebuild at the /seq watermark)', ()
       expect(container.querySelector('.ant-sender-actions-btn-loading-button')).toBe(null);
     });
   }, 15000);
+
+  it('an idle dialog opened from the sidebar restores the subagent block from the records (no stream needed)', async () => {
+    // Idle session: `draining`/`initializing` unset, so openDialog never
+    // opens the event stream -- the 🤖 block must come from the durable
+    // subagent task records alone (GET /api/sessions/:id/subagents).
+    chatTestState.nodeDialogs = [{ session_id: 's9', title: 'idle refresh' }];
+    chatTestState.sessionSnapshots['s9'] = {
+      meta: {},
+      messages: [
+        { role: 'user', blocks: [{ type: 'text', text: '扫描目录' }] },
+        { role: 'assistant', blocks: [{ type: 'tool_use', id: 'task-1', name: 'task', input: { prompt: 'scan the tree' } }] },
+        { role: 'tool', blocks: [{ type: 'tool_result', tool_use_id: 'task-1', output: 'found 3 files', is_error: false }] },
+        { role: 'assistant', blocks: [{ type: 'text', text: '全部完成' }] },
+      ],
+    };
+    chatTestState.subagentTasks = [{
+      id: 'task-1', kind: 'explore', status: 'completed', child_session_id: 'child-9',
+      prompt: 'scan the tree', result: 'found 3 files',
+    }];
+    await mountChat();
+    fireEvent.click(await screen.findByText('idle refresh'));
+    expect(await screen.findByText(/🤖 explore/)).toBeTruthy();
+    expect(screen.getByText(/found 3 files/)).toBeTruthy();
+    expect(chatTestState.hits.some((h) => h.url === '/api/sessions/s9/subagents')).toBe(true);
+    expect(chatTestState.hits.some((h) => h.url.includes('/api/sessions/s9/events'))).toBe(false);
+  });
 });

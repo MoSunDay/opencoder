@@ -84,9 +84,19 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。
   转录级统一披露（TUI `toggle_subagents` 同契约）：`TranscriptView` 持有唯一的
   `{ open, toggle }`（默认收起）经 `SubagentFoldContext` 下发，每个 subagent 头部显示
   阶梯同款 `❯`/`▸`（`stepsBlock.jsx::disclosureIcon`），点击任一头部即同时开 / 合全部
-  subagent 块（`[→ view]` 阻止冒泡，仍只打开回放弹窗）；Ctrl/Cmd+L 与 `⤒ 收起` 走同一
+  subagent 块（`[→ view]` 阻止冒泡，打开子会话完整视图弹窗）；Ctrl/Cmd+L 与 `⤒ 收起` 走同一
   `collapseAll`：bump epoch 重挂气泡并把 subagent 披露置为收起（见
   [changelog](../../../features/changelog/2026-11-27/subagent-fold-toggle.md)）
+- [subagentView.jsx](../../../crates/web/spa/src/subagentView.jsx) — subagent
+  子会话完整视图（`SubagentViewModal`，宽 `min(96vw, 1100px)`，标题
+  `← back · 🤖 name · status`）：主体复用 `LiveTranscriptFlow`，优先父转录 turn
+  携带的 `events`（零请求），否则回放 `GET /api/sessions/:child/events?after=0`，
+  `transcript_reset` 以快照重建（与主转录 resync 同语义）。恢复链路单一事实源
+  `chat/useTranscriptStream.js::subagentTasksOf`（`GET /api/sessions/:id/subagents`，
+  并行读取、失败静默退回扁平行）：done 重载、断线 resync 与空闲会话 `openDialog`
+  三条路径都把记录并入 `reduce/snapshot.js::turnsFromMessages`，刷新后 🤖 块
+  （child id / status / summary）无需等下一次流事件（见
+  [changelog](../../../features/changelog/2026-12-02/spa-subagent-full-view-and-refresh-restore.md)）
 - [chat/inputAttempt.js](../../../crates/web/spa/src/chat/inputAttempt.js) — 人工输入 ID
   的生成与重试规则
 - [nav.js](../../../crates/web/spa/src/nav.js)、

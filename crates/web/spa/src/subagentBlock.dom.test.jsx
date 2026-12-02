@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
 // SubagentBlock DOM smoke: a done subagent turn renders its fold header
 // (🤖 name · status + tag + closed-state summary), expanding reveals the
-// folded child events, and [→ view] opens the child-session replay modal —
-// openStream folds frames via reduceFrame into the same compact list, and
-// abort() runs when the modal closes. ./sse.js is module-mocked (same
-// pattern as sse.test.js); ./api.js is mocked because sse.js consumes it.
+// folded child events (compact list), and [→ view] opens the child-session
+// view (subagentView.jsx) — a full TranscriptView over the child's turns:
+//   * a block that already carries reduced `events` (live subagent_child
+//     fold) renders them directly, NO stream;
+//   * a block without events (restored from a snapshot) replays the child
+//     session through openStream (after=0) folded by reduceFrame, a
+//     transcript_reset rebuilds from the child store snapshot, and abort()
+//     runs when the modal closes.
+// ./sse.js is module-mocked (same pattern as sse.test.js); ./api.js is
+// mocked because the replay consumes it.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const { openStreamMock, abortMock } = vi.hoisted(() => ({
   openStreamMock: vi.fn(),
@@ -26,6 +32,7 @@ import { apiGet } from './api.js';
 import { COMPACTION_SUMMARY_PREFIX } from './reduce.js';
 import { TranscriptView } from './transcript.jsx';
 import { childLines, statusColorOf, usageTextOf } from './subagentBlock.jsx';
+import { SubagentViewModal } from './subagentView.jsx';
 
 const turn = () => ({
   kind: 'subagent',
@@ -49,6 +56,16 @@ const turn = () => ({
 const mount = () => render(
   <TranscriptView turns={[turn()]} usage={null} status="done" error={null} emptyText="无" />,
 );
+
+/// A block restored from a store snapshot (reduce/snapshot.js subagent
+/// restore): status / summary / child id are known, `events` are not — the
+/// view has to replay the child session.
+const mountRestored = () => render(
+  <TranscriptView turns={[{ ...turn(), events: [] }]} usage={null} status="done" error={null} emptyText="无" />,
+);
+
+/// The drill-in modal (antd portals it to body).
+const modal = () => document.querySelector('.ant-modal');
 
 beforeEach(() => {
   openStreamMock.mockReset().mockReturnValue({ abort: abortMock });
@@ -128,8 +145,37 @@ describe('SubagentContent in the transcript', () => {
     expect(screen.getByText('Σ 7 tokens')).toBeTruthy();
   });
 
-  it('drills into the child session replay and aborts on close', async () => {
+  it('a block with live child events drills in WITHOUT a stream and shows the full transcript', async () => {
     mount();
+    fireEvent.click(screen.getByText('[→ view]'));
+    // The parent stream already folded the child's frames into the block:
+    // they render directly — no second /events stream is opened.
+    expect(await screen.findByText('← back')).toBeTruthy();
+    expect(openStreamMock).not.toHaveBeenCalled();
+    expect(modal().style.width).toBe('min(96vw, 1100px)');
+    expect(within(modal()).getByText(/· 🤖 explore · done/)).toBeTruthy();
+    expect(within(modal()).getByText('← back').closest('a')).toBeTruthy();
+    expect(within(modal().querySelector('.ant-modal-title')).getByText('done').closest('.ant-tag-success')).toBeTruthy();
+    // The body is the console transcript (Bubble.List), never the compact
+    // list: markdown Say, the tool row with its input/output behind the 🔧
+    // collapse, and the console usage footer.
+    expect(modal().querySelector('.ant-bubble-list')).toBeTruthy();
+    expect(within(modal()).getByText('child says hi')).toBeTruthy();
+    expect(within(modal()).getByText(/🔧 bash/)).toBeTruthy();
+    fireEvent.click(within(modal()).getByText(/🔧 bash/).closest('.ant-collapse-header'));
+    expect(within(modal()).getByText('a.txt')).toBeTruthy();
+    expect(within(modal()).getByText('input:')).toBeTruthy();
+    // The footer chip is the console's usage line (usageLine), not the
+    // compact list's 'Σ n tokens'.
+    expect(within(modal()).getByText(/▲ in 3\s+▼ out 4\s+Σ 7$/)).toBeTruthy();
+    // ← back closes through onClose (see SubagentViewModal below); nothing
+    // to abort — no stream was opened.
+    fireEvent.click(within(modal()).getByText('← back'));
+    expect(abortMock).not.toHaveBeenCalled();
+  });
+
+  it('a restored block (no events) replays the child session and aborts on close', async () => {
+    mountRestored();
     fireEvent.click(screen.getByText('[→ view]'));
     await waitFor(() => {
       expect(openStreamMock).toHaveBeenCalledTimes(1);
@@ -138,10 +184,10 @@ describe('SubagentContent in the transcript', () => {
     expect(cfg.path).toBe('/api/sessions/child-9/events');
     expect(cfg.sessionId).toBe('child-9');
     expect(cfg.after).toBe(0);
-    // The replay modal carries the compact list, not a Bubble.List.
-    expect(await screen.findByText(/子会话回放/)).toBeTruthy();
-    expect(document.querySelector('.ant-modal .ant-bubble-list')).toBeNull();
-    expect(screen.getByText('暂无子会话事件')).toBeTruthy();
+    expect(await screen.findByText('← back')).toBeTruthy();
+    expect(within(modal()).getByText(/· 🤖 explore · done/)).toBeTruthy();
+    // Empty replay → the transcript empty state.
+    expect(within(modal()).getByText('暂无子会话事件')).toBeTruthy();
     // Folding a live child frame through reduceFrame updates the replay. The
     // streaming Say lives in the turn live region only — a boundary frame
     // (round end) seals it into the transcript first.
@@ -149,7 +195,10 @@ describe('SubagentContent in the transcript', () => {
       cfg.onFrame({ event: 'text_delta', data: { text: 'replayed line' } });
       cfg.onFrame({ event: 'llm_round_end', data: {} });
     });
-    expect(screen.getByText('replayed line')).toBeTruthy();
+    expect(within(modal()).getByText('replayed line')).toBeTruthy();
+    // The body is the console transcript (Bubble.List), never a compact list.
+    expect(modal().querySelector('.ant-bubble-list')).toBeTruthy();
+    expect(within(modal()).getByText('← back').closest('.ant-modal-title')).toBeTruthy();
     // Closing the modal aborts the replay stream.
     fireEvent.click(document.querySelector('.ant-modal-close'));
     await waitFor(() => {
@@ -194,13 +243,13 @@ describe('SubagentContent in the transcript', () => {
         { role: 'assistant', blocks: [{ kind: 'text', text: 'child continued' }] },
       ],
     });
-    mount();
+    mountRestored();
     fireEvent.click(screen.getByText('[→ view]'));
     await waitFor(() => {
       expect(openStreamMock).toHaveBeenCalledTimes(1);
     });
     const cfg = openStreamMock.mock.calls[0][0];
-    expect(await screen.findByText(/子会话回放/)).toBeTruthy();
+    expect(await screen.findByText('← back')).toBeTruthy();
     // Streamed tail BEFORE the reset stays until the snapshot lands.
     await act(async () => {
       cfg.onFrame({ event: 'text_delta', data: { text: 'pre-reset line' } });
@@ -229,6 +278,16 @@ describe('SubagentContent in the transcript', () => {
       cfg.onFrame({ event: 'llm_round_end', data: {} });
     });
     expect(screen.getByText('post-reset line')).toBeTruthy();
+  });
+
+  it('← back and ✕ both close the view through onClose; a missing turn reads as a running subagent', () => {
+    const onClose = vi.fn();
+    render(<SubagentViewModal turn={{ ...turn(), name: null, status: null }} open onClose={onClose} />);
+    expect(within(modal()).getByText(/· 🤖 subagent · running/)).toBeTruthy();
+    fireEvent.click(within(modal()).getByText('← back'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(document.querySelector('.ant-modal-close'));
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it('hides the drill-in link when the child session id is missing', () => {

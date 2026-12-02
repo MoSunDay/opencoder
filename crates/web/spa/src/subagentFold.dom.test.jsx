@@ -63,8 +63,11 @@ const mount = () => render(
 );
 
 /// Every collapse header of the mounted transcript, in DOM order (two
-/// subagent blocks in these fixtures; nothing else collapses).
-const headers = () => Array.from(document.querySelectorAll('.ant-collapse-header'));
+/// subagent blocks in these fixtures; nothing else collapses). The drill-in
+/// modal (portaled to body) carries its own transcript — its tool rows are
+/// collapse headers too — so it is excluded.
+const headers = () => Array.from(document.querySelectorAll('.ant-collapse-header'))
+  .filter((h) => !h.closest('.ant-modal'));
 
 /// The disclosure glyph of one header: the expandIcon span's own text.
 const glyphOf = (header) => within(header).getByText(/^[▸❯]$/).textContent;
@@ -146,14 +149,18 @@ describe('transcript-wide subagent disclosure', () => {
   it('the [→ view] drill-in link does not toggle the disclosure', () => {
     mount();
     fireEvent.click(screen.getAllByText('[→ view]')[0]);
-    // The drill-in itself still opens the child replay.
-    expect(openStreamMock).toHaveBeenCalledTimes(1);
-    expect(openStreamMock.mock.calls[0][0].path).toBe('/api/sessions/child-sa1/events');
-    expect(screen.getByText(/子会话回放/)).toBeTruthy();
-    // …while every block stays closed.
+    // The drill-in itself opens the child view: the block's live events
+    // render directly (no replay stream) — inside the modal only.
+    expect(openStreamMock).not.toHaveBeenCalled();
+    const modal = document.querySelector('.ant-modal');
+    expect(within(modal).getByText(/· 🤖 explore · done/)).toBeTruthy();
+    expect(within(modal).getByText(FIRST_TEXT)).toBeTruthy();
+    // …while every block stays closed: the modal is the only place the
+    // child text shows, and the other block's body is not rendered at all.
     expect(glyphs()).toEqual(['▸', '▸']);
     expect(itemsActive()).toEqual([false, false]);
-    expect(screen.queryByText(FIRST_TEXT)).toBeNull();
+    expect(screen.getAllByText(FIRST_TEXT)).toHaveLength(1);
+    expect(screen.queryByText(SECOND_TEXT)).toBeNull();
   });
 });
 

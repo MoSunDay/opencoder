@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
 import { clearCredentials, setState } from '../store.js';
 
-export const chatTestState = { hits: [], sessionSnapshots: {}, seqHead: 0, liveEventCtl: null };
+export const chatTestState = { hits: [], sessionSnapshots: {}, nodeDialogs: [], subagentTasks: [], seqHead: 0, liveEventCtl: null };
 
 const jsonResponse = (body) => Promise.resolve({
   ok: true,
@@ -31,6 +31,9 @@ const installRouter = () => {
     if (url.includes('/tasks') && method === 'POST') {
       return jsonResponse({ task_id: 't1', session_id: 'rs1' });
     }
+    if (url.includes('/dialogs')) {
+      return jsonResponse({ dialogs: chatTestState.nodeDialogs });
+    }
     if (url.includes('/api/nodes')) {
       return jsonResponse({ nodes: [{ id: 'node-1', name: 'Worker', online: true, kinds: ['agent', 'operator'], snapshot: { ready: true } }] });
     }
@@ -44,7 +47,10 @@ const installRouter = () => {
       return jsonResponse({ ok: true });
     }
     if (url === '/api/sessions' || url.startsWith('/api/sessions?')) {
-      return method === 'POST' ? jsonResponse({ id: 's1' }) : jsonResponse({ sessions: [] });
+      return method === 'POST' ? jsonResponse({ id: 's1' }) : jsonResponse({ sessions: chatTestState.sessions });
+    }
+    if (url.includes('/subagents')) {
+      return jsonResponse({ tasks: chatTestState.subagentTasks });
     }
     if (/^\/api\/sessions\/[^/]+$/.test(url)) {
       return jsonResponse(chatTestState.sessionSnapshots[url.slice('/api/sessions/'.length)] || {});
@@ -64,6 +70,8 @@ beforeEach(() => {
   chatTestState.liveEventCtl = null;
   chatTestState.seqHead = 0;
   chatTestState.sessionSnapshots = {};
+  chatTestState.nodeDialogs = [];
+  chatTestState.subagentTasks = [];
   consoleLog.error.length = 0; // keep spy identity; per-test deprecation gate
   consoleLog.warn.length = 0;
   localStorage.clear();

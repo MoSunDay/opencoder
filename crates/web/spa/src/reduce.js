@@ -1,7 +1,9 @@
 // reduce.js — pure transcript state reducers. No React, no fetch, no DOM:
 // vitest exercises them directly. Two entry points:
-//   * turnsFromMessages(messages) — flatten a GET /api/sessions/:id snapshot
-//     (Message { role, blocks: ContentBlock[] }) into render turns;
+//   * turnsFromMessages(messages, subagents?) — flatten a GET /api/sessions/:id
+//     snapshot (Message { role, blocks: ContentBlock[] }) into render turns;
+//     with the session's subagent task records (optional) the `task` calls
+//     come back as foldable 🤖 blocks (reduce/snapshot.js);
 //   * reduceFrame(state, frame, nowMs) — fold one SSE frame into the live
 //     stream state. Both return NEW state objects (no mutation).
 // The snapshot half (store replay, compaction fold, resync rebuild, the

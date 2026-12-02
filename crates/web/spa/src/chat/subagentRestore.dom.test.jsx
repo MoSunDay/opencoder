@@ -1,0 +1,120 @@
+// @vitest-environment jsdom
+// Snapshot restore of the 🤖 blocks through useTranscriptStream: the done
+// reload (reloadAfterDone) and the reconnect rebuild (onResync) read the
+// session's subagent task records (GET /api/sessions/:id/subagents) in
+// parallel with the snapshot and hand them to snapshotTurns / resyncState,
+// so a reloaded transcript keeps its foldable blocks (childSessionId, status,
+// summary) instead of collapsing them into flat `task` rows. The read is
+// best-effort: a failure degrades to the legacy rows and raises no notice.
+// ./sse.js is module-mocked so the stream config (onResync) is reachable;
+// ./api.js is mocked for the JSON reads (same pattern as
+// stream/completion.dom.test.jsx).
+
+import '../test/setup-dom.js';
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useState } from 'react';
+import { useTranscriptStream } from './useTranscriptStream.js';
+import { emptyStream } from '../reduce.js';
+import { apiGet } from '../api.js';
+
+const { openStreamMock, abortMock } = vi.hoisted(() => ({ openStreamMock: vi.fn(), abortMock: vi.fn() }));
+vi.mock('../sse.js', () => ({ openStream: openStreamMock }));
+vi.mock('../api.js', () => ({ apiGet: vi.fn(), authFetch: vi.fn() }));
+
+// Store shape: the `task` call, its result in a `tool` message, the Say.
+const MESSAGES = [
+  { role: 'user', blocks: [{ kind: 'text', text: 'look around' }] },
+  { role: 'assistant', blocks: [{ kind: 'tool_use', id: 'task-1', name: 'task', input: { prompt: 'scan the tree' } }] },
+  { role: 'tool', blocks: [{ kind: 'tool_result', tool_use_id: 'task-1', output: 'found 3 files', is_error: false }] },
+  { role: 'assistant', blocks: [{ kind: 'text', text: 'all set' }] },
+];
+// GET /api/sessions/:id/subagents → {tasks: [task_json]} (api_subagents.rs).
+const RECORDS = [{ id: 'task-1', kind: 'explore', status: 'completed', child_session_id: 'child-9', prompt: 'scan the tree', result: 'found 3 files', ok: true, created_at: 1700000000123 }];
+
+const refs = { streamRef: { current: null }, aliveRef: { current: true },
+  selectionRef: { current: { node: 'node-a', kind: 'operator', dialog: 's1' } } };
+const { onNotice } = vi.hoisted(() => ({ onNotice: vi.fn() }));
+
+function useChatStream() {
+  const [stream, setStream] = useState(emptyStream);
+  const [busy, setBusy] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const actions = useTranscriptStream({ ...refs, setStream, setBusy, setConnecting, setQueueVersion: vi.fn(), onNotice, selectionRef: refs.selectionRef });
+  return { ...actions, stream, busy, connecting };
+}
+
+/// Route the three JSON reads by path; `subagents` may throw to simulate a
+/// failed read.
+function routeApi({ tasks, seq = 7 } = {}) {
+  apiGet.mockImplementation(async (path) => {
+    if (path.endsWith('/subagents')) {
+      if (tasks instanceof Error) throw tasks;
+      return { tasks };
+    }
+    if (path.endsWith('/seq')) return { seq };
+    return { messages: MESSAGES, meta: {}, draining: false };
+  });
+}
+
+beforeEach(() => {
+  refs.streamRef.current = null;
+  refs.selectionRef.current = { node: 'node-a', kind: 'operator', dialog: 's1' };
+  refs.aliveRef.current = true;
+  openStreamMock.mockReset().mockReturnValue({ abort: abortMock });
+  abortMock.mockReset();
+  onNotice.mockReset();
+});
+
+afterEach(() => { refs.streamRef.current?.abort(); vi.resetAllMocks(); });
+
+const kindsOf = (stream) => stream.turns.map((t) => t.kind);
+
+it('reloadAfterDone restores the 🤖 block from the subagent records read in parallel', async () => {
+  routeApi({ tasks: RECORDS });
+  const { result } = renderHook(useChatStream);
+  await act(async () => { await result.current.reloadAfterDone('s1'); });
+  expect(apiGet).toHaveBeenCalledWith('/api/sessions/s1/subagents');
+  expect(kindsOf(result.current.stream)).toEqual(['text', 'subagent', 'text']);
+  expect(result.current.stream.turns[1]).toMatchObject({ kind: 'subagent', id: 'task-1', childSessionId: 'child-9', status: 'done', ok: true, summary: 'found 3 files' });
+  expect(onNotice).not.toHaveBeenCalled();
+});
+
+it('a failed or empty subagents read degrades to the legacy flat task rows without a notice', async () => {
+  routeApi({ tasks: new Error('offline') });
+  const { result } = renderHook(useChatStream);
+  await act(async () => { await result.current.reloadAfterDone('s1'); });
+  expect(kindsOf(result.current.stream)).toEqual(['text', 'tool', 'text']);
+  expect(result.current.stream.turns[1]).toMatchObject({ kind: 'tool', name: 'task', output: 'found 3 files' });
+  expect(onNotice).not.toHaveBeenCalled();
+  // A present-but-empty list is a normal 200 → same legacy shape.
+  routeApi({ tasks: [] });
+  const second = renderHook(useChatStream);
+  await act(async () => { await second.result.current.reloadAfterDone('s1'); });
+  expect(kindsOf(second.result.current.stream)).toEqual(['text', 'tool', 'text']);
+  // A session read that fails still raises the console notice as before.
+  routeApi({ tasks: RECORDS });
+  apiGet.mockImplementation(async (path) => { if (path.endsWith('/subagents')) return { tasks: RECORDS }; throw new Error('boom'); });
+  const third = renderHook(useChatStream);
+  await act(async () => { await third.result.current.reloadAfterDone('s1'); });
+  expect(onNotice).toHaveBeenCalledTimes(1);
+  expect(onNotice.mock.calls[0][0].text).toContain('刷新会话记录失败');
+});
+
+it('onResync hands the records to resyncState at the seq watermark', async () => {
+  routeApi({ tasks: RECORDS, seq: 7 });
+  const { result } = renderHook(useChatStream);
+  await act(async () => { await result.current.openSessionStream('s1', 0, []); });
+  const cfg = openStreamMock.mock.calls[0][0];
+  let head = null;
+  await act(async () => { head = await cfg.onResync(); });
+  expect(head).toBe(7);
+  expect(result.current.stream.applySeq).toBe(7);
+  expect(kindsOf(result.current.stream)).toEqual(['text', 'subagent', 'text']);
+  expect(result.current.stream.turns[1]).toMatchObject({ childSessionId: 'child-9', status: 'done' });
+  // Without records the same rebuild lands the legacy flat rows.
+  routeApi({ tasks: new Error('offline'), seq: 8 });
+  await act(async () => { head = await cfg.onResync(); });
+  expect(head).toBe(8);
+  expect(kindsOf(result.current.stream)).toEqual(['text', 'tool', 'text']);
+});

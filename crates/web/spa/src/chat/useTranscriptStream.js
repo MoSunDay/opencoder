@@ -6,19 +6,40 @@ import { emptyStream, ensurePendingEcho, reduceFrame, resyncState, snapshotTurns
 import { err } from '../notice.js';
 import { completionState } from './stream/completion.js';
 
+/// Best-effort read of a session's subagent task records (GET
+/// /api/sessions/:id/subagents, api_subagents.rs task_json) — the durable
+/// source of `child_session_id` / status / result the snapshot rebuild needs
+/// to restore the 🤖 blocks (the live `subagent_start` frame is gone by the
+/// time a transcript is reloaded). Never rejects — a failed or empty read
+/// resolves to undefined, and turnsFromMessages then keeps the legacy flat
+/// `task` rows exactly as before.
+export async function subagentTasksOf(sid) {
+  try {
+    const j = await apiGet('/api/sessions/' + encodeURIComponent(sid) + '/subagents');
+    return (j && j.tasks) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, onNotice, selectionRef }) {
   /// Normalize the transcript from the store once a run reaches `done` —
   /// mirrors the vanilla frontend's done → loadTranscript(). Kept best-effort:
-  /// if the fetch fails or returns nothing we keep the streamed turns.
+  /// if the fetch fails or returns nothing we keep the streamed turns. The
+  /// subagent records ride along (read in parallel) so the rebuilt transcript
+  /// keeps its 🤖 blocks instead of collapsing them into flat task rows.
   const reloadAfterDone = useCallback(async (sid) => {
     const owner = selectionRef.current.node;
     const current = () => aliveRef.current && selectionRef.current.node === owner && selectionRef.current.dialog === sid;
     try {
-      const j = await apiGet('/api/sessions/' + encodeURIComponent(sid));
+      const [j, subagents] = await Promise.all([
+        apiGet('/api/sessions/' + encodeURIComponent(sid)),
+        subagentTasksOf(sid),
+      ]);
       const msgs = (j && j.messages) || [];
       if (msgs.length && current()) {
         setStream((s) => {
-          const snapshot = snapshotTurns(msgs, j && j.meta);
+          const snapshot = snapshotTurns(msgs, j && j.meta, subagents);
           return {
             ...s,
             // TUI rebuild_after_reset parity: a clear-context reset fires
@@ -127,7 +148,9 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
       // the outage has its terminal frame at seq ≤ head (never replayed), so
       // a non-draining rebuild lands status 'done' and releases busy instead
       // of latching 'streaming' forever. Returns null on failure → sse.js
-      // falls back to the capped legacy cursor (today's behavior).
+      // falls back to the capped legacy cursor (today's behavior). The
+      // subagent records (best-effort, same read as reloadAfterDone) restore
+      // the 🤖 blocks in the rebuilt state.
       onResync: async () => {
         if (!sessionId) {
           return null;
@@ -136,7 +159,10 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
         try {
           const q = await apiGet('/api/sessions/' + encodeURIComponent(sid) + '/seq');
           const head = q && typeof q.seq === 'number' ? q.seq : 0;
-          const j = await apiGet('/api/sessions/' + encodeURIComponent(sid));
+          const [j, subagents] = await Promise.all([
+            apiGet('/api/sessions/' + encodeURIComponent(sid)),
+            subagentTasksOf(sid),
+          ]);
           if (!current()) {
             return null;
           }
@@ -146,6 +172,7 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
             draining: !!(j && j.draining),
             headSeq: head,
             pendingEcho: s.pendingEcho,
+            subagents,
           }));
           return head;
         } catch {

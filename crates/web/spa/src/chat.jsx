@@ -17,7 +17,7 @@ import { useLocalStorage } from 'usehooks-ts';
 import { apiDel, apiGet, apiPost } from './api.js';
 import { canUseNode, newId } from './fleet/model.js';
 import { useNodes } from './fleet/useNodes.js';
-import { useTranscriptStream } from './chat/useTranscriptStream.js';
+import { subagentTasksOf, useTranscriptStream } from './chat/useTranscriptStream.js';
 import { consumedEchoText, emptyStream, foldedMessages, turnsFromMessages, usageFromMessages } from './reduce.js';
 import { TranscriptView } from './transcript.jsx';
 import { StreamingSay, TurnLiveRegion } from './stepsBlock.jsx';
@@ -358,7 +358,13 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       let cursorError;
       const q = await apiGet('/api/sessions/' + encodeURIComponent(sid) + '/seq')
         .catch((error) => { cursorError = error; return null; });
-      const j = await apiGet('/api/sessions/' + encodeURIComponent(sid));
+      // Subagent records ride along (parallel, best-effort) so the rebuilt
+      // transcript keeps its robot blocks even when no stream follows (idle
+      // session: no `initializing`/`draining` turn ahead to resync them).
+      const [j, subagents] = await Promise.all([
+        apiGet('/api/sessions/' + encodeURIComponent(sid)),
+        subagentTasksOf(sid),
+      ]);
       const msgs = (j && j.messages) || [];
       const agent = j && j.meta && j.meta.agent;
       if (current()) {
@@ -366,7 +372,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         setSessionAgent(agentLane.some((item) => item.name === agent) ? agent : agentLane[0]?.name || '');
         // A compacted session folds like the TUI resume (foldedMessages); the
         // usage footer keeps summing the raw rows.
-        const folded = turnsFromMessages(foldedMessages(msgs, j && j.meta));
+        const folded = turnsFromMessages(foldedMessages(msgs, j && j.meta), subagents);
         setStream({ ...emptyStream(), turns: folded, usage: usageFromMessages(msgs) });
         if (j.initializing || j.draining) {
           if (cursorError) throw cursorError;

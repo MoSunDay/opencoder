@@ -84,6 +84,59 @@ export function foldedMessages(messages, meta) {
   return head.concat(list.slice(skip));
 }
 
+/// Subagent task record status (store SubagentStatus, snake_case: running /
+/// completed / failed / cancelled / unknown) → the status the 🤖 block
+/// renders (the values reduce.js `subagent_end` lands). Anything unknown
+/// reads as still in flight, never as neutral.
+export function mapSubagentStatus(status) {
+  if (status === 'completed') {
+    return 'done';
+  }
+  if (status === 'failed') {
+    return 'error';
+  }
+  if (status === 'cancelled') {
+    return 'cancelled';
+  }
+  return 'running';
+}
+
+/// The session's subagent task records (GET /api/sessions/:id/subagents →
+/// `{tasks: [...]}`, api_subagents.rs task_json) keyed by task id. Accepts
+/// the raw array or anything else (undefined / a failed fetch) → an empty
+/// map, which keeps the legacy flat `task` rows.
+function taskRecordsById(subagents) {
+  const map = new Map();
+  const list = Array.isArray(subagents) ? subagents : [];
+  for (const r of list) {
+    if (r && typeof r === 'object' && r.id != null && !map.has(r.id)) {
+      map.set(r.id, r);
+    }
+  }
+  return map;
+}
+
+/// A restored 🤖 block for a `task` tool_use with a matching task record:
+/// the reduce.js `subagent_start` + `subagent_end` shape, so the live block
+/// and the rebuilt one render (and drill in) identically. `events` start
+/// empty — the view replays the child session (subagentView.jsx).
+function subagentTurnOf(b, record) {
+  const input = b && b.input && typeof b.input === 'object' ? b.input : {};
+  return {
+    kind: 'subagent',
+    id: b.id,
+    name: record.kind || 'subagent',
+    prompt: typeof input.prompt === 'string' ? input.prompt : '',
+    childSessionId: record.child_session_id,
+    status: mapSubagentStatus(record.status),
+    ok: record.ok === true && record.status !== 'cancelled',
+    summary: typeof record.result === 'string' ? record.result : null,
+    events: [],
+    usage: null,
+    startedAt: num(record.created_at) || null,
+  };
+}
+
 export function blockToTurns(role, b) {
   if (!b || typeof b !== 'object') {
     return [];
@@ -130,9 +183,19 @@ export function blockToTurns(role, b) {
 /// (they belong to the summarized head) and renders as ONE `{kind:
 /// 'compaction'}` block at its persisted position; several summaries keep
 /// only the latest one.
-export function turnsFromMessages(messages) {
+///
+/// Subagent restore: `subagents` (OPTIONAL — the session's task records, see
+/// taskRecordsById) lets a `task` tool_use whose id has a record come back
+/// as the foldable 🤖 block the live stream built (subagent_start /
+/// subagent_end), and drops that task's `tool_result` row — its content is
+/// the `summary` already carried on the block. Without a matching record
+/// (no records fetched, legacy data, a task row not persisted yet) the flat
+/// `task` tool turn + its result row stay exactly as before. Pure.
+export function turnsFromMessages(messages, subagents) {
   const turns = [];
   const list = Array.isArray(messages) ? messages : [];
+  const tasks = taskRecordsById(subagents);
+  const taskResultIds = new Set();
   let pendingThink = '';
   const blocksOf = (m) => (m && m.blocks) || [];
   for (let mi = 0; mi < list.length; mi += 1) {
@@ -206,7 +269,27 @@ export function turnsFromMessages(messages) {
       if (bkind === 'tool_use') {
         const name = (b && b.name) || 'tool';
         if (name === 'task') {
-          // Subagent handle keeps today's flat tool turn.
+          const record = b && b.id != null ? tasks.get(b.id) : undefined;
+          if (record) {
+            // Subagent handle with its task record → the foldable 🤖 block.
+            // Like the live subagent_start, the block is a boundary: the
+            // buffered round and any dangling reasoning land in the ladder
+            // ABOVE it (never behind the block). The matching tool_result is
+            // remembered so its row is skipped below.
+            taskResultIds.add(b.id);
+            if (roundCalls.length > 0) {
+              appendStepTurn(turns, roundThinking || pendingThink, roundCalls);
+              roundThinking = '';
+              roundCalls = [];
+              pendingThink = '';
+            } else if (pendingThink) {
+              appendStepTurn(turns, pendingThink, []);
+              pendingThink = '';
+            }
+            turns.push(subagentTurnOf(b, record));
+            continue;
+          }
+          // No record (fetch failed, legacy data): today's flat tool turn.
           turns.push(...blockToTurns(role, b));
           continue;
         }
@@ -232,6 +315,12 @@ export function turnsFromMessages(messages) {
       }
       if (bkind === 'tool_result') {
         const rid = (b && (b.tool_use_id || b.id)) || null;
+        // A restored subagent's result rides on its 🤖 block as `summary`;
+        // the row would otherwise land as a dangling `result` (the flat
+        // task turn it used to patch no longer exists).
+        if (rid !== null && taskResultIds.has(rid)) {
+          continue;
+        }
         const out = fmtValue(b && b.output !== undefined && b.output !== null ? b.output : b.content);
         const patch = (c) => ({ ...c, output: out, isError: !!(b && b.is_error) });
         // Same-message results land in the round buffer before the step is
@@ -278,13 +367,15 @@ function isUserEchoMessage(m) {
 }
 
 /// Snapshot → `{ turns, compactedPrompt }`. `turns` is turnsFromMessages over
-/// `foldedMessages(messages, meta)` (a compacted session folds here);
+/// `foldedMessages(messages, meta)` (a compacted session folds here) — the
+/// OPTIONAL `subagents` records thread through so a rebuilt transcript
+/// keeps its 🤖 blocks (see turnsFromMessages);
 /// `compactedPrompt` is true when the LAST summary message comes AFTER the
 /// last user echo — the in-flight prompt was summarized away, so a rebuild
 /// must NOT re-push the remembered echo below the summary (TUI
 /// `rebuild_after_reset`: compacting drops `pending_turn_echo`, a
 /// clear-context reset keeps it). Pure.
-export function snapshotTurns(messages, meta) {
+export function snapshotTurns(messages, meta, subagents) {
   const list = foldedMessages(messages, meta);
   let summaryIndex = -1;
   let userIndex = -1;
@@ -295,7 +386,7 @@ export function snapshotTurns(messages, meta) {
       userIndex = i;
     }
   }
-  return { turns: turnsFromMessages(list), compactedPrompt: summaryIndex > userIndex };
+  return { turns: turnsFromMessages(list, subagents), compactedPrompt: summaryIndex > userIndex };
 }
 
 export function findOpenTool(turns, id) {
@@ -391,11 +482,13 @@ export function ensurePendingEcho(turns, echo, options) {
 /// (never replayed), so a non-draining rebuild lands terminal `done` and
 /// releases busy instead of latching 'streaming' forever. The in-flight
 /// turn's partial text truncates at the watermark (its message row lands
-/// only at turn end) and converges on the done → snapshot reload. Pure.
-export function resyncState({ messages, meta, draining, headSeq, pendingEcho }) {
+/// only at turn end) and converges on the done → snapshot reload. The
+/// OPTIONAL `subagents` task records restore the 🤖 blocks (snapshotTurns).
+/// Pure.
+export function resyncState({ messages, meta, draining, headSeq, pendingEcho, subagents }) {
   const msgs = Array.isArray(messages) ? messages : [];
   const echo = typeof pendingEcho === 'string' ? pendingEcho : null;
-  const snapshot = snapshotTurns(msgs, meta);
+  const snapshot = snapshotTurns(msgs, meta, subagents);
   return {
     ...emptyStream(),
     status: draining ? 'streaming' : 'done',

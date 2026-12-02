@@ -1,25 +1,22 @@
 // subagentBlock.jsx — render for `subagent` turns (reduce.js folds
 // subagent_start / subagent_child / subagent_end into one turn of kind
 // 'subagent' carrying the child's already-reduced `events`). TUI chat.rs
-// parity: one collapsible block per subagent, plus a drill-in modal that
-// replays the child session read-only from /events after=0 (same authenticated
-// stream as the main console, folded by the same reduceFrame — NOT a
-// Bubble.List, the block stays light). The child's own `transcript_reset`
-// (compaction) rebuilds the replay from the child session's store snapshot
-// through snapshotTurns — `[Compaction, tail, continued run]`, one 📝
-// block at the head, the pre-compaction history folded away like the parent
-// (TUI session_ui/reset_fold.rs) — then keeps folding the live frames. The
-// disclosure state comes from subagentFold.js (useSubagentFold): every block
-// shares ONE transcript-wide `open` flag, so any subagent header toggles all
-// of them (TUI toggle_subagents); the header glyph is the ladder's own ❯ / ▸
+// parity: one collapsible block per subagent — the body is the COMPACT line
+// list (childLines → CompactLines: one row per child event, the block stays
+// light) — plus the `[→ view]` drill-in that opens the full child-session
+// view (subagentView.jsx: the console TranscriptView over the child's turns,
+// replayed from /events after=0 when the block carries no live events). This
+// file owns only the `viewing` flag; the modal, the replay stream and the
+// reset-rebuild contract live in subagentView.jsx. The disclosure state comes
+// from subagentFold.js (useSubagentFold): every block shares ONE
+// transcript-wide `open` flag, so any subagent header toggles all of them
+// (TUI toggle_subagents); the header glyph is the ladder's own ❯ / ▸
 // (disclosureIcon, stepsBlock.jsx). No props drilled in from chat state.
 
-import { Collapse, Modal, Tag, Typography } from 'antd';
-import { useEffect, useRef, useState } from 'react';
-import { apiGet } from './api.js';
-import { emptyStream, reduceFrame, snapshotTurns } from './reduce.js';
-import { openStream } from './sse.js';
+import { Collapse, Tag, Typography } from 'antd';
+import { useState } from 'react';
 import { disclosureIcon } from './stepsBlock.jsx';
+import { SubagentViewModal } from './subagentView.jsx';
 import { compactionHeader } from './transcript/compaction.js';
 import { useSubagentFold } from './subagentFold.js';
 import { MONO_VAR } from './ui/mono.js';
@@ -45,9 +42,9 @@ export function usageTextOf(usage) {
   return Number.isFinite(u.total) && u.total !== null ? 'Σ ' + u.total + ' tokens' : null;
 }
 
-/// A subagent turn ({events, usage}) → compact line descriptors for both the
-/// collapsed block body and the drill-in replay (child streams fold into the
-/// SAME reduce.js turn shapes, so one renderer covers live and replay).
+/// A subagent turn ({events, usage}) → compact line descriptors for the
+/// collapsed block body (the drill-in view renders the same turn shapes as
+/// a full transcript through TranscriptView instead, subagentView.jsx).
 /// `steps` events (the child's step ladder) flatten to ONE line per call —
 /// the child's step thinking is intentionally not listed at this density.
 export function childLines(turn) {
@@ -150,54 +147,10 @@ export function SubagentContent({ turn }) {
   // Transcript-wide disclosure (subagentFold.js): `open` drives this block's
   // glyph AND body, `toggle` flips every subagent block of the transcript.
   const { open, toggle } = useSubagentFold();
+  // The drill-in flag is block-local: the view itself (replay stream, reset
+  // rebuild) lives in subagentView.jsx.
   const [viewing, setViewing] = useState(false);
-  const [child, setChild] = useState(emptyStream);
-  const streamRef = useRef(null);
-  const childSessionId = (turn && turn.childSessionId) || null;
-
-  // Drill-in replay: open on modal mount, abort on close (effect cleanup
-  // covers both the ✕ and the unmount path).
-  useEffect(() => {
-    if (!viewing || !childSessionId) {
-      return undefined;
-    }
-    let closed = false;
-    setChild(emptyStream());
-    streamRef.current = openStream({
-      path: '/api/sessions/' + encodeURIComponent(childSessionId) + '/events',
-      sessionId: childSessionId,
-      after: 0,
-      onFrame: (f) => {
-        setChild((s) => reduceFrame(s, f, Date.now()));
-        // The wire payload is {} (runner/event.rs): only the child's store
-        // snapshot knows the folded transcript. Best-effort: a failed read
-        // keeps the streamed turns; a read landing after the modal closed
-        // is dropped. Live frames after it keep folding on top.
-        if (!f || f.event !== 'transcript_reset') {
-          return;
-        }
-        apiGet('/api/sessions/' + encodeURIComponent(childSessionId))
-          .then((j) => {
-            if (closed) {
-              return;
-            }
-            const snapshot = snapshotTurns((j && j.messages) || [], j && j.meta);
-            setChild((s) => ({ ...s, turns: snapshot.turns }));
-          })
-          .catch(() => {});
-      },
-    });
-    return () => {
-      closed = true;
-      if (streamRef.current) {
-        streamRef.current.abort();
-        streamRef.current = null;
-      }
-    };
-  }, [viewing, childSessionId]);
-
   const lines = childLines({ events: (turn && turn.events) || [], usage: turn && turn.usage });
-  const replayLines = childLines({ events: child.turns, usage: child.usage });
   return (
     <div>
       <Collapse
@@ -214,17 +167,7 @@ export function SubagentContent({ turn }) {
           children: <CompactLines lines={lines} />,
         }]}
       />
-      <Modal
-        title={'🤖 ' + ((turn && turn.name) || 'subagent') + ' · 子会话回放'}
-        open={viewing}
-        footer={null}
-        width={640}
-        onCancel={() => setViewing(false)}
-      >
-        {replayLines.length
-          ? <CompactLines lines={replayLines} />
-          : <Text type="secondary">暂无子会话事件</Text>}
-      </Modal>
+      <SubagentViewModal turn={turn} open={viewing} onClose={() => setViewing(false)} />
     </div>
   );
 }

@@ -40,6 +40,8 @@ fn task_turn(prompt: &str) -> LlmEvent {
 
 /// Parent turn emitting TWO `task` calls in a single response — the runner
 /// dispatches them concurrently (FuturesUnordered) rather than serially.
+/// `background` is unset, so both run inline (the default); the detached
+/// path is covered by `serial_delivery.rs`.
 fn two_task_turn() -> LlmEvent {
     LlmEvent::Completed {
         text: "delegating to two".into(),

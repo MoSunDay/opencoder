@@ -20,9 +20,50 @@ Commit: 0abfe0c77
   最近一轮，见 [changelog](../../../features/changelog/2026-11-28/tui-sidecar-usage-cost-only.md)）；
   [subagent.rs](../../../crates/session/src/runner/subagent.rs) 子代理
   （`subagent` 配置开关默认开启，关闭后隐藏 `task` 工具并拒绝派发、跳过
-  恢复重放）、
-  [entry/](../../../crates/session/src/runner/entry/mod.rs) 入口 future、
-  [drain.rs](../../../crates/session/src/runner/drain.rs) 队列消费
+  恢复重放）：`prepare_launch` 校验输入并快照为自持的 `SubagentLaunch`（子硬取消
+  token 派生自父），`run_subagent_body<S: SubagentSink>` / `boxed_subagent_body` 让内联与
+  后台子代理共用同一子代理体、只换上报出口；turn 取消分支的 `SubagentEnd.summary` 为中性
+  `"cancelled"`（UI 取消与父 steer 共用同一 token，runner 不区分来源）；
+  [supervise.rs](../../../crates/session/src/runner/supervise.rs) 两阶段子代理监督（阶段 1
+  子代理 vs 中断 / 空闲超时，阶段 2 宽限窗口等其自清理、到期才硬取消），不借用
+  `SessionState`（`SuperviseCtx::snapshot` 只取 Arc 句柄与 token，子代理经任意 `SubagentSink`
+  上报）；`force_cancel_subagent` 复刻子代理清理副作用（标记 Cancelled、清登记、发终态
+  `SubagentEnd`，summary `"(cancelled)"`），后台任务 panic 时同样复用；
+  [compact_step.rs](../../../crates/session/src/runner/compact_step.rs) 从 run loop 抽出的压缩步
+  `maybe_compact`（手动模式硬上限门 + 3 次重试自动压缩）与 `TurnGuards`（doom 签名 /
+  工具失败计数 / bash 超时去重的借用句柄），前台 turn 与后台结果注入共用同一压缩入口；
+  [bg.rs](../../../crates/session/src/runner/bg.rs) 后台子代理枢纽 `BackgroundHub`：单一有界
+  mpsc(512) 通道承载 `Incoming::{Event, Done}`，子帧先于结果入队故保序由构造保证；
+  `SubagentSink` trait + `ChannelSink`（`try_send`，满时先丢可丢帧；记录终态 `SubagentEnd`
+  是否入队成功，未成功时后台任务在 `Done` 前补发由结果合成的终帧）让子代理体能在
+  `tokio::spawn` 中运行；`spawned`/`delivered` 原子计数之差即未投递完成数（`has_pending`）；
+  `begin_run()` 每 run 换新通道并清零计数（旧 run 的残留任务发送失败而非串入新流）；
+  `BackgroundGuard` Drop 时取消仍存活的后台任务（覆盖含 `?` 传播在内的所有 run 出口）；
+  [bg_wait.rs](../../../crates/session/src/runner/bg_wait.rs) 后台结果投递与空闲等待：
+  `notification` 合成 user 消息（`synthetic = true`，display 短头
+  `background subagent <id 前 8 位> finished`，模型可见 body **仅为结果文本**——经
+  `truncate_result` 按 `subagent_result_max_chars` 截断——默认 32_000 字符、0＝不截断，保留前缀并追加 `[truncated: first N of M chars]`；不含提醒样板 / task_id / 类型 / prompt / status）；`deliver_pending` 按通道
+  顺序转发子帧、逐条注入已完成结果，每条之后独立跑一次 `maybe_compact`；`wait` 有偏
+  `select!`（父 cancel 转发缓冲子帧但不注入 → turn cancel 重置 token → 通道帧 → 250ms 轮询
+  steer/队列）在 run 空闲边界等待全部后台子代理，返回
+  `WaitOutcome::{Cancelled, Proceed, Redrain}`（`Redrain` 不触发 LLM，`skip_llm` 重入空闲边界
+  吸收唤醒它的输入）；`settle_wait` 折叠注入数与 `Done` 时机（全部投递后才发 `Done`，取消时补
+  `apply_queued_model_switches` + `Status("interrupted")` + `Done`）；
+  [entry/](../../../crates/session/src/runner/entry/mod.rs) 入口 future
+  （`entry_registry` 对裸 agent 切换——`split_control_prefix` 判定
+  `(SwitchAgent, None)`，与消费点短路同一解析器——返回空 registry：命令在
+  `run_with_registry_scoped` 开短路、不触碰工具表，不再为其付全量 registry 的
+  逐 server MCP 冷启动等待；复合输入与 ClearContext 仍取全量）、
+  [drain.rs](../../../crates/session/src/runner/drain.rs) 队列消费与空闲出口 `IdleAction` /
+  `DrainModeAction`（`WaitBackground`：仍有未投递后台结果时停驻而非 `Done`；drain 模式下
+  「转录以 User 结尾即刚注入的结果」优先于等待，先作答再等待）。
+  `task` 工具（[tools/task.rs](../../../crates/session/src/tools/task.rs)）的 `background` 布尔参数
+  （`core/json::prop_bool`）：由 harness 控制路由，未设置 / false / 非 bool 一律前台内联——
+  批内并发执行、run 等本批全部 subagent 返回后才继续（无自动「批量→后台」路由）；
+  显式 true 时 `execute.rs` 走 `background_dispatch`，调用立即返回「已在后台启动」的
+  tool_result，父 run 继续；run 空闲时等待全部后台结果
+  （见 [changelog](../../../features/changelog/2026-12-01/background-subagent-delivery.md)、
+  [内联默认 + 通知正文只含结果](../../../features/changelog/2026-12-02/task-inline-default-and-background-notification-body.md)）
 - [src/model_switch.rs](../../../crates/session/src/model_switch.rs) — 请求边界变更队列
   `ModelSwitchQueue`（`Arc<Mutex<VecDeque<RoundBoundary>>>`，句柄经 `SessionState` clone 给
   前端；push 永不阻塞、runner 是唯一 drainer）：前端在 LLM 请求进行中 push
@@ -82,6 +123,22 @@ Commit: 0abfe0c77
   `lib.rs` re-export `SteerReservation`/`SubagentSteerGate`
 - [src/harness/](../../../crates/session/src/harness) — 前端共用的执行器准备与
   续会话校验（`SessionState` 入口）
+- [src/control_cmd.rs](../../../crates/session/src/control_cmd.rs) — 控制命令
+  （`/act` `/plan` `/agent` `/act_clear_context`）：`apply` 先发
+  `AgentSwitch` 事件再持久化 / harness 准备（前端换牌不被 IO 拖住；worker 命令
+  串行故无后继命令可观察乱序）；`persist_agent` 对未建行会话直接返回——零行
+  UPDATE 只付写锁延迟，切换后的 agent 由惰性建行的 `session_meta()` 随建行写入，
+  已有行（外部 `mark_session_created`）仍原地更新（见
+  [changelog](../../../features/changelog/2026-12-02/mode-switch-instant-chip-bare-switch-io-skip.md)）
+- [src/mcp/pool.rs](../../../crates/session/src/mcp/pool.rs) — 连接池：Phase 2
+  新增 server 并发握手（`join_all`，结果保序），单 server 冷启动不再以自身
+  init 超时（30s/10s 上限不变）拖住其余 server 与其后的控制命令；Phase 1 差集
+  计算、Phase 3 短锁应用与断开（kill_on_drop）不变
+- [harness/resources.rs](../../../crates/session/src/harness/resources.rs) —
+  agent 资源物料化 `prepare` 改 async：FS 重活（canonicalize、git-exclude 探测、
+  递归 copy + 原子 rename）经 `MaterializePlan` 快照移到 `spawn_blocking`
+  （一层递归 boxed），异步调用方——尤其必须零延迟的裸切换控制路径——不再停滞
+  worker 运行时；同根同名命中仍同步读小 snapshot 快速返回
 - [codex/launch.rs](../../../crates/session/src/harness/codex/launch.rs)、
   [process.rs](../../../crates/session/src/harness/codex/process.rs) — Codex
   进程启动与管理

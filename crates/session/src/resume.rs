@@ -355,6 +355,7 @@ async fn resume_with_repairs(
         child_steer_gates: Arc::new(Mutex::new(HashMap::new())),
         steer_gate: None,
         child_cancels: Arc::new(Mutex::new(HashMap::new())),
+        background: Arc::new(crate::runner::bg::BackgroundHub::new()),
         summary,
         summary_seq,
         summary_images,

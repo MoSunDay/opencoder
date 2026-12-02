@@ -1,5 +1,14 @@
-use super::*;
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+
+use opencoder_core::{Agent, Config};
+use opencoder_store::Store;
 use tokio_util::sync::CancellationToken;
+
+use super::bg::truncate_result;
+use super::*;
+use crate::SharedCancel;
 
 /// Build the "Valid options" list for a subagent_type rejection error, gated
 /// by the same hide rule as the schema: plan mode omits 'build'
@@ -20,22 +29,46 @@ pub(super) fn valid_subagent_options(hide_build: bool) -> String {
     }
 }
 
-pub(super) async fn run_subagent(
+/// Everything a child run needs, captured from the parent before the child
+/// future exists: the validated inputs, the child's config / client / working
+/// dir, the persistence handle with the parent linkage, and the cancel tokens
+/// (the child's hard-cancel token is created here so a caller can register it
+/// before the body runs). Owned throughout -- no `&SessionState` borrow -- so
+/// the body can run inline under `supervise` or detached elsewhere.
+pub(crate) struct SubagentLaunch {
+    pub agent: Agent,
+    pub kind: String,
+    pub prompt: String,
+    pub config: Config,
+    pub client: Arc<dyn ChatStream>,
+    pub working_dir: PathBuf,
+    pub store: Option<Arc<dyn Store>>,
+    pub parent_id: String,
+    pub parent_msg_id: Option<String>,
+    pub parent_cancel: Option<CancellationToken>,
+    pub child_cancel: CancellationToken,
+    pub child_cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    pub child_turn_cancels: Arc<Mutex<HashMap<String, SharedCancel>>>,
+    pub child_steer_gates: Arc<Mutex<HashMap<String, Arc<crate::SubagentSteerGate>>>>,
+}
+
+/// Validate the `task` input against the parent's mode and snapshot the launch
+/// inputs. Pure (no IO): every rejection is the same model-visible error the
+/// body used to produce when first polled. The child's hard-cancel token is
+/// derived from the parent's here (a parent double-Esc cascades to the child
+/// through the parent-child link); a parent without a token leaves the child
+/// on a fresh, independent one.
+pub(crate) fn prepare_launch(
     input: Value,
-    call_id: String,
     parent: &SessionState,
-    registry: &HashMap<String, ToolArc>,
-    sink: &Sink<'_>,
-    activity: tokio::sync::mpsc::Sender<()>,
-    timed_out: Arc<std::sync::atomic::AtomicBool>,
-) -> ToolOutput {
+) -> Result<SubagentLaunch, ToolOutput> {
     let prompt = input
         .get("prompt")
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
     if prompt.is_empty() {
-        return ToolOutput::err("task requires a prompt");
+        return Err(ToolOutput::err("task requires a prompt"));
     }
     let kind = input
         .get("subagent_type")
@@ -50,73 +83,122 @@ pub(super) async fn run_subagent(
     // Plan mode may only spawn read-only subagents: 'explore' (filesystem).
     // 'build' stays rejected so the model is never told it exists.
     if plan && kind != "explore" {
-        return ToolOutput::err(crate::bash_guard::plan_denial(
+        return Err(ToolOutput::err(crate::bash_guard::plan_denial(
             "task",
             &format!(
                 "requested subagent_type '{kind}' can perform implementation writes; \
                  the only valid option here is {}",
                 valid_subagent_options(hide_build)
             ),
-        ));
+        )));
     }
     let agent = match resolve_agent(&kind) {
         Some(a) => a,
         None => {
-            return ToolOutput::err(format!(
+            return Err(ToolOutput::err(format!(
                 "Unknown subagent_type '{kind}'. Valid options: {}",
                 valid_subagent_options(hide_build)
-            ));
+            )));
         }
     };
+    let parent_cancel = parent.cancel.clone();
+    let child_cancel = parent_cancel
+        .as_ref()
+        .map(|pc| pc.child_token())
+        .unwrap_or_default();
+    let parent_msg_id = parent
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == Role::Assistant)
+        .map(|m| m.id.clone());
+    Ok(SubagentLaunch {
+        agent,
+        kind,
+        prompt,
+        config: parent.config.clone(),
+        client: parent.client.clone(),
+        working_dir: parent.working_dir.clone(),
+        store: parent.store.clone(),
+        parent_id: parent.id.clone(),
+        parent_msg_id,
+        parent_cancel,
+        child_cancel,
+        child_cancels: parent.child_cancels.clone(),
+        child_turn_cancels: parent.child_turn_cancels.clone(),
+        child_steer_gates: parent.child_steer_gates.clone(),
+    })
+}
+
+/// Run the child session described by `launch` to completion (or until its
+/// cancel token fires), reporting through `sink`. Every child event nudges
+/// `activity` so the supervisor's idle deadline resets; `timed_out` tells the
+/// post-run cancelled branch whether the supervisor fired the token on a
+/// timeout rather than a parent steer.
+pub(crate) async fn run_subagent_body<S: SubagentSink>(
+    launch: SubagentLaunch,
+    call_id: String,
+    registry: &HashMap<String, ToolArc>,
+    sink: &S,
+    activity: tokio::sync::mpsc::Sender<()>,
+    timed_out: Arc<std::sync::atomic::AtomicBool>,
+) -> ToolOutput {
+    let SubagentLaunch {
+        agent,
+        kind,
+        prompt,
+        config,
+        client,
+        working_dir,
+        store,
+        parent_id,
+        parent_msg_id,
+        parent_cancel,
+        child_cancel,
+        child_cancels,
+        child_turn_cancels,
+        child_steer_gates,
+    } = launch;
     let child_session_id = format!("sub-{}", new_id());
     let steer_gate = crate::SubagentSteerGate::new();
-    if let Ok(mut map) = parent.child_steer_gates.lock() {
+    if let Ok(mut map) = child_steer_gates.lock() {
         map.insert(call_id.clone(), steer_gate.clone());
     }
     let preview: String = prompt.chars().take(80).collect();
-    emit(
-        sink,
-        SessionEvent::SubagentStart {
-            id: call_id.clone(),
-            kind: kind.clone(),
-            prompt: preview,
-            child_session_id: child_session_id.clone(),
-        },
-    );
+    sink.emit(SessionEvent::SubagentStart {
+        id: call_id.clone(),
+        kind: kind.clone(),
+        prompt: preview,
+        child_session_id: child_session_id.clone(),
+    });
 
-    let mut child = SessionState::new(
-        child_session_id.clone(),
-        agent,
-        parent.config.clone(),
-        parent.client.clone(),
-        parent.working_dir.clone(),
-    );
+    let mut child = SessionState::new(child_session_id.clone(), agent, config, client, working_dir);
     child.steer_gate = Some(steer_gate.clone());
-    // Derive a child token from the parent's hard-cancel token. A parent
-    // double-Esc (parent cancelled) cascades to the child via the parent-child
-    // link; but the child can also be independently cancelled through
-    // `parent.child_cancels` (a parent steer) without ending the parent's own
-    // run_loop.
-    child.cancel = parent.cancel.as_ref().map(|pc| pc.child_token());
-    if let Some(ct) = &child.cancel {
-        if let Ok(mut map) = parent.child_cancels.lock() {
-            map.insert(call_id.clone(), ct.clone());
-        }
+    // The child's hard-cancel token is the one snapshotted by
+    // `prepare_launch`: a child_token() of the parent's hard-cancel token, so
+    // a parent double-Esc (parent cancelled) cascades to the child via the
+    // parent-child link -- and the very instance a caller may have registered
+    // in `child_cancels` before this body started. The child can also be
+    // independently cancelled through `child_cancels` (a parent steer) without
+    // ending the parent's own run_loop.
+    child.cancel = Some(child_cancel.clone());
+    if let Ok(mut map) = child_cancels.lock() {
+        map.insert(call_id.clone(), child_cancel.clone());
     }
 
     // Create and register a turn-level interrupt token for the child. This
     // allows subagent steer to interrupt the current turn without ending the
-    // child's run_loop. The token is shared via parent.child_turn_cancels so
+    // child's run_loop. The token is shared via child_turn_cancels so
     // external code (TUI, web) can fire it by call_id.
     let turn_token: crate::SharedCancel = Arc::new(std::sync::Mutex::new(CancellationToken::new()));
-    if let Ok(mut map) = parent.child_turn_cancels.lock() {
+    if let Ok(mut map) = child_turn_cancels.lock() {
         map.insert(call_id.clone(), turn_token.clone());
     }
     child.turn_cancel = Some(turn_token);
 
     // Attach the parent's store so the child's messages persist to Turso
     // under its own session id. Also record the parent-child relationship.
-    if let Some(store) = &parent.store {
+    if let Some(store) = &store {
         child = child.with_store(store.clone());
         // Seed the child session row so the FK on subagent_tasks resolves.
         let _ = store
@@ -126,7 +208,7 @@ pub(super) async fn run_subagent(
                     id: child_session_id.clone(),
                     title: Some(prompt.chars().take(60).collect()),
                     agent: Some(kind.clone()),
-                    model: Some(parent.config.model.clone()),
+                    model: Some(child.config.model.clone()),
                     workdir_hash: None,
                     created_at: now_ms(),
                     updated_at: now_ms(),
@@ -145,15 +227,9 @@ pub(super) async fn run_subagent(
         // Mark the child session as already created so persist() doesn't
         // auto-create a duplicate row with conflicting metadata.
         child = child.mark_session_created();
-        let parent_msg_id = parent
-            .messages
-            .iter()
-            .rev()
-            .find(|m| m.role == Role::Assistant)
-            .map(|m| m.id.clone());
         let rec = SubagentTaskRecord {
             task_id: call_id.clone(),
-            parent_session_id: parent.id.clone(),
+            parent_session_id: parent_id,
             child_session_id: child_session_id.clone(),
             parent_message_id: parent_msg_id,
             agent: kind.clone(),
@@ -170,11 +246,10 @@ pub(super) async fn run_subagent(
     // Forward child events to the parent sink and persist them for replay.
     let mut child_chars = String::new();
     let mut child_tools: u32 = 0;
-    let child_store = parent.store.clone();
+    let child_store = store.clone();
     let child_id_for_cb = child_session_id.clone();
     let summary_chars = &mut child_chars;
     let tool_count = &mut child_tools;
-    let parent_sink = Arc::clone(sink);
     let call_id_for_cb = call_id.clone();
     let has_store = child_store.is_some();
     // Incremental child-event persistence: a single flusher task drains a
@@ -207,7 +282,7 @@ pub(super) async fn run_subagent(
         registry,
         move |cev| {
             // Signal forward progress so the parent's idle-timeout watchdog
-            // (Phase-1 reset loop in execute.rs) resets its deadline. Every
+            // (Phase-1 reset loop in supervise.rs) resets its deadline. Every
             // SessionEvent counts as activity: a stalled child is one that
             // produces *no* events at all. `try_send` is non-blocking and the
             // signal is idempotent, so a full/closed channel is silently
@@ -250,13 +325,10 @@ pub(super) async fn run_subagent(
                 }
                 _ => {}
             }
-            emit(
-                &parent_sink,
-                SessionEvent::SubagentChild {
-                    id: call_id_for_cb.clone(),
-                    ev: Box::new(cev),
-                },
-            );
+            sink.emit(SessionEvent::SubagentChild {
+                id: call_id_for_cb.clone(),
+                ev: Box::new(cev),
+            });
         },
     ))
     .await;
@@ -278,15 +350,15 @@ pub(super) async fn run_subagent(
     // that reserved before a forced close will fail commit and roll itself
     // back instead of leaving a permanently pending child steer.
     steer_gate.force_close();
-    if let Ok(mut map) = parent.child_steer_gates.lock() {
+    if let Ok(mut map) = child_steer_gates.lock() {
         map.remove(&call_id);
     }
     // Remove the turn-cancel and cancel tokens from the parent's registries
     // now that the child has finished.
-    if let Ok(mut map) = parent.child_turn_cancels.lock() {
+    if let Ok(mut map) = child_turn_cancels.lock() {
         map.remove(&call_id);
     }
-    if let Ok(mut map) = parent.child_cancels.lock() {
+    if let Ok(mut map) = child_cancels.lock() {
         map.remove(&call_id);
     }
 
@@ -314,63 +386,55 @@ pub(super) async fn run_subagent(
         .unwrap_or(false);
     if cancelled {
         // D1: distinguish a *timeout* from a parent steer. Both fire the
-        // child's hard-cancel token (execute.rs fires `fire_child_cancel`
+        // child's hard-cancel token (supervise.rs fires `fire_child_cancel`
         // itself on timeout), so `child.cancel.is_cancelled()` is true in
         // either case and the parent's own cancel is intact in both. The
-        // shared `timed_out` flag (set by execute.rs synchronously before the
+        // shared `timed_out` flag (set by supervise.rs synchronously before the
         // Phase-2 await) is the only way to tell them apart. Check it FIRST so
         // a timeout is reported as a timeout, not mislabelled as a steer.
         if timed_out.load(std::sync::atomic::Ordering::SeqCst) {
             const TIMEOUT_MSG: &str = "cancelled: timed out";
-            if let Some(store) = &parent.store {
+            if let Some(store) = &store {
                 let _ = store.cancel_subagent_task(&call_id).await;
             }
-            emit(
-                sink,
-                SessionEvent::SubagentEnd {
-                    id: call_id.clone(),
-                    ok: false,
-                    cancelled: true,
-                    summary: TIMEOUT_MSG.to_string(),
-                },
-            );
+            sink.emit(SessionEvent::SubagentEnd {
+                id: call_id.clone(),
+                ok: false,
+                cancelled: true,
+                summary: TIMEOUT_MSG.to_string(),
+            });
             return ToolOutput::err(TIMEOUT_MSG);
         }
-        let parent_aborted = parent
-            .cancel
+        let parent_aborted = parent_cancel
             .as_ref()
             .map(|c| c.is_cancelled())
             .unwrap_or(false);
         if !parent_aborted {
-            const STEER_MSG: &str = "cancelled: redirected by parent steer";
-            if let Some(store) = &parent.store {
+            // Neutral wording: the UI's own cancel and a parent steer share
+            // the same token, so the runner cannot tell them apart here.
+            const STEER_MSG: &str = "cancelled";
+            if let Some(store) = &store {
                 let _ = store
                     .complete_subagent_task(&call_id, STEER_MSG, false)
                     .await;
             }
-            emit(
-                sink,
-                SessionEvent::SubagentEnd {
-                    id: call_id.clone(),
-                    ok: false,
-                    cancelled: true,
-                    summary: STEER_MSG.to_string(),
-                },
-            );
-            return ToolOutput::err(STEER_MSG);
-        }
-        if let Some(store) = &parent.store {
-            let _ = store.cancel_subagent_task(&call_id).await;
-        }
-        emit(
-            sink,
-            SessionEvent::SubagentEnd {
+            sink.emit(SessionEvent::SubagentEnd {
                 id: call_id.clone(),
                 ok: false,
                 cancelled: true,
-                summary: "(cancelled)".to_string(),
-            },
-        );
+                summary: STEER_MSG.to_string(),
+            });
+            return ToolOutput::err(STEER_MSG);
+        }
+        if let Some(store) = &store {
+            let _ = store.cancel_subagent_task(&call_id).await;
+        }
+        sink.emit(SessionEvent::SubagentEnd {
+            id: call_id.clone(),
+            ok: false,
+            cancelled: true,
+            summary: "(cancelled)".to_string(),
+        });
         return ToolOutput::err("cancelled");
     }
 
@@ -384,7 +448,7 @@ pub(super) async fn run_subagent(
         .unwrap_or_default();
 
     // Record completion: prompt + result in Turso.
-    if let Some(store) = &parent.store {
+    if let Some(store) = &store {
         let _ = store.complete_subagent_task(&call_id, &text, ok).await;
     }
 
@@ -393,17 +457,20 @@ pub(super) async fn run_subagent(
     } else {
         child_chars.chars().take(120).collect()
     };
-    emit(
-        sink,
-        SessionEvent::SubagentEnd {
-            id: call_id.clone(),
-            ok,
-            cancelled: false,
-            summary: format!("({} tool calls) {}", child_tools, summary_preview),
-        },
-    );
+    sink.emit(SessionEvent::SubagentEnd {
+        id: call_id.clone(),
+        ok,
+        cancelled: false,
+        summary: format!("({} tool calls) {}", child_tools, summary_preview),
+    });
     if ok {
-        ToolOutput::ok(text)
+        // The parent transcript gets the result capped at the configured
+        // size (the stored task above keeps the full text), the same cap the
+        // background notification applies.
+        ToolOutput::ok(truncate_result(
+            &text,
+            child.config.subagent_result_max_chars(),
+        ))
     } else {
         // Surface the real failure reason instead of an opaque banner. The
         // child's `run_loop` returns Err for hard failures (LLM error, stream
@@ -429,6 +496,27 @@ pub(super) async fn run_subagent(
         };
         ToolOutput::err(detail)
     }
+}
+
+/// Box the body future behind `dyn Future + Send` so callers (the inline
+/// `task` dispatch and a detached one alike) hold an owned, `Send` handle.
+///
+/// The coercion lives here rather than at the call site on purpose: the run
+/// loop recurses (`task` inside the child runs the same executor), so an
+/// explicit `Send` obligation on the body's opaque type arising inside the
+/// executor cannot be proven while that executor is itself being checked.
+/// From this function -- off the recursion path -- it resolves.
+pub(crate) fn boxed_subagent_body<'a, S: SubagentSink>(
+    launch: SubagentLaunch,
+    call_id: String,
+    registry: &'a HashMap<String, ToolArc>,
+    sink: &'a S,
+    activity: tokio::sync::mpsc::Sender<()>,
+    timed_out: Arc<std::sync::atomic::AtomicBool>,
+) -> Pin<Box<dyn Future<Output = ToolOutput> + Send + 'a>> {
+    Box::pin(run_subagent_body(
+        launch, call_id, registry, sink, activity, timed_out,
+    ))
 }
 
 /// RAII guard that aborts a spawned flusher task on drop. The subagent runner
@@ -464,8 +552,8 @@ impl Drop for FlushAbortOnDrop {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
     /// Dropping a `FlushAbortOnDrop` that still holds its handle must abort
@@ -513,8 +601,8 @@ mod tests {
             .take()
             .expect("handle must be present after construction");
         drop(guard); // disarmed — must NOT abort
-                     // Awaiting must succeed — if take() had failed and drop(guard) had
-                     // aborted the task, this would panic with a JoinError.
+        // Awaiting must succeed — if take() had failed and drop(guard) had
+        // aborted the task, this would panic with a JoinError.
         taken.await.unwrap();
     }
 }

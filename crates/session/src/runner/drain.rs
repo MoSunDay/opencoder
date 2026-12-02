@@ -174,6 +174,9 @@ pub(super) enum IdleAction {
     SkipLlm,
     /// Queue empty and no late steer/queue — emit Done and stop.
     Done,
+    /// Background (detached) subagents of this run are still working: park
+    /// until they report, instead of ending the run under them.
+    WaitBackground,
 }
 
 /// Drain one queued item at an idle boundary and determine the next action.
@@ -188,6 +191,13 @@ pub(super) async fn idle_drain(
         DrainOutcome::Prompt => Ok(IdleAction::Continue),
         DrainOutcome::ControlCmd => Ok(IdleAction::SkipLlm),
         DrainOutcome::Empty => {
+            // Detached subagents outlive the tool call that spawned them:
+            // the run stays alive (and `Done` stays withheld) until every
+            // one has reported. Checked before the late-peek: a steer or
+            // queued input admitted meanwhile wakes the wait itself.
+            if session.background.has_pending() {
+                return Ok(IdleAction::WaitBackground);
+            }
             let late_steer = has_pending_steers(session).await;
             if late_steer {
                 // A steer admitted after our pop is claimed at the top of the
@@ -227,6 +237,9 @@ pub(super) enum DrainModeAction {
     ConsumeNext,
     /// Queue empty, nothing pending — go idle.
     Idle,
+    /// Background (detached) subagents of this run are still working: park
+    /// until they report; every wake re-enters this step.
+    WaitBackground,
 }
 
 /// One step of drain-mode pre-consume: pop a queued input and decide whether
@@ -266,6 +279,12 @@ pub(super) async fn drain_mode_step(
             }
             if needs_llm {
                 return Ok(DrainModeAction::Proceed);
+            }
+            // Only once the transcript is answered: an injected result ends
+            // the transcript with a User message (`needs_llm` above), so it
+            // is never left stranded behind the wait.
+            if session.background.has_pending() {
+                return Ok(DrainModeAction::WaitBackground);
             }
             if let (Some(gate), Some(epoch)) = (&session.steer_gate, steer_epoch) {
                 match gate.settle_idle(epoch).await {

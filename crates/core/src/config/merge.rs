@@ -214,6 +214,12 @@ pub(super) fn merge_into(cfg: &mut Config, value: serde_json::Value) {
         if let Some(v) = obj.get("subagent").and_then(|v| v.as_bool()) {
             cfg.subagent = Some(v);
         }
+        if let Some(v) = obj
+            .get("subagent_result_max_chars")
+            .and_then(|v| v.as_u64())
+        {
+            cfg.subagent_result_max_chars = Some(v as usize);
+        }
         if let Some(fps) = obj.get("fps").and_then(|v| v.as_u64()) {
             cfg.fps = Some(fps.clamp(1, 30) as u32);
         }
@@ -742,6 +748,29 @@ mod tests {
         merge_into(&mut cfg, serde_json::json!({"model": "x/y"}));
         assert_eq!(cfg.subagent, Some(true));
         assert!(cfg.subagent_enabled());
+    }
+    /// The result-size cap is an explicit default like `subagent`: a config
+    /// layer that sets it overrides the default (0 = off), a layer without
+    /// the key leaves the current value untouched.
+    #[test]
+    fn subagent_result_max_chars_is_an_explicit_default_overridable_per_layer() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.subagent_result_max_chars, Some(32_000));
+        assert_eq!(cfg.subagent_result_max_chars(), 32_000);
+        merge_into(
+            &mut cfg,
+            serde_json::json!({"subagent_result_max_chars": 500}),
+        );
+        assert_eq!(cfg.subagent_result_max_chars, Some(500));
+        assert_eq!(cfg.subagent_result_max_chars(), 500);
+        // An absent key leaves the previous layer's value untouched.
+        merge_into(&mut cfg, serde_json::json!({"model": "x/y"}));
+        assert_eq!(cfg.subagent_result_max_chars, Some(500));
+        merge_into(
+            &mut cfg,
+            serde_json::json!({"subagent_result_max_chars": 0}),
+        );
+        assert_eq!(cfg.subagent_result_max_chars(), 0, "0 disables the cap");
     }
     #[test]
     fn ontology_nested_overlays_keep_files_and_other_export_settings() {

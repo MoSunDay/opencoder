@@ -91,6 +91,36 @@ fn replay_timeout_is_configurable() {
 }
 
 #[test]
+fn subagent_result_max_chars_defaults_to_32000() {
+    let cfg = Config::default();
+    assert_eq!(cfg.subagent_result_max_chars, Some(32_000));
+    assert_eq!(cfg.subagent_result_max_chars(), 32_000);
+    // Like `subagent`, the default is an explicit value, so a serialized
+    // Config shows the effective cap; a `None` value still resolves to the
+    // default rather than disabling the cap.
+    let json = serde_json::to_value(&cfg).unwrap();
+    assert_eq!(json["subagent_result_max_chars"], 32_000);
+    let bare = Config {
+        subagent_result_max_chars: None,
+        ..Config::default()
+    };
+    assert_eq!(bare.subagent_result_max_chars(), 32_000);
+}
+
+#[test]
+fn subagent_result_max_chars_is_configurable_and_round_trips() {
+    let c = Config {
+        subagent_result_max_chars: Some(1200),
+        ..Config::default()
+    };
+    assert_eq!(c.subagent_result_max_chars(), 1200);
+    let json = serde_json::to_value(&c).unwrap();
+    assert_eq!(json["subagent_result_max_chars"], 1200);
+    let back: Config = serde_json::from_value(json).unwrap();
+    assert_eq!(back.subagent_result_max_chars, Some(1200));
+}
+
+#[test]
 fn subagent_drain_defaults_to_15s() {
     assert_eq!(
         Config::default().subagent_drain(),

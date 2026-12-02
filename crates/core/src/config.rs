@@ -205,6 +205,15 @@ pub struct Config {
         skip_serializing_if = "Option::is_none"
     )]
     pub subagent: Option<bool>,
+    /// Max chars of a subagent's final result carried into the parent
+    /// transcript (background notification and inline tool result); the
+    /// stored task keeps the full text. Defaults to 32000; `Some(0)`
+    /// disables truncation.
+    #[serde(
+        default = "default_subagent_result_max_chars",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub subagent_result_max_chars: Option<usize>,
     /// Cron-scheduled control-plane jobs. Hard-cut into the `schedules.json`
     /// domain file (never carried in config.json); see [`config::domain`].
     #[serde(default, skip_serializing_if = "SchedulesConfig::is_empty")]
@@ -234,6 +243,9 @@ fn default_interleaved_thinking() -> Option<bool> {
 
 fn default_subagent_enabled() -> Option<bool> {
     Some(true)
+}
+fn default_subagent_result_max_chars() -> Option<usize> {
+    Some(32_000)
 }
 
 fn default_cache_salt() -> Option<bool> {
@@ -327,6 +339,7 @@ impl Default for Config {
             cache_salt: default_cache_salt(),
             interleaved_thinking: Some(true),
             subagent: Some(true),
+            subagent_result_max_chars: default_subagent_result_max_chars(),
             fps: None,
             network: NetworkConfig::default(),
             tool_guard: ToolGuardConfig::default(),
@@ -550,6 +563,11 @@ impl Config {
     /// Whether subagent (`task` tool) dispatch is enabled. Defaults to true.
     pub fn subagent_enabled(&self) -> bool {
         self.subagent.unwrap_or(true)
+    }
+    /// Effective max chars of a subagent's final result carried into the
+    /// parent transcript. Defaults to 32000; 0 disables truncation.
+    pub fn subagent_result_max_chars(&self) -> usize {
+        self.subagent_result_max_chars.unwrap_or(32_000)
     }
     /// Model id used for low-cost background calls (title generation, compaction
     /// summarization). Returns the id (after the `/`) so the request body carries

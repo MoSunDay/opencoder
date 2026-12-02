@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use opencoder_core::{resolve_agent, Config};
+use opencoder_core::{Config, resolve_agent};
 use opencoder_llm::{ChatStream, LlmEvent, MockChatClient};
 use opencoder_store::{Delivery, SessionInput, Store, TursoStore};
 use tokio_util::sync::CancellationToken;
@@ -24,8 +24,10 @@ pub(super) fn mock_client() -> Arc<dyn ChatStream> {
 }
 
 /// Open an in-memory store, seed the session row, and build a SessionState
-/// wired to it. Shared by all queue/drain test setups. The caller attaches
-/// a turn_cancel token and seeds inputs as needed.
+/// wired to it and flagged `session_created` (the row exists, so persistence
+/// paths that skip fresh sessions -- e.g. `persist_agent` -- must write).
+/// Shared by all queue/drain test setups. The caller attaches a turn_cancel
+/// token and seeds inputs as needed.
 pub(super) async fn make_session(id: &str) -> (SessionState, Arc<dyn Store>) {
     let store: Arc<dyn Store> = Arc::new(TursoStore::open_memory().await.unwrap());
     store
@@ -55,7 +57,8 @@ pub(super) async fn make_session(id: &str) -> (SessionState, Arc<dyn Store>) {
         ..Default::default()
     };
     let session = SessionState::new(id, agent, config, mock_client(), std::env::temp_dir())
-        .with_store(store.clone());
+        .with_store(store.clone())
+        .mark_session_created();
     (session, store)
 }
 

@@ -195,4 +195,60 @@ fn tool_preamble_build_clause_is_strip_target() {
     assert!(stripped.contains("## Tools"));
 }
 
+/// The act prompt must describe the `task` routing the session layer
+/// enforces (inline by default -- the harness waits for the whole batch;
+/// only an explicit `background: true` detaches) and the one-result-per-turn
+/// delivery of detached results. If this fails, the prompt and the dispatch
+/// rule have drifted apart.
+#[test]
+fn act_prompt_documents_the_inline_default_and_background_opt_in() {
+    let prompt = base_prompt_act();
+    for phrase in [
+        "Task calls run inline by default",
+        "waits for all subagents of the batch to return",
+        "Pass background: true to detach a call",
+        "delivered to you later as a message, one per turn",
+        "Never poll a detached subagent",
+        "until every detached subagent has reported",
+    ] {
+        assert!(
+            prompt.contains(phrase),
+            "act prompt must mention {phrase:?}, got: {prompt}"
+        );
+    }
+    for stale in [
+        "detach automatically",
+        "detaches automatically",
+        "Unset means the harness decides",
+        "background: false to force a call inline",
+        "background: false forces inline",
+        "never poll",
+    ] {
+        assert!(
+            !prompt.contains(stale),
+            "act prompt still carries the retired batch auto-detach rule {stale:?}"
+        );
+    }
+}
+
+/// Both delegation subagents hand their final message back as the tool
+/// result, capped by `subagent_result_max_chars`, so their prompts must
+/// tell them to lead with the essentials.
+#[test]
+fn subagent_prompts_announce_the_final_message_is_the_capped_result() {
+    for (name, prompt) in [
+        ("explore", base_prompt_explore()),
+        ("build", base_prompt_build()),
+    ] {
+        assert!(
+            prompt.contains("Your final message is the result handed back to the parent"),
+            "{name} prompt must announce that the final message is the result, got: {prompt}"
+        );
+        assert!(
+            prompt.contains("long results are truncated"),
+            "{name} prompt must mention truncation, got: {prompt}"
+        );
+    }
+}
+
 mod file_agents;

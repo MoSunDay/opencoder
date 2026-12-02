@@ -376,3 +376,53 @@ async fn steer_batch_hard_cancel_unpromotes_remaining_mode_cmd() {
         "row must be unpromoted for the next run"
     );
 }
+
+// ---- Background (detached) subagents keep the run alive at the idle boundary ----
+
+#[tokio::test]
+async fn idle_drain_parks_on_pending_background_instead_of_done() {
+    let (mut session, _store) = make_session("drain-bg-park").await;
+    session
+        .messages
+        .push(opencoder_core::Message::user("u1", "question"));
+    session
+        .messages
+        .push(opencoder_core::Message::assistant("a1"));
+    let action = idle_drain(&mut session, &mut |_| {}, None).await.unwrap();
+    assert!(
+        matches!(action, IdleAction::Done),
+        "nothing pending: the run ends as before"
+    );
+    session.background.spawn_started();
+    let action = idle_drain(&mut session, &mut |_| {}, None).await.unwrap();
+    assert!(
+        matches!(action, IdleAction::WaitBackground),
+        "an answered transcript with detached subagents pending parks, no Done"
+    );
+    let action = drain_mode_step(&mut session, &mut |_| {}, None)
+        .await
+        .unwrap();
+    assert!(matches!(action, DrainModeAction::WaitBackground));
+}
+
+#[tokio::test]
+async fn drain_mode_answers_an_injected_result_before_waiting_again() {
+    let (mut session, _store) = make_session("drain-bg-answered").await;
+    session.background.spawn_started();
+    // An injected background result ends the transcript with a User
+    // message (the child's result text as the body): the model must answer
+    // it before the run parks on the remaining work.
+    session
+        .record(opencoder_core::Message::user(
+            "n1",
+            "child findings: all clear",
+        ))
+        .await;
+    let action = drain_mode_step(&mut session, &mut |_| {}, None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(action, DrainModeAction::Proceed),
+        "the injected result is answered first"
+    );
+}

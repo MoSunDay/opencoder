@@ -51,6 +51,10 @@ fn mixed_batch_turn(task_prompt: &str, bash_cmd: &str) -> LlmEvent {
             CompletedToolCall {
                 id: "task-1".into(),
                 name: "task".into(),
+                // `background` unset: inline by default, so the child runs
+                // inside the batch and its frames reach this event log while
+                // the batched `sleep 30` is still open (the detached path is
+                // covered by tests/serial_delivery.rs).
                 input: serde_json::json!({"prompt": task_prompt, "subagent_type": "explore"}),
             },
             CompletedToolCall {

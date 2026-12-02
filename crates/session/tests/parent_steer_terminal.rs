@@ -159,8 +159,9 @@ async fn parent_steer_makes_subagent_task_terminal_failed() {
     {
         let evs = events.lock().unwrap();
 
-        // The steer path emits SubagentEnd with cancelled=true and a
-        // steer-specific summary.
+        // The child-cancel path emits SubagentEnd with cancelled=true and
+        // the neutral "cancelled" summary (a UI cancel and a parent steer
+        // share one token, so the runner cannot name the source).
         let steer_end = evs.iter().any(|e| {
             matches!(
                 e,
@@ -168,7 +169,7 @@ async fn parent_steer_makes_subagent_task_terminal_failed() {
                     cancelled: true,
                     summary,
                     ..
-                } if summary == "cancelled: redirected by parent steer"
+                } if summary == "cancelled"
             )
         });
         assert!(

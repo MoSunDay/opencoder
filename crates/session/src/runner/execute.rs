@@ -1,26 +1,21 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Duration;
 
+use futures::FutureExt;
 use opencoder_core::{ToolArc, ToolContext, ToolOutput};
 use opencoder_llm::tool_call::CompletedToolCall;
-use opencoder_store::Store;
-use tokio_util::sync::CancellationToken;
+use tokio::sync::mpsc;
 
-use crate::{SessionEvent, SessionState, SharedCancel};
+use crate::SessionState;
 
+use super::bg::{BackgroundDone, BackgroundHub, ChannelSink, Incoming};
 use super::event::{Sink, MAX_OUTPUT};
 use super::steer::{await_cancel, await_turn_cancel};
-use super::subagent::run_subagent;
-
-/// Which interrupt/timeout signal won the Phase-1 race against a running
-/// subagent. Determines the grace-drain behaviour and the synthesized error
-/// message if the subagent cannot clean up in time.
-enum TaskSignal {
-    HardCancel,
-    TurnCancel,
-    Timeout,
-}
+use super::subagent::{boxed_subagent_body, prepare_launch, SubagentLaunch};
+use super::supervise::{force_cancel_subagent, supervise, SuperviseCtx};
 
 /// Safety-net timeout for a single leaf-tool execution. Prevents a hung tool
 /// (e.g. an ssh_pty tmux call that never returns, or a hung tool whose future
@@ -49,6 +44,10 @@ pub(super) fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
     }
 }
 
+/// Execute one tool call of the current round. A `task` call detaches only
+/// on an explicit `background: true` (see [`background_requested`]); every
+/// other `task` call -- flag unset included -- is awaited inline like any
+/// other tool.
 pub(super) async fn execute_call(
     tc: &CompletedToolCall,
     session: &SessionState,
@@ -86,6 +85,20 @@ pub(crate) fn leaf_tool_timeout(name: &str) -> Option<Duration> {
         }
         _ => Some(DEFAULT_TOOL_TIMEOUT),
     }
+}
+
+/// Whether a `task` call runs detached. Harness-controlled routing: the
+/// call detaches only on an explicit `background: true`; the default is the
+/// inline foreground, so an unset flag, `false`, `null` or non-bool garble
+/// all run inline (the call is awaited like any other tool and its result
+/// is the call's tool result). The batch size never changes the routing: a
+/// `task` batched with other calls stays inline and the run waits for the
+/// whole batch. Pure, so the routing is unit-testable.
+pub(crate) fn background_requested(input: &serde_json::Value) -> bool {
+    input
+        .get("background")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
 }
 
 /// Like [`execute_call`] but with an injectable timeout, so the safety net is
@@ -127,22 +140,15 @@ pub(super) async fn execute_call_with_timeout(
         // honored promptly. Early-returns: the `task` tool never reaches the
         // generic registry-dispatch path below.
         //
-        // Two-phase select: Phase 1 races the subagent against the interrupt/
-        // timeout signals. If a signal wins, Phase 2 does NOT drop the future —
-        // it gives the subagent a grace window to run its cleanup path (mark the
-        // task Cancelled, emit SubagentEnd, prune its registry entries). Dropping
-        // the future here (the old single-stage `select!`) skipped that cleanup,
-        // leaving the DB task stuck in Running and the registries polluted,
-        // which caused HTTP-400 hangs when the user continued.
-        let task_dur = session.config.task_timeout();
-        let drain = session.config.subagent_drain();
-        // Snapshot the Arc handles the grace-expiry fallback needs. `sub` (and
-        // the cancel futures) borrow `session` immutably for their entire
-        // lifetime, so we cannot touch `session` while they are alive.
-        let store = session.store.clone();
-        let child_cancels = session.child_cancels.clone();
-        let child_turn_cancels = session.child_turn_cancels.clone();
-        let child_steer_gates = session.child_steer_gates.clone();
+        // Three steps: validate the input and snapshot the launch inputs
+        // (sync, no child session yet), build the child future from that
+        // snapshot, then hand both to `supervise` -- the two-phase select
+        // (signal race, then grace drain + force-cancel fallback) lives
+        // there, decoupled from `SessionState`.
+        let launch = match prepare_launch(tc.input.clone(), session) {
+            Ok(l) => l,
+            Err(o) => return o,
+        };
         let call_id = tc.id.clone();
         // Activity channel: every event the child produces (tool calls, LLM
         // text/reasoning deltas, tool results) is signalled here and *resets*
@@ -150,122 +156,36 @@ pub(super) async fn execute_call_with_timeout(
         // rather than a single wall-clock cap: a long-running but active
         // subagent is never killed, only a truly stalled step trips it. A small
         // bounded channel + non-blocking `try_send` keeps the signal lossy and
-        // cheap (it is idempotent — only the most recent real activity matters).
-        let (act_tx, mut act_rx) = tokio::sync::mpsc::channel::<()>(16);
+        // cheap (it is idempotent -- only the most recent real activity matters).
+        let (act_tx, act_rx) = tokio::sync::mpsc::channel::<()>(16);
         // D1: shared flag distinguishing a *timeout* (we fired the child's hard
         // token ourselves) from a genuine parent steer (only the child token
-        // fired). Both make `child.cancel.is_cancelled()` true in run_subagent's
-        // post-run check, so without this signal the timeout would be
-        // misreported as "redirected by parent steer". Set synchronously below,
-        // before the Phase-2 await, so it is visible to run_subagent's post-run.
-        let timed_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let mut sub = Box::pin(run_subagent(
-            tc.input.clone(),
-            call_id.clone(),
-            session,
-            registry,
-            sink,
-            act_tx,
-            timed_out.clone(),
-        ));
-        let mut cancel_fut = std::pin::pin!(await_cancel(session));
-        let mut turn_cancel_fut = std::pin::pin!(await_turn_cancel(session));
-        let mut deadline = std::pin::pin!(tokio::time::sleep(task_dur));
-
-        // Phase 1: if the subagent finishes naturally, return its output. If a
-        // signal fires, fall through to Phase 2. Using `&mut sub` (borrow)
-        // instead of `sub` (move) ensures the future is NOT dropped when a
-        // signal wins — it survives for Phase 2.
-        //
-        // This is a loop (not a single `select!`) so child activity can reset
-        // the idle deadline repeatedly: as long as the subagent keeps producing
-        // events it may run indefinitely; only a stalled step with no event for
-        // `task_dur` trips Timeout. Biased ordering — cancel > activity >
-        // timeout > sub — ensures a racing activity always wins the reset over
-        // a simultaneously-elapsed deadline, avoiding false timeouts at the edge.
-        //
-        // `activity_alive` disables the activity arm once the sender drops: a
-        // closed mpsc receiver resolves with `None` instantly forever, and
-        // under biased ordering that would starve `sub` (it would win every
-        // poll, preventing the subagent future from ever resolving). The child
-        // drops its sender when its run_loop returns (it then just flushes
-        // events + writes the DB result), so once the channel closes we let the
-        // deadline / sub / cancel arms settle the race.
-        let mut activity_alive = true;
-        let signal: TaskSignal = loop {
-            tokio::select! {
-                biased;
-                _ = &mut cancel_fut => break TaskSignal::HardCancel,
-                _ = &mut turn_cancel_fut => break TaskSignal::TurnCancel,
-                res = act_rx.recv(), if activity_alive => match res {
-                    Some(()) => deadline.as_mut().reset(tokio::time::Instant::now() + task_dur),
-                    None => activity_alive = false,
-                },
-                _ = &mut deadline => break TaskSignal::Timeout,
-                o = &mut sub => return o,
-            }
-        };
-
-        // Phase 2: the child's hard-cancel token is a child_token() of the
-        // parent's cancel, so a hard interrupt already cascaded and the child
-        // breaks at its next check-point. A turn-level interrupt uses an
-        // independent token (not cascaded), so fire it explicitly so the child
-        // can drain promptly instead of waiting for its LLM turn to finish.
-        // A timeout fires no token of its own in Phase 1, so fire the child's
-        // hard-cancel here so it stops promptly instead of running blind
-        // through the drain window (and silently marking itself Completed).
-        if matches!(signal, TaskSignal::TurnCancel) {
-            crate::fire_child_turn_cancel(&child_turn_cancels, &call_id);
+        // fired). Both cancel the token the body's post-run check observes, so
+        // without this signal the timeout would be misreported as "redirected
+        // by parent steer". Set by `supervise` synchronously before the
+        // Phase-2 await, so it is visible to that check.
+        let timed_out = Arc::new(AtomicBool::new(false));
+        let ctx = SuperviseCtx::snapshot(session, &call_id);
+        // Detached mode (explicit `background: true` only): the call returns
+        // at once and the child keeps running on its own task; its stream
+        // and final result reach the parent through the session's
+        // background hub (see `bg`). Anything else runs inline: the awaited
+        // future is part of the batch and the run continues only when the
+        // whole batch has reported.
+        if background_requested(&tc.input) {
+            return background_dispatch(
+                launch,
+                call_id,
+                registry,
+                &session.background,
+                ctx,
+                act_tx,
+                act_rx,
+                timed_out,
+            );
         }
-        if matches!(signal, TaskSignal::Timeout) {
-            // D1: flag this as a *timeout*, not a parent steer, before the
-            // Phase-2 await so run_subagent's post-run cancelled branch
-            // reports the right summary + DB status.
-            timed_out.store(true, std::sync::atomic::Ordering::SeqCst);
-            crate::fire_child_cancel(&child_cancels, &call_id);
-        }
-        return match tokio::time::timeout(drain, &mut sub).await {
-            // Subagent finished its cleanup: task is Cancelled (or Completed),
-            // SubagentEnd was emitted, registries pruned. Return its result.
-            Ok(o) => {
-                // On timeout the child's cleanup may have marked the task
-                // Completed or Failed (it had no way to know a timeout
-                // occurred). Override to Cancelled so the status reflects
-                // reality, and surface the timeout error to the parent.
-                if matches!(signal, TaskSignal::Timeout) {
-                    if let Some(store) = &store {
-                        let _ = store.cancel_subagent_task(&call_id).await;
-                    }
-                    return ToolOutput::err(format!(
-                        "subagent timed out after {} without completing",
-                        fmt_dur(task_dur)
-                    ));
-                }
-                o
-            }
-            // Grace expired: the child is wedged. Force the task to Cancelled
-            // so it is never stuck Running, prune the stale entries, and emit a
-            // terminal SubagentEnd so the UI clears the subagent panel.
-            Err(_elapsed) => {
-                force_cancel_subagent(
-                    store,
-                    child_cancels,
-                    child_turn_cancels,
-                    child_steer_gates,
-                    sink,
-                    &call_id,
-                )
-                .await;
-                match signal {
-                    TaskSignal::Timeout => ToolOutput::err(format!(
-                        "subagent timed out after {} without completing",
-                        fmt_dur(task_dur)
-                    )),
-                    TaskSignal::TurnCancel => ToolOutput::err("turn interrupted"),
-                    TaskSignal::HardCancel => ToolOutput::err("interrupted"),
-                }
-            }
-        };
+        let sub = boxed_subagent_body(launch, call_id, registry, sink, act_tx, timed_out.clone());
+        return supervise(ctx, sub, act_rx, sink, timed_out).await;
     }
 
     // Read-only execution gate (plan mode + sidecar): unadmitted tools AND
@@ -360,7 +280,7 @@ pub(super) async fn execute_call_with_timeout(
                             crate::bash_guard::sidecar_denial(&tc.name, &error.to_string())
                         } else {
                             crate::bash_guard::plan_denial(&tc.name, &error.to_string())
-                        })
+                        });
                     }
                 }
             } else {
@@ -394,43 +314,89 @@ pub(super) async fn execute_call_with_timeout(
     }
 }
 
-/// Force a wedged subagent task into a terminal Cancelled state when the grace
-/// drain window expires. The subagent's own cleanup path did not run in time,
-/// so we replicate its critical side-effects: mark the DB task Cancelled,
-/// remove the stale registry entries (keyed by call_id, so they are harmless
-/// but pruning keeps the maps tidy), and emit a terminal SubagentEnd so the UI
-/// clears the subagent panel. The caller synthesizes the ToolOutput message.
-async fn force_cancel_subagent(
-    store: Option<Arc<dyn Store>>,
-    child_cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
-    child_turn_cancels: Arc<Mutex<HashMap<String, SharedCancel>>>,
-    child_steer_gates: Arc<Mutex<HashMap<String, Arc<crate::SubagentSteerGate>>>>,
-    sink: &Sink<'_>,
-    call_id: &str,
-) {
-    if let Some(store) = &store {
-        let _ = store.cancel_subagent_task(call_id).await;
-    }
-    if let Ok(mut map) = child_cancels.lock() {
-        map.remove(call_id);
-    }
-    if let Ok(mut map) = child_turn_cancels.lock() {
-        map.remove(call_id);
-    }
-    if let Ok(mut map) = child_steer_gates.lock() {
-        if let Some(gate) = map.remove(call_id) {
-            gate.force_close();
-        }
-    }
-    super::emit(
-        sink,
-        SessionEvent::SubagentEnd {
-            id: call_id.to_string(),
-            ok: false,
-            cancelled: true,
-            summary: "(cancelled)".to_string(),
-        },
+/// Hand a validated subagent launch off to a detached task and return at
+/// once. The task runs the same `supervise` + body pair as the foreground
+/// path, but reports through a [`ChannelSink`] instead of the parent's
+/// borrowed sink, and sends the final [`ToolOutput`] as [`Incoming::Done`]
+/// on the hub channel (an awaited send: the parent loop always drains it, so
+/// the result is never lost). If the saturated channel shed the child's own
+/// terminal `SubagentEnd`, a synthesized one is awaited-sent right before
+/// that `Done` (`ChannelSink::missing_terminal_frame`). The child's cancel
+/// token is registered on the hub so the run-scoped guard can still stop it
+/// if the run ends first.
+#[allow(clippy::too_many_arguments)]
+fn background_dispatch(
+    launch: SubagentLaunch,
+    call_id: String,
+    registry: &HashMap<String, ToolArc>,
+    hub: &Arc<BackgroundHub>,
+    ctx: SuperviseCtx,
+    act_tx: mpsc::Sender<()>,
+    act_rx: mpsc::Receiver<()>,
+    timed_out: Arc<AtomicBool>,
+) -> ToolOutput {
+    hub.spawn_started();
+    hub.register_cancel(&call_id, launch.child_cancel.clone());
+    // Snapshots for the panic fallback: the child's own cleanup never ran,
+    // so the same side-effects `supervise` applies on grace expiry are
+    // replicated here (task Cancelled, registries pruned, SubagentEnd).
+    let cleanup = (
+        ctx.store.clone(),
+        ctx.child_cancels.clone(),
+        ctx.child_turn_cancels.clone(),
+        ctx.child_steer_gates.clone(),
     );
+    // Identity of the finished task, echoed by the "started in the
+    // background" acknowledgement and carried by the result frame.
+    let kind = launch.kind.clone();
+    let call_id_echo = call_id.clone();
+    let hub = Arc::clone(hub);
+    let reg: HashMap<String, ToolArc> = registry.clone();
+    let sink = ChannelSink::new(hub.sender());
+    let done_tx = hub.sender();
+    tokio::spawn(async move {
+        let sub = boxed_subagent_body(
+            launch,
+            call_id.clone(),
+            &reg,
+            &sink,
+            act_tx,
+            timed_out.clone(),
+        );
+        let run = AssertUnwindSafe(supervise(ctx, sub, act_rx, &sink, timed_out)).catch_unwind();
+        let output = match run.await {
+            Ok(output) => output,
+            Err(payload) => {
+                let (store, child_cancels, child_turn_cancels, child_steer_gates) = cleanup;
+                force_cancel_subagent(
+                    store,
+                    child_cancels,
+                    child_turn_cancels,
+                    child_steer_gates,
+                    &sink,
+                    &call_id,
+                )
+                .await;
+                ToolOutput::err(format!("subagent panicked: {}", panic_message(&payload)))
+            }
+        };
+        hub.remove_cancel(&call_id);
+        // Terminal-frame guarantee: the child's own `SubagentEnd` may have
+        // been shed by a saturated channel (`ChannelSink::emit` only warns).
+        // Rebuild it from the result and queue it BEFORE `Done`, so the
+        // parent forwards a terminal frame for this id before it injects the
+        // result and the UI row never outlives the result. An awaited send,
+        // same as `Done`: the parent loop always drains the channel.
+        if let Some(terminal) = sink.missing_terminal_frame(&call_id, &output) {
+            let _ = done_tx.send(Incoming::Event(terminal)).await;
+        }
+        let _ = done_tx
+            .send(Incoming::Done(BackgroundDone { call_id, output }))
+            .await;
+    });
+    ToolOutput::ok(format!(
+        "subagent `{call_id_echo}` ({kind}) started in the background. Its result will be delivered as a message when it finishes. Continue with other work; do not poll or wait for it."
+    ))
 }
 
 /// Render a duration compactly (seconds when >= 1 s, milliseconds otherwise) so

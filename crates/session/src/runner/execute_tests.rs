@@ -10,6 +10,7 @@ use super::*;
 use crate::SessionEvent;
 use opencoder_core::{resolve_agent, Config, Tool, ToolContext, ToolOutput};
 use opencoder_llm::{ChatStream, MockChatClient};
+use tokio_util::sync::CancellationToken;
 
 /// A tool whose `execute` future never resolves, to exercise the timeout
 /// safety net without depending on a real long-running tool.
@@ -264,11 +265,13 @@ async fn none_timeout_never_fires_for_hung_tool() {
     }
 }
 
-/// `force_cancel_subagent` (the grace-expiry fallback) must replicate the
-/// critical side-effects of `run_subagent`'s cleanup: mark the DB task
-/// Cancelled, prune the stale registry entries, and emit SubagentEnd.
+/// `supervise::force_cancel_subagent` (the grace-expiry fallback) must
+/// replicate the critical side-effects of the subagent body's cleanup: mark
+/// the DB task Cancelled, prune the stale registry entries, and emit
+/// SubagentEnd.
 #[tokio::test]
 async fn force_cancel_marks_task_and_prunes_registries() {
+    use super::super::supervise::force_cancel_subagent;
     use opencoder_store::{Store, SubagentStatus, SubagentTaskRecord, TursoStore};
 
     let store: Arc<dyn Store> = Arc::new(TursoStore::open_memory().await.unwrap());
@@ -451,4 +454,203 @@ async fn sidecar_cannot_farm_mutations_out_via_task() {
         "expected the sidecar denial, got: {}",
         out.content
     );
+}
+
+// ---- `task` background resolution (inline unless explicitly detached) ----
+
+/// Pure resolution table: only an explicit `background: true` detaches. The
+/// default is the inline foreground -- unset, `false`, `null` and any
+/// non-bool value (the model garbled the field) all run inline; nothing but
+/// the flag itself (no batch size, no other key) plays into the routing.
+#[test]
+fn background_requested_is_false_unless_explicitly_true() {
+    assert!(
+        !background_requested(&json!({"prompt": "p"})),
+        "an unset call stays inline (the default)"
+    );
+    assert!(
+        background_requested(&json!({"prompt": "p", "background": true})),
+        "explicit true detaches"
+    );
+    assert!(
+        !background_requested(&json!({"prompt": "p", "background": false})),
+        "explicit false stays inline"
+    );
+    assert!(
+        !background_requested(&json!({"prompt": "p", "background": null})),
+        "null counts as unset"
+    );
+    // A non-bool value counts as unset (the model garbled the field).
+    for garbled in [
+        json!("yes"),
+        json!("true"),
+        json!(1),
+        json!([true]),
+        json!({}),
+    ] {
+        let input = json!({"prompt": "p", "background": garbled});
+        assert!(
+            !background_requested(&input),
+            "non-bool {garbled} counts as unset"
+        );
+    }
+    assert!(
+        !background_requested(&json!({"prompt": "p", "other": true})),
+        "a flag under another key is ignored"
+    );
+    assert!(
+        background_requested(&json!({"prompt": "q", "background": true, "subagent_type": "build"})),
+        "the routing depends on the flag only, not on the rest of the input"
+    );
+}
+
+/// Session + scripted child for the dispatch tests: the child's single LLM
+/// round answers with `CHILD_TEXT` and finishes.
+fn task_session() -> SessionState {
+    SessionState::new(
+        "sess-task-bg",
+        resolve_agent("act").unwrap(),
+        Config {
+            model: "m/g".into(),
+            ..Config::default()
+        },
+        Arc::new(
+            MockChatClient::new().push_script(vec![opencoder_llm::LlmEvent::Completed {
+                text: CHILD_TEXT.into(),
+                tool_calls: vec![],
+                usage: None,
+            }]),
+        ) as Arc<dyn ChatStream>,
+        std::env::temp_dir().join("opencoder-execute-tests"),
+    )
+}
+
+const CHILD_TEXT: &str = "child findings: all clear";
+
+/// A `task` call whose `background` field is `background` verbatim (`None`
+/// leaves the key out, as a model that never mentions the flag would).
+fn task_call(background: Option<serde_json::Value>) -> CompletedToolCall {
+    let mut input = json!({"prompt": "investigate", "subagent_type": "explore"});
+    if let Some(flag) = background {
+        input["background"] = flag;
+    }
+    CompletedToolCall {
+        id: "tc-task".into(),
+        name: "task".into(),
+        input,
+    }
+}
+
+/// Dispatch one `task` call through the executor and return
+/// `(output, background_pending_after)`.
+async fn dispatch_task(background: Option<serde_json::Value>) -> (ToolOutput, bool) {
+    let session = task_session();
+    let registry: HashMap<String, ToolArc> = HashMap::new();
+    let mut noop: Box<dyn FnMut(SessionEvent) + Send> = Box::new(|_| {});
+    let sink: Sink<'_> = Arc::new(Mutex::new(&mut *noop));
+    let out =
+        execute_call_with_timeout(&task_call(background), &session, &registry, &sink, None).await;
+    (out, session.background.has_pending())
+}
+
+#[tokio::test]
+async fn unset_task_call_stays_inline() {
+    let (out, pending) = dispatch_task(None).await;
+    assert!(!out.is_error, "inline child failed: {}", out.content);
+    assert_eq!(
+        out.content, CHILD_TEXT,
+        "the call returns the child result itself"
+    );
+    assert!(!pending, "nothing was detached");
+}
+
+#[tokio::test]
+async fn explicit_background_false_stays_inline() {
+    let (out, pending) = dispatch_task(Some(json!(false))).await;
+    assert!(!out.is_error, "inline child failed: {}", out.content);
+    assert_eq!(out.content, CHILD_TEXT);
+    assert!(!pending);
+}
+
+/// A non-bool `background` (the model garbled the field) counts as unset:
+/// inline, like every other non-`true` value.
+#[tokio::test]
+async fn non_bool_background_counts_as_unset_and_stays_inline() {
+    let (out, pending) = dispatch_task(Some(json!("yes"))).await;
+    assert!(!out.is_error, "inline child failed: {}", out.content);
+    assert_eq!(out.content, CHILD_TEXT, "no detachment on a garbled flag");
+    assert!(!pending);
+}
+
+/// A batch of `task` calls with the flag unset or explicitly `false` runs
+/// INLINE and concurrently, exactly like the run loop's FuturesUnordered
+/// batch: the batch size never detaches a call. Every call resolves with
+/// its own child's result (no "started in the background" acknowledgement),
+/// the batch as a whole is awaited until the last child reported, and
+/// nothing is left pending on the hub.
+#[tokio::test]
+async fn batched_task_calls_run_inline_and_the_batch_is_awaited() {
+    let child_round = || opencoder_llm::LlmEvent::Completed {
+        text: CHILD_TEXT.into(),
+        tool_calls: vec![],
+        usage: None,
+    };
+    let mut mock = MockChatClient::new();
+    for _ in 0..3 {
+        mock = mock.push_script(vec![child_round()]);
+    }
+    let session = SessionState::new(
+        "sess-task-batch",
+        resolve_agent("act").unwrap(),
+        Config {
+            model: "m/g".into(),
+            ..Config::default()
+        },
+        Arc::new(mock) as Arc<dyn ChatStream>,
+        std::env::temp_dir().join("opencoder-execute-tests"),
+    );
+    let registry: HashMap<String, ToolArc> = HashMap::new();
+    let mut noop: Box<dyn FnMut(SessionEvent) + Send> = Box::new(|_| {});
+    let sink: Sink<'_> = Arc::new(Mutex::new(&mut *noop));
+    let calls = [
+        task_call(None),
+        task_call(None),
+        task_call(Some(json!(false))),
+    ];
+    let session_ref: &SessionState = &session;
+    let registry_ref: &HashMap<String, ToolArc> = &registry;
+    let outs =
+        futures::future::join_all(
+            calls.iter().map(|tc| {
+                let sink = Arc::clone(&sink);
+                async move {
+                    execute_call_with_timeout(tc, session_ref, registry_ref, &sink, None).await
+                }
+            }),
+        )
+        .await;
+    assert_eq!(outs.len(), 3, "the batch is awaited to the last child");
+    for out in &outs {
+        assert!(!out.is_error, "inline child failed: {}", out.content);
+        assert_eq!(
+            out.content, CHILD_TEXT,
+            "each call carries its child's result, no detached acknowledgement"
+        );
+    }
+    assert!(
+        !session.background.has_pending(),
+        "an inline batch leaves nothing pending on the hub"
+    );
+}
+
+#[tokio::test]
+async fn explicit_background_true_detaches_the_call() {
+    let (out, pending) = dispatch_task(Some(json!(true))).await;
+    assert!(!out.is_error, "{}", out.content);
+    assert!(
+        out.content.contains("started in the background"),
+        "{}",
+        out.content
+    );
+    assert!(pending, "the detached child counts as pending");
 }

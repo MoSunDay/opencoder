@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use opencoder_core::ToolArc;
 
-use crate::{mcp, SessionState};
+use crate::{SessionState, mcp};
 
 /// Build the builtin tool registry merged with any MCP tools discovered for
 /// this session.  Also synchronises the MCP connection pool so that enabled

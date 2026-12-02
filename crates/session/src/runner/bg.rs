@@ -1,0 +1,346 @@
+//! Plumbing for background (detached) subagents.
+//!
+//! A background subagent outlives the tool call that spawned it, so it cannot
+//! borrow the parent's `on_event` closure: that closure is shared as a
+//! [`Sink<'a>`], whose lifetime is bound to the caller's stack frame (see
+//! `event::Sink`). A detached task owns no such borrow, so it reports through
+//! [`BackgroundHub`] instead: UI frames go in as [`Incoming::Event`] and the
+//! final result as [`Incoming::Done`].
+//!
+//! Both ride ONE bounded mpsc channel, so ordering holds by construction:
+//! every frame a child emits is queued before the `Done` that carries its
+//! result, and the parent `run_loop` (which holds the receiver returned by
+//! [`BackgroundHub::begin_run`]) forwards each frame to its own `on_event`
+//! before it consumes that result (`bg_wait`). Every new run swaps in a fresh
+//! channel pair, so a stale task from an earlier run fails its send instead
+//! of leaking into the new run's stream.
+//!
+//! Serial delivery: results are injected into the parent transcript ONE per
+//! LLM round. When several children report in the same tick, the first result
+//! is injected and the rest are PARKED in the hub's stash
+//! ([`BackgroundHub::stash_done`] / [`BackgroundHub::pop_stashed`]) without
+//! being counted as delivered, so the pending count keeps them alive and the
+//! run loop stays up until each has really been injected in a round of its
+//! own (`bg_wait::deliver_pending`). The stash belongs to the run: a fresh
+//! run and a hard cancel both drop it.
+//!
+//! Terminal-frame guarantee: `try_send` may shed the child's own
+//! `SubagentEnd` when the channel is saturated, which would leave the UI row
+//! "running" after the result landed. The sink records whether a terminal
+//! frame got through ([`ChannelSink::terminal_enqueued`]); the detached task
+//! consults it before sending `Done` and awaited-sends a synthesized
+//! `SubagentEnd` first when none did ([`ChannelSink::missing_terminal_frame`]).
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use opencoder_core::ToolOutput;
+use tokio::sync::mpsc;
+use tokio::sync::mpsc::error::TrySendError;
+use tokio_util::sync::CancellationToken;
+
+use super::event::{SessionEvent, Sink};
+
+/// Bound of the background channel. Wide enough for a child's frame burst;
+/// beyond it, droppable frames are shed first (see [`is_droppable`]).
+pub(crate) const CHANNEL_CAPACITY: usize = 512;
+
+/// Final result of one background subagent, delivered as [`Incoming::Done`].
+/// `call_id` identifies the spawning tool call (UI display and the delivery
+/// announcement); the model-visible message carries `output` only.
+#[derive(Debug, Clone)]
+pub(crate) struct BackgroundDone {
+    pub call_id: String,
+    pub output: ToolOutput,
+}
+
+/// One frame from a background subagent: a UI event or its final result.
+#[derive(Debug, Clone)]
+pub(crate) enum Incoming {
+    Event(SessionEvent),
+    Done(BackgroundDone),
+}
+
+/// Cap a subagent's final result at `limit` chars for the parent transcript
+/// (shared by the background notification and the inline tool result; the
+/// stored task keeps the full text). Char-boundary safe; `limit == 0`
+/// disables the cap. A truncated result ends with a notice naming the kept
+/// and total char counts.
+pub(crate) fn truncate_result(text: &str, limit: usize) -> String {
+    let total = text.chars().count();
+    if limit == 0 || total <= limit {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(limit).collect();
+    format!("{head}\n[truncated: first {limit} of {total} chars]")
+}
+
+/// Where a subagent reports its frames: the parent's borrowed [`Sink`] for a
+/// foreground child, [`ChannelSink`] for a detached one.
+pub(crate) trait SubagentSink: Send + Sync {
+    fn emit(&self, ev: SessionEvent);
+}
+
+impl SubagentSink for Sink<'_> {
+    /// Best-effort, same contract as the runner's `emit`: a poisoned mutex
+    /// (only possible on panic inside the closure) drops the frame.
+    fn emit(&self, ev: SessionEvent) {
+        if let Ok(mut g) = self.lock() {
+            (**g)(ev);
+        } else {
+            tracing::warn!(event = ?ev, "background: sink mutex poisoned, event dropped");
+        }
+    }
+}
+
+/// Frames that may be shed under backpressure: stream fragments and
+/// lifecycle hints whose absence costs only a momentary display gap. Every
+/// other frame (tool boundaries, subagent end, `Done`, `Error`) is structural
+/// and is only dropped with a warning.
+fn is_droppable(ev: &SessionEvent) -> bool {
+    matches!(
+        ev,
+        SessionEvent::TextDelta(_)
+            | SessionEvent::ReasoningDelta(_)
+            | SessionEvent::CompactionDelta(_)
+            | SessionEvent::LlmUsage { .. }
+            | SessionEvent::Status(_)
+            | SessionEvent::LlmRoundStart { .. }
+            | SessionEvent::LlmRoundEnd
+    )
+}
+
+/// [`SubagentSink`] for detached tasks: pushes into the hub's channel without
+/// blocking, so a background task never stalls on UI backpressure.
+///
+/// Also carries the terminal-frame bookkeeping: `terminal_enqueued` records
+/// whether a `SubagentEnd` went through this sink successfully (see
+/// [`ChannelSink::missing_terminal_frame`]).
+#[derive(Clone)]
+pub(crate) struct ChannelSink {
+    tx: mpsc::Sender<Incoming>,
+    /// Set once a `SubagentEnd` was accepted by the channel. Shared by every
+    /// clone of the sink (the supervisor, the child body and the force-cancel
+    /// fallback all report through the same instance).
+    terminal_enqueued: Arc<AtomicBool>,
+}
+
+impl ChannelSink {
+    pub(crate) fn new(tx: mpsc::Sender<Incoming>) -> Self {
+        Self {
+            tx,
+            terminal_enqueued: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Whether a terminal `SubagentEnd` was already enqueued through this
+    /// sink (any id: a detached task only ever emits its own terminal frame).
+    pub(crate) fn terminal_enqueued(&self) -> bool {
+        self.terminal_enqueued.load(Ordering::SeqCst)
+    }
+
+    /// The terminal frame the detached task owes the parent when its own
+    /// `SubagentEnd` was shed under backpressure, or `None` when one was
+    /// already enqueued. The task queues it before `Done`, so the UI never
+    /// sees a result for a row that is still marked running.
+    pub(crate) fn missing_terminal_frame(
+        &self,
+        call_id: &str,
+        output: &ToolOutput,
+    ) -> Option<SessionEvent> {
+        if self.terminal_enqueued() {
+            None
+        } else {
+            Some(synthesized_terminal_frame(call_id, output))
+        }
+    }
+}
+
+/// Neutral summary of a synthesized terminal frame, worded like the child
+/// body's own exit branches (`"cancelled"` / `"(cancelled)"` on cancel paths,
+/// a preview on success): `"finished"` for a result, `"failed"` for an error.
+pub(crate) fn terminal_summary(output: &ToolOutput) -> &'static str {
+    if output.is_error {
+        "failed"
+    } else {
+        "finished"
+    }
+}
+
+/// Rebuild the terminal frame a saturated channel dropped, from the result
+/// the task is about to deliver: `ok` mirrors the output, `cancelled` is
+/// `false` because the lost frame's cancel state is not recoverable here (the
+/// result text carries the reason for the model), and the summary is a short
+/// neutral label. A liveness guarantee for the UI, not a replay.
+pub(crate) fn synthesized_terminal_frame(call_id: &str, output: &ToolOutput) -> SessionEvent {
+    SessionEvent::SubagentEnd {
+        id: call_id.to_string(),
+        ok: !output.is_error,
+        cancelled: false,
+        summary: terminal_summary(output).to_string(),
+    }
+}
+
+impl SubagentSink for ChannelSink {
+    fn emit(&self, ev: SessionEvent) {
+        // Prefetched before the move so the drop logs can still name the frame.
+        let kind = ev.sse_kind();
+        let droppable = is_droppable(&ev);
+        let terminal = matches!(ev, SessionEvent::SubagentEnd { .. });
+        match self.tx.try_send(Incoming::Event(ev)) {
+            Ok(()) => {
+                if terminal {
+                    self.terminal_enqueued.store(true, Ordering::SeqCst);
+                }
+            }
+            Err(TrySendError::Full(_)) if droppable => {
+                tracing::debug!(kind, "background: channel full, delta dropped");
+            }
+            Err(TrySendError::Full(_)) => {
+                tracing::warn!(kind, "background: channel full, structural event dropped");
+            }
+            Err(TrySendError::Closed(_)) => {
+                tracing::warn!(kind, "background: channel closed, event dropped");
+            }
+        }
+    }
+}
+
+/// Per-session rendezvous between the parent run loop and its background
+/// subagents. Shared as `Arc<BackgroundHub>` by the session state.
+pub(crate) struct BackgroundHub {
+    /// Sender of the current run. Swapped by every [`begin_run`], so a stale
+    /// task from an earlier run hits a closed channel.
+    tx: Mutex<mpsc::Sender<Incoming>>,
+    spawned: AtomicUsize,
+    delivered: AtomicUsize,
+    /// Live background subagents keyed by `call_id`.
+    cancels: Mutex<HashMap<String, CancellationToken>>,
+    /// Results received but not yet injected into the parent transcript:
+    /// they arrived in a tick that already injected one result (serial
+    /// delivery, see the module header). FIFO, so a parked result is injected
+    /// before anything that reported after it. NOT counted as delivered.
+    stash: Mutex<VecDeque<BackgroundDone>>,
+}
+
+impl BackgroundHub {
+    pub(crate) fn new() -> Self {
+        let (tx, _) = mpsc::channel(CHANNEL_CAPACITY);
+        Self {
+            tx: Mutex::new(tx),
+            spawned: AtomicUsize::new(0),
+            delivered: AtomicUsize::new(0),
+            cancels: Mutex::new(HashMap::new()),
+            stash: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    /// Start a run on a fresh channel pair: the previous sender is replaced
+    /// (stale background tasks fail their send), the pending counters restart
+    /// from zero and the previous run's parked results are dropped. The
+    /// caller owns the returned receiver for the run.
+    pub(crate) fn begin_run(&self) -> mpsc::Receiver<Incoming> {
+        let (tx, rx) = mpsc::channel(CHANNEL_CAPACITY);
+        *self.tx.lock().unwrap_or_else(|e| e.into_inner()) = tx;
+        self.spawned.store(0, Ordering::SeqCst);
+        self.delivered.store(0, Ordering::SeqCst);
+        self.stash.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        rx
+    }
+
+    /// Park a result for a later LLM round (serial delivery). The result is
+    /// NOT marked delivered, so it keeps counting as pending.
+    pub(crate) fn stash_done(&self, d: BackgroundDone) {
+        self.stash
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(d);
+    }
+
+    /// Take the oldest parked result, if any.
+    pub(crate) fn pop_stashed(&self) -> Option<BackgroundDone> {
+        self.stash
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+    }
+
+    /// Clone of the current run's sender, handed to each background task.
+    pub(crate) fn sender(&self) -> mpsc::Sender<Incoming> {
+        self.tx.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn spawn_started(&self) {
+        self.spawned.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn mark_delivered(&self) {
+        self.delivered.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Background subagents spawned by the current run whose result has not
+    /// been consumed yet.
+    pub(crate) fn pending_count(&self) -> usize {
+        self.spawned
+            .load(Ordering::SeqCst)
+            .saturating_sub(self.delivered.load(Ordering::SeqCst))
+    }
+
+    pub(crate) fn has_pending(&self) -> bool {
+        self.pending_count() > 0
+    }
+
+    pub(crate) fn register_cancel(&self, call_id: &str, token: CancellationToken) {
+        self.cancels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(call_id.to_string(), token);
+    }
+
+    pub(crate) fn remove_cancel(&self, call_id: &str) {
+        self.cancels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(call_id);
+    }
+
+    /// Fire every still-registered token and forget them all, and drop the
+    /// results parked for this run (the run is ending: nothing will answer
+    /// them). Returns whether at least one token was fired.
+    pub(crate) fn cancel_pending(&self) -> bool {
+        let mut cancels = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+        let tokens = std::mem::take(&mut *cancels);
+        for token in tokens.values() {
+            token.cancel();
+        }
+        self.stash.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        !tokens.is_empty()
+    }
+}
+
+/// Scope guard for one parent run: when the run ends while background
+/// subagents are still live, their cancel tokens are fired.
+pub(crate) struct BackgroundGuard(Arc<BackgroundHub>);
+
+impl BackgroundGuard {
+    pub(crate) fn new(hub: Arc<BackgroundHub>) -> Self {
+        Self(hub)
+    }
+}
+
+impl Drop for BackgroundGuard {
+    fn drop(&mut self) {
+        if self.0.cancel_pending() {
+            tracing::warn!("run ended with live background subagents; cancel requested");
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "bg_tests.rs"]
+mod bg_tests;
+
+#[cfg(test)]
+#[path = "bg_sink_tests.rs"]
+mod bg_sink_tests;

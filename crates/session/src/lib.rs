@@ -242,6 +242,11 @@ pub struct SessionState {
     /// (TUI `>` or web POST /prompt) can cancel running children without
     /// ending the parent's own `run_loop`.
     pub child_cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    /// Rendezvous for background (detached) subagents: the run loop takes a
+    /// fresh receiver per run, detached tasks report frames and results
+    /// through its sender (see `runner::bg`), and the run stays alive until
+    /// every pending one has been delivered (`runner::bg_wait`).
+    pub(crate) background: Arc<crate::runner::bg::BackgroundHub>,
     /// Subagent tasks this process found stuck `Running` at resume (the
     /// previous process died mid-child): resume decided to cancel each one
     /// and handed that decision back as `ResumeRepairs::cancel_task_ids`, which
@@ -345,6 +350,7 @@ impl SessionState {
             child_steer_gates: Arc::new(Mutex::new(HashMap::new())),
             steer_gate: None,
             child_cancels: Arc::new(Mutex::new(HashMap::new())),
+            background: Arc::new(crate::runner::bg::BackgroundHub::new()),
             stuck_task_ids: HashSet::new(),
             summary: None,
             summary_seq: None,

@@ -1,24 +1,26 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use anyhow::{anyhow, Result};
-use futures::stream::{FuturesUnordered, StreamExt};
+use anyhow::{Result, anyhow};
 use futures::FutureExt;
+use futures::stream::{FuturesUnordered, StreamExt};
 use opencoder_core::{
-    message::now_ms, resolve_agent, AgentKind, ContentBlock, Message, MessageUsage, Role, ToolArc,
-    ToolOutput,
+    AgentKind, ContentBlock, Message, MessageUsage, Role, ToolArc, ToolOutput, message::now_ms,
+    resolve_agent,
 };
 use opencoder_llm::ChatStream;
 use opencoder_store::{SessionEventRecord, SubagentStatus, SubagentTaskRecord};
 use serde_json::Value;
 use std::panic::AssertUnwindSafe;
 
-use crate::compaction;
 // run_loop_one_shot: every primary run ends with the one-shot skill clear.
-use crate::skill_lifecycle::run_loop_one_shot;
 use crate::SessionState;
+use crate::skill_lifecycle::run_loop_one_shot;
 use registry::build_full_registry;
 
+pub(crate) mod bg;
+mod bg_wait;
+mod compact_step;
 mod dedup;
 mod drain;
 mod event;
@@ -32,22 +34,26 @@ mod registry;
 pub(crate) mod sidecar;
 mod steer;
 mod subagent;
+mod supervise;
 #[cfg(test)]
 #[path = "test_fixtures.rs"]
 mod test_fixtures;
 
+pub(crate) use bg::SubagentSink;
 pub use event::SessionEvent;
-use event::{Sink, DOOM_THRESHOLD};
+use event::{DOOM_THRESHOLD, Sink};
 
+use bg_wait::WaitOutcome;
+use compact_step::{TurnGuards, maybe_compact};
 use drain::{
-    drain_mode_step, entry_drain_mode, idle_drain, reabsorb_tail, DrainModeAction, IdleAction,
-    MAX_CONSUME_STREAK,
+    DrainModeAction, IdleAction, MAX_CONSUME_STREAK, drain_mode_step, entry_drain_mode, idle_drain,
+    reabsorb_tail,
 };
 use execute::{execute_call, panic_message};
 use llm_call::{core_usage, run_one_llm_call};
 pub(crate) use steer::await_cancel;
 use steer::{
-    apply_steer_batch, claim_steers, is_turn_cancelled, reset_turn_cancel, SteerApplyOutcome,
+    SteerApplyOutcome, apply_steer_batch, claim_steers, is_turn_cancelled, reset_turn_cancel,
 };
 
 /// Emit an event through the shared sink. Best-effort: a poisoned mutex (only
@@ -95,7 +101,50 @@ pub(crate) async fn run_loop(
     // deduplicated (same PID / output file). Different commands start a new
     // streak so their distinct PIDs are preserved.
     let mut bash_timeout_first: Option<(String, Value)> = None;
+    // Background (detached) subagents of THIS run report on a fresh channel
+    // pair; the guard cancels whatever is still live when the run ends by any
+    // exit, including `?` propagations (see `runner::bg`).
+    let mut bg_rx = session.background.begin_run();
+    let _bg_guard = crate::runner::bg::BackgroundGuard::new(session.background.clone());
+    // Borrow the three turn-scoped locals per call site (fresh exclusive borrow).
+    macro_rules! turn_guards {
+        () => {
+            TurnGuards::new(&mut doom, &mut tool_failures, &mut bash_timeout_first)
+        };
+    }
+
     let mut skip_llm = false;
+    // Serial delivery hand-off: set when a background wait just injected a
+    // result, so the pre-request delivery below is skipped ONCE and the next
+    // parked result cannot ride the same request as the one just injected
+    // (one result per LLM round). Consumed by the first request built after
+    // it, wherever the loop goes in between.
+    let mut bg_hold_deliver = false;
+    // Park an idle exit on the background channel and act on the outcome: an
+    // injected result goes to the model; a cancelled parent ends the loop
+    // (terminal frames already emitted); a wake with nothing new sets
+    // `skip_llm` so the next iteration re-enters the idle boundary (absorbing
+    // the steer / queued input that woke the wait) instead of an empty turn.
+    macro_rules! wait_background {
+        () => {
+            match bg_wait::settle_wait(
+                session,
+                registry,
+                &mut *on_event,
+                &mut bg_rx,
+                &mut turn_guards!(),
+            )
+            .await?
+            {
+                WaitOutcome::Cancelled => break,
+                WaitOutcome::Proceed => {
+                    bg_hold_deliver = true;
+                    continue;
+                }
+                WaitOutcome::Redrain => skip_llm = true,
+            }
+        };
+    }
     // Consecutive drain-mode ConsumeNext steps without an intervening LLM
     // turn or steer absorption. A persistent claim failure mixed with
     // successful pending reads would otherwise hot-spin the loop; capping
@@ -173,6 +222,28 @@ pub(crate) async fn run_loop(
                     on_event(SessionEvent::Done);
                     break;
                 }
+                // Detached subagents still running: park until they report.
+                // Every wake (injected result or not) re-enters
+                // `drain_mode_step`, which orders queued input, an injected
+                // result and waiting again -- never `skip_llm` here. An
+                // injected result arms the one-shot delivery hold so the
+                // request it leads to carries that result alone.
+                DrainModeAction::WaitBackground => {
+                    match bg_wait::settle_wait(
+                        session,
+                        registry,
+                        &mut *on_event,
+                        &mut bg_rx,
+                        &mut turn_guards!(),
+                    )
+                    .await?
+                    {
+                        WaitOutcome::Cancelled => break,
+                        WaitOutcome::Proceed => bg_hold_deliver = true,
+                        WaitOutcome::Redrain => {}
+                    }
+                    continue;
+                }
             }
         }
 
@@ -188,6 +259,11 @@ pub(crate) async fn run_loop(
                     crate::model_switch::apply_queued_model_switches(session, on_event).await;
                     on_event(SessionEvent::Done);
                     break;
+                }
+                // Detached subagents still running: park until they report.
+                IdleAction::WaitBackground => {
+                    wait_background!();
+                    continue;
                 }
             }
         }
@@ -228,102 +304,36 @@ pub(crate) async fn run_loop(
                     on_event(SessionEvent::Done);
                     break;
                 }
-            }
-        }
-
-        // Hard-limit gate for manual compaction: with `compaction.auto`
-        // off nothing will shrink the transcript, so a request past the
-        // model's context window is a guaranteed 400/degradation. Abort the
-        // run with an actionable hint instead. (Auto mode is handled below.)
-        // Sidecar is exempt: its transcript is a borrowed parent snapshot
-        // with auto-compaction deliberately forced off (runner/sidecar.rs),
-        // so this gate would fail every question near the parent's window
-        // with an unexecutable "/compact" hint - let a genuine provider
-        // context-length error surface honestly instead.
-        if session.agent.name != "sidecar"
-            && !session.config.compaction.auto
-            && compaction::exceeds_hard_limit(session)
-        {
-            crate::model_switch::apply_queued_model_switches(session, on_event).await;
-            on_event(SessionEvent::Error(
-                compaction::MANUAL_COMPACT_HINT.to_string(),
-            ));
-            return Err(anyhow!(compaction::MANUAL_COMPACT_HINT));
-        }
-
-        if compaction::should_compact(session) {
-            // Retry compaction a few times (transient LLM failures like rate
-            // limits are common) before giving up. On final failure return Err
-            // so the caller decides what to do — falling through to
-            // run_one_llm_call with an over-budget transcript would guarantee
-            // a context-length 400 and kill the session.
-            let mut last_err: Option<anyhow::Error> = None;
-            for attempt in 0..=2u8 {
-                match compaction::compact(session, registry, &mut *on_event).await {
-                    Ok(Some(summary)) => {
-                        on_event(SessionEvent::TranscriptReset(session.messages.clone()));
-                        on_event(SessionEvent::Compaction(summary));
-                        last_err = None;
-                        break;
-                    }
-                    Ok(None) => {
-                        // should_compact fired but there is nothing to
-                        // summarize: an empty or single-message transcript.
-                        // Two causes are possible: a stale reported usage
-                        // from before a transcript collapse (clear-context /
-                        // handoff now reset it), or a single message
-                        // so large that the estimate alone crosses the
-                        // compaction budget.
-                        //
-                        // The compaction budget is a threshold, not a hard
-                        // cap: if the current transcript still fits under the
-                        // provider context limit, proceed unchanged — killing
-                        // the run here would strand a perfectly serviceable
-                        // fresh-start turn. Only fail when the request is
-                        // guaranteed to exceed the hard limit (nothing to
-                        // summarize AND nothing left to ship).
-                        if compaction::estimated_tokens(session) < session.effective_context_limit()
-                        {
-                            tracing::warn!(
-                                "compaction found nothing to summarize; transcript fits under the hard context limit, proceeding uncompacted"
-                            );
-                            break;
-                        }
-                        last_err = Some(anyhow!(
-                            "transcript exceeds context window but compaction found nothing to summarize"
-                        ));
-                        break;
-                    }
-                    Err(e) if compaction::is_persist_failure(&e) => {
-                        // The summary LLM call already succeeded and the write
-                        // was retried with backoff; rerunning summarize cannot
-                        // fix storage.
-                        last_err = Some(e);
-                        break;
-                    }
-                    Err(e) => {
-                        last_err = Some(e);
-                        if attempt < 2 {
-                            on_event(SessionEvent::Status(format!(
-                                "compaction retry {}/2",
-                                attempt + 1
-                            )));
-                        }
-                    }
+                // External-harness sessions have no `task` tool, so nothing
+                // is ever pending here; the arm mirrors the in-process exits.
+                IdleAction::WaitBackground => {
+                    wait_background!();
+                    continue;
                 }
             }
-            if let Some(e) = last_err {
-                crate::model_switch::apply_queued_model_switches(session, on_event).await;
-                on_event(SessionEvent::Error(format!("compaction failed: {e:#}")));
-                return Err(e);
-            }
-            // Compaction replaced the transcript with a fresh summary, so
-            // stale doom-loop signatures, tool-failure counts, and
-            // bash-timeout dedup streaks from pre-compaction turns must be
-            // cleared to avoid false trips after compaction.
-            doom.clear();
-            tool_failures.clear();
-            bash_timeout_first = None;
+        }
+
+        // Hard-limit gate + automatic compaction for the request about to be
+        // built; the same step runs between two injected background results.
+        maybe_compact(session, registry, &mut *on_event, &mut turn_guards!()).await?;
+
+        // Results of finished background subagents: every iteration that goes
+        // on to build a request first delivers what arrived since the last
+        // one -- at most one result (each injection runs its own compaction
+        // evaluation; the rest are parked for later rounds). Skipped once
+        // after a background wait injected a result: that one is the result
+        // of THIS round, the next parked one belongs to the next round.
+        if bg_hold_deliver {
+            bg_hold_deliver = false;
+        } else {
+            bg_wait::deliver_pending(
+                session,
+                registry,
+                &mut *on_event,
+                &mut bg_rx,
+                &mut turn_guards!(),
+            )
+            .await?;
         }
 
         session.sync_request_model(on_event);
@@ -466,6 +476,11 @@ pub(crate) async fn run_loop(
                     on_event(SessionEvent::Done);
                     break;
                 }
+                // Detached subagents still running: park until they report.
+                IdleAction::WaitBackground => {
+                    wait_background!();
+                    continue;
+                }
             }
         }
 
@@ -538,6 +553,12 @@ pub(crate) async fn run_loop(
             }
             let session_ref: &SessionState = session;
             let mut futs = FuturesUnordered::new();
+            // `task` calls run inline by default: the loop below awaits the
+            // whole batch before the run continues. Only an explicit
+            // `background: true` detaches (`execute::background_requested`
+            // reads the flag alone -- the batch size never changes the
+            // routing); a detached child returns at once and reports through
+            // the background hub.
             for (i, tc) in tool_calls.iter().enumerate() {
                 let sink = Arc::clone(&sink);
                 futs.push(async move {
@@ -548,9 +569,14 @@ pub(crate) async fn run_loop(
                     // tasks in `Running`). Catch it and convert to an error
                     // ToolResult, matching how execute_call itself reports
                     // failures (is_error: true).
-                    let out = match AssertUnwindSafe(execute_call(tc, session_ref, registry, &sink))
-                        .catch_unwind()
-                        .await
+                    let out = match AssertUnwindSafe(execute_call(
+                        tc,
+                        session_ref,
+                        registry,
+                        &sink,
+                    ))
+                    .catch_unwind()
+                    .await
                     {
                         Ok(o) => o,
                         Err(payload) => ToolOutput::err(format!(

@@ -38,7 +38,10 @@ pub fn description_for(hide_build: bool) -> String {
     let prefix = "Launch a subagent to handle a delegated task in isolation. \
                   The subagent has its own message history and tools, and returns a final summary. \
                   Use subagent_type \"explore\" for read-only codebase investigation \
-                  (search/read)";
+                  (search/read). \"background\" defaults to false: the call runs inline and the \
+                  harness waits for all subagents of the batch to return before you continue. Pass \
+                  \"background\": true and the call returns immediately, you keep working, and its \
+                  result arrives later as a message, one per turn.";
     let build_clause = if hide_build {
         String::new()
     } else {
@@ -67,5 +70,11 @@ pub fn parameters_for(hide_build: bool) -> Value {
         json::prop_str("Full instructions for the subagent."),
     );
     props.insert("subagent_type".into(), json::prop_str(&subagent_type_desc));
+    props.insert(
+        "background".into(),
+        json::prop_bool(
+            "Detach this call from the batch. Defaults to false: the call runs inline and the harness waits for the subagent (and the rest of the batch) before you continue, so its result is the call's tool result. Pass true to detach: the call returns immediately while the subagent keeps working, you continue other work, and its final result is delivered later as a message (one per round). The session stays alive until every background subagent finishes.",
+        ),
+    );
     json::object_schema(Value::Object(props), &["description", "prompt"])
 }

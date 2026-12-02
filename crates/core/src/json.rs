@@ -25,6 +25,11 @@ pub fn prop_str(desc: &str) -> Value {
     serde_json::json!({ "type": "string", "description": desc })
 }
 
+/// Boolean property schema with a description.
+pub fn prop_bool(desc: &str) -> Value {
+    serde_json::json!({ "type": "boolean", "description": desc })
+}
+
 pub fn prop_array_str(desc: &str) -> Value {
     serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": desc })
 }

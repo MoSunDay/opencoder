@@ -8,6 +8,9 @@
 #![allow(dead_code)] // each consuming test crate uses a different subset
 
 pub mod agent_fixtures;
+pub mod background;
+pub mod burst;
+pub mod serial_run;
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};

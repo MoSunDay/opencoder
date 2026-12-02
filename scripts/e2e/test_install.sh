@@ -18,6 +18,9 @@
 
 set -euo pipefail
 
+# The version/backup probes match installer output with ripgrep (rg), not grep.
+command -v rg >/dev/null 2>&1 || { echo "  SKIP - rg (ripgrep) not installed"; exit 0; }
+
 PROGNAME="$(basename "$0")"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
@@ -88,7 +91,7 @@ chmod 0755 "$STANDIN"
 DEST2="$WORK/bin2/opencoder"
 log6="$WORK/c6.log"
 if "$INSTALL" --no-build --source "$STANDIN" --dest "$DEST2" >"$log6" 2>&1 \
-   && [[ -x "$DEST2" ]] && "$DEST2" 2>/dev/null | grep -q "standin v1.0"; then
+   && [[ -x "$DEST2" ]] && "$DEST2" 2>/dev/null | rg -q "standin v1.0"; then
   ok "C6 --source override installs the given binary verbatim"
 else
   fail "C6 --source override not honoured"; cat "$log6"
@@ -107,9 +110,9 @@ chmod 0755 "$OLDSTANDIN" "$NEWSTANDIN"
 # Now install the "new" version WITH --backup.
 if "$INSTALL" --no-build --source "$NEWSTANDIN" --dest "$DEST3" --backup >"$WORK/c7b.log" 2>&1; then
   new_ok=0; bak_ok=0; bak=""
-  "$DEST3" 2>/dev/null | grep -q "new v2.0" && new_ok=1
+  "$DEST3" 2>/dev/null | rg -q "new v2.0" && new_ok=1
   bak="$(find "$WORK/bin3" -name 'opencoder.bak.*' 2>/dev/null | head -n1)"
-  [[ -n "$bak" ]] && "$bak" 2>/dev/null | grep -q "old v1.0" && bak_ok=1
+  [[ -n "$bak" ]] && "$bak" 2>/dev/null | rg -q "old v1.0" && bak_ok=1
   if [[ "$new_ok" -eq 1 && "$bak_ok" -eq 1 ]]; then
     ok "C7 --backup saved prior destination as a .bak.<ts> (content=old v1.0), dest now=new v2.0"
   else

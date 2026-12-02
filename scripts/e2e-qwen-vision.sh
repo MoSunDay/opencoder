@@ -22,6 +22,7 @@ PROMPT="请详细描述这张图片的内容、配色和可能的用途。"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+command -v rg >/dev/null 2>&1 || fail "rg (ripgrep) not installed (session-id probe)"
 [ -x "$BIN" ]   || fail "binary not found/executable: $BIN"
 [ -f "$IMAGE" ] || fail "image not found: $IMAGE"
 [ -n "${DASHSCOPE_API_KEY:-}" ] || fail "DASHSCOPE_API_KEY not set in env"
@@ -36,7 +37,7 @@ echo ">> workdir : $WORKDIR"
   run "$PROMPT" >"$WORKDIR/out.txt" 2>"$WORKDIR/err.txt" || {
     tail -20 "$WORKDIR/err.txt" >&2; fail "run exited non-zero"; }
 
-SID="$(grep -oP '\[session \K[0-9A-Z]+' "$WORKDIR/err.txt" | head -1)"
+SID="$(rg -o '\[session [0-9A-Z]+' "$WORKDIR/err.txt" | head -1 | cut -d' ' -f2)"
 [ -n "$SID" ] || fail "no [session ID] marker on stderr"
 echo ">> session : $SID"
 

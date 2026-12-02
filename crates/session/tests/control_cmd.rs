@@ -119,6 +119,47 @@ async fn idle_short_circuit_switches_with_no_llm_call() {
     assert_eq!(meta.agent.as_deref(), Some("plan"), "/plan persists");
 }
 
+/// A brand-new session (no durable row) switches purely in memory: the
+/// switch must not lazy-create a row — the row appears with the switched
+/// agent only when the first real prompt persists a record.
+#[tokio::test]
+async fn fresh_session_switch_materializes_no_row() {
+    let store = mem_store().await;
+    let mock = Arc::new(MockChatClient::new()) as Arc<dyn ChatStream>;
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = SessionState::new(
+        "fresh-sess",
+        resolve_agent("act").unwrap(),
+        config(),
+        mock,
+        dir.path().to_path_buf(),
+    )
+    .with_store(store.clone());
+
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let ev_clone = events.clone();
+    run(&mut session, "/plan".into(), move |ev| {
+        ev_clone.lock().unwrap().push(ev)
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(session.agent.name, "plan", "agent switched to plan");
+    {
+        let evs = events.lock().unwrap();
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, SessionEvent::AgentSwitch(a) if a == "plan")),
+            "AgentSwitch(plan) emitted"
+        );
+        assert!(evs.iter().any(|e| matches!(e, SessionEvent::Done)));
+    }
+    assert!(
+        store.get_session("fresh-sess").await.unwrap().is_none(),
+        "a bare switch must not materialize the session row"
+    );
+}
+
 /// Queue drain: ["/plan", "do work", "/act"] is fully drained FIFO in a
 /// single run — leading/trailing control commands are applied without LLM
 /// turns, the real prompt gets a turn, and the run finishes (Done) with an

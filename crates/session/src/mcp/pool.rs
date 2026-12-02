@@ -65,23 +65,28 @@ pub async fn sync(session_id: &str, desired: &[(String, McpServerConfig)]) {
         (remove, add)
     };
 
-    // Phase 2: Connect new servers (async, outside the lock).
-    let mut new_conns: Vec<(String, McpConnection)> = Vec::new();
-    for (name, cfg) in to_add {
-        match connect_server(&name, &cfg).await {
-            Ok(conn) => new_conns.push((name, conn)),
-            Err(e) => {
-                tracing::warn!(server = %name, error = %e, "MCP server connection failed");
-                new_conns.push((
-                    name,
-                    McpConnection {
-                        tools: vec![],
-                        status: ConnStatus::Failed(format!("{e:#}")),
-                    },
-                ));
+    // Phase 2: Connect new servers concurrently (async, outside the lock).
+    // A slow or broken server owns its own init timeout — serializing the
+    // handshakes would let one cold start gate every other server (and any
+    // control command that builds the registry behind it).
+    let new_conns: Vec<(String, McpConnection)> = futures::future::join_all(
+        to_add.into_iter().map(|(name, cfg)| async move {
+            match connect_server(&name, &cfg).await {
+                Ok(conn) => (name, conn),
+                Err(e) => {
+                    tracing::warn!(server = %name, error = %e, "MCP server connection failed");
+                    (
+                        name,
+                        McpConnection {
+                            tools: vec![],
+                            status: ConnStatus::Failed(format!("{e:#}")),
+                        },
+                    )
+                }
             }
-        }
-    }
+        }),
+    )
+    .await;
 
     // Phase 3: Apply changes (brief lock).
     let mut pool = MCP_POOL.lock().unwrap();

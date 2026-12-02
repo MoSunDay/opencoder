@@ -226,9 +226,16 @@ pub async fn apply(
                     // the skill choke points / bash PATH follow it.
                     session.agent = a;
                     crate::agent_pools::refresh(session);
+                    // Emit the switch BEFORE any IO: front-ends fold this
+                    // event into the visible agent chip, which must not wait
+                    // on the persistence write or harness preparation. Worker
+                    // commands are strictly serial, so no later command can
+                    // observe the reordered events; `session.agent` is
+                    // already replaced, so even a persistence failure below
+                    // leaves the in-memory truth the UI now shows.
+                    on_event(SessionEvent::AgentSwitch(name.clone()));
                     persist_agent(session, name).await?;
                     crate::harness::prepare(session).await?;
-                    on_event(SessionEvent::AgentSwitch(name.clone()));
                 }
                 // Unknown/unresolvable name: name it in an Error event instead
                 // of silently no-opping — a typo'd `/agent <name>` must tell
@@ -388,6 +395,16 @@ pub fn agent_listing(current: &str) -> String {
 /// durably recorded: the worker now calls this so `resume()` and the `/task`
 /// picker read the switched agent.
 pub async fn persist_agent(session: &SessionState, agent: &str) -> Result<()> {
+    // A session whose row is not materialized yet has nothing to update: the
+    // patch would match zero rows and only pay write-lock/fsync latency on
+    // the hot switch path (cross-process `BEGIN IMMEDIATE` contention backs
+    // off in retries). Durability is not lost — the lazy row creation on the
+    // first persisted record writes `session_meta()`, which already carries
+    // the switched agent — it just lands with the same write that creates
+    // the row.
+    if !session.session_created {
+        return Ok(());
+    }
     if let Some(store) = &session.store {
         store
             .update_session(

@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 use super::run_loop;
 use super::test_fixtures::make_session;
 use crate::model_switch::{
-    pending_model_switches, queue_config_reload, queue_model_switch, ModelSwitchQueue,
+    ModelSwitchQueue, pending_model_switches, queue_config_reload, queue_model_switch,
 };
 use crate::{SessionEvent, SessionState};
 

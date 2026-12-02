@@ -45,7 +45,7 @@ pub fn restore_agent(root: &Path) -> Result<Agent> {
     })
 }
 
-pub fn prepare(session: &mut SessionState) -> Result<()> {
+pub async fn prepare(session: &mut SessionState) -> Result<()> {
     if let Some(root) = &session.harness.resource_root {
         let s: Snapshot = serde_json::from_slice(
             &std::fs::read(root.join("snapshot.json"))
@@ -53,7 +53,9 @@ pub fn prepare(session: &mut SessionState) -> Result<()> {
         )?;
         if s.name != session.agent.name {
             session.harness.resource_root = None;
-            return prepare(session);
+            // One-level recursion (the cleared root takes the card path).
+            // Boxed: an async fn may not call itself unboxed.
+            return Box::pin(prepare(session)).await;
         }
         session.agent.prompt = s.prompt;
         session.tools_path = s.tools_path;
@@ -73,11 +75,58 @@ pub fn prepare(session: &mut SessionState) -> Result<()> {
     if card.is_none() && session.harness.harness == opencoder_core::harness::Harness::Opencoder {
         return Ok(());
     }
-    let workdir = std::fs::canonicalize(&session.working_dir)?;
+    // Everything below is blocking FS/process IO (workspace canonicalize,
+    // `git rev-parse`, recursive copy tree). Materialize on the blocking pool
+    // so async callers — notably the bare-switch control path, which must
+    // stay latency-free — do not stall the worker runtime.
+    let plan = MaterializePlan {
+        workdir: session.working_dir.clone(),
+        session_id: session.id.clone(),
+        agent: session.agent.clone(),
+        tools_path: session.tools_path.clone(),
+        card,
+    };
+    // The agents root is a task-local; a blocking-pool thread does not
+    // inherit it, so carry the caller's root into the closure explicitly.
+    let scope = agent::scope::current_root();
+    let (s, root) = tokio::task::spawn_blocking(move || {
+        agent::scope::with_root_sync(scope, || materialize(plan))
+    })
+    .await
+    .map_err(|error| anyhow::anyhow!("agent resource materialization failed: {error}"))??;
+    session.agent.prompt = s.prompt;
+    session.tools_path = s.tools_path;
+    session.skill_roots = s.skill_roots;
+    session.harness.resource_root = Some(root);
+    Ok(())
+}
+
+/// Inputs for the blocking-pool materialization: an owned snapshot of the
+/// session fields the staging copy reads.
+struct MaterializePlan {
+    workdir: PathBuf,
+    session_id: String,
+    agent: Agent,
+    tools_path: Vec<PathBuf>,
+    card: Option<agent::AgentMeta>,
+}
+
+/// The FS-heavy half of [`prepare`]: workspace canonicalize, git-exclude
+/// probe, staging copy tree + atomic rename. Pure blocking IO — runs on the
+/// blocking pool only.
+fn materialize(plan: MaterializePlan) -> Result<(Snapshot, PathBuf)> {
+    let MaterializePlan {
+        workdir: raw_workdir,
+        session_id,
+        agent,
+        tools_path: session_tools_path,
+        card,
+    } = plan;
+    let workdir = std::fs::canonicalize(&raw_workdir)?;
     let root = workdir
         .join(".opencoder/runtime")
-        .join(&session.id)
-        .join(&session.agent.name)
+        .join(&session_id)
+        .join(&agent.name)
         .join(ulid::Ulid::new().to_string());
     for ancestor in root.ancestors().take_while(|p| *p != workdir) {
         match std::fs::symlink_metadata(ancestor) {
@@ -89,7 +138,7 @@ pub fn prepare(session: &mut SessionState) -> Result<()> {
             Err(error) => return Err(error.into()),
         }
     }
-    exclude_runtime_from_git(&session.working_dir)?;
+    exclude_runtime_from_git(&raw_workdir)?;
     std::fs::create_dir_all(root.parent().context("snapshot parent missing")?)?;
     let staging = root.with_extension(format!("staging-{}", ulid::Ulid::new()));
     std::fs::create_dir(&staging)?;
@@ -122,7 +171,7 @@ pub fn prepare(session: &mut SessionState) -> Result<()> {
                 }
             }
         }
-        for source in &session.tools_path {
+        for source in &session_tools_path {
             let resource = source
                 .parent()
                 .and_then(Path::file_name)
@@ -137,12 +186,12 @@ pub fn prepare(session: &mut SessionState) -> Result<()> {
             }
         }
         let s = Snapshot {
-            name: session.agent.name.clone(),
-            kind: session.agent.kind,
-            mode: session.agent.mode,
-            description: session.agent.description.clone(),
-            prompt: format!("{}{}", session.agent.prompt, index),
-            tools: session.agent.tools.clone(),
+            name: agent.name.clone(),
+            kind: agent.kind,
+            mode: agent.mode,
+            description: agent.description.clone(),
+            prompt: format!("{}{}", agent.prompt, index),
+            tools: agent.tools.clone(),
             tools_path,
             skill_roots,
         };
@@ -156,12 +205,7 @@ pub fn prepare(session: &mut SessionState) -> Result<()> {
     if staging.exists() {
         std::fs::remove_dir_all(&staging)?;
     }
-    let s = result?;
-    session.agent.prompt = s.prompt;
-    session.tools_path = s.tools_path;
-    session.skill_roots = s.skill_roots;
-    session.harness.resource_root = Some(root);
-    Ok(())
+    Ok((result?, root))
 }
 
 fn copy_tree(source: &Path, target: &Path) -> Result<()> {

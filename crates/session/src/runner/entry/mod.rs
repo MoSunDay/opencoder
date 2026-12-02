@@ -5,7 +5,7 @@ pub async fn run(
     user_text: String,
     on_event: impl FnMut(SessionEvent) + Send,
 ) -> Result<()> {
-    let registry = build_full_registry(session).await;
+    let registry = entry_registry(session, &user_text).await;
     run_with_registry(session, user_text, Vec::new(), &registry, on_event).await
 }
 
@@ -18,8 +18,26 @@ pub async fn run_with_images(
     images: Vec<String>,
     on_event: impl FnMut(SessionEvent) + Send,
 ) -> Result<()> {
-    let registry = build_full_registry(session).await;
+    let registry = entry_registry(session, &user_text).await;
     run_with_registry(session, user_text, images, &registry, on_event).await
+}
+
+/// Registry for this run's entry. A BARE agent switch (`/act`, `/plan`,
+/// `/agent <name>`) short-circuits in [`run_with_registry_scoped`] before the
+/// loop ever touches the tools, so it must not pay the registry build —
+/// the MCP pool sync inside it connects every enabled server serially with
+/// its own init timeout, gating a pure in-memory switch behind cold MCP
+/// starts. Everything else (compound inputs, and ClearContext whose
+/// preserved-seed path falls through to an LLM turn that needs tools) gets
+/// the full registry.
+async fn entry_registry(session: &SessionState, user_text: &str) -> HashMap<String, ToolArc> {
+    if matches!(
+        crate::control_cmd::split_control_prefix(user_text),
+        Some((crate::control_cmd::ControlCmd::SwitchAgent(_), None))
+    ) {
+        return HashMap::new();
+    }
+    build_full_registry(session).await
 }
 
 pub async fn run_with_registry(
@@ -108,7 +126,7 @@ async fn run_with_registry_scoped(
             return Ok(());
         }
     }
-    crate::harness::resources::prepare(session)?;
+    crate::harness::resources::prepare(session).await?;
     // F2: recover promoted-but-unrecorded inputs before entry_drain_mode polls.
     input_recovery::recover_orphaned_inputs(session).await;
     // Replay cancelled subagent tasks from a prior interrupted run BEFORE the

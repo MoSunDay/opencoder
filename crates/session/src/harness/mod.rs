@@ -26,7 +26,7 @@ pub async fn prepare(session: &mut SessionState) -> Result<()> {
         &session.agent.name,
     )
     .map_err(anyhow::Error::msg)?;
-    resources::prepare(session)?;
+    resources::prepare(session).await?;
     if session.session_created
         && (session.harness.harness == Harness::Codex
             || session.harness.resource_root.is_some()

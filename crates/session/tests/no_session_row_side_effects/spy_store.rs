@@ -19,15 +19,21 @@ use opencoder_store::{
 pub const SESS: &str = "sess-under-test";
 
 /// Delegates every call to a real `TursoStore` and counts `create_session`
-/// (the only write whose absence the invariant asserts).
+/// (the only write whose absence the invariant asserts) plus `update_session`
+/// (the write agent switches must skip on rows that do not exist yet, and
+/// whose ordering against `AgentSwitch` the row-side tests pin).
 pub struct SpyStore {
     inner: Arc<TursoStore>,
     creates: Arc<AtomicUsize>,
+    updates: Arc<AtomicUsize>,
 }
 
 impl SpyStore {
     pub fn creates(&self) -> usize {
         self.creates.load(Ordering::Relaxed)
+    }
+    pub fn updates(&self) -> usize {
+        self.updates.load(Ordering::Relaxed)
     }
 }
 
@@ -47,6 +53,7 @@ impl Store for SpyStore {
         self.inner.list_sessions(f).await
     }
     async fn update_session(&self, id: &str, p: &SessionPatch) -> Result<()> {
+        self.updates.fetch_add(1, Ordering::Relaxed);
         self.inner.update_session(id, p).await
     }
     async fn delete_session(&self, id: &str) -> Result<()> {
@@ -122,6 +129,7 @@ pub async fn spy_store() -> (Arc<SpyStore>, Arc<dyn Store>) {
     let spy = Arc::new(SpyStore {
         inner,
         creates: Arc::new(AtomicUsize::new(0)),
+        updates: Arc::new(AtomicUsize::new(0)),
     });
     let dyn_store: Arc<dyn Store> = spy.clone();
     (spy, dyn_store)
@@ -171,6 +179,24 @@ pub fn mk_session(agent: &str, client: Arc<dyn ChatStream>, store: Arc<dyn Store
     )
     .with_store(store)
     .mark_session_created()
+}
+
+/// Fresh-session shape: no durable row and no `mark_session_created()` —
+/// the TUI's brand-new session before its first persisted record.
+pub fn mk_fresh_session(
+    agent: &str,
+    client: Arc<dyn ChatStream>,
+    store: Arc<dyn Store>,
+) -> SessionState {
+    let dir = tempfile::tempdir().unwrap();
+    SessionState::new(
+        SESS,
+        resolve_agent(agent).unwrap(),
+        config(),
+        client,
+        dir.path().to_path_buf(),
+    )
+    .with_store(store)
 }
 
 pub fn mk_queue_input(prompt: &str) -> SessionInput {

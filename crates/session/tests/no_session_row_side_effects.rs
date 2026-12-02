@@ -31,8 +31,8 @@ use opencoder_store::{
 };
 
 use spy_store::{
-    done_turn, lock_home, mk_queue_input, mk_session, parent_ids, seed, spy_store, HomeGuard,
-    SpyStore, SESS,
+    done_turn, lock_home, mk_fresh_session, mk_queue_input, mk_session, parent_ids, seed,
+    spy_store, HomeGuard, SpyStore, SESS,
 };
 
 /// The invariant, asserted uniformly per link: no `create_session` fired and
@@ -82,6 +82,86 @@ async fn assert_bare_switch_no_new_row(seed_agent: &str, cmd: &str, expect_agent
         meta.agent.as_deref(),
         Some(expect_agent),
         "{cmd}: persisted in place"
+    );
+}
+
+/// Order contract on an existing row: the UI-visible `AgentSwitch` must be
+/// emitted BEFORE the persistence write, so the visible chip never waits on
+/// the store (write-lock contention backs off in retries). Observed without
+/// interleaved logs: at event time `update_session` is still at zero, and it
+/// has fired by the end of the run.
+#[tokio::test]
+async fn agent_switch_event_precedes_persistence() {
+    let (spy, store) = spy_store().await;
+    seed(&store, SESS, "act").await;
+    let mut session = mk_session("act", Arc::new(MockChatClient::new()), store.clone());
+
+    let updates_at_event = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+    let spy_for_event = Arc::clone(&spy);
+    let marker = Arc::clone(&updates_at_event);
+    run(&mut session, "/plan".into(), move |ev| {
+        if matches!(ev, opencoder_session::SessionEvent::AgentSwitch(_)) {
+            marker.store(
+                spy_for_event.updates(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(
+        updates_at_event.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "AgentSwitch must be observable before any update_session"
+    );
+    assert!(
+        spy.updates() > 0,
+        "an existing row must still be persisted in place"
+    );
+    let meta = store.get_session(SESS).await.unwrap().unwrap();
+    assert_eq!(meta.agent.as_deref(), Some("plan"), "persisted in place");
+}
+
+/// A brand-new session (no durable row yet) must switch WITHOUT touching the
+/// store at all: the patch would match zero rows and only pay write-lock
+/// latency. The switched agent lands when the first real prompt lazy-creates
+/// the row from `session_meta()`.
+#[tokio::test]
+async fn fresh_session_switch_writes_nothing() {
+    let (spy, store) = spy_store().await;
+    let mut session = mk_fresh_session("act", Arc::new(MockChatClient::new()), store.clone());
+
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let ev_clone = Arc::clone(&events);
+    run(&mut session, "/plan".into(), move |ev| {
+        ev_clone.lock().unwrap().push(ev)
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(session.agent.name, "plan", "switch applies in memory");
+    assert!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, opencoder_session::SessionEvent::AgentSwitch(a) if a == "plan")),
+        "AgentSwitch(plan) emitted"
+    );
+    assert_eq!(
+        spy.creates(),
+        0,
+        "the switch must not lazy-create the row"
+    );
+    assert_eq!(
+        spy.updates(),
+        0,
+        "the switch must not write an update for a missing row"
+    );
+    assert!(
+        store.get_session(SESS).await.unwrap().is_none(),
+        "no row materialized by the switch alone"
     );
 }
 

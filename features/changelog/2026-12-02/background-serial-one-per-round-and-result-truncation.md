@@ -24,7 +24,8 @@
   旧 5 参调用后，树重新编译并通过定向测试。`task_inline_default.rs` 现以
   `batched_task_calls_stay_inline_by_default` / `batched_task_calls_with_explicit_false_stay_inline`
   钉住内联路由，`serial_delivery.rs` 以 `results_reporting_together_at_the_wait_are_answered_one_per_round`
-  钉住显式后台的逐轮投递。如需恢复自动分离，需先在工作区层面取得一致决策。
+  钉住显式后台的逐轮投递。2026-12-03 收尾裁决：内联默认即最终语义，自动批量分离不再采纳；
+  后续如需改变路由默认，须以新的明确用户决策开启。
 - 可选项未采纳：`runner/subagent.rs` 落库处把 `failed`→`cancelled` 的一行归并（brief 可选项）
   刻意不做——steer 语义里 `failed` 与 `cancelled` 对恢复/评估分支不同，合并有语义漂移风险。
 

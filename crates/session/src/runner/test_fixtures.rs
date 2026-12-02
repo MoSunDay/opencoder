@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use opencoder_core::{Config, resolve_agent};
+use opencoder_core::{resolve_agent, Config};
 use opencoder_llm::{ChatStream, LlmEvent, MockChatClient};
 use opencoder_store::{Delivery, SessionInput, Store, TursoStore};
 use tokio_util::sync::CancellationToken;

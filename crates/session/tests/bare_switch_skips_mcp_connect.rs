@@ -61,7 +61,8 @@ async fn mk_session(id: &str, agent: &str, config: Config) -> (tempfile::TempDir
 /// A bare `/plan` with an enabled-but-sleeping MCP server must still apply
 /// the switch promptly: no registry build, no pool sync, no handshake wait.
 async fn bare_plan_switch_does_not_wait_for_mcp_connect() {
-    let (_dir, mut session) = mk_session("mcp-skip-bare", "act", config_with_sleeping_server()).await;
+    let (_dir, mut session) =
+        mk_session("mcp-skip-bare", "act", config_with_sleeping_server()).await;
 
     let events = Arc::new(std::sync::Mutex::new(Vec::new()));
     let ev_clone = Arc::clone(&events);
@@ -109,7 +110,8 @@ async fn compound_plan_switch_still_waits_for_tools() {
             // The compound switch must not land while the connect is open.
             let landed = {
                 let evs = events.lock().unwrap();
-                evs.iter().any(|e| matches!(e, SessionEvent::AgentSwitch(_)))
+                evs.iter()
+                    .any(|e| matches!(e, SessionEvent::AgentSwitch(_)))
             };
             if landed {
                 break;

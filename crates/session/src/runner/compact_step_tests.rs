@@ -6,12 +6,12 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use opencoder_core::config::CompactionConfig;
-use opencoder_core::{Config, Message, resolve_agent};
+use opencoder_core::{resolve_agent, Config, Message};
 use opencoder_llm::{ChatStream, MockChatClient};
 
-use super::{TurnGuards, maybe_compact};
-use crate::SessionState;
+use super::{maybe_compact, TurnGuards};
 use crate::runner::SessionEvent;
+use crate::SessionState;
 
 fn session(config: Config) -> SessionState {
     SessionState::new(

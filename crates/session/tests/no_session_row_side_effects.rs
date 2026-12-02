@@ -149,11 +149,7 @@ async fn fresh_session_switch_writes_nothing() {
             .any(|e| matches!(e, opencoder_session::SessionEvent::AgentSwitch(a) if a == "plan")),
         "AgentSwitch(plan) emitted"
     );
-    assert_eq!(
-        spy.creates(),
-        0,
-        "the switch must not lazy-create the row"
-    );
+    assert_eq!(spy.creates(), 0, "the switch must not lazy-create the row");
     assert_eq!(
         spy.updates(),
         0,

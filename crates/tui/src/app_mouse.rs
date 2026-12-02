@@ -11,7 +11,7 @@ use opencoder_store::Store;
 use super::sys_tokens_for;
 use crate::chat::ChatView;
 use crate::queue_panel;
-use crate::render::{MouseHits, in_rect};
+use crate::render::{in_rect, MouseHits};
 
 /// Outcome of a mouse event: `None` for normal handling (all effects are side
 /// effects on the caller's locals); `SteerSubmit` when the user clicked the

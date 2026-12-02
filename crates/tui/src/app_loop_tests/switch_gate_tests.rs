@@ -110,7 +110,8 @@ async fn mode_switch_with_live_subagent_runs_at_parent_idle_boundary() {
     for (mode, prompt) in [(ModeSwitch::Act, "/act"), (ModeSwitch::Plan, "/plan")] {
         let (chat, running, _, _, mut cmd_rx) = drive_mode_switch(mode, false, 1).await;
         assert_eq!(
-            chat.agent, prompt.trim_start_matches('/'),
+            chat.agent,
+            prompt.trim_start_matches('/'),
             "the optimistic chip flip applies at the idle boundary too"
         );
         assert!(

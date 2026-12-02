@@ -552,8 +552,8 @@ impl Drop for FlushAbortOnDrop {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
 
     /// Dropping a `FlushAbortOnDrop` that still holds its handle must abort
@@ -601,8 +601,8 @@ mod tests {
             .take()
             .expect("handle must be present after construction");
         drop(guard); // disarmed — must NOT abort
-        // Awaiting must succeed — if take() had failed and drop(guard) had
-        // aborted the task, this would panic with a JoinError.
+                     // Awaiting must succeed — if take() had failed and drop(guard) had
+                     // aborted the task, this would panic with a JoinError.
         taken.await.unwrap();
     }
 }

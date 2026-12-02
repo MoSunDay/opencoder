@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use anyhow::{Result, anyhow};
-use futures::FutureExt;
+use anyhow::{anyhow, Result};
 use futures::stream::{FuturesUnordered, StreamExt};
+use futures::FutureExt;
 use opencoder_core::{
-    AgentKind, ContentBlock, Message, MessageUsage, Role, ToolArc, ToolOutput, message::now_ms,
-    resolve_agent,
+    message::now_ms, resolve_agent, AgentKind, ContentBlock, Message, MessageUsage, Role, ToolArc,
+    ToolOutput,
 };
 use opencoder_llm::ChatStream;
 use opencoder_store::{SessionEventRecord, SubagentStatus, SubagentTaskRecord};
@@ -14,8 +14,8 @@ use serde_json::Value;
 use std::panic::AssertUnwindSafe;
 
 // run_loop_one_shot: every primary run ends with the one-shot skill clear.
-use crate::SessionState;
 use crate::skill_lifecycle::run_loop_one_shot;
+use crate::SessionState;
 use registry::build_full_registry;
 
 pub(crate) mod bg;
@@ -41,19 +41,19 @@ mod test_fixtures;
 
 pub(crate) use bg::SubagentSink;
 pub use event::SessionEvent;
-use event::{DOOM_THRESHOLD, Sink};
+use event::{Sink, DOOM_THRESHOLD};
 
 use bg_wait::WaitOutcome;
-use compact_step::{TurnGuards, maybe_compact};
+use compact_step::{maybe_compact, TurnGuards};
 use drain::{
-    DrainModeAction, IdleAction, MAX_CONSUME_STREAK, drain_mode_step, entry_drain_mode, idle_drain,
-    reabsorb_tail,
+    drain_mode_step, entry_drain_mode, idle_drain, reabsorb_tail, DrainModeAction, IdleAction,
+    MAX_CONSUME_STREAK,
 };
 use execute::{execute_call, panic_message};
 use llm_call::{core_usage, run_one_llm_call};
 pub(crate) use steer::await_cancel;
 use steer::{
-    SteerApplyOutcome, apply_steer_batch, claim_steers, is_turn_cancelled, reset_turn_cancel,
+    apply_steer_batch, claim_steers, is_turn_cancelled, reset_turn_cancel, SteerApplyOutcome,
 };
 
 /// Emit an event through the shared sink. Best-effort: a poisoned mutex (only
@@ -569,14 +569,9 @@ pub(crate) async fn run_loop(
                     // tasks in `Running`). Catch it and convert to an error
                     // ToolResult, matching how execute_call itself reports
                     // failures (is_error: true).
-                    let out = match AssertUnwindSafe(execute_call(
-                        tc,
-                        session_ref,
-                        registry,
-                        &sink,
-                    ))
-                    .catch_unwind()
-                    .await
+                    let out = match AssertUnwindSafe(execute_call(tc, session_ref, registry, &sink))
+                        .catch_unwind()
+                        .await
                     {
                         Ok(o) => o,
                         Err(payload) => ToolOutput::err(format!(

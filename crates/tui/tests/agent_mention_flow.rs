@@ -64,7 +64,11 @@ fn session_with_dir(
     let mut cfg = Config::default();
     cfg.agent.agents_dir = Some(agents_dir.to_path_buf());
     let agent = opencoder_core::resolve_agent(agent_name).expect("agent must resolve");
-    SessionState::new(id, agent, cfg, mock, workdir.to_path_buf()).with_store(store)
+    SessionState::new(id, agent, cfg, mock, workdir.to_path_buf())
+        .with_store(store)
+        // The bootstrap above materialized this session's row: the switch
+        // must persist into it (`persist_agent` skips not-yet-created rows).
+        .mark_session_created()
 }
 
 /// Collect forwarded UI events until the channel settles (the forwarder

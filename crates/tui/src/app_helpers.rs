@@ -416,8 +416,7 @@ pub(crate) fn refresh_skill_mirrors(
     // (`sys_tokens_bg`) so the idle boundary never blocks on it; the anim
     // ticker backfills `sys_tokens` within one tick. A warm cache may
     // already be done.
-    let estimate =
-        crate::sys_tokens_bg::request(agent_name, workdir, active_skill_body.as_deref());
+    let estimate = crate::sys_tokens_bg::request(agent_name, workdir, active_skill_body.as_deref());
     if let Some(value) = crate::sys_tokens_bg::peek(&estimate) {
         *sys_tokens = value;
     }

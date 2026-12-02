@@ -25,8 +25,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{SessionEvent, SessionState, SharedCancel};
 
-use super::SubagentSink;
 use super::execute::fmt_dur;
+use super::SubagentSink;
 
 /// Which interrupt/timeout signal won the Phase-1 race against a running
 /// subagent. Determines the grace-drain behaviour and the synthesized error

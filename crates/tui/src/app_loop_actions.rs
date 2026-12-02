@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::LoopFlow;
-use crate::app_helpers::{MouseOutcome, collapse_view, start_turn, worker_dead};
+use crate::app_helpers::{collapse_view, start_turn, worker_dead, MouseOutcome};
 use crate::chat::ChatView;
 use crate::theme;
 use std::sync::Arc;
@@ -28,7 +28,7 @@ use crate::command::SlashAction;
 use crate::local_cmd;
 use crate::model_menu::ModelMenu;
 use crate::worker::{
-    CompactGate, ConfigMenuGate, SwitchGate, UiCmd, gate_compact, gate_config_menu, gate_switch,
+    gate_compact, gate_config_menu, gate_switch, CompactGate, ConfigMenuGate, SwitchGate, UiCmd,
 };
 
 /// Which agent-switch command triggered the dispatch. Parameterizes the

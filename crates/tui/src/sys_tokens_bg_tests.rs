@@ -121,11 +121,7 @@ async fn poll_named_serves_only_its_own_target() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    assert_eq!(
-        poll_named("plan"),
-        None,
-        "delivered entry must be removed"
-    );
+    assert_eq!(poll_named("plan"), None, "delivered entry must be removed");
 
     let want_act = wait_cell(&act).await;
     let mut act_landed = None;

@@ -68,14 +68,19 @@
 | 聚焦 subagent 时点击标记翻顶层标记、子视图 `queue_collapsed` 不动 | `fold_glyph_click_never_flips_a_focused_subagent_view` | `crates/tui/src/app_helpers_tests/queue_fold_click_tests.rs` |
 | 归零复位：无待处理 → 展开；有 steer / queue 项保持用户选择；展开态保持 | `rearm_resets_fold_to_expanded_when_nothing_pending` / `rearm_keeps_user_fold_while_items_pending` | `crates/tui/src/app_display.rs` |
 | 复位跟随聚焦作用域：running 子视图无 steer 时复位、子视图有 steer 时保持、done 子视图回退父列表 | `rearm_follows_the_focused_subagent_scope` | `crates/tui/src/app_display.rs` |
-| 既有 `render()` / `render_body()` 调用点机械追加 `queue_collapsed` 参数、`MouseHits` 字面量补 `queue_toggle_btn: None` | — | `render_tests/*.rs`、`render_clear_tests.rs`、`app_helpers_tests/mouse_tests.rs`、`app_helpers_tests/mouse_helpers.rs`、`app_task/tests.rs`、`session_ui/subagent_block_tests.rs`、`tests/{resume_context_used,subagent_replay,tok_cost_replay}.rs` |
+| 端到端：真实 store 持久化 → resume 镜像 → 整帧渲染（glyph 绘制列与命中矩形对齐、面板行可见）→ 真鼠标点击折叠 → 新入队保持折叠 → drain 归零按 app.rs 调用序复位展开、已消费行不回 store 恢复 | `resumed_rows_paint_open_glyph_click_folds_and_frame_follows` / `arrivals_hold_fold_drain_rearms_via_app_call_shape` | `crates/tui/src/queue_fold_e2e_tests.rs`（挂 `crate::app::app_display::queue_fold_e2e`） |
+| 既有 `render()` / `render_body()` 调用点机械追加 `queue_collapsed` 参数、`MouseHits` 字面量补 `queue_toggle_btn: None` | — | `render_tests/{arrow_click,body,chips,composer,cursor_popup,live,subagent_cancel_btn,subagent_group,timer}.rs`、`render_clear_tests.rs`、`app_helpers_tests/{mouse_tests,mouse_helpers}.rs` |
 
 - 定向回归（TUI，实际执行结果）：
   `cargo test -p opencoder-tui --lib tok_cost` → 26 passed / 0 failed；
   `cargo test -p opencoder-tui --lib queue_fold` → 10 passed / 0 failed；
   `cargo test -p opencoder-tui --lib queue_panel` → 27 passed / 0 failed；
   `cargo test -p opencoder-tui --lib app_display` → 11 passed / 0 failed；
-  `cargo test -p opencoder-tui --lib clear_tests` → 5 passed / 0 failed。
+  `cargo test -p opencoder-tui --lib clear_tests` → 5 passed / 0 failed；
+  `cargo test -p opencoder-tui --lib queue_fold_e2e` → 2 passed / 0 failed（src 层 e2e）；
+  `cargo test -p opencoder-tui --test resume_queue_display --test queue_admit_offloop
+  --test queued_skill_drain --test tok_cost_replay` → 3 / 1 / 1 / 8 passed / 0 failed
+  （排队与 tok cost 直接链路的集成 e2e）。
 - Clippy：`cargo clippy -p opencoder-tui --all-targets --no-deps -- -D warnings` → opencoder-tui 零警告。
   如实说明：同一命令去掉 `--no-deps` 会报 2 个既有 unused-import 警告（`TaskOutcome`、`expand_tabs`），
   来自工作区里无关的在途 `crates/session` 改动，不属于本变更、未触碰。
@@ -85,10 +90,11 @@
 ## 行数 gate
 
 - 新增文件（≤ 400）：`crates/tui/src/render_tests/queue_fold.rs` 186、
-  `crates/tui/src/app_helpers_tests/queue_fold_click_tests.rs` 127
-  （已在 `render_tests/mod.rs` / `app_helpers_tests/mod.rs` 登记）。
+  `crates/tui/src/app_helpers_tests/queue_fold_click_tests.rs` 127、
+  `crates/tui/src/queue_fold_e2e_tests.rs` 336
+  （分别在 `render_tests/mod.rs` / `app_helpers_tests/mod.rs` / `app_display.rs` 登记）。
 - 迭代文件（≤ 800）：`app.rs` 800、`chat.rs` 789、`app_helpers_tests/mod.rs` 754、`render.rs` 724、
-  `theme.rs` 647、`render_clear_tests.rs` 528、`chat_types.rs` 488、`app_display.rs` 471、
+  `theme.rs` 647、`render_clear_tests.rs` 528、`chat_types.rs` 488、`app_display.rs` 475、
   `tok_cost.rs` 410、`render_hits.rs` 408、`mouse_tests.rs` 342、`app_mouse.rs` 330、`frame.rs` 150。
 
 ## Impact Surface

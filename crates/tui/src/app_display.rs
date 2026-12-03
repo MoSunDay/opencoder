@@ -469,3 +469,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "queue_fold_e2e_tests.rs"]
+mod queue_fold_e2e;

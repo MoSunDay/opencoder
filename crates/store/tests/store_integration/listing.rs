@@ -131,6 +131,7 @@ async fn list_sessions_excludes_subagents_by_default() {
     // Link child as a subagent of parent.
     let rec = SubagentTaskRecord {
         task_id: "task-1".into(),
+        name: None,
         parent_session_id: "parent".into(),
         child_session_id: "child-sub".into(),
         parent_message_id: None,

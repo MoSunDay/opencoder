@@ -45,6 +45,7 @@ async fn resume_and_replay_continues_running_child_and_backfills_result() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-stuck".into(),
+            name: None,
             parent_session_id: "parent".into(),
             child_session_id: "child-1".into(),
             parent_message_id: Some("a1".into()),
@@ -149,6 +150,7 @@ async fn resume_and_replay_leaves_completed_tasks_untouched() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-done".into(),
+            name: None,
             parent_session_id: "parent".into(),
             child_session_id: "child-1".into(),
             parent_message_id: None,
@@ -258,6 +260,7 @@ async fn resume_and_replay_replays_multiple_children_into_one_backfill_message()
         store
             .create_subagent_task(&SubagentTaskRecord {
                 task_id: tid.into(),
+                name: None,
                 parent_session_id: "parent".into(),
                 child_session_id: cid.into(),
                 parent_message_id: Some("a1".into()),
@@ -371,6 +374,7 @@ async fn replay_cancelled_tasks_skips_children_when_cancel_token_fired() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-cx".into(),
+            name: None,
             parent_session_id: "parent".into(),
             child_session_id: "child-x".into(),
             parent_message_id: None,
@@ -447,6 +451,7 @@ async fn replay_cancelled_tasks_runs_children_when_token_not_fired() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-cy".into(),
+            name: None,
             parent_session_id: "parent".into(),
             child_session_id: "child-y".into(),
             parent_message_id: None,
@@ -533,6 +538,7 @@ async fn replay_cancelled_tasks_abandons_when_steer_pending() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-cz".into(),
+            name: None,
             parent_session_id: "parent".into(),
             child_session_id: "child-z".into(),
             parent_message_id: None,
@@ -642,6 +648,7 @@ async fn replay_cancelled_tasks_abandons_when_new_input_submitted() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-ni".into(),
+            name: None,
             parent_session_id: "parent-ni".into(),
             child_session_id: "child-ni".into(),
             parent_message_id: None,

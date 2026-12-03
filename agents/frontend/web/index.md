@@ -96,7 +96,11 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。
   并行读取、失败静默退回扁平行）：done 重载、断线 resync 与空闲会话 `openDialog`
   三条路径都把记录并入 `reduce/snapshot.js::turnsFromMessages`，刷新后 🤖 块
   （child id / status / summary）无需等下一次流事件（见
-  [changelog](../../../features/changelog/2026-12-02/spa-subagent-full-view-and-refresh-restore.md)）
+  [changelog](../../../features/changelog/2026-12-02/spa-subagent-full-view-and-refresh-restore.md)）。
+  块名与弹窗标题显示存储别名（store v43 `name` 列）：`reduce/snapshot.js::subagentTurnOf`
+  读 `record.name || record.kind || 'subagent'`（`/api/sessions/:id/subagents` 的
+  `task_json` 携带 `name`），`subagentView.jsx` 标题读 `t.name`，见
+  [changelog](../../../features/changelog/2026-12-03/subagent-result-readback-and-random-name.md)
 - [chat/inputAttempt.js](../../../crates/web/spa/src/chat/inputAttempt.js) — 人工输入 ID
   的生成与重试规则
 - [nav.js](../../../crates/web/spa/src/nav.js)、

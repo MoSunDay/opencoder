@@ -1,6 +1,6 @@
 // Scheduler tables bootstrap additively. Project v33 removes result caches;
 // the release data-format gate excludes older Servers before this migration.
-pub(crate) const SCHEMA_VERSION: i64 = 42;
+pub(crate) const SCHEMA_VERSION: i64 = 43;
 
 // FULL durability is supported by Turso; NORMAL is not.
 const PRAGMAS: &[&str] = &[
@@ -62,6 +62,17 @@ const CREATE_INDEX_SA_CHILD: &str =
 /// the table; replay and interrupt paths hit these per task.
 const CREATE_INDEX_SA_TASK_ID: &str =
     "CREATE INDEX IF NOT EXISTS idx_subagent_task_id ON subagent_tasks(task_id)";
+
+/// Identity constraint for subagent results: one task id per parent session.
+/// `task_id` (= the tool-call id) is the readback key, so a duplicate row
+/// would make `get_subagent_task` ambiguous; the alias column (`name`) is
+/// display-only and deliberately stays out of the key. Best-effort on open:
+/// a legacy database that somehow carries duplicates must stay openable
+/// (see `bootstrap_tx`), so the failure only logs instead of failing the
+/// bootstrap transaction.
+const CREATE_INDEX_SA_TASK_UNIQUE: &str = "\
+CREATE UNIQUE INDEX IF NOT EXISTS idx_subagent_tasks_parent_task \
+ON subagent_tasks(parent_session_id, task_id)";
 const CREATE_INDEX_SESSION_TASK_TYPE: &str =
     "CREATE INDEX IF NOT EXISTS idx_sessions_task_type ON sessions(task_type)";
 // Plain column index: `updated_at` is kept >= `created_at` (insert clamp +

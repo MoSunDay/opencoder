@@ -98,3 +98,53 @@ fn notification_caps_the_result_at_the_char_limit() {
     // An empty result yields an empty body rather than a placeholder.
     assert_eq!(notification(&done("call-empty", "", false), 0).text(), "");
 }
+
+/// A task with a stored alias (subagent v43) names it in the UI header;
+/// the model-visible body stays exactly the result text. An empty alias
+/// falls back to the bare short-id header.
+#[test]
+fn notification_header_names_the_stored_alias_when_present() {
+    let mut d = done("call-123456789", "all good", false);
+    d.name = Some("calm-heron".into());
+    let m = notification(&d, 0);
+    assert_eq!(
+        m.display.as_deref(),
+        Some("background subagent calm-heron (call-123) finished"),
+    );
+    assert_eq!(m.text(), "all good", "the body is still only the result text");
+
+    let mut blank = done("call-223456789", "ok", false);
+    blank.name = Some(String::new());
+    assert_eq!(
+        notification(&blank, 0).display.as_deref(),
+        Some("background subagent call-223 finished"),
+        "an empty alias falls back to the bare header"
+    );
+}
+
+/// A persisted result is capped with the `task_result` continuation pointer
+/// instead of the bare notice, and the cap is idempotent: the second cap at
+/// the delivery site (same limit) leaves the body — pointer included —
+/// untouched.
+#[test]
+fn notification_of_a_persisted_result_carries_the_task_result_pointer() {
+    let full = format!("{}\nTAIL", "r".repeat(50));
+    let mut d = done("call-ptr", &full, false);
+    d.persisted = true;
+    let body = notification(&d, 10).text();
+    // Head "rrrrrrrrrr" holds no newline: offset 1 re-reads line 1.
+    assert_eq!(
+        body,
+        format!(
+            "{}\n[truncated: first 10 of 55 chars; full result is stored — \
+             continue with task_result(task_id=\"call-ptr\", offset=1)]",
+            "r".repeat(10)
+        )
+    );
+    assert!(!body.contains("TAIL"), "nothing past the cap survives");
+
+    // Re-delivering the already-truncated body under the same cap is a no-op.
+    let mut again = done("call-ptr", &body, false);
+    again.persisted = true;
+    assert_eq!(notification(&again, 10).text(), body);
+}

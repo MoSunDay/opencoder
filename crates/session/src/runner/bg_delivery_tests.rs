@@ -72,6 +72,8 @@ pub(super) fn done(call_id: &str, output: &str, is_error: bool) -> BackgroundDon
         } else {
             ToolOutput::ok(output)
         },
+        name: None,
+        persisted: false,
     }
 }
 

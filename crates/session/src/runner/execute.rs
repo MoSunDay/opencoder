@@ -110,6 +110,30 @@ pub(super) async fn execute_call_with_timeout(
     sink: &Sink<'_>,
     timeout: Option<Duration>,
 ) -> ToolOutput {
+    if tc.name == "task_result" {
+        // Same gating family as `task` (defense in depth: the `subagent`
+        // toggle removes it from the schemas; the read-only gate admits it
+        // wherever `task` is admitted). Handled here because the readback
+        // needs the SESSION's store, which `ToolContext` does not carry; the
+        // registry entry is a schema-only stub.
+        if !session.config.subagent_enabled() {
+            return ToolOutput::err("subagent dispatch is disabled (`subagent: false`)");
+        }
+        if let Some(denial) = crate::bash_guard::gate_async(
+            &session.agent.kind,
+            &session.agent.name,
+            "task_result",
+            None,
+            &session.working_dir,
+        )
+        .await
+        {
+            return ToolOutput::err(denial);
+        }
+        return crate::tools::task_result::run(session.store.as_ref(), &session.id, &tc.input)
+            .await;
+    }
+
     if tc.name == "task" {
         // Defense in depth: the `subagent` toggle already removes `task` from
         // the advertised schemas, but a hallucinated call must still be denied
@@ -145,11 +169,11 @@ pub(super) async fn execute_call_with_timeout(
         // snapshot, then hand both to `supervise` -- the two-phase select
         // (signal race, then grace drain + force-cancel fallback) lives
         // there, decoupled from `SessionState`.
-        let launch = match prepare_launch(tc.input.clone(), session) {
+        let call_id = tc.id.clone();
+        let launch = match prepare_launch(tc.input.clone(), &call_id, session).await {
             Ok(l) => l,
             Err(o) => return o,
         };
-        let call_id = tc.id.clone();
         // Activity channel: every event the child produces (tool calls, LLM
         // text/reasoning deltas, tool results) is signalled here and *resets*
         // the idle deadline. So the timeout means "no progress for `task_dur`"
@@ -184,7 +208,16 @@ pub(super) async fn execute_call_with_timeout(
                 timed_out,
             );
         }
-        let sub = boxed_subagent_body(launch, call_id, registry, sink, act_tx, timed_out.clone());
+        let outcome = Arc::new(std::sync::Mutex::new(None));
+        let sub = boxed_subagent_body(
+            launch,
+            call_id,
+            registry,
+            sink,
+            act_tx,
+            timed_out.clone(),
+            outcome,
+        );
         return supervise(ctx, sub, act_rx, sink, timed_out).await;
     }
 
@@ -349,11 +382,13 @@ fn background_dispatch(
     // Identity of the finished task, echoed by the "started in the
     // background" acknowledgement and carried by the result frame.
     let kind = launch.kind.clone();
+    let name_echo = launch.name.clone();
     let call_id_echo = call_id.clone();
     let hub = Arc::clone(hub);
     let reg: HashMap<String, ToolArc> = registry.clone();
     let sink = ChannelSink::new(hub.sender());
     let done_tx = hub.sender();
+    let outcome = Arc::new(std::sync::Mutex::new(None));
     tokio::spawn(async move {
         let sub = boxed_subagent_body(
             launch,
@@ -362,6 +397,7 @@ fn background_dispatch(
             &sink,
             act_tx,
             timed_out.clone(),
+            outcome.clone(),
         );
         let run = AssertUnwindSafe(supervise(ctx, sub, act_rx, &sink, timed_out)).catch_unwind();
         let output = match run.await {
@@ -390,13 +426,30 @@ fn background_dispatch(
         if let Some(terminal) = sink.missing_terminal_frame(&call_id, &output) {
             let _ = done_tx.send(Incoming::Event(terminal)).await;
         }
+        let (done_name, done_persisted) = outcome
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .map(|o| (o.name, o.persisted))
+            .unwrap_or((None, false));
         let _ = done_tx
-            .send(Incoming::Done(BackgroundDone { call_id, output }))
+            .send(Incoming::Done(BackgroundDone {
+                call_id,
+                output,
+                name: done_name,
+                persisted: done_persisted,
+            }))
             .await;
     });
-    ToolOutput::ok(format!(
-        "subagent `{call_id_echo}` ({kind}) started in the background. Its result will be delivered as a message when it finishes. Continue with other work; do not poll or wait for it."
-    ))
+    let ack = match name_echo.as_deref() {
+        Some(n) if !n.is_empty() => format!(
+            "subagent \"{n}\" ({kind}) started in the background (task_id {call_id_echo}). Its result will be delivered as a message when it finishes. Continue with other work; do not poll or wait for it."
+        ),
+        _ => format!(
+            "subagent `{call_id_echo}` ({kind}) started in the background. Its result will be delivered as a message when it finishes. Continue with other work; do not poll or wait for it."
+        ),
+    };
+    ToolOutput::ok(ack)
 }
 
 /// Render a duration compactly (seconds when >= 1 s, milliseconds otherwise) so

@@ -59,6 +59,16 @@ async fn bootstrap_tx(conn: &Connection, runtime_reporting: bool) -> Result<()> 
     conn.execute(CREATE_INDEX_SA_PARENT, ()).await?;
     conn.execute(CREATE_INDEX_SA_CHILD, ()).await?;
     conn.execute(CREATE_INDEX_SA_TASK_ID, ()).await?;
+    // The (parent_session_id, task_id) uniqueness guarantee is integrity, not
+    // a lookup path (reads go through the two SA indexes above), so a legacy
+    // database with pathological duplicate rows keeps opening: the failure is
+    // logged and every other statement still lands.
+    if let Err(e) = conn.execute(CREATE_INDEX_SA_TASK_UNIQUE, ()).await {
+        tracing::warn!(
+            error = %e,
+            "bootstrap: could not create unique subagent_tasks index (duplicate rows?)"
+        );
+    }
 
     // Incremental migrations: only run when upgrading from a prior version.
     // Fresh databases (version None) already have the full schema from the

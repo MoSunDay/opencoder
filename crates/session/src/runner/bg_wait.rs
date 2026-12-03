@@ -23,7 +23,7 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio_util::sync::CancellationToken;
 
-use super::bg::{truncate_result, BackgroundDone, Incoming};
+use super::bg::{truncate_result, BackgroundDone, Incoming, TaskRef};
 use super::compact_step::{maybe_compact, TurnGuards};
 use super::drain::has_pending_queues;
 use super::new_id;
@@ -65,11 +65,31 @@ fn short_id(call_id: &str) -> String {
 /// transcript stays free of reminder templates. `display` is the short
 /// echo replay surfaces show for the user.
 pub(super) fn notification(done: &BackgroundDone, result_max_chars: usize) -> Message {
-    let body = truncate_result(&done.output.content, result_max_chars);
-    let header = format!("background subagent {} finished", short_id(&done.call_id));
+    // A persisted result may arrive pre-truncated (the body embeds the
+    // pointer at its single truncation point); re-capping is a no-op then,
+    // and an unpersisted result gets the plain notice.
+    let pointer = done
+        .persisted
+        .then(|| TaskRef {
+            task_id: done.call_id.clone(),
+        });
+    let body = truncate_result(&done.output.content, result_max_chars, pointer.as_ref());
+    let header = delivery_label(done);
     let mut m = Message::user_with_display(new_id(), body, Some(header), &[]);
     m.synthetic = true;
     m
+}
+
+/// The user-facing label for one finished task: the stored alias when one was
+/// generated (`"<name> (<short id>)"`), the bare short id otherwise (tasks
+/// launched without a store predate the alias).
+fn delivery_label(done: &BackgroundDone) -> String {
+    match done.name.as_deref() {
+        Some(n) if !n.is_empty() => {
+            format!("background subagent {n} ({}) finished", short_id(&done.call_id))
+        }
+        _ => format!("background subagent {} finished", short_id(&done.call_id)),
+    }
 }
 
 /// Record one result, announce it, and run the compaction step on the
@@ -83,10 +103,7 @@ async fn inject(
 ) -> Result<()> {
     let limit = session.config.subagent_result_max_chars();
     session.record(notification(done, limit)).await;
-    on_event(SessionEvent::Status(format!(
-        "background subagent {} finished",
-        short_id(&done.call_id)
-    )));
+    on_event(SessionEvent::Status(delivery_label(done)));
     maybe_compact(session, registry, on_event, guards).await
 }
 

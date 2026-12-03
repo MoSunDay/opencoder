@@ -255,6 +255,7 @@ async fn replay_cancelled_tasks_skips_children_when_subagent_disabled() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-off".into(),
+            name: None,
             parent_session_id: "parent-off".into(),
             child_session_id: "child-off".into(),
             parent_message_id: None,

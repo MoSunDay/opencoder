@@ -320,6 +320,7 @@ async fn force_cancel_marks_task_and_prunes_registries() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "call-1".into(),
+            name: None,
             parent_session_id: "force-cancel-parent".into(),
             child_session_id: "child-1".into(),
             parent_message_id: None,

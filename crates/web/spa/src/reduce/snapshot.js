@@ -125,7 +125,8 @@ function subagentTurnOf(b, record) {
   return {
     kind: 'subagent',
     id: b.id,
-    name: record.kind || 'subagent',
+    // Stored alias (v43) wins; kind degrades for pre-alias rows.
+    name: record.name || record.kind || 'subagent',
     prompt: typeof input.prompt === 'string' ? input.prompt : '',
     childSessionId: record.child_session_id,
     status: mapSubagentStatus(record.status),

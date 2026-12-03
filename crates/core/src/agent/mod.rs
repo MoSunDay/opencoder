@@ -177,7 +177,9 @@ pub fn builtin_agents() -> Vec<Agent> {
             mode: AgentMode::Primary,
             description: "Default execution agent. Orchestrates work via bash and subagents.".into(),
             prompt: base_prompt_act(),
-            tools: ToolFilter::Allow(vec!["bash".into(), "task".into(), "question".into()]),
+            tools: ToolFilter::Allow(vec![
+                "bash".into(), "task".into(), "task_result".into(), "question".into(),
+            ]),
         },
         Agent {
             name: "plan".into(),
@@ -187,6 +189,9 @@ pub fn builtin_agents() -> Vec<Agent> {
             prompt: base_prompt_plan(),
             tools: ToolFilter::Allow(vec![
                 "bash".into(), "task".into(),
+                // Readback companion of `task`: pages a finished subagent's
+                // full stored result out of the session store.
+                "task_result".into(),
                 // Latent tool: gated by the task-plan skill everywhere;
                 // the plan-kind exemption lives in tools::latent::is_visible.
                 "question".into(),
@@ -220,6 +225,7 @@ pub fn builtin_agents() -> Vec<Agent> {
             prompt: base_prompt_sidecar(),
             tools: ToolFilter::Allow(vec![
                 "read".into(), "search".into(), "ls".into(), "bash".into(),
+                "task_result".into(),
             ]),
         },
         Agent {

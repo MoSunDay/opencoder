@@ -34,6 +34,7 @@ mod registry;
 pub(crate) mod sidecar;
 mod steer;
 mod subagent;
+mod subagent_name;
 mod supervise;
 #[cfg(test)]
 #[path = "test_fixtures.rs"]

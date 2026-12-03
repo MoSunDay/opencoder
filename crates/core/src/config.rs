@@ -207,8 +207,10 @@ pub struct Config {
     pub subagent: Option<bool>,
     /// Max chars of a subagent's final result carried into the parent
     /// transcript (background notification and inline tool result); the
-    /// stored task keeps the full text. Defaults to 32000; `Some(0)`
-    /// disables truncation.
+    /// stored task keeps the full text, readable back in full via the
+    /// `task_result` tool (a truncation notice carries the `task_id` and
+    /// the offset to resume from). Defaults to 32000; `Some(0)` disables
+    /// truncation.
     #[serde(
         default = "default_subagent_result_max_chars",
         skip_serializing_if = "Option::is_none"

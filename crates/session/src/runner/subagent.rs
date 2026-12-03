@@ -6,7 +6,7 @@ use opencoder_core::{Agent, Config};
 use opencoder_store::Store;
 use tokio_util::sync::CancellationToken;
 
-use super::bg::truncate_result;
+use super::bg::{truncate_result, TaskRef};
 use super::*;
 use crate::SharedCancel;
 
@@ -35,7 +35,24 @@ pub(super) fn valid_subagent_options(hide_build: bool) -> String {
 /// (the child's hard-cancel token is created here so a caller can register it
 /// before the body runs). Owned throughout -- no `&SessionState` borrow -- so
 /// the body can run inline under `supervise` or detached elsewhere.
+/// What a finished subagent body knows about its persistence, shared with the
+/// dispatching caller through an `Arc<Mutex<Option<..>>>` (the same
+/// snapshot-on-completion pattern as `timed_out`). The inline path embeds the
+/// truncation pointer itself; the background path reads this after `supervise`
+/// to fill [`super::bg::BackgroundDone`].
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TaskOutcome {
+    /// The stored alias for this task (header display).
+    pub name: Option<String>,
+    /// The full result was written to the store: a truncated delivery may
+    /// point at `task_result` for the readback.
+    pub persisted: bool,
+}
+
 pub(crate) struct SubagentLaunch {
+    /// Stored alias generated at launch (None without a store: nothing is
+    /// persisted, so there is nothing to name).
+    pub name: Option<String>,
     pub agent: Agent,
     pub kind: String,
     pub prompt: String,
@@ -53,13 +70,18 @@ pub(crate) struct SubagentLaunch {
 }
 
 /// Validate the `task` input against the parent's mode and snapshot the launch
-/// inputs. Pure (no IO): every rejection is the same model-visible error the
-/// body used to produce when first polled. The child's hard-cancel token is
-/// derived from the parent's here (a parent double-Esc cascades to the child
-/// through the parent-child link); a parent without a token leaves the child
-/// on a fresh, independent one.
-pub(crate) fn prepare_launch(
+/// inputs. Every rejection is the same model-visible error the body used to
+/// produce when first polled. The child's hard-cancel token is derived from
+/// the parent's here (a parent double-Esc cascades to the child through the
+/// parent-child link); a parent without a token leaves the child on a fresh,
+/// independent one.
+///
+/// One IO step: with a store, the session's task aliases are read once so the
+/// generated name (`subagent_name::for_task`) dedupes against them. A failed
+/// read degrades to an unnamed task — the launch itself never fails on it.
+pub(crate) async fn prepare_launch(
     input: Value,
+    call_id: &str,
     parent: &SessionState,
 ) -> Result<SubagentLaunch, ToolOutput> {
     let prompt = input
@@ -112,7 +134,25 @@ pub(crate) fn prepare_launch(
         .rev()
         .find(|m| m.role == Role::Assistant)
         .map(|m| m.id.clone());
+    let name = match &parent.store {
+        Some(store) => match store.list_subagent_tasks(&parent.id).await {
+            Ok(tasks) => {
+                let taken: HashSet<String> =
+                    tasks.iter().filter_map(|t| t.name.clone()).collect();
+                Some(super::subagent_name::for_task(call_id, &taken))
+            }
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    "subagent: alias dedup read failed; launching unnamed"
+                );
+                None
+            }
+        },
+        None => None,
+    };
     Ok(SubagentLaunch {
+        name,
         agent,
         kind,
         prompt,
@@ -142,8 +182,10 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
     sink: &S,
     activity: tokio::sync::mpsc::Sender<()>,
     timed_out: Arc<std::sync::atomic::AtomicBool>,
+    outcome: Arc<Mutex<Option<TaskOutcome>>>,
 ) -> ToolOutput {
     let SubagentLaunch {
+        name,
         agent,
         kind,
         prompt,
@@ -163,6 +205,12 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
     let steer_gate = crate::SubagentSteerGate::new();
     if let Ok(mut map) = child_steer_gates.lock() {
         map.insert(call_id.clone(), steer_gate.clone());
+    }
+    // The alias is known before the run starts: cancel / timeout / panic
+    // exits below never reach the completion branch, and their delivery
+    // headers still deserve the name.
+    if let Ok(mut slot) = outcome.lock() {
+        slot.get_or_insert_with(TaskOutcome::default).name = name.clone();
     }
     let preview: String = prompt.chars().take(80).collect();
     sink.emit(SessionEvent::SubagentStart {
@@ -229,6 +277,7 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
         child = child.mark_session_created();
         let rec = SubagentTaskRecord {
             task_id: call_id.clone(),
+            name: name.clone(),
             parent_session_id: parent_id,
             child_session_id: child_session_id.clone(),
             parent_message_id: parent_msg_id,
@@ -447,9 +496,25 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
         .map(|m| m.text())
         .unwrap_or_default();
 
-    // Record completion: prompt + result in Turso.
+    // Record completion: prompt + result in Turso. The write result decides
+    // whether a truncated delivery may promise a readback: only a successful
+    // write makes the full text recoverable, so a failure degrades to the
+    // plain truncation notice (logged, never silent).
+    let mut persisted = false;
     if let Some(store) = &store {
-        let _ = store.complete_subagent_task(&call_id, &text, ok).await;
+        match store.complete_subagent_task(&call_id, &text, ok).await {
+            Ok(()) => persisted = true,
+            Err(e) => tracing::warn!(
+                error = %e,
+                "subagent: result persistence failed; the parent sees only the truncated head"
+            ),
+        }
+    }
+    if let Ok(mut slot) = outcome.lock() {
+        *slot = Some(TaskOutcome {
+            name: name.clone(),
+            persisted,
+        });
     }
 
     let summary_preview: String = if child_chars.is_empty() {
@@ -467,9 +532,13 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
         // The parent transcript gets the result capped at the configured
         // size (the stored task above keeps the full text), the same cap the
         // background notification applies.
+        let pointer = persisted.then(|| TaskRef {
+            task_id: call_id.clone(),
+        });
         ToolOutput::ok(truncate_result(
             &text,
             child.config.subagent_result_max_chars(),
+            pointer.as_ref(),
         ))
     } else {
         // Surface the real failure reason instead of an opaque banner. The
@@ -513,9 +582,10 @@ pub(crate) fn boxed_subagent_body<'a, S: SubagentSink>(
     sink: &'a S,
     activity: tokio::sync::mpsc::Sender<()>,
     timed_out: Arc<std::sync::atomic::AtomicBool>,
+    outcome: Arc<Mutex<Option<TaskOutcome>>>,
 ) -> Pin<Box<dyn Future<Output = ToolOutput> + Send + 'a>> {
     Box::pin(run_subagent_body(
-        launch, call_id, registry, sink, activity, timed_out,
+        launch, call_id, registry, sink, activity, timed_out, outcome,
     ))
 }
 

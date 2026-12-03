@@ -56,6 +56,8 @@ fn task_json(t: &SubagentTaskRecord) -> serde_json::Value {
         "id": t.task_id,
         // `agent` in storage is the TUI card's `kind` (explore/build).
         "kind": t.agent,
+        // v43 display alias (adjective-noun); null for pre-alias rows.
+        "name": t.name,
         "status": t.status,
         "child_session_id": t.child_session_id,
         "prompt": t.prompt,

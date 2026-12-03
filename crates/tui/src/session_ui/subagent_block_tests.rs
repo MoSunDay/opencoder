@@ -182,8 +182,9 @@ pub(super) fn task_record(
     result: Option<&str>,
     ok: Option<bool>,
 ) -> SubagentTaskRecord {
-    SubagentTaskRecord {
+        SubagentTaskRecord {
         task_id: "task-1".into(),
+        name: None,
         parent_session_id: "parent".into(),
         child_session_id: "child-1".into(),
         parent_message_id: Some("a1".into()),

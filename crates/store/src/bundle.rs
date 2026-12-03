@@ -479,6 +479,7 @@ mod tests {
             subagents: vec![SubagentBundle {
                 task: SubagentTaskRecord {
                     task_id: "task-1".into(),
+                    name: None,
                     parent_session_id: "parent-1".into(),
                     child_session_id: "child-1".into(),
                     parent_message_id: None,
@@ -626,6 +627,7 @@ mod tests {
                 subagents: vec![SubagentBundle {
                     task: SubagentTaskRecord {
                         task_id: format!("task-{i}"),
+                        name: None,
                         parent_session_id: parent_id,
                         child_session_id: format!("nest-{}", i.wrapping_sub(1)),
                         parent_message_id: None,

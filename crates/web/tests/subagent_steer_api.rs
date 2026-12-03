@@ -88,6 +88,7 @@ async fn seed_subagent(
     seed_session(state, child_sid).await;
     let rec = SubagentTaskRecord {
         task_id: task_id.to_string(),
+        name: None,
         parent_session_id: parent_sid.to_string(),
         child_session_id: child_sid.to_string(),
         parent_message_id: None,

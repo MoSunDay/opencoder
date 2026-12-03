@@ -53,6 +53,7 @@ async fn seed_interrupted(store: &Arc<dyn Store>) {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: TASK_ID.into(),
+            name: None,
             parent_session_id: PARENT.into(),
             child_session_id: CHILD.into(),
             parent_message_id: Some("a1".into()),

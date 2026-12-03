@@ -5,18 +5,18 @@ use crate::types::{SubagentStatus, SubagentTaskRecord};
 
 const INSERT: &str = "\
 INSERT INTO subagent_tasks \
-  (task_id, parent_session_id, child_session_id, parent_message_id, agent, prompt, result, status, ok, started_at, completed_at) \
-VALUES (?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, NULL)";
+  (task_id, parent_session_id, child_session_id, parent_message_id, agent, prompt, name, result, status, ok, started_at, completed_at) \
+VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, NULL)";
 
 const COMPLETE: &str = "\
 UPDATE subagent_tasks SET result = ?1, ok = ?2, status = ?3, completed_at = ?4 WHERE task_id = ?5 AND status IN ('running', 'cancelled')";
 
 const SELECT_BY_PARENT: &str = "\
-SELECT task_id, parent_session_id, child_session_id, parent_message_id, agent, prompt, result, status, ok, started_at, completed_at \
+SELECT task_id, parent_session_id, child_session_id, parent_message_id, agent, prompt, result, status, ok, started_at, completed_at, name \
 FROM subagent_tasks WHERE parent_session_id = ?1 ORDER BY seq ASC";
 
 const SELECT_BY_TASK_ID: &str = "\
-SELECT task_id, parent_session_id, child_session_id, parent_message_id, agent, prompt, result, status, ok, started_at, completed_at \
+SELECT task_id, parent_session_id, child_session_id, parent_message_id, agent, prompt, result, status, ok, started_at, completed_at, name \
 FROM subagent_tasks WHERE task_id = ?1 LIMIT 1";
 
 const CANCEL: &str = "UPDATE subagent_tasks SET status = ?1, completed_at = ?2 WHERE task_id = ?3";
@@ -33,6 +33,7 @@ pub async fn create(conn: &Connection, rec: &SubagentTaskRecord) -> Result<()> {
                 parent_msg,
                 rec.agent.as_str(),
                 rec.prompt.as_str(),
+                rec.name.as_deref(),
                 rec.status.as_str(),
                 rec.started_at,
             ],
@@ -104,6 +105,7 @@ pub async fn list(conn: &Connection, parent_session_id: &str) -> Result<Vec<Suba
             ok: row.get::<Option<i64>>(8)?.map(|v| v != 0),
             started_at: row.get(9)?,
             completed_at: row.get(10)?,
+            name: row.get(11)?,
         });
     }
     Ok(out)
@@ -135,6 +137,7 @@ pub async fn get_by_task_id(
             ok: row.get::<Option<i64>>(8)?.map(|v| v != 0),
             started_at: row.get(9)?,
             completed_at: row.get(10)?,
+            name: row.get(11)?,
         }))
     } else {
         Ok(None)
@@ -172,6 +175,7 @@ mod tests {
     fn task(task_id: &str) -> SubagentTaskRecord {
         SubagentTaskRecord {
             task_id: task_id.into(),
+            name: None,
             parent_session_id: "p1".into(),
             child_session_id: "c1".into(),
             parent_message_id: None,
@@ -242,6 +246,56 @@ mod tests {
             "Cancelled -> Completed via resume must succeed"
         );
         assert_eq!(rec.result.as_deref(), Some("replayed-result"));
+    }
+
+    #[tokio::test]
+    async fn create_get_roundtrips_the_alias() {
+        let store = TursoStore::open_memory().await.unwrap();
+        store.create_session(&session("p1")).await.unwrap();
+        store.create_session(&session("c1")).await.unwrap();
+        let conn = store.conn().await.unwrap();
+
+        let mut rec = task("t-name");
+        rec.name = Some("amber-otter".into());
+        create(&conn, &rec).await.unwrap();
+        let got = get_by_task_id(&conn, "t-name").await.unwrap().unwrap();
+        assert_eq!(got.name.as_deref(), Some("amber-otter"));
+    }
+
+    #[tokio::test]
+    async fn legacy_rows_keep_the_alias_null() {
+        // The v43 migration adds `name` as nullable; rows written before it
+        // must read back with `name == None` (not Some("") or an error).
+        let store = TursoStore::open_memory().await.unwrap();
+        store.create_session(&session("p1")).await.unwrap();
+        store.create_session(&session("c1")).await.unwrap();
+        let conn = store.conn().await.unwrap();
+        create(&conn, &task("t-legacy")).await.unwrap();
+        let got = get_by_task_id(&conn, "t-legacy").await.unwrap().unwrap();
+        assert_eq!(got.name, None);
+    }
+
+    #[tokio::test]
+    async fn duplicate_task_id_in_one_parent_is_rejected() {
+        // The (parent_session_id, task_id) unique index is the identity
+        // contract behind the result readback: one row per tool call.
+        let store = TursoStore::open_memory().await.unwrap();
+        store.create_session(&session("p1")).await.unwrap();
+        store.create_session(&session("c1")).await.unwrap();
+        let conn = store.conn().await.unwrap();
+        create(&conn, &task("t-dup")).await.unwrap();
+        let again = create(&conn, &task("t-dup")).await;
+        assert!(again.is_err(), "duplicate (parent, task_id) must violate the unique index");
+        // The identity is the PAIR: another parent session may reuse the id
+        // (call ids are parent-scoped in practice, and every readback lookup
+        // filters by parent first). Same pair => rejected; new pair => fine.
+        store.create_session(&session("p2")).await.unwrap();
+        let mut other = task("t-dup");
+        other.parent_session_id = "p2".into();
+        assert!(
+            create(&conn, &other).await.is_ok(),
+            "a distinct parent may hold the same task id"
+        );
     }
 
     #[tokio::test]

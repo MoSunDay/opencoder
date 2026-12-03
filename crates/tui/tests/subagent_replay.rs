@@ -73,6 +73,7 @@ fn running_task(
 ) -> SubagentTaskRecord {
     SubagentTaskRecord {
         task_id: task_id.into(),
+        name: None,
         parent_session_id: parent.into(),
         child_session_id: child.into(),
         parent_message_id: Some(parent_msg_id.into()),

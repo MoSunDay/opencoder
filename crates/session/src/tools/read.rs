@@ -1,35 +1,14 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use opencoder_core::{json, Tool, ToolContext, ToolOutput};
-use opencoder_llm::estimate as estimate_tokens;
 use serde_json::Value;
+
+use super::line_window::render_line_window;
 
 /// Default number of lines to read when no `limit` is specified.
 const DEFAULT_LIMIT: usize = 200;
 /// Maximum number of lines that can be read in a single call.
 const MAX_LIMIT: usize = 1000;
-/// Maximum estimated tokens allowed in a single read response.
-const MAX_TOKENS: usize = 5000;
-
-/// Expand tab characters to spaces, advancing to the next 8-column tab stop.
-/// ratatui counts a tab as 0 columns but a terminal expands it to the next
-/// multiple of 8, which shifted file content past the line-number gutter on
-/// macOS. Expanding here keeps the gutter visually aligned with content.
-fn expand_tabs(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut col = 0usize;
-    for ch in line.chars() {
-        if ch == '\t' {
-            let spaces = 8 - (col % 8);
-            out.extend(std::iter::repeat_n(' ', spaces));
-            col += spaces;
-        } else {
-            out.push(ch);
-            col += 1;
-        }
-    }
-    out
-}
 
 pub struct ReadTool;
 
@@ -72,61 +51,9 @@ impl Tool for ReadTool {
             .min(MAX_LIMIT);
 
         let lines: Vec<&str> = content.lines().collect();
-        let total_lines = lines.len();
-        let start = (offset - 1).min(total_lines);
-        let requested_end = (start + limit).min(total_lines);
-
-        let mut out = String::new();
-        let mut actual_end = start;
-        for (i, line) in lines[start..requested_end].iter().enumerate() {
-            let candidate = format!("{:>5}: {}\n", start + i + 1, expand_tabs(line));
-            let mut trial = out.clone();
-            trial.push_str(&candidate);
-            if estimate_tokens(&trial) > MAX_TOKENS {
-                break;
-            }
-            out = trial;
-            actual_end = start + i + 1;
-        }
-
-        // Edge case: the very first line at the requested offset exceeded the
-        // token budget on its own, so the loop broke at i==0 before `actual_end`
-        // was advanced. Left as-is, `lines_read` would be 0 and the truncation
-        // notice would tell the model to re-read at the SAME offset
-        // (`actual_end + 1 == start + 1 == offset`) — an infinite retry loop.
-        // Skip the oversized line so the next read makes progress.
-        let first_line_oversized = actual_end == start && start < requested_end;
-        if first_line_oversized {
-            actual_end = start + 1;
-        }
-
-        let lines_read = actual_end - start;
-        let token_capped = actual_end < requested_end;
-
-        if out.is_empty() {
-            out.push_str("(empty)\n");
-        }
-
-        out.push('\n');
-        if token_capped {
-            let next = actual_end + 1;
-            if first_line_oversized {
-                out.push_str(&format!(
-                    "[INCOMPLETE READ] line {} exceeded the token limit and was skipped; re-read with offset={} to continue.\n",
-                    start + 1, next
-                ));
-            } else {
-                out.push_str(&format!(
-                    "[INCOMPLETE READ] output truncated at token limit; re-read with offset={} to continue.\n",
-                    next
-                ));
-            }
-        }
-        out.push_str("--- metadata ---\n");
-        out.push_str(&format!("total_lines: {}\n", total_lines));
-        out.push_str(&format!("offset: {}\n", start + 1));
-        out.push_str(&format!("lines_read: {}\n", lines_read));
-
+        // Window rendering (numbering, tab expansion, token budget, resume
+        // footer, metadata) is shared with `task_result`; see line_window.rs.
+        let out = render_line_window(&lines, offset, limit).0;
         Ok(ToolOutput::ok(out))
     }
 }
@@ -142,7 +69,7 @@ pub(crate) fn resolve(ctx: &ToolContext, path: &str) -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::expand_tabs;
+    use crate::tools::line_window::expand_tabs;
 
     #[test]
     fn expand_leading_tab() {

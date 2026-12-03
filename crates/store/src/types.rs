@@ -379,6 +379,12 @@ pub struct SubagentTaskRecord {
     pub parent_message_id: Option<String>,
     pub agent: String,
     pub prompt: String,
+    /// Human/agent-readable alias generated at launch ("<adjective>-<noun>",
+    /// deduped within the parent session). Nullable: rows written before the
+    /// v43 migration carry NULL. A display alias only -- identity is
+    /// `task_id`; it is deliberately NOT part of the unique key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
     pub status: SubagentStatus,

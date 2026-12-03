@@ -75,6 +75,7 @@ pub fn classify_with_dir(command: &str, cwd: &std::path::Path) -> BashVerdict {
 const PLAN_ADMITTED: &[&str] = &[
     opencoder_core::platform::shell::tool_name(),
     "task",
+    "task_result",
     "question",
 ];
 
@@ -85,6 +86,7 @@ const SIDECAR_ADMITTED: &[&str] = &[
     "read",
     "search",
     "ls",
+    "task_result",
     opencoder_core::platform::shell::tool_name(),
 ];
 

@@ -39,8 +39,9 @@ fn tool_result_msg(id: &str, content: &str, is_error: bool) -> Message {
 }
 
 fn task_row(task_id: &str, child: &str, status: SubagentStatus) -> SubagentTaskRecord {
-    SubagentTaskRecord {
+        SubagentTaskRecord {
         task_id: task_id.into(),
+        name: None,
         parent_session_id: "parent".into(),
         child_session_id: child.into(),
         parent_message_id: Some("a1".into()),

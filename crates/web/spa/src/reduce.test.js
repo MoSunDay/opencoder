@@ -228,6 +228,11 @@ describe('turnsFromMessages subagent restore (snapshot + task records → 🤖 b
       ? { ...m, blocks: m.blocks.map((b) => (b.name === 'task' ? { ...b, input: { kind: 'build' } } : b)) }
       : m));
     expect(turnsFromMessages(noPrompt, RECORDS)[2]).toMatchObject({ prompt: '', name: 'explore' });
+    // A stored alias (v43) names the block; a missing/null alias falls back
+    // to the kind, then the generic label.
+    expect(blockOf({ ...RECORDS[0], name: 'calm-heron' })).toMatchObject({ name: 'calm-heron' });
+    expect(blockOf({ ...RECORDS[0], name: null })).toMatchObject({ name: 'explore' });
+    expect(blockOf({ ...RECORDS[0], name: null, kind: '' })).toMatchObject({ name: 'subagent' });
   });
 
   it('snapshotTurns and resyncState thread the records through', () => {

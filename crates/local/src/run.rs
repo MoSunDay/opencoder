@@ -516,6 +516,7 @@ mod tests {
         ) -> SubagentTaskRecord {
             SubagentTaskRecord {
                 task_id: id.into(),
+                name: None,
                 parent_session_id: "p".into(),
                 child_session_id: format!("c-{id}"),
                 parent_message_id: None,
@@ -635,6 +636,7 @@ mod tests {
         store
             .create_subagent_task(&SubagentTaskRecord {
                 task_id: task_id.into(),
+                name: None,
                 parent_session_id: parent_id.into(),
                 child_session_id: "sub-sess-001".into(),
                 parent_message_id: Some("msg-42".into()),

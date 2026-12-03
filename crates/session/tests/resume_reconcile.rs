@@ -91,6 +91,7 @@ async fn resume_marks_stuck_running_subagent_as_cancelled() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-stuck".into(),
+            name: None,
             parent_session_id: "parent".into(),
             child_session_id: "sub-child".into(),
             parent_message_id: None,
@@ -161,6 +162,7 @@ async fn resume_leaves_completed_subagent_untouched() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-done".into(),
+            name: None,
             parent_session_id: "parent-done".into(),
             child_session_id: "sub-done".into(),
             parent_message_id: None,

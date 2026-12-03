@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     truncate_result, BackgroundDone, BackgroundGuard, BackgroundHub, Incoming, SubagentSink,
+    TaskRef,
 };
 use crate::runner::event::Sink;
 use crate::{SessionEvent, SessionState};
@@ -24,6 +25,8 @@ pub(super) fn done_struct(call_id: &str) -> BackgroundDone {
     BackgroundDone {
         call_id: call_id.into(),
         output: ToolOutput::ok("result"),
+        name: None,
+        persisted: false,
     }
 }
 
@@ -187,22 +190,87 @@ fn guard_drop_clears_parked_results() {
 /// multibyte text) and ends with the truncation notice.
 #[test]
 fn truncate_result_caps_on_char_boundaries_with_a_notice() {
-    assert_eq!(truncate_result("abc", 0), "abc", "0 disables the cap");
-    assert_eq!(truncate_result("", 5), "", "empty text");
-    assert_eq!(truncate_result("abcde", 5), "abcde", "exactly at the limit");
-    assert_eq!(truncate_result("abc", 5), "abc", "under the limit");
+    assert_eq!(truncate_result("abc", 0, None), "abc", "0 disables the cap");
+    assert_eq!(truncate_result("", 5, None), "", "empty text");
+    assert_eq!(truncate_result("abcde", 5, None), "abcde", "exactly at the limit");
+    assert_eq!(truncate_result("abc", 5, None), "abc", "under the limit");
     assert_eq!(
-        truncate_result("abcdef", 3),
+        truncate_result("abcdef", 3, None),
         "abc\n[truncated: first 3 of 6 chars]"
     );
     // Multibyte: 8 chars, never split inside a character.
     let text = "日本語の結果です";
     assert_eq!(text.chars().count(), 8);
     assert_eq!(
-        truncate_result(text, 3),
+        truncate_result(text, 3, None),
         "日本語\n[truncated: first 3 of 8 chars]"
     );
-    assert_eq!(truncate_result(text, 8), text, "at the limit, verbatim");
+    assert_eq!(truncate_result(text, 8, None), text, "at the limit, verbatim");
+}
+
+/// With a persisted task pointer, the notice also carries the `task_result`
+/// continuation. The offset is the 1-based line number of the first line
+/// after the kept head, so a mid-line cut re-reads the line it cut through
+/// (at most one line of overlap) instead of starting mid-word.
+#[test]
+fn truncate_result_pointer_offsets_are_line_aligned() {
+    let ptr = TaskRef { task_id: "t-9".into() };
+    // Mid-line cut: head "alpha\nbe" cuts through line 2 ("beta"); offset 2
+    // re-reads that whole line.
+    assert_eq!(
+        truncate_result("alpha\nbeta\ngamma", 8, Some(&ptr)),
+        "alpha\nbe\n[truncated: first 8 of 16 chars; full result is stored — \
+         continue with task_result(task_id=\"t-9\", offset=2)]"
+    );
+    // A head ending exactly at a newline advances past the completed line:
+    // offset 2 is "beta", nothing is re-read twice.
+    assert_eq!(
+        truncate_result("alpha\nbeta\ngamma", 6, Some(&ptr)),
+        "alpha\n\n[truncated: first 6 of 16 chars; full result is stored — \
+         continue with task_result(task_id=\"t-9\", offset=2)]"
+    );
+    // Single-line body: offset 1 re-reads the whole (only) line.
+    let cjk = "日本語の結果です";
+    assert_eq!(
+        truncate_result(cjk, 3, Some(&ptr)),
+        "日本語\n[truncated: first 3 of 8 chars; full result is stored — \
+         continue with task_result(task_id=\"t-9\", offset=1)]"
+    );
+}
+
+/// A pointer only matters when the cap actually fires: at limit 0 (off), at
+/// or under the limit the text is verbatim and no pointer leaks in.
+#[test]
+fn truncate_result_pointer_never_appears_without_a_cap() {
+    let ptr = TaskRef { task_id: "t-9".into() };
+    assert_eq!(truncate_result("abc", 0, Some(&ptr)), "abc", "0 disables the cap");
+    assert_eq!(truncate_result("abc", 5, Some(&ptr)), "abc", "under the limit");
+    assert_eq!(truncate_result("abcde", 5, Some(&ptr)), "abcde", "at the limit");
+}
+
+/// Idempotent: a body that already ends with a truncation notice (it was
+/// pre-capped once, where persistence was known) is returned unchanged, so a
+/// second cap at the delivery site can neither clip the pointer nor
+/// misreport the totals.
+#[test]
+fn truncate_result_is_idempotent_on_an_already_truncated_body() {
+    let ptr = TaskRef { task_id: "t-9".into() };
+    let once = truncate_result("alpha\nbeta\ngamma", 8, Some(&ptr));
+    assert_eq!(truncate_result(&once, 8, Some(&ptr)), once);
+    // Even a much larger second cap leaves the first notice untouched.
+    assert_eq!(truncate_result(&once, 10_000, Some(&ptr)), once);
+    // The plain (pointerless) notice guards the same way.
+    let plain = truncate_result("abcdef", 3, None);
+    assert_eq!(truncate_result(&plain, 3, Some(&ptr)), plain);
+    // A body that merely CONTAINS an old notice (as its first line, not its
+    // last) still caps: only the last line being a notice means
+    // "already truncated".
+    let stale = "[truncated: first 3 of 6 chars]\nmore"; // 31 + 1 + 4 = 36 chars
+    assert_eq!(
+        truncate_result(stale, 10, Some(&ptr)),
+        "[truncated\n[truncated: first 10 of 36 chars; full result is stored — \
+         continue with task_result(task_id=\"t-9\", offset=1)]"
+    );
 }
 
 // ---- Cancel registry ----

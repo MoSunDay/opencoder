@@ -44,6 +44,7 @@ async fn resume_and_replay_replays_cancelled_task() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-cancelled".into(),
+            name: None,
             parent_session_id: "parent".into(),
             child_session_id: "child-1".into(),
             parent_message_id: Some("a1".into()),
@@ -164,6 +165,7 @@ async fn resume_and_replay_mixed_running_and_cancelled() {
         store
             .create_subagent_task(&SubagentTaskRecord {
                 task_id: tid.into(),
+                name: None,
                 parent_session_id: "parent".into(),
                 child_session_id: cid.into(),
                 parent_message_id: Some("a1".into()),

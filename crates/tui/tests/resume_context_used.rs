@@ -175,6 +175,7 @@ async fn child_view_context_used_is_nonzero() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-1".into(),
+            name: None,
             parent_session_id: "parent".into(),
             child_session_id: "child-1".into(),
             parent_message_id: Some("a1".into()),

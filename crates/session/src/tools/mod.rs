@@ -11,12 +11,14 @@ pub mod command;
 pub mod edit;
 pub mod image_data;
 pub mod latent;
+pub mod line_window;
 pub mod ls;
 pub mod question;
 pub mod read;
 pub mod search;
 pub mod ssh_pty;
 pub mod task;
+pub mod task_result;
 pub mod view_image;
 
 pub fn registry() -> HashMap<String, ToolArc> {
@@ -32,6 +34,9 @@ pub fn registry() -> HashMap<String, ToolArc> {
         // entry to the session's shared hub so answers actually flow.
         Arc::new(question::QuestionTool::new(question::QuestionHub::new())) as ToolArc,
         Arc::new(task::TaskTool) as ToolArc,
+        // Schema-only stub: execution is handled by the runner (execute.rs),
+        // which reaches the session's store for the readback.
+        Arc::new(task_result::TaskResultTool) as ToolArc,
         Arc::new(ssh_pty::SshPtyTool) as ToolArc,
     ];
     all.into_iter().map(|t| (t.name().to_string(), t)).collect()

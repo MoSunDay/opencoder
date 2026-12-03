@@ -48,11 +48,23 @@ pub(crate) const CHANNEL_CAPACITY: usize = 512;
 
 /// Final result of one background subagent, delivered as [`Incoming::Done`].
 /// `call_id` identifies the spawning tool call (UI display and the delivery
-/// announcement); the model-visible message carries `output` only.
+/// announcement); the model-visible message carries `output` only. `name` is
+/// the stored alias (subagent v43) for the delivery header; `persisted` says
+/// the full result is readable back via `task_result`, so a truncated delivery
+/// can carry the continuation pointer.
 #[derive(Debug, Clone)]
 pub(crate) struct BackgroundDone {
     pub call_id: String,
     pub output: ToolOutput,
+    pub name: Option<String>,
+    pub persisted: bool,
+}
+
+/// Identity of a persisted subagent result: the `task_id` the parent passes
+/// back to `task_result` to page the full text out of the store.
+#[derive(Debug, Clone)]
+pub(crate) struct TaskRef {
+    pub task_id: String,
 }
 
 /// One frame from a background subagent: a UI event or its final result.
@@ -66,14 +78,38 @@ pub(crate) enum Incoming {
 /// (shared by the background notification and the inline tool result; the
 /// stored task keeps the full text). Char-boundary safe; `limit == 0`
 /// disables the cap. A truncated result ends with a notice naming the kept
-/// and total char counts.
-pub(crate) fn truncate_result(text: &str, limit: usize) -> String {
+/// and total char counts; when `pointer` names a persisted task, the notice
+/// also carries the `task_result` continuation (the offset is the 1-based
+/// line number of the first line after the kept head, `read`-aligned so a
+/// mid-line cut re-reads that line — at most one line of overlap).
+///
+/// Idempotent: a body that already ends with a truncation notice (the body
+/// pre-caps itself once, at the single point where persistence is known) is
+/// returned unchanged, so a second cap at the same limit cannot clip the
+/// pointer or misreport the total.
+pub(crate) fn truncate_result(text: &str, limit: usize, pointer: Option<&TaskRef>) -> String {
+    if let Some(last) = text.lines().next_back() {
+        if last.starts_with("[truncated: first ") {
+            return text.to_string();
+        }
+    }
     let total = text.chars().count();
     if limit == 0 || total <= limit {
         return text.to_string();
     }
     let head: String = text.chars().take(limit).collect();
-    format!("{head}\n[truncated: first {limit} of {total} chars]")
+    let notice = match pointer {
+        None => format!("\n[truncated: first {limit} of {total} chars]"),
+        Some(r) => {
+            let next_line = head.matches('\n').count() + 1;
+            format!(
+                "\n[truncated: first {limit} of {total} chars; full result is stored — \
+                 continue with task_result(task_id=\"{}\", offset={next_line})]",
+                r.task_id
+            )
+        }
+    };
+    format!("{head}{notice}")
 }
 
 /// Where a subagent reports its frames: the parent's borrowed [`Sink`] for a

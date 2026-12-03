@@ -64,6 +64,7 @@ async fn bundle_export_import_roundtrip() {
     // Link parent -> child.
     let task = SubagentTaskRecord {
         task_id: "task-1".into(),
+        name: None,
         parent_session_id: "parent-1".into(),
         child_session_id: "child-1".into(),
         parent_message_id: None,

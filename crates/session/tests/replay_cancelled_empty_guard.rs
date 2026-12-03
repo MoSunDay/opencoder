@@ -41,6 +41,7 @@ async fn replay_cancelled_tasks_no_empty_tool_message_when_backfill_empty() {
     // transcript → eligible for replay.
     let task = SubagentTaskRecord {
         task_id: "t1".into(),
+        name: None,
         parent_session_id: "s1".into(),
         child_session_id: "c1".into(),
         parent_message_id: None,

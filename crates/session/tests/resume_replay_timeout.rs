@@ -115,6 +115,7 @@ async fn seed_running_subagent(store: &Arc<dyn Store>) {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-stuck".into(),
+            name: None,
             parent_session_id: "parent".into(),
             child_session_id: "child-1".into(),
             parent_message_id: Some("a1".into()),

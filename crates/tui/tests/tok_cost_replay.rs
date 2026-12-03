@@ -174,6 +174,7 @@ async fn replay_folds_subagent_usage_into_parent_total_matching_live() {
 
     let task = |task_id: &str, child: &str, parent_msg: &str| SubagentTaskRecord {
         task_id: task_id.into(),
+        name: None,
         parent_session_id: "p".into(),
         child_session_id: child.into(),
         parent_message_id: Some(parent_msg.into()),

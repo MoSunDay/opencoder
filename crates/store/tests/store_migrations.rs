@@ -10,3 +10,5 @@ mod middle;
 mod project_replay;
 #[path = "store_migrations/sessions.rs"]
 mod sessions;
+#[path = "store_migrations/subagent_alias.rs"]
+mod subagent_alias;

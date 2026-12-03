@@ -139,6 +139,7 @@ async fn replay_skips_cancelled_task_with_existing_tool_result() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-to".into(),
+            name: None,
             parent_session_id: "parent-to".into(),
             child_session_id: "child-to".into(),
             parent_message_id: None,
@@ -286,6 +287,7 @@ async fn replay_skips_cancelled_task_answered_in_summarized_head() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-sh".into(),
+            name: None,
             parent_session_id: "parent-sh".into(),
             child_session_id: "child-sh".into(),
             parent_message_id: None,

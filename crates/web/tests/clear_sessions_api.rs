@@ -87,6 +87,7 @@ async fn keeps_target_and_cascades_the_rest() {
         .store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "t1".into(),
+            name: None,
             parent_session_id: "GONE".into(),
             child_session_id: "CHILD".into(),
             parent_message_id: None,

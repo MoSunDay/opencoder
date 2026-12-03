@@ -2,6 +2,14 @@
 use super::*;
 
 pub(super) async fn migrate(conn: &Connection, from: i64) -> Result<()> {
+    if from < 43 {
+        // v43: readable alias for subagent results (`task_result` readback
+        // surfaces it in the header). Nullable: rows written before this
+        // version keep NULL and every reader falls back to the task id.
+        // Fresh databases carry the column from the CREATE batch, so the
+        // guarded ADD COLUMN is a no-op there.
+        add_column_if_absent(conn, "subagent_tasks", "name", "TEXT").await?;
+    }
     if from < 42 {
         // v42: nullable per-session Shared/Act/Plan model selections. NULL
         // retains legacy behavior; a JSON object opts into mode overlays.

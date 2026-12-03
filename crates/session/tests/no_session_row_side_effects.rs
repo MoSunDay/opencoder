@@ -336,6 +336,7 @@ async fn listing_stays_parent_only_across_control_ops() {
     store
         .create_subagent_task(&SubagentTaskRecord {
             task_id: "task-1".into(),
+            name: None,
             parent_session_id: SESS.into(),
             child_session_id: child_id.into(),
             parent_message_id: None,

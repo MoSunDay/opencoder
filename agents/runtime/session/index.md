@@ -40,9 +40,9 @@ Commit: 0abfe0c77
   `begin_run()` 每 run 换新通道并清零计数（旧 run 的残留任务发送失败而非串入新流）；
   `BackgroundGuard` Drop 时取消仍存活的后台任务（覆盖含 `?` 传播在内的所有 run 出口）；
   [bg_wait.rs](../../../crates/session/src/runner/bg_wait.rs) 后台结果投递与空闲等待：
-  `notification` 合成 user 消息（`synthetic = true`，display 短头
-  `background subagent <id 前 8 位> finished`，模型可见 body **仅为结果文本**——经
-  `truncate_result` 按 `subagent_result_max_chars` 截断——默认 32_000 字符、0＝不截断，保留前缀并追加 `[truncated: first N of M chars]`；不含提醒样板 / task_id / 类型 / prompt / status）；`deliver_pending` 按通道
+  `notification` 合成 user 消息（`synthetic = true`，display 短头——有存储别名时
+  `background subagent <别名> (<id 前 8 位>) finished`、无名退 `background subagent <id 前 8 位> finished`（`delivery_label`），模型可见 body **仅为结果文本**——经
+  `truncate_result(text, limit, pointer)` 按 `subagent_result_max_chars` 截断——默认 32_000 字符、0＝不截断；已落库结果（`persisted`）追加带续读指针的通知 `[truncated: first N of M chars; full result is stored — continue with task_result(task_id="…", offset=K)]`（`K`＝头部换行数 + 1，行中截断重读该行），未落库 / 写库失败退纯通知 `[truncated: first N of M chars]`；`truncate_result` 幂等——末行已是 `[truncated: first ` 即原样返回，通知处的第二次截断不削指针；不含提醒样板 / task_id / 类型 / prompt / status）；`deliver_pending` 按通道
   顺序转发子帧、逐条注入已完成结果，每条之后独立跑一次 `maybe_compact`；`wait` 有偏
   `select!`（父 cancel 转发缓冲子帧但不注入 → turn cancel 重置 token → 通道帧 → 250ms 轮询
   steer/队列）在 run 空闲边界等待全部后台子代理，返回
@@ -63,7 +63,18 @@ Commit: 0abfe0c77
   显式 true 时 `execute.rs` 走 `background_dispatch`，调用立即返回「已在后台启动」的
   tool_result，父 run 继续；run 空闲时等待全部后台结果
   （见 [changelog](../../../features/changelog/2026-12-01/background-subagent-delivery.md)、
-  [内联默认 + 通知正文只含结果](../../../features/changelog/2026-12-02/task-inline-default-and-background-notification-body.md)）
+  [内联默认 + 通知正文只含结果](../../../features/changelog/2026-12-02/task-inline-default-and-background-notification-body.md)）;
+  `task_result` 回读工具（[tools/task_result.rs](../../../crates/session/src/tools/task_result.rs)）：
+  父转录只留截断头、全文落 `subagent_tasks`（DB 唯一事实源），截断通知携带 `task_id` + offset，
+  `task_result(task_id, offset, limit)` 以 `read` 同款窗口语义（行号 / tab / 5000 token 预算 /
+  resume footer，[tools/line_window.rs](../../../crates/session/src/tools/line_window.rs) 共享渲染）
+  从 store 分页读出；按父会话过滤（跨会话 task_id 互不可见），运行中拒绝轮询；执行由 runner
+  分派（registry 条目是 schema 存根），subagent 关闭时与 `task` 一起隐藏；act / plan / sidecar
+  `ToolFilter::Allow` 与 `bash_guard` 准入集同步放行；子代理任务入库生成 `<形容词>-<名词>`
+  存储别名（[runner/subagent_name.rs](../../../crates/session/src/runner/subagent_name.rs)
+  `for_task`：call_id 的 FNV-1a 确定性派生、撞名 `-2`/`-3` 去重；store v43 `name` 列 +
+  `UNIQUE(parent_session_id, task_id)` best-effort 索引），ack / 通知头 / web API / SPA 显示别名，
+  见 [changelog](../../../features/changelog/2026-12-03/subagent-result-readback-and-random-name.md)
 - [src/model_switch.rs](../../../crates/session/src/model_switch.rs) — 请求边界变更队列
   `ModelSwitchQueue`（`Arc<Mutex<VecDeque<RoundBoundary>>>`，句柄经 `SessionState` clone 给
   前端；push 永不阻塞、runner 是唯一 drainer）：前端在 LLM 请求进行中 push

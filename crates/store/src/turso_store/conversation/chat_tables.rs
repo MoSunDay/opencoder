@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS subagent_tasks (
   parent_message_id TEXT,
   agent             TEXT NOT NULL,
   prompt            TEXT NOT NULL,
+  name              TEXT,
   result            TEXT,
   status            TEXT NOT NULL,
   ok                INTEGER,

@@ -240,6 +240,7 @@ async fn load_session_for_switch_is_pure_load_no_replay() {
     store
         .create_subagent_task(&opencoder_store::SubagentTaskRecord {
             task_id: "task-1".into(),
+            name: None,
             parent_session_id: "parent".into(),
             child_session_id: "child-x".into(),
             parent_message_id: Some("a1".into()),
@@ -327,6 +328,7 @@ async fn load_session_for_switch_counts_only_pending_statuses() {
 
     let mk = |task_id: &str, child: &str, status| opencoder_store::SubagentTaskRecord {
         task_id: task_id.into(),
+        name: None,
         parent_session_id: "p".into(),
         child_session_id: child.into(),
         parent_message_id: None,

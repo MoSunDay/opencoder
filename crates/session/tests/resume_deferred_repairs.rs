@@ -28,8 +28,9 @@ const BASH_USE_ID: &str = "bash-1";
 
 /// A subagent task row for `PARENT` / `CHILD` in the given lifecycle state.
 fn task_row(task_id: &str, status: SubagentStatus) -> SubagentTaskRecord {
-    SubagentTaskRecord {
+        SubagentTaskRecord {
         task_id: task_id.into(),
+        name: None,
         parent_session_id: PARENT.into(),
         child_session_id: CHILD.into(),
         parent_message_id: Some("a1".into()),

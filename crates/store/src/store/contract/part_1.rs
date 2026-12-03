@@ -280,6 +280,13 @@ macro_rules! store_contract_0 {
     async fn create_subagent_task(&self, record: &SubagentTaskRecord) -> Result<()>;
     /// Mark a subagent task as completed with its final result text and
     /// success/failure flag.
+    ///
+    /// Precondition: `task_id` is a globally unique call id (`new_id()`).
+    /// The v43 identity contract is `(parent_session_id, task_id)` — the
+    /// unique key would permit reuse across parents — but every
+    /// task_id-keyed write/read path (this, [`Store::cancel_subagent_task`],
+    /// [`Store::get_subagent_task`]) relies on production ids never being
+    /// reused.
     async fn complete_subagent_task(&self, task_id: &str, result: &str, ok: bool) -> Result<()>;
     /// List all subagent tasks for a given parent session.
     async fn list_subagent_tasks(&self, parent_session_id: &str)

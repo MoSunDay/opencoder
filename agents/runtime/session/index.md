@@ -69,8 +69,9 @@ Commit: 0abfe0c77
   `task_result(task_id, offset, limit)` 以 `read` 同款窗口语义（行号 / tab / 5000 token 预算 /
   resume footer，[tools/line_window.rs](../../../crates/session/src/tools/line_window.rs) 共享渲染）
   从 store 分页读出；按父会话过滤（跨会话 task_id 互不可见），运行中拒绝轮询；执行由 runner
-  分派（registry 条目是 schema 存根），subagent 关闭时与 `task` 一起隐藏；act / plan / sidecar
-  `ToolFilter::Allow` 与 `bash_guard` 准入集同步放行；子代理任务入库生成 `<形容词>-<名词>`
+  分派（registry 条目是 schema 存根），subagent 关闭时与 `task` 一起隐藏；act / plan
+  `ToolFilter::Allow` 与 `bash_guard` 准入集同步放行（sidecar 无 store、独立会话 id，读不到
+  任何任务，不放行）；子代理任务入库生成 `<形容词>-<名词>`
   存储别名（[runner/subagent_name.rs](../../../crates/session/src/runner/subagent_name.rs)
   `for_task`：call_id 的 FNV-1a 确定性派生、撞名 `-2`/`-3` 去重；store v43 `name` 列 +
   `UNIQUE(parent_session_id, task_id)` best-effort 索引），ack / 通知头 / web API / SPA 显示别名，

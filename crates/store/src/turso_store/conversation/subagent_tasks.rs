@@ -45,6 +45,11 @@ pub async fn create(conn: &Connection, rec: &SubagentTaskRecord) -> Result<()> {
     .context("insert subagent_task")
 }
 
+/// Preconditions: `task_id` is a globally unique call id (`new_id()`), so the
+/// update correctly targets the single row even though the v43 identity
+/// contract is `(parent_session_id, task_id)` (the unique key permits reuse
+/// across parents; production ids never collide). Write paths keyed by
+/// `task_id` alone rely on that invariant.
 pub async fn complete(conn: &Connection, task_id: &str, result: &str, ok: bool) -> Result<()> {
     let status = if ok {
         SubagentStatus::Completed
@@ -64,6 +69,8 @@ pub async fn complete(conn: &Connection, task_id: &str, result: &str, ok: bool) 
     Ok(())
 }
 
+/// Same global-uniqueness precondition as [`complete`]: keyed by `task_id`
+/// alone, valid only because production task ids are unique call ids.
 pub async fn cancel(conn: &Connection, task_id: &str) -> Result<()> {
     let now = opencoder_core::message::now_ms();
     let rows = super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {

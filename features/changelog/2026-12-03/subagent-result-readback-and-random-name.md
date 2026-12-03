@@ -21,7 +21,14 @@
   后台通知的第二次截断（同一 limit）不会削掉指针或错报总数。
 - 身份契约：`UNIQUE(parent_session_id, task_id)`——不同父会话可复用同一 task_id；回读永远按
   父会话过滤（`list_subagent_tasks(session_id)` 后按 task_id 命中），跨会话 task_id 互不可见。
-  `name` 不参与唯一键，是可空展示别名。
+  `name` 不参与唯一键，是可空展示别名。**收尾补充前提**：`complete` / `cancel` /
+  `get_subagent_task` 按 `task_id` 单键写读，依赖「task_id 是全局唯一 call id（`new_id()`）」
+  这一不变量——唯一键虽允许跨父复用，生产 id 不会复用；前提已在 `Store` 契约与 SQL 层
+  doc-comment 显式化（`store/contract/part_1.rs`、`conversation/subagent_tasks.rs`）。
+- 命名去重为 best-effort：同批 `task` 调用经 `FuturesUnordered` 并发执行
+  （`runner/mod.rs`），两个派发可能都读到彼此 INSERT 之前的占用名集合而撞名——仅影响展示
+  （投递头同时携带短 call id），故不做跨共享状态的去重，边界已在
+  `subagent_name.rs::for_task` doc-comment 写明。
 - 别名用 call_id 的 FNV-1a 确定性派生而非随机数：重放 / 测试可复现，且不引入新依赖。撞名按
   `-2` / `-3` 后缀去重，再退 call_id 尾段。
 - 唯一索引为 pre-migration 批次中的 best-effort 创建（病态重复数据不阻止库打开）；迁移
@@ -55,8 +62,12 @@
   - `execute.rs`：内联与后台路径统一接 `TaskOutcome`；后台 ack 保留「started in the background」
     措辞，有名形式 `subagent "<name>" (<kind>) started in the background (task_id …)`。
 - 门控与注册：
-  - `bash_guard.rs` `PLAN_ADMITTED` / `SIDECAR_ADMITTED` 增 `task_result`；core `builtin_agents`
-    的 act / plan / sidecar `ToolFilter::Allow` 同步补齐（镜像一致性测试强制）。
+  - `bash_guard.rs` `PLAN_ADMITTED` 增 `task_result`，core `builtin_agents` 的 act / plan
+    `ToolFilter::Allow` 同步补齐（镜像一致性测试强制）。**收尾修正**：sidecar 不放行
+    （`SIDECAR_ADMITTED` 与 sidecar `ToolFilter` 均不含）——sidecar 是无 store、零持久化、
+    自带独立会话 id 的旁路循环（`sidecar.rs::build_sidecar_conv` 刻意不 `.with_store()`），
+    `task_result` 在其中永远落到「results are not persisted」；向模型广告一个必然报错的工具
+    毫无意义，`sidecar_observer_is_read_only` 追加负断言钉死。
   - `llm_call.rs`：subagent 关闭时与 `task` 一起隐藏 `task_result`（无派发则无回读）。
   - `tools/mod.rs` 注册 `TaskResultTool`。
 - 展示层：
@@ -84,13 +95,14 @@
 | 别名形状 / 按 call_id 确定性 / 撞名后缀 / 同会话 call_id 通常不同名 | `shape_is_adjective_noun` / `deterministic_per_call_id` / `collision_gets_numbered_suffixes` / `call_ids_in_one_session_usually_differ` | `crates/session/src/runner/subagent_name.rs` |
 | 截断通知指针：行中截断重读该行 / 行界截断无重叠 / 单行 CJK offset=1 / 无上限不漏指针 / 已截断体幂等（含纯通知形态） | `truncate_result_pointer_offsets_are_line_aligned` / `truncate_result_pointer_never_appears_without_a_cap` / `truncate_result_is_idempotent_on_an_already_truncated_body` | `crates/session/src/runner/bg_tests.rs` |
 | 通知头带别名（空别名退裸 id）；persisted 结果指针 + 同限重截断幂等 | `notification_header_names_the_stored_alias_when_present` / `notification_of_a_persisted_result_carries_the_task_result_pointer` | `crates/session/src/runner/bg_notification_tests.rs` |
-| plan/sidecar 准入集镜像 agent ToolFilter | `admitted_set_matches_plan_agent_tool_filter` / `admitted_set_matches_sidecar_agent_tool_filter` | `crates/session/src/bash_guard.rs` |
+| plan 准入集镜像 agent ToolFilter；sidecar 镜像 + 负断言钉死无 `task_result` | `admitted_set_matches_plan_agent_tool_filter` / `admitted_set_matches_sidecar_agent_tool_filter` / `sidecar_observer_is_read_only` | `crates/session/src/bash_guard.rs` / `crates/core/src/agent/tests/mod.rs` |
 | SPA：别名优先、kind / 通用标签退化 | `reduce.test.js`（maps record statuses…用例内 3 断言） | `crates/web/spa/src/reduce.test.js` |
 
 ## 定向回归
 
 - `cargo test -p opencoder-store`（lib + store_migrations 子集）→ 通过；
-- `cargo test -p opencoder-session --lib` → 564 passed / 0 failed；
+- `cargo test -p opencoder-session --lib` → 本提交树 560 passed / 0 failed（工作树当时另含
+  一条在途工作流的 4 例 drain 测试，合计 564 亦全绿）；
 - `cargo test -p opencoder-session --test background_subagent_delivery --test serial_delivery
   --test subagent --test background_subagent_cancel` → 15 passed / 0 failed；
 - `cargo test -p opencoder-core --lib -- agent` → 58 passed / 0 failed；

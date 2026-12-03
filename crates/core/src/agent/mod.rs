@@ -223,9 +223,12 @@ pub fn builtin_agents() -> Vec<Agent> {
             mode: AgentMode::Subagent,
             description: "Sidecar observer: a temporary bypass loop that answers questions about the main task's progress from a context snapshot. Read-only, makes no changes.".into(),
             prompt: base_prompt_sidecar(),
+            // No `task_result`: the sidecar is a store-less, zero-persistence
+            // loop with its own session id, so a readback can never resolve
+            // the main session's tasks -- advertising it would only hand the
+            // model a tool that always errors.
             tools: ToolFilter::Allow(vec![
                 "read".into(), "search".into(), "ls".into(), "bash".into(),
-                "task_result".into(),
             ]),
         },
         Agent {

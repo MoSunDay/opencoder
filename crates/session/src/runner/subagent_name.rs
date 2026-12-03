@@ -38,6 +38,12 @@ const NOUNS: &[&str] = &[
 /// The alias for a task launched under `call_id`, avoiding every name in
 /// `taken` (the aliases already recorded for the parent session). Same call id
 /// + same taken set => same name.
+///
+/// Dedup is best-effort, not a hard guarantee: calls in one tool batch run
+/// concurrently (`FuturesUnordered`), so two launches may both read a `taken`
+/// set that predates each other's INSERT and collide on the same alias. That
+/// is display-only (the delivery header also carries the short call id); the
+/// alias is deliberately not part of any unique key.
 pub(crate) fn for_task(call_id: &str, taken: &HashSet<String>) -> String {
     let h = fnv1a(call_id);
     let base = format!(

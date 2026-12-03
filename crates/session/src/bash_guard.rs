@@ -86,7 +86,6 @@ const SIDECAR_ADMITTED: &[&str] = &[
     "read",
     "search",
     "ls",
-    "task_result",
     opencoder_core::platform::shell::tool_name(),
 ];
 

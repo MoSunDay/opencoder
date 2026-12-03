@@ -68,7 +68,7 @@ fn sidecar_observer_is_read_only() {
             "sidecar must allow '{allowed}'"
         );
     }
-    for blocked in &["edit", "write", "task", "question"] {
+    for blocked in &["edit", "write", "task", "question", "task_result"] {
         assert!(
             !sidecar.tools.allows(blocked),
             "sidecar (read-only) must not allow '{blocked}'"

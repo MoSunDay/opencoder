@@ -662,6 +662,18 @@ impl ChatView {
         self.subagents_collapsed = !self.subagents_collapsed;
     }
 
+    /// Toggle the queued/steer list (`queue_panel`) between expanded and
+    /// folded away. Default expanded (`queue_collapsed == false`); the fold
+    /// glyph on the `[tok cost]` bottom-border corner is visible only while
+    /// pending > 0 and plan mode is off, and the flag auto-rearms to
+    /// expanded once pending drops to 0 (`app_display::rearm_queue_fold`).
+    /// Bound to the glyph click (`queue_toggle_btn`, `app_mouse.rs`). NOT
+    /// part of Ctrl+L `collapse_all_collapsible`: the panel is live UI, not
+    /// transcript content.
+    pub fn toggle_queue_panel(&mut self) {
+        self.queue_collapsed = !self.queue_collapsed;
+    }
+
     /// Collapse every collapsible block (Thinking + Compaction + StepGroup)
     /// in this view. Bound to Ctrl+L: clears any expanded reasoning blocks
     /// and closes every level of the tool ladder — turn fold, step folds,

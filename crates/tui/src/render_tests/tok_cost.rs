@@ -15,9 +15,24 @@ fn draw(
     copy_mode: bool,
     tail_ms: u64,
 ) -> ratatui::buffer::Buffer {
+    draw_fold(v, width, height, follow, copy_mode, tail_ms, None).0
+}
+
+/// [`draw`] with the queued/steer list's fold glyph state (`queue_fold`);
+/// returns the buffer plus the glyph's click target (`queue_toggle_btn`).
+fn draw_fold(
+    v: &ChatView,
+    width: u16,
+    height: u16,
+    follow: bool,
+    copy_mode: bool,
+    tail_ms: u64,
+    queue_fold: Option<bool>,
+) -> (ratatui::buffer::Buffer, Option<Rect>) {
     let backend = TestBackend::new(width, height);
     let mut terminal = Terminal::new(backend).unwrap();
     let mut scroll = 0u32;
+    let mut queue_toggle_btn: Option<Rect> = None;
     terminal
         .draw(|f| {
             render_body(
@@ -44,10 +59,12 @@ fn draw(
                 tail_ms,
                 copy_mode,
                 None,
+                queue_fold,
+                &mut queue_toggle_btn,
             );
         })
         .unwrap();
-    terminal.backend().buffer().clone()
+    (terminal.backend().buffer().clone(), queue_toggle_btn)
 }
 
 fn full_text(buf: &ratatui::buffer::Buffer) -> String {
@@ -299,4 +316,95 @@ fn tok_cost_corner_quiet_and_follow_indicator_accent() {
         Some(theme::accent()),
         "follow indicator must keep the accent"
     );
+}
+
+// ── queue-panel fold glyph (` > ` / ` ▸ ` before the tok label) ───────────
+// Width math: "[tok cost 0]" (12) + 2 surrounding spaces = 14, + 2 for the
+// glyph and its space = 16; avail = width - 2 (borders) - 12 (right reserve).
+
+/// Expanded (`Some(false)`) paints ` > ` dim-warn directly before the tok
+/// label and registers a 3-column click target over it on the bottom border.
+#[test]
+fn queue_fold_glyph_expanded_before_tok_label_with_hit_rect() {
+    let mut v = ChatView::default();
+    v.apply(&SessionEvent::TextDelta("hi".into()));
+    v.apply(&SessionEvent::Done);
+    let (buf, btn) = draw_fold(&v, 60, 10, true, false, 0, Some(false));
+    let bottom = row_text(&buf, buf.area.bottom() - 1, buf.area.width);
+    assert!(
+        bottom.contains("\u{2570} > [tok cost 0]"),
+        "expanded glyph must sit left of the tok label; got: {bottom}"
+    );
+    assert_eq!(
+        btn,
+        Some(Rect::new(1, buf.area.bottom() - 1, 3, 1)),
+        "hit rect covers the three ` > ` columns after the left corner"
+    );
+    // The glyph cell carries the label's warn hue, dimmed.
+    let cell = buf.cell((2, buf.area.bottom() - 1)).unwrap();
+    assert_eq!(cell.symbol(), ">");
+    assert_eq!(cell.fg, theme::warn_color());
+    assert!(cell.modifier.contains(Modifier::DIM));
+}
+
+/// Folded (`Some(true)`) swaps the marker for `\u{25b8}`; the click target is
+/// the same rect.
+#[test]
+fn queue_fold_glyph_folded_marker_same_rect() {
+    let mut v = ChatView::default();
+    v.apply(&SessionEvent::TextDelta("hi".into()));
+    v.apply(&SessionEvent::Done);
+    let (buf, btn) = draw_fold(&v, 60, 10, true, false, 0, Some(true));
+    let bottom = row_text(&buf, buf.area.bottom() - 1, buf.area.width);
+    assert!(
+        bottom.contains("\u{2570} \u{25b8} [tok cost 0]"),
+        "folded marker must replace the open glyph; got: {bottom}"
+    );
+    assert_eq!(btn, Some(Rect::new(1, buf.area.bottom() - 1, 3, 1)));
+}
+
+/// `None` (nothing pending / plan mode) paints no glyph and registers no
+/// target — the pre-existing label shape is unchanged.
+#[test]
+fn queue_fold_absent_registers_no_hit_rect() {
+    let mut v = ChatView::default();
+    v.apply(&SessionEvent::TextDelta("hi".into()));
+    v.apply(&SessionEvent::Done);
+    let (buf, btn) = draw_fold(&v, 60, 10, true, false, 0, None);
+    assert!(btn.is_none());
+    let bottom = row_text(&buf, buf.area.bottom() - 1, buf.area.width);
+    assert!(
+        bottom.contains("\u{2570} [tok cost 0]") && !bottom.contains("> ["),
+        "label must keep its glyph-less shape; got: {bottom}"
+    );
+}
+
+/// The glyph widens the label by two columns: a width that fits the bare
+/// label but not the glyph drops the whole label (glyph included) and
+/// registers no target; copy mode never paints it either.
+#[test]
+fn queue_fold_dropped_with_label_when_too_narrow_or_in_copy_mode() {
+    let mut v = ChatView::default();
+    v.apply(&SessionEvent::TextDelta("hi".into()));
+    v.apply(&SessionEvent::Done);
+    let (buf, btn) = draw_fold(&v, 28, 10, true, false, 0, None);
+    assert!(btn.is_none());
+    assert!(
+        full_text(&buf).contains("[tok cost 0]"),
+        "bare label fits at 28"
+    );
+    let (buf, btn) = draw_fold(&v, 28, 10, true, false, 0, Some(false));
+    assert!(btn.is_none(), "too narrow: no click target");
+    assert!(
+        !full_text(&buf).contains("tok cost"),
+        "label with glyph is dropped as a whole at 28 and 29"
+    );
+    let (buf, btn) = draw_fold(&v, 29, 10, true, false, 0, Some(false));
+    assert!(btn.is_none() && !full_text(&buf).contains("tok cost"));
+    let (buf, btn) = draw_fold(&v, 30, 10, true, false, 0, Some(false));
+    assert!(btn.is_some(), "label with glyph fits at 30");
+    assert!(row_text(&buf, buf.area.bottom() - 1, buf.area.width).contains("> [tok cost 0]"));
+    let (buf, btn) = draw_fold(&v, 60, 10, true, true, 0, Some(false));
+    assert!(btn.is_none(), "copy mode: no glyph, no click target");
+    assert!(!full_text(&buf).contains("tok cost"));
 }

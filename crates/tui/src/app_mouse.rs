@@ -94,6 +94,19 @@ pub(crate) async fn handle_mouse(
                 }
             }
 
+            // Queue-panel fold glyph on the body's bottom border, left of the
+            // `[tok cost]` corner. Judged before the queue rows: the glyph
+            // lies on the body's border row, so the point is inside
+            // `hits.body` too. Toggles the top-level panel flag directly —
+            // live UI, not a subview, so it never routes through
+            // `collapse_view` (a focused subagent must not capture it).
+            if let Some(r) = hits.queue_toggle_btn {
+                if in_rect(r, m.column, m.row) {
+                    chat.toggle_queue_panel();
+                    return MouseOutcome::None;
+                }
+            }
+
             // ── Button-hit detection ──
             // Queue / Thinking / Subagent affordances must respond on the
             // FIRST click (no early-return guard before the toggle loop).

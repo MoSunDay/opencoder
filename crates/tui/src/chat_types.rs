@@ -303,6 +303,16 @@ pub struct ChatView {
     /// (`collapse_all_collapsible`, which never re-expands) and NEVER
     /// re-armed by `begin_turn` — it persists across turns.
     pub subagents_collapsed: bool,
+    /// Whether the queued/steer list (the `queue_panel` between the body and
+    /// the composer) is folded away. `false` (the `Default`) is the expanded
+    /// state. The fold glyph on the body block's bottom-left `[tok cost]`
+    /// corner title (`> ` expanded / `▸ ` collapsed) shows only while at
+    /// least one pending item (steer + queue) exists and plan mode is NOT
+    /// active; clicking that glyph (`queue_toggle_btn`) calls
+    /// `toggle_queue_panel`. When the pending count returns to 0 the flag
+    /// auto-rearms to expanded (`app_display::rearm_queue_fold`), so the
+    /// next arriving item is always visible. Live UI state, never persisted.
+    pub queue_collapsed: bool,
     /// The `/sidecar` Q/A panel while it is open (never inside `blocks` —
     /// see `SidecarPanel`). Cleared on exit (ESC / Ctrl+L) and on `/task`
     /// switches; `None` plus `sidecar_focus == false` is the closed state.

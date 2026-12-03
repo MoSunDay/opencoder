@@ -15,6 +15,12 @@ use super::*;
 pub(crate) struct MouseHits {
     pub jump_btn: Option<Rect>,
     pub top_btn: Option<Rect>,
+    /// Bottom-border 3-column rect over the queued/steer list's fold glyph
+    /// (` > ` / ` ▸ `) left of the `[tok cost]` corner title; clicking it
+    /// toggles `ChatView::queue_collapsed`. Registered in BOTH fold states,
+    /// only on frames where the glyph is actually painted (pending > 0, plan
+    /// mode off, label fits) — otherwise `None`.
+    pub queue_toggle_btn: Option<Rect>,
     pub body: Option<Rect>,
     /// Queue/steer panel area (Some while the panel is visible), used by the
     /// scroll-wheel handler to scroll the panel instead of the body.

@@ -81,6 +81,23 @@ pub(super) fn steer_queue_sources<'a>(
     (&chat.steer_items, queue_items)
 }
 
+/// Re-arm the queued/steer list's fold (`ChatView::queue_collapsed`): when
+/// nothing is pending in the focused scope — the steer source
+/// [`steer_queue_sources`] picks for the panel, plus the queue — the flag
+/// returns to expanded, so the next arriving item is always visible instead
+/// of staying hidden behind a stale fold. While items remain pending the
+/// user's choice stands. The only effect is the flag write.
+pub(crate) fn rearm_queue_fold(
+    chat: &mut ChatView,
+    subagent_focus: Option<usize>,
+    queue_items: &[(i64, String)],
+) {
+    let (steers, queue) = steer_queue_sources(chat, subagent_focus, queue_items);
+    if steers.len() + queue.len() == 0 {
+        chat.queue_collapsed = false;
+    }
+}
+
 /// Input is disabled only when a DONE subagent is focused (not when a running
 /// one is — the user can still steer it).
 pub(super) fn is_input_disabled(chat: &ChatView, subagent_focus: Option<usize>) -> bool {
@@ -377,6 +394,78 @@ mod tests {
         assert_eq!(
             TOP_ARROW_W as usize,
             crate::composer::str_width("    \u{2b06}    ")
+        );
+    }
+
+    // ----- rearm_queue_fold (fold re-arms once nothing is pending) -----
+
+    #[test]
+    fn rearm_resets_fold_to_expanded_when_nothing_pending() {
+        let mut chat = ChatView {
+            queue_collapsed: true,
+            ..Default::default()
+        };
+        rearm_queue_fold(&mut chat, None, &[]);
+        assert!(
+            !chat.queue_collapsed,
+            "zero pending must re-arm the panel to expanded"
+        );
+    }
+
+    #[test]
+    fn rearm_keeps_user_fold_while_items_pending() {
+        // Parent steer only.
+        let mut chat = ChatView::default();
+        chat.steer_items.push((1, "steer".into()));
+        chat.queue_collapsed = true;
+        rearm_queue_fold(&mut chat, None, &[]);
+        assert!(chat.queue_collapsed, "a pending steer keeps the fold");
+        // Queue item only: the queue counts as pending too.
+        let mut chat = ChatView {
+            queue_collapsed: true,
+            ..Default::default()
+        };
+        rearm_queue_fold(&mut chat, None, &[(7, "queued".into())]);
+        assert!(chat.queue_collapsed, "a pending queue item keeps the fold");
+        // Expanded stays expanded.
+        let mut chat = ChatView::default();
+        chat.steer_items.push((1, "steer".into()));
+        rearm_queue_fold(&mut chat, None, &[]);
+        assert!(!chat.queue_collapsed);
+    }
+
+    #[test]
+    fn rearm_follows_the_focused_subagent_scope() {
+        // Running subagent focused: the panel shows the CHILD's steers only
+        // (`steer_queue_sources`), so parent steers and queue items do not
+        // count and a stale fold re-arms.
+        let mut chat = ChatView::default();
+        chat.steer_items.push((1, "parent steer".into()));
+        chat.blocks.push(subagent_block(Some(1_000), false));
+        chat.queue_collapsed = true;
+        rearm_queue_fold(&mut chat, Some(0), &[(2, "queued".into())]);
+        assert!(
+            !chat.queue_collapsed,
+            "live child scope without steers must re-arm"
+        );
+        // A steer on the child view keeps the fold.
+        let mut chat = ChatView::default();
+        chat.steer_items.push((1, "parent steer".into()));
+        chat.blocks.push(subagent_block(Some(1_000), false));
+        if let Some(ChatBlock::Subagent { view, .. }) = chat.blocks.last_mut() {
+            view.steer_items.push((3, "child steer".into()));
+        }
+        chat.queue_collapsed = true;
+        rearm_queue_fold(&mut chat, Some(0), &[]);
+        assert!(chat.queue_collapsed, "a pending child steer keeps the fold");
+        // A DONE subagent focus falls back to the parent's lists.
+        let mut chat = ChatView::default();
+        chat.blocks.push(subagent_block(None, true));
+        chat.queue_collapsed = true;
+        rearm_queue_fold(&mut chat, Some(0), &[]);
+        assert!(
+            !chat.queue_collapsed,
+            "done focus with empty parent lists re-arms"
         );
     }
 }

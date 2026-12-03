@@ -72,6 +72,7 @@ pub(crate) fn render<B: Backend + 'static>(
     status: &str,
     steer_items: &[(i64, String)],
     queue_items: &[(i64, String)],
+    queue_collapsed: bool,
     scroll: &mut u32,
     follow: bool,
     queue_scroll: &mut u32,
@@ -159,13 +160,18 @@ pub(crate) fn render<B: Backend + 'static>(
             0
         };
         let pending = steer_items.len() + queue_items.len();
-        let queue_h = if plan_active {
+        // Folded queue panel: zero height, same as plan mode; the fold glyph
+        // on the body's bottom border keeps the fold reachable (pending > 0).
+        let queue_h = if plan_active || queue_collapsed {
             0
         } else if pending > 0 {
             pending.min(3) as u16
         } else {
             0
         };
+        // Fold glyph state for the body's `[tok cost]` corner: only while
+        // something is pending and plan mode is off; `Some(collapsed?)`.
+        let queue_fold = (!plan_active && pending > 0).then_some(queue_collapsed);
         let skill_h = if plan_active {
             0
         } else if skill_menu.is_some() {
@@ -214,6 +220,7 @@ pub(crate) fn render<B: Backend + 'static>(
         hits.live_btns.clear();
         hits.subagent_cancel_btns.clear();
         hits.keymap_btns.clear();
+        hits.queue_toggle_btn = None;
         if !plan_active {
             render_body(
                 f,
@@ -239,6 +246,8 @@ pub(crate) fn render<B: Backend + 'static>(
                 tail_ms,
                 copy_mode,
                 wrap_plan.as_ref(),
+                queue_fold,
+                &mut hits.queue_toggle_btn,
             );
             // Expose cached total_rows for scroll-wheel clamping.
             hits.total_rows = viewport.as_ref().map_or(0, |v| v.total_rows());
@@ -379,6 +388,7 @@ fn clear_chat_hits(hits: &mut MouseHits) {
     hits.body = None;
     hits.jump_btn = None;
     hits.top_btn = None;
+    hits.queue_toggle_btn = None;
     hits.queue_panel = None;
     hits.queue_total = 0;
     hits.total_rows = 0;
@@ -394,6 +404,13 @@ fn clear_chat_hits(hits: &mut MouseHits) {
     hits.keymap_btns.clear();
 }
 
+/// Render the chat body block: bordered transcript viewport with the
+/// `[tok cost]` bottom-left corner, scrollbar, follow / top-jump arrows and
+/// every clickable header's hit rect. `queue_fold` carries the queued/steer
+/// list's fold glyph state (`Some(collapsed?)` — see
+/// `theme::rounded_block_line_tok`); `queue_toggle_btn` receives the 3-column
+/// click target over that glyph on the bottom border, only while the glyph
+/// is painted.
 #[allow(clippy::too_many_arguments)]
 fn render_body(
     f: &mut Frame,
@@ -419,8 +436,11 @@ fn render_body(
     tail_ms: u64,
     copy_mode: bool,
     wrap_plan: Option<&Rc<RefCell<WrapPlan>>>,
+    queue_fold: Option<bool>,
+    queue_toggle_btn: &mut Option<Rect>,
 ) {
     *body_out = Some(area);
+    *queue_toggle_btn = None;
     // Copy mode: undecorated full-width view for terminal-native selection.
     if copy_mode {
         crate::copy_mode::render_clean(
@@ -435,7 +455,20 @@ fn render_body(
         tail_ms,
         chat.subtask_done,
         chat.subtask_total,
+        queue_fold,
     );
+    // Fold-glyph click target: the three columns over ` > ` / ` ▸ ` on the
+    // bottom border (the title starts right after the left corner). The
+    // glyph is only registered when it is actually painted — the whole
+    // bottom label, glyph included, is dropped when it does not fit.
+    if queue_fold.is_some() && theme::tok_label_fits(area.width, chat.tokens_total, true) {
+        *queue_toggle_btn = Some(Rect::new(
+            area.x.saturating_add(1),
+            area.bottom().saturating_sub(1),
+            3,
+            1,
+        ));
+    }
     let inner = block.inner(area);
     let text_w = inner.width.saturating_sub(1);
 

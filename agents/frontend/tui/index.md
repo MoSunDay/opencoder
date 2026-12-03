@@ -124,6 +124,23 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   copy 模式保留分组头（转录结构，不同于瞬态 live 区）；Ctrl+L
   （`collapse_all_collapsible`）同样收起（见
   [changelog](../../../features/changelog/2026-11-27/subagent-fold-toggle.md)）
+- `src/chat.rs` toggle_queue_panel / `theme.rs` rounded_block_line_tok·tok_label_fits /
+  `render_hits.rs` queue_toggle_btn — queued/steer 面板折叠：body 块底边左下
+  `[tok cost N]` 角标前置折叠标记（dim warn，复用 `LIVE_ROW_OPEN_PREFIX` / `GROUP_ROW_CLOSED_PREFIX`）：
+  `╰ > [tok cost N] ···╯` 展开态、`╰ ▸ [tok cost N] ···╯` 收起态。状态是**顶层**
+  `ChatView::queue_collapsed`（默认展开）：仅当 pending（steer + queue）> 0 且 plan 模式关闭时绘制
+  （`render.rs`：`queue_fold = (!plan_active && pending > 0).then_some(queue_collapsed)`），收起时
+  `queue_h = 0`（面板行 / 行按钮消失，`queue_panel` 命中清空，该行归还 body）；标记两种状态都登记
+  `MouseHits::queue_toggle_btn`——底边上覆盖 ` > ` 的 3 列矩形 `(area.x+1, area.bottom()-1, 3, 1)`，
+  仅在标记实际绘制的帧为 `Some`（每帧清理与 `clear_chat_hits` 重置）。点击（`app_mouse.rs`，在
+  `top_btn` 之后、队列行按钮之前判定）直接调 `chat.toggle_queue_panel()` 并返回 `MouseOutcome::None`：
+  作用于顶层视图而非 `collapse_view`（聚焦 subagent 时子视图的标记不动），也不加入 Ctrl+L
+  `collapse_all_collapsible`；scroll / follow / `queue_scroll` 不动。待处理数归零时
+  `app_display::rearm_queue_fold`（`app.rs` 每帧在 `compute_display` 之前调用，复用
+  `steer_queue_sources` 的聚焦语义）把标记复位为展开。终端过窄时整个左下标签连同标记一起省略且不登记
+  命中——单一决策 `theme::tok_label_fits(area_w, tokens_total, with_glyph)`（`[tok cost 0]` 口径
+  < 30 列；放得下裸标签但放不下「标记 + 标签」同样整体丢弃），copy 模式亦不画不登记（见
+  [changelog](../../../features/changelog/2026-12-02/tui-queue-fold-toggle.md)）
 - `render_hits.rs` record_subagent_cancel_hits / `render.rs` draw_subagent_cancel_btns /
   `app_mouse.rs` CancelSubagent / `subagent_cancel.rs` — running 态 subagent 行右缘覆盖右对齐的
   ` ✕ cancel ` 按钮（`SUBAGENT_CANCEL_BTN_LABEL`，宽 `SUBAGENT_CANCEL_BTN_W`＝10 格，warn 加粗，

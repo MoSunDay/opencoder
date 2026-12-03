@@ -50,6 +50,7 @@ fn draw_frame(
         "idle",
         &[],
         &[],
+        false,
         scroll,
         true,
         queue_scroll,
@@ -320,6 +321,7 @@ async fn notepad_fullscreen_hides_chat_and_clears_hits() {
         "idle",
         &[],
         &[],
+        false,
         &mut scroll,
         true,
         &mut queue_scroll,
@@ -378,4 +380,149 @@ async fn notepad_fullscreen_hides_chat_and_clears_hits() {
         !text.contains("CHATBODYMARKER"),
         "chat body must be hidden while notepad is open"
     );
+}
+
+/// The queue-panel fold glyph's click target is a chat hit-target like any
+/// other: a chat frame with a pending item registers it on the body's bottom
+/// border, and the following fullscreen takeover frame must clear it
+/// (`clear_chat_hits`) so no click on the editor's row can toggle the fold.
+#[tokio::test]
+async fn fullscreen_frame_clears_the_queue_fold_hit() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("a.txt"), "hello world").unwrap();
+    let mut np: Option<crate::notepad::NotepadView> =
+        Some(crate::notepad::NotepadView::new(d.path().to_path_buf()));
+    crate::notepad::dispatch_key(&mut np, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)).await;
+
+    let mut chat = ChatView::default();
+    chat.apply(&SessionEvent::TextDelta("CHATBODYMARKER\n".into()));
+    chat.apply(&SessionEvent::Done);
+
+    let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
+    let mut scroll = 0u32;
+    let mut queue_scroll: u32 = 0;
+    let mut hits = MouseHits::default();
+    let mut viewport: Option<ViewportCache> = None;
+    // Frame 1: one pending queue item → the glyph is painted and registered
+    // over the three ` > ` columns after the body's bottom-left corner.
+    render(
+        &mut terminal,
+        &chat,
+        "",
+        0,
+        &Line::raw("title"),
+        false,
+        0,
+        0,
+        200_000,
+        200_000,
+        "idle",
+        &[],
+        &[(1, "queued".into())],
+        false,
+        &mut scroll,
+        true,
+        &mut queue_scroll,
+        0,
+        0,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None, // agent_menu
+        &mut hits,
+        &mut viewport,
+        false,
+        false,
+        &[],
+        false,
+        None,
+        None,
+        0,
+        0,
+        true,
+        "act",
+        false,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        buffer_text(terminal.backend().buffer()).contains("> [tok cost 0]"),
+        "pending item paints the fold glyph before the tok label"
+    );
+    let btn = hits
+        .queue_toggle_btn
+        .expect("pending item registers the fold hit");
+    assert_eq!(
+        btn,
+        Rect::new(1, hits.body.unwrap().bottom() - 1, 3, 1),
+        "hit covers the three glyph columns on the body's bottom border"
+    );
+
+    // Frame 2: fullscreen notepad → the fold hit is cleared with every other
+    // chat hit-target.
+    render(
+        &mut terminal,
+        &chat,
+        "",
+        0,
+        &Line::raw("title"),
+        false,
+        0,
+        0,
+        200_000,
+        200_000,
+        "idle",
+        &[],
+        &[],
+        false,
+        &mut scroll,
+        true,
+        &mut queue_scroll,
+        0,
+        0,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None, // agent_menu
+        &mut hits,
+        &mut viewport,
+        false,
+        false,
+        &[],
+        false,
+        None,
+        None,
+        0,
+        0,
+        true,
+        "act",
+        false,
+        Some(np.as_ref().unwrap()),
+        None,
+    )
+    .unwrap();
+    assert!(
+        hits.queue_toggle_btn.is_none(),
+        "fullscreen takeover must clear the fold hit"
+    );
+    assert!(hits.body.is_none());
 }

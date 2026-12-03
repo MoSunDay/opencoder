@@ -153,6 +153,46 @@ pub fn rounded_block_line(title: &Line<'static>) -> Block<'static> {
     rounded_block_plain().title(Line::from(spans))
 }
 
+/// Right-edge reservation of the body block's bottom-left `[tok cost]`
+/// label: the follow/jump indicator ("    v    " style) plus spacing, never
+/// wider than this. Shared by [`tok_label_avail`] and the graded segment
+/// math in [`rounded_block_line_tok`].
+const TOK_LABEL_RIGHT_RESERVE: u16 = 12;
+
+/// `[tok cost N]` label text for a session-lifetime token total. Every
+/// glyph is width-1, so char count == display width.
+fn tok_label_text(tokens_total: u64) -> String {
+    format!(
+        "[tok cost {}]",
+        crate::fmt::format_tokens_cost_m(tokens_total)
+    )
+}
+
+/// Width budget of the bottom-left label: the area's inner width (minus the
+/// two side borders) minus the right-edge reservation.
+fn tok_label_avail(area_w: u16) -> u16 {
+    area_w
+        .saturating_sub(2)
+        .saturating_sub(TOK_LABEL_RIGHT_RESERVE)
+}
+
+/// Display columns the `[tok cost N]` segment occupies on the bottom border:
+/// the label plus its two surrounding spaces, plus the fold glyph and its
+/// space (2 columns) when `with_glyph`.
+fn tok_label_width(tokens_total: u64, with_glyph: bool) -> u16 {
+    tok_label_text(tokens_total).chars().count() as u16 + 2 + if with_glyph { 2 } else { 0 }
+}
+
+/// Whether the body block's bottom-left `[tok cost N]` label fits a terminal
+/// of `area_w` columns — the single "too narrow → drop the whole bottom
+/// label" decision shared by [`rounded_block_line_tok`] (which then drops
+/// the label) and the body renderer (which registers the fold glyph's click
+/// target only while the glyph is actually painted). `with_glyph` widens the
+/// budget by the `>` / `▸` fold glyph plus its space.
+pub(crate) fn tok_label_fits(area_w: u16, tokens_total: u64, with_glyph: bool) -> bool {
+    tok_label_avail(area_w) >= tok_label_width(tokens_total, with_glyph)
+}
+
 /// [`rounded_block_line`] plus a session-lifetime `[tok cost]` label, a
 /// `·`-separated `[call cost]` duration (when `turn_ms > 0`) and a
 /// `[sub x/x]` one-shot subtask badge (when `subtask_total > 0`) on the
@@ -161,14 +201,22 @@ pub fn rounded_block_line(title: &Line<'static>) -> Block<'static> {
 /// warn colour — the same as the status bar's task timer and running-spinner
 /// spans — so the accent stays reserved for the live `跟随中…` indicator
 /// and the model name, and the `·` separator nearly vanishes (muted).
-/// `area_w` guards narrow terminals with graded dropping: when the `[tok
-/// cost]` segment alone could collide with the right-bottom indicator (which
-/// reserves ~10 display columns at the right edge) the whole label is
-/// dropped; below that the visible segments shrink as a prefix of
-/// `[tok cost] · [call cost] · [sub]` — the sub badge drops first and never
-/// resurrects below a dropped call-cost segment, then the call-cost segment
-/// drops, keeping `[tok cost]`. `turn_ms == 0` omits the turn segment and
-/// `subtask_total == 0` omits the sub badge entirely.
+/// `queue_fold` adds the queued/steer list's fold glyph in front of the tok
+/// label: `Some(collapsed?)` paints `▸` (folded away) or `>` (expanded) — the
+/// first glyph of `GROUP_ROW_CLOSED_PREFIX` / `LIVE_ROW_OPEN_PREFIX`,
+/// dim-warn like the rest of the label — followed by exactly one space, so
+/// the expanded bottom line reads `╰ > [tok cost 0] ···╯`; `None` paints no
+/// glyph (the caller passes it when nothing is pending or plan mode is
+/// active).
+/// `area_w` guards narrow terminals with graded dropping, decided by
+/// [`tok_label_fits`]: when the `[tok cost]` segment (plus the glyph and its
+/// space, when present) alone could collide with the right-bottom indicator
+/// (which reserves ~10 display columns at the right edge) the whole label —
+/// glyph included — is dropped; below that the visible segments shrink as a
+/// prefix of `[tok cost] · [call cost] · [sub]` — the sub badge drops first
+/// and never resurrects below a dropped call-cost segment, then the
+/// call-cost segment drops, keeping `[tok cost]`. `turn_ms == 0` omits the
+/// turn segment and `subtask_total == 0` omits the sub badge entirely.
 /// Pure builder — no globals.
 pub fn rounded_block_line_tok(
     title: &Line<'static>,
@@ -177,12 +225,10 @@ pub fn rounded_block_line_tok(
     turn_ms: u64,
     subtask_done: u32,
     subtask_total: u32,
+    queue_fold: Option<bool>,
 ) -> Block<'static> {
     let block = rounded_block_line(title);
-    let tok = format!(
-        "[tok cost {}]",
-        crate::fmt::format_tokens_cost_m(tokens_total)
-    );
+    let tok = tok_label_text(tokens_total);
     let turn = if turn_ms > 0 {
         format!("[call cost {}]", crate::fmt::format_run_duration(turn_ms))
     } else {
@@ -193,17 +239,15 @@ pub fn rounded_block_line_tok(
     } else {
         String::new()
     };
-    // Right-edge reservation: follow/jump indicator ("    v    " style) plus
-    // spacing, never wider than this.
-    const RIGHT_RESERVE: u16 = 12;
-    let avail = area_w.saturating_sub(2).saturating_sub(RIGHT_RESERVE);
-    // `·` (U+00B7) is width-1, so char count == display width.
-    let tok_w = tok.chars().count() as u16 + 2; // surrounding spaces
-    let turn_w = turn.chars().count() as u16;
-    let sub_w = sub.chars().count() as u16;
-    if avail < tok_w {
+    let with_glyph = queue_fold.is_some();
+    if !tok_label_fits(area_w, tokens_total, with_glyph) {
         return block; // too narrow: drop the whole bottom label
     }
+    let avail = tok_label_avail(area_w);
+    // `·` (U+00B7) is width-1, so char count == display width.
+    let tok_w = tok_label_width(tokens_total, with_glyph);
+    let turn_w = turn.chars().count() as u16;
+    let sub_w = sub.chars().count() as u16;
     let show_turn = turn_ms > 0 && avail >= tok_w + turn_w;
     // Visible segments form a prefix of tok · call cost · sub: the sub badge
     // drops first and never resurrects below a dropped call-cost segment.
@@ -216,7 +260,24 @@ pub fn rounded_block_line_tok(
     // per side vs. the width math above, absorbed by the surrounding-space
     // margin.)
     let label = Style::default().fg(warn_color());
-    let mut spans = vec![Span::raw(" "), Span::styled(tok, label)];
+    let mut spans = vec![Span::raw(" ")];
+    // Fold glyph (`>` expanded / `▸` folded) dim-warn — the label's warn hue
+    // dimmed — then one space before the tok label: ` > [tok cost 0]`.
+    if let Some(collapsed) = queue_fold {
+        let glyph = if collapsed {
+            crate::chat::GROUP_ROW_CLOSED_PREFIX
+        } else {
+            crate::chat::LIVE_ROW_OPEN_PREFIX
+        };
+        spans.push(Span::styled(
+            glyph.chars().next().map(String::from).unwrap_or_default(),
+            Style::default()
+                .fg(warn_color())
+                .add_modifier(Modifier::DIM),
+        ));
+        spans.push(Span::raw(" "));
+    }
+    spans.push(Span::styled(tok, label));
     if show_turn {
         spans.push(Span::styled(" \u{00b7} ", Style::default().fg(muted())));
         spans.push(Span::styled(turn, label));

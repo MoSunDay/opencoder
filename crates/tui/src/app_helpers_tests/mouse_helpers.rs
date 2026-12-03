@@ -116,6 +116,7 @@ pub fn empty_hits(body: Rect) -> MouseHits {
     MouseHits {
         jump_btn: None,
         top_btn: None,
+        queue_toggle_btn: None,
         body: Some(body),
         queue_panel: None,
         queue_total: 0,

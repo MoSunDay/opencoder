@@ -242,6 +242,7 @@ fn full_frame_annotation_editor_copy_mode_hides_border() {
         "ready",
         &[],
         &[],
+        false,
         &mut scroll,
         true,
         &mut queue_scroll,

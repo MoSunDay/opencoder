@@ -110,6 +110,7 @@ fn full_frame_records_group_header_and_row_targets_per_state() {
             "idle",
             &[],
             &[],
+            false,
             &mut scroll,
             true,
             &mut queue_scroll,

@@ -70,6 +70,8 @@ fn draw_body(v: &ChatView, width: u16, height: u16, follow: bool) -> ratatui::bu
                 0,
                 false,
                 None,
+                None,
+                &mut None,
             );
         })
         .unwrap();

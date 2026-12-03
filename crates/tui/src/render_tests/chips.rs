@@ -162,6 +162,7 @@ fn mode_flash_chip_two_colour_only_for_definite_switch() {
             "idle",
             &[],
             &[],
+            false,
             &mut scroll,
             true,
             &mut queue_scroll,

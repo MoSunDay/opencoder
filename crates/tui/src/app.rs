@@ -154,7 +154,6 @@ pub(super) async fn run_app(
     let mut display_chat_cached: Option<ChatView> = None;
     let mut viewport: Option<crate::render_viewport::ViewportCache> = None;
     let mut hits = MouseHits::default();
-
     let mut last_size: Option<(u16, u16)> = terminal.size().ok().map(|r| (r.width, r.height));
     let mut pending_task_pick = None;
     let mut selection: crate::remote::Selection = None;
@@ -288,6 +287,7 @@ pub(super) async fn run_app(
             &mut last_clock,
             &mut task_elapsed_ms,
         );
+        app_display::rearm_queue_fold(&mut chat, subagent_focus, &queue_items);
         let app_loop::DisplayState {
             agent_name,
             display_mode,
@@ -334,6 +334,7 @@ pub(super) async fn run_app(
                     &status,
                     display_steers,
                     display_queue,
+                    chat.queue_collapsed,
                     &mut scroll,
                     follow,
                     &mut queue_scroll,

@@ -48,6 +48,7 @@ async fn render_then_click_arrow_targets_jump_view() {
             "idle",
             &[],
             &[],
+            false,
             &mut scroll,
             false, // not following -> arrow visible
             &mut queue_scroll,
@@ -137,6 +138,7 @@ async fn render_then_click_arrow_targets_jump_view() {
             "idle",
             &[],
             &[],
+            false,
             &mut scroll,
             false,
             &mut queue_scroll,

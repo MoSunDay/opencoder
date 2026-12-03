@@ -80,6 +80,7 @@ pub(super) fn full_frame(
         "idle",
         &[],
         &[],
+        false,
         &mut scroll,
         true,
         &mut queue_scroll,

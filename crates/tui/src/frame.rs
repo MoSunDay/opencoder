@@ -36,7 +36,7 @@ fn flash_status_text(mode_flash: &Option<(String, u32)>, anim_tick: u32) -> Opti
 
 /// Render the full TUI frame in one call. Extracted from `run_app`'s render
 /// block so that the plan-edit composer state, the transient mode-flash and
-/// copy-status closures, and the 30-argument `render()` invocation live in a
+/// copy-status closures, and the many-argument `render()` invocation live in a
 /// single place; the call site in `app.rs` stays a thin one-liner. The plan
 /// edit modal owns the composer (its text + cursor) when active, otherwise the
 /// normal input line is shown.
@@ -56,6 +56,7 @@ pub(crate) fn render_frame(
     status: &str,
     steer_items: &[(i64, String)],
     queue_items: &[(i64, String)],
+    queue_collapsed: bool,
     scroll: &mut u32,
     follow: bool,
     queue_scroll: &mut u32,
@@ -108,6 +109,7 @@ pub(crate) fn render_frame(
         status,
         steer_items,
         queue_items,
+        queue_collapsed,
         scroll,
         follow,
         queue_scroll,

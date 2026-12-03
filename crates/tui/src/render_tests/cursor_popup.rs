@@ -37,6 +37,7 @@ fn draw(
         "idle",
         &[],
         &[],
+        false,
         &mut scroll,
         true,
         &mut queue_scroll,

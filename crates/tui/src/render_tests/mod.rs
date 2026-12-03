@@ -37,6 +37,7 @@ mod composer;
 mod cursor;
 mod cursor_popup;
 mod live;
+mod queue_fold;
 mod queue_panel;
 mod status_bar;
 mod status_ctx;

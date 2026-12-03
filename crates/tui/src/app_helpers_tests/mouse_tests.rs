@@ -80,6 +80,7 @@ async fn jump_btn_click_works_after_recent_body_click() {
     let hits = MouseHits {
         jump_btn: Some(jump_btn_rect),
         top_btn: None,
+        queue_toggle_btn: None,
         body: Some(body),
         queue_panel: None,
         queue_total: 0,
@@ -192,6 +193,7 @@ async fn thinking_header_toggles_even_right_after_another_click() {
     let hits = MouseHits {
         jump_btn: None,
         top_btn: None,
+        queue_toggle_btn: None,
         body: Some(body),
         queue_panel: None,
         queue_total: 0,
@@ -272,6 +274,7 @@ async fn compaction_header_click_toggles_collapse() {
     let hits = MouseHits {
         jump_btn: None,
         top_btn: None,
+        queue_toggle_btn: None,
         body: Some(body),
         queue_panel: None,
         queue_total: 0,

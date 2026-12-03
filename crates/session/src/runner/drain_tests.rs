@@ -3,16 +3,23 @@
 
 use std::collections::HashMap;
 
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use super::super::steer::claim_steers;
 use super::super::{
     run_loop,
-    test_fixtures::{make_session, session_with_pending, session_with_queue},
+    test_fixtures::{
+        make_session, make_session_with_client, session_with_pending, session_with_queue,
+    },
 };
 use super::{
     claim_one_queued, drain_mode_step, drain_one_queued, has_pending_queues, idle_drain,
-    DrainModeAction, DrainOutcome, IdleAction,
+    reabsorb_tail, DrainModeAction, DrainOutcome, IdleAction,
 };
 use crate::SessionEvent;
 use opencoder_core::Role;
+use opencoder_llm::{ChatRequest, LlmEvent};
 use opencoder_store::Delivery;
 use tokio_util::sync::CancellationToken;
 
@@ -424,5 +431,351 @@ async fn drain_mode_answers_an_injected_result_before_waiting_again() {
     assert!(
         matches!(action, DrainModeAction::Proceed),
         "the injected result is answered first"
+    );
+}
+
+// ---- Steer priority: steer + queued never share one provider request ----
+
+#[tokio::test]
+async fn idle_drain_prefers_pending_steer_and_leaves_queue_pending() {
+    // One pending input per submission: with a steer AND a queued row both
+    // pending, the idle boundary must not pop the queue — the steer is
+    // claimed at the next loop top and submitted alone, and the queued row
+    // follows at the boundary AFTER the steer's turn completed.
+    let (mut session, store, _) = session_with_pending().await;
+    let action = idle_drain(&mut session, &mut |_| {}, None).await.unwrap();
+    assert!(
+        matches!(action, IdleAction::Continue),
+        "the pending steer keeps the run going (queue untouched)"
+    );
+    assert_eq!(
+        store
+            .pending_inputs(&session.id, Delivery::Queue)
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "queued row must stay pending behind the steer"
+    );
+    assert!(
+        !session
+            .messages
+            .iter()
+            .any(|m| m.role == Role::User && m.text().contains("queued")),
+        "the boundary must not record the queued input while a steer is pending"
+    );
+
+    // Steer absorbed (loop-top equivalent): the same boundary now pops the
+    // queued row.
+    let steers = claim_steers(&mut session).await;
+    assert_eq!(steers.len(), 1, "steer absorbed first");
+    let action = idle_drain(&mut session, &mut |_| {}, None).await.unwrap();
+    assert!(matches!(action, IdleAction::Continue));
+    assert!(store
+        .pending_inputs(&session.id, Delivery::Queue)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(session
+        .messages
+        .iter()
+        .any(|m| m.role == Role::User && m.text().contains("queued")));
+}
+
+#[tokio::test]
+async fn drain_mode_step_prefers_pending_steer_and_leaves_queue_pending() {
+    // Drain-mode pre-consume obeys the same priority: a steer admitted in the
+    // gap since the loop-top claim wins over the queue pop.
+    let (mut session, store, _) = session_with_pending().await;
+    let action = drain_mode_step(&mut session, &mut |_| {}, None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(action, DrainModeAction::ConsumeNext),
+        "loop back so the loop-top claim absorbs the steer"
+    );
+    assert_eq!(
+        store
+            .pending_inputs(&session.id, Delivery::Queue)
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "queued row must stay pending behind the steer"
+    );
+    assert!(!session
+        .messages
+        .iter()
+        .any(|m| m.role == Role::User && m.text().contains("queued")));
+}
+
+/// User messages carried by one provider request, in transcript order.
+fn user_texts(req: &ChatRequest) -> Vec<String> {
+    req.messages
+        .iter()
+        .filter(|m| m.role == Role::User)
+        .map(|m| m.text().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn mid_round_steer_submitted_alone_queued_followup_waits_next_turn() {
+    // Run-loop level regression: a steer admitted while the round in flight
+    // is the one that ends at the idle boundary. The boundary must NOT pop
+    // the queued row — otherwise the next request (which carries the steer)
+    // would carry the queued text too. Expected request sequence:
+    //   #1 "turn text"            (the explicit submit)
+    //   #2 … + "steer-B"          (steer alone — queued-A still pending)
+    //   #3 … + "queued-A"         (queue consumed one full turn later)
+    let (mut session, store, client) = make_session_with_client("steer-queue-one-per-turn").await;
+    let sid = session.id.clone();
+    session
+        .record(opencoder_core::Message::user("t1", "turn text"))
+        .await;
+    store
+        .admit_input(&opencoder_store::SessionInput {
+            seq: None,
+            id: "q-0".into(),
+            session_id: sid.clone(),
+            delivery: Delivery::Queue,
+            prompt: "queued-A".into(),
+            images: vec![],
+            admitted_seq: 0,
+            promoted_seq: None,
+            display_text: None,
+        })
+        .await
+        .unwrap();
+
+    // Hold round #1 in flight so the steer can be admitted mid-round,
+    // deterministically before the idle boundary runs; after the release the
+    // round completes cleanly (rounds #2/#3 fall back to the fixture default).
+    let release = Arc::new(tokio::sync::Notify::new());
+    client.queue_hang_then(
+        release.clone(),
+        vec![LlmEvent::Completed {
+            text: "ok".into(),
+            tool_calls: vec![],
+            usage: None,
+        }],
+    );
+
+    let events: Arc<std::sync::Mutex<Vec<SessionEvent>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink_events = events.clone();
+    let runner = tokio::spawn(async move {
+        let mut sink = move |e: SessionEvent| {
+            sink_events.lock().unwrap().push(e);
+        };
+        run_loop(
+            &mut session,
+            &std::collections::HashMap::new(),
+            &mut sink,
+            false,
+        )
+        .await
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while client.call_count() < 1 {
+        assert!(
+            Instant::now() < deadline,
+            "first provider call never started"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    store
+        .admit_input(&opencoder_store::SessionInput {
+            seq: None,
+            id: "s-0".into(),
+            session_id: sid,
+            delivery: Delivery::Steer,
+            prompt: "steer-B".into(),
+            images: vec![],
+            admitted_seq: 0,
+            promoted_seq: None,
+            display_text: None,
+        })
+        .await
+        .unwrap();
+    release.notify_one();
+
+    tokio::time::timeout(Duration::from_secs(10), runner)
+        .await
+        .expect("run_loop must finish")
+        .unwrap()
+        .expect("run_loop must succeed");
+
+    let reqs = client.requests();
+    assert_eq!(
+        reqs.len(),
+        3,
+        "exactly three provider rounds, got {}",
+        reqs.len()
+    );
+    // Event contract: each pending input is consumed exactly once, the steer
+    // FIRST, and the run ends with exactly one Done.
+    let seen = events.lock().unwrap().clone();
+    let find = |pred: &dyn Fn(&SessionEvent) -> bool| {
+        seen.iter()
+            .enumerate()
+            .find(|(_, e)| pred(e))
+            .map(|(i, _)| i)
+    };
+    let steer_at = find(
+        &|e| matches!(e, SessionEvent::SteerConsumed { text, .. } if text.contains("steer-B")),
+    )
+    .expect("steer consumed exactly once");
+    let queue_at = find(
+        &|e| matches!(e, SessionEvent::QueueConsumed { text, .. } if text.contains("queued-A")),
+    )
+    .expect("queued input consumed exactly once");
+    assert_eq!(
+        seen.iter()
+            .filter(|e| matches!(e, SessionEvent::SteerConsumed { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        seen.iter()
+            .filter(|e| matches!(e, SessionEvent::QueueConsumed { .. }))
+            .count(),
+        1
+    );
+    assert!(
+        steer_at < queue_at,
+        "steer must be consumed before the queued input, got {seen:?}"
+    );
+    assert!(
+        find(&|e| matches!(e, SessionEvent::Done)).is_some(),
+        "run must end with Done, got {seen:?}"
+    );
+
+    let r0 = user_texts(&reqs[0]);
+    let r1 = user_texts(&reqs[1]);
+    let r2 = user_texts(&reqs[2]);
+    assert!(
+        r0.iter().any(|t| t.contains("turn text")),
+        "request #1 carries the explicit submit, got {r0:?}"
+    );
+    assert!(
+        r1.iter().any(|t| t.contains("steer-B")) && !r1.iter().any(|t| t.contains("queued-A")),
+        "request #2 carries the steer ALONE — the queued row must wait, got {r1:?}"
+    );
+    assert!(
+        r2.iter().any(|t| t.contains("queued-A")),
+        "request #3 carries the queued follow-up after the steer's turn, got {r2:?}"
+    );
+}
+
+#[tokio::test]
+async fn bare_command_steer_ends_run_queue_waits_for_reabsorb_tail() {
+    // Combination sequence: a bare control-command steer ("/act" on a plan
+    // session) plus a queued prompt. The boundary applies the mode switch
+    // and ends the run with Done WITHOUT popping the queue; entry's
+    // reabsorb_tail then consumes the queued row as its own (single) turn.
+    let (mut session, store, client) =
+        make_session_with_client("steer-bare-cmd-queue-reabsorb").await;
+    let sid = session.id.clone();
+    crate::control_cmd::apply(
+        &mut session,
+        &crate::control_cmd::ControlCmd::SwitchAgent("plan".into()),
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    for (id, delivery, prompt) in [
+        ("s-0", Delivery::Steer, "/act"),
+        ("q-0", Delivery::Queue, "queued-A"),
+    ] {
+        store
+            .admit_input(&opencoder_store::SessionInput {
+                seq: None,
+                id: id.into(),
+                session_id: sid.clone(),
+                delivery,
+                prompt: prompt.into(),
+                images: vec![],
+                admitted_seq: 0,
+                promoted_seq: None,
+                display_text: None,
+            })
+            .await
+            .unwrap();
+    }
+
+    let events: Arc<std::sync::Mutex<Vec<SessionEvent>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink_events = events.clone();
+    let mut sink = move |e: SessionEvent| {
+        sink_events.lock().unwrap().push(e);
+    };
+    // First run: absorbs the bare-command steer batch and stops (Done).
+    run_loop(&mut session, &HashMap::new(), &mut sink, true)
+        .await
+        .unwrap();
+    assert_eq!(session.agent.name, "act", "mode switched inline");
+    assert_eq!(
+        store
+            .pending_inputs(&sid, Delivery::Queue)
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "the queued row must NOT be popped by the bare-command boundary"
+    );
+    assert_eq!(
+        client.call_count(),
+        0,
+        "a bare-command steer batch fires no LLM call"
+    );
+
+    // Entry's bounded re-absorb: the queued row becomes its own turn.
+    reabsorb_tail(&mut session, &HashMap::new(), &mut sink)
+        .await
+        .unwrap();
+
+    assert!(store
+        .pending_inputs(&sid, Delivery::Queue)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        client.call_count(),
+        1,
+        "the queued row drives exactly one provider round, got {}",
+        client.call_count()
+    );
+    let r0 = user_texts(&client.requests()[0]);
+    assert!(
+        r0.iter().any(|t| t.contains("queued-A")) && !r0.iter().any(|t| t.contains("/act")),
+        "request carries the queued text only — the bare command never leaks, got {r0:?}"
+    );
+    let seen = events.lock().unwrap().clone();
+    let steer_at = seen
+        .iter()
+        .position(|e| matches!(e, SessionEvent::SteerConsumed { .. }))
+        .expect("steer consumed");
+    let queue_at = seen
+        .iter()
+        .position(|e| matches!(e, SessionEvent::QueueConsumed { .. }))
+        .expect("queued input consumed");
+    assert!(
+        steer_at < queue_at,
+        "steer consumption precedes queue consumption, got {seen:?}"
+    );
+    assert!(
+        seen.iter()
+            .any(|e| matches!(e, SessionEvent::AgentSwitch(a) if a == "act")),
+        "AgentSwitch(act) emitted at the boundary, got {seen:?}"
+    );
+    // Two runs = two terminal Dones: the bare-command boundary ends the
+    // first run, the reabsorb run ends after answering the queued row.
+    assert_eq!(
+        seen.iter()
+            .filter(|e| matches!(e, SessionEvent::Done))
+            .count(),
+        2,
+        "one Done per run (boundary + reabsorb), got {seen:?}"
     );
 }

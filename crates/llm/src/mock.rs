@@ -11,10 +11,14 @@ use tokio::sync::mpsc;
 use crate::{ChatRequest, ChatStream, LlmEvent};
 
 /// One queued `chat_stream` response. `Hang` parks the stream on an external
-/// `Notify` so tests can hold an in-flight LLM call open deterministically.
+/// `Notify` so tests can hold an in-flight LLM call open deterministically;
+/// `HangThen` does the same but replays events (typically one `Completed`)
+/// after the release, so the round finishes cleanly once the test admits its
+/// mid-flight input.
 enum ScriptEntry {
     Events(Vec<LlmEvent>),
     Hang(Arc<tokio::sync::Notify>),
+    HangThen(Arc<tokio::sync::Notify>, Vec<LlmEvent>),
 }
 
 /// Dimension of every vector produced by the mock embedder. `pub` so upper
@@ -102,6 +106,17 @@ impl MockChatClient {
             .push_back(ScriptEntry::Hang(notify));
     }
 
+    /// Hold the next `chat_stream` call silent until `notify` fires, then
+    /// replay `events` and close the stream (a clean completion). Lets a test
+    /// admit input while a round is provably in flight and still let that
+    /// round end with a normal completion.
+    pub fn queue_hang_then(&self, notify: Arc<tokio::sync::Notify>, events: Vec<LlmEvent>) {
+        self.scripts
+            .lock()
+            .unwrap()
+            .push_back(ScriptEntry::HangThen(notify, events));
+    }
+
     /// Events returned when no queued script remains. Useful for long loops.
     pub fn with_default(self, events: Vec<LlmEvent>) -> Self {
         *self.default.lock().unwrap() = Some(events);
@@ -155,6 +170,15 @@ impl ChatStream for MockChatClient {
                     // Zero events: once released, dropping `tx` closes the
                     // channel and the consumer sees end-of-stream.
                     notify.notified().await;
+                }
+                ScriptEntry::HangThen(notify, events) => {
+                    notify.notified().await;
+                    for ev in events {
+                        tokio::task::yield_now().await;
+                        if tx.send(ev).await.is_err() {
+                            break;
+                        }
+                    }
                 }
             }
         });
@@ -220,6 +244,42 @@ mod tests {
 
         // The hang entry is consumed exactly once; the queue is now empty.
         assert!(mock.chat_stream(req()).is_err());
+    }
+
+    #[tokio::test]
+    async fn queue_hang_then_holds_silent_replays_events_after_release() {
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let mock = MockChatClient::new();
+        mock.queue_hang_then(
+            notify.clone(),
+            vec![LlmEvent::Completed {
+                text: "late".into(),
+                tool_calls: vec![],
+                usage: None,
+            }],
+        );
+
+        let mut rx = mock
+            .chat_stream(req())
+            .expect("hang-then must open a stream");
+
+        // Silent while held.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+
+        notify.notify_one();
+        let ev = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("event must arrive after release")
+            .expect("stream must not close before the replayed event");
+        assert!(matches!(ev, LlmEvent::Completed { ref text, .. } if text == "late"));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .expect("stream must end after the replay")
+                .is_none(),
+            "stream closes after replaying the events"
+        );
     }
 
     // ---- deterministic embeddings ----

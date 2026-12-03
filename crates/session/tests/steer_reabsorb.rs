@@ -20,20 +20,25 @@
 //! poll but before the outer re-check) is sub-microsecond and cannot be hit
 //! reliably with sleeps. Instead we wrap the real `TursoStore` in a
 //! [`DelayedSteerStore`] that *hides* pending steers from the first
-//! `HIDE_UNTIL` (2) `pending_inputs(Delivery::Steer)` calls, then delegates
+//! `HIDE_UNTIL` (3 — every steer poll inside one `run_loop` pass)
+//! `pending_inputs(Delivery::Steer)` calls, then delegates
 //! transparently. The steer row is genuinely persisted (so it can be promoted
 //! later) — only its visibility is gated.
 //!
-//! Call trace during the first `run_loop` (drain_mode = false):
+//! Call trace during the first `run_loop` (drain_mode = false). The idle
+//! boundary polls steers twice since the steer-priority fix: the entry
+//! probe of `idle_drain` (claim the boundary's steer alone before touching
+//! the queue) and the Empty-arm late peek.
 //!   1. turn-boundary `claim_steers`  → pending_inputs #0 (hidden → empty)
-//!   2. idle-boundary `has_pending_steers` → pending_inputs #1 (hidden → Done)
+//!   2. idle-boundary `idle_drain` entry probe → pending_inputs #1 (hidden)
+//!   3. idle Empty-arm late peek → pending_inputs #2 (hidden → Done)
 //!
 //! Then P1-4's outer loop:
 //!
-//!   3. `has_pending_steers` → pending_inputs #2 (REVEALED → steer found!)
-//!   4. re-run `run_loop(true)`: `claim_steers` promotes it → `SteerConsumed`
-//!   5. follow-up LLM turn ("after-steer") → idle → Done
-//!   6. second outer re-check → empty → exits
+//!   4. `has_pending_steers` → pending_inputs #3 (REVEALED → steer found!)
+//!   5. re-run `run_loop(true)`: `claim_steers` promotes it → `SteerConsumed`
+//!   6. follow-up LLM turn ("after-steer") → idle → Done
+//!   7. second outer re-check → empty → exits
 //!
 //! Without P1-4 the function returns after step 2 and the steer stays stranded
 //! (SteerConsumed never emitted, row still pending, "after-steer" never
@@ -55,9 +60,11 @@ use opencoder_store::{
 
 const SID: &str = "reabsorb-sess";
 /// Number of leading `pending_inputs(Steer)` calls that see an empty set.
-/// Equals the two Steer polls inside the first `run_loop` invocation:
-/// `claim_steers` (turn boundary) + `has_pending_steers` (idle boundary).
-const HIDE_UNTIL: u32 = 2;
+/// Three steer polls happen inside one single-turn pass: `claim_steers`
+/// (turn boundary) + `idle_drain` entry probe + Empty-arm late peek. Hiding
+/// all three forces the reveal onto P1-4's outer re-check, which is exactly
+/// what this test gates.
+const HIDE_UNTIL: u32 = 3;
 
 fn config() -> Config {
     Config {

@@ -187,6 +187,17 @@ pub(super) async fn idle_drain(
     on_event: &mut (dyn FnMut(SessionEvent) + Send),
     steer_epoch: Option<u64>,
 ) -> Result<IdleAction> {
+    // Steer priority, at most one pending input per provider request: a
+    // steer pending at this boundary is claimed at the top of the next loop
+    // iteration and submitted ALONE. Popping a queued input here would
+    // record its User message NOW, so the very next request — the one that
+    // carries the steer — would carry the queued text too, merging two
+    // admitted inputs into one submission. The queued row stays pending and
+    // is consumed at the next idle boundary, after the steer's turn has
+    // completed.
+    if has_pending_steers(session).await {
+        return Ok(IdleAction::Continue);
+    }
     match drain_one_queued(session, on_event).await? {
         DrainOutcome::Prompt => Ok(IdleAction::Continue),
         DrainOutcome::ControlCmd => Ok(IdleAction::SkipLlm),
@@ -250,6 +261,13 @@ pub(super) async fn drain_mode_step(
     on_event: &mut (dyn FnMut(SessionEvent) + Send),
     steer_epoch: Option<u64>,
 ) -> Result<DrainModeAction> {
+    // Steer priority (same rule as `idle_drain`): a steer admitted in the
+    // gap since the loop-top `claim_steers` must be absorbed before any
+    // queue pop, so the steer and the popped item never share one provider
+    // request.
+    if has_pending_steers(session).await {
+        return Ok(DrainModeAction::ConsumeNext);
+    }
     match drain_one_queued(session, on_event).await? {
         DrainOutcome::Prompt => Ok(DrainModeAction::Proceed),
         DrainOutcome::ControlCmd => Ok(DrainModeAction::ConsumeNext),

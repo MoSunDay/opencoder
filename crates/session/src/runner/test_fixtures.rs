@@ -13,22 +13,22 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{SessionState, SharedCancel};
 
-pub(super) fn mock_client() -> Arc<dyn ChatStream> {
-    Arc::new(
-        MockChatClient::new().with_default(vec![LlmEvent::Completed {
-            text: "ok".into(),
-            tool_calls: vec![],
-            usage: None,
-        }]),
-    )
-}
-
 /// Open an in-memory store, seed the session row, and build a SessionState
 /// wired to it and flagged `session_created` (the row exists, so persistence
 /// paths that skip fresh sessions -- e.g. `persist_agent` -- must write).
 /// Shared by all queue/drain test setups. The caller attaches a turn_cancel
 /// token and seeds inputs as needed.
 pub(super) async fn make_session(id: &str) -> (SessionState, Arc<dyn Store>) {
+    let (session, store, _client) = make_session_with_client(id).await;
+    (session, store)
+}
+
+/// Like [`make_session`] but also returns the typed mock client handle so
+/// run-loop level tests can script hangs and assert on the provider requests
+/// (which inputs rode which request).
+pub(super) async fn make_session_with_client(
+    id: &str,
+) -> (SessionState, Arc<dyn Store>, Arc<MockChatClient>) {
     let store: Arc<dyn Store> = Arc::new(TursoStore::open_memory().await.unwrap());
     store
         .create_session(&opencoder_store::SessionMeta {
@@ -56,10 +56,18 @@ pub(super) async fn make_session(id: &str) -> (SessionState, Arc<dyn Store>) {
         model: "m/g".into(),
         ..Default::default()
     };
-    let session = SessionState::new(id, agent, config, mock_client(), std::env::temp_dir())
+    let client = Arc::new(
+        MockChatClient::new().with_default(vec![LlmEvent::Completed {
+            text: "ok".into(),
+            tool_calls: vec![],
+            usage: None,
+        }]),
+    );
+    let stream: Arc<dyn ChatStream> = client.clone();
+    let session = SessionState::new(id, agent, config, stream, std::env::temp_dir())
         .with_store(store.clone())
         .mark_session_created();
-    (session, store)
+    (session, store, client)
 }
 
 /// Build a SessionState wired to an in-memory store that already has one

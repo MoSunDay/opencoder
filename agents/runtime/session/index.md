@@ -56,14 +56,19 @@ Commit: 0abfe0c77
   逐 server MCP 冷启动等待；复合输入与 ClearContext 仍取全量）、
   [drain.rs](../../../crates/session/src/runner/drain.rs) 队列消费与空闲出口 `IdleAction` /
   `DrainModeAction`（`WaitBackground`：仍有未投递后台结果时停驻而非 `Done`；drain 模式下
-  「转录以 User 结尾即刚注入的结果」优先于等待，先作答再等待）。
+  「转录以 User 结尾即刚注入的结果」优先于等待，先作答再等待；**steer 优先于队列、每次提交
+  至多吸收一条待处理输入**：`idle_drain` / `drain_mode_step` 在 pop 队列前先探测 pending
+  steer，有则直接把控制权交回循环顶的 `claim_steers` 单独提交，队列行留到 steer 轮结束后的
+  下一个空闲边界再消费——否则被 pop 的队列文本会与下一轮吸收的 steer 挤进同一个 provider
+  请求，见
+  [changelog](../../../features/changelog/2026-12-02/steer-priority-one-pending-input-per-submission.md)）。
   `task` 工具（[tools/task.rs](../../../crates/session/src/tools/task.rs)）的 `background` 布尔参数
   （`core/json::prop_bool`）：由 harness 控制路由，未设置 / false / 非 bool 一律前台内联——
   批内并发执行、run 等本批全部 subagent 返回后才继续（无自动「批量→后台」路由）；
   显式 true 时 `execute.rs` 走 `background_dispatch`，调用立即返回「已在后台启动」的
   tool_result，父 run 继续；run 空闲时等待全部后台结果
   （见 [changelog](../../../features/changelog/2026-12-01/background-subagent-delivery.md)、
-  [内联默认 + 通知正文只含结果](../../../features/changelog/2026-12-02/task-inline-default-and-background-notification-body.md)）;
+  [内联默认 + 通知正文只含结果](../../../features/changelog/2026-12-02/task-inline-default-and-background-notification-body.md)）；
   `task_result` 回读工具（[tools/task_result.rs](../../../crates/session/src/tools/task_result.rs)）：
   父转录只留截断头、全文落 `subagent_tasks`（DB 唯一事实源），截断通知携带 `task_id` + offset，
   `task_result(task_id, offset, limit)` 以 `read` 同款窗口语义（行号 / tab / 5000 token 预算 /

@@ -15,7 +15,9 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::LoopFlow;
-use crate::app_helpers::{collapse_view, start_turn, worker_dead, MouseOutcome};
+use crate::app_helpers::{
+    MouseOutcome, collapse_view, outcome_repaints_body, start_turn, worker_dead,
+};
 use crate::chat::ChatView;
 use crate::theme;
 use std::sync::Arc;
@@ -28,7 +30,7 @@ use crate::command::SlashAction;
 use crate::local_cmd;
 use crate::model_menu::ModelMenu;
 use crate::worker::{
-    gate_compact, gate_config_menu, gate_switch, CompactGate, ConfigMenuGate, SwitchGate, UiCmd,
+    CompactGate, ConfigMenuGate, SwitchGate, UiCmd, gate_compact, gate_config_menu, gate_switch,
 };
 
 /// Which agent-switch command triggered the dispatch. Parameterizes the
@@ -423,6 +425,13 @@ pub(crate) async fn steer_submit_after_mouse(
 /// running child's hard-cancel token and marks its row done right away, so
 /// the button vanishes with the running state instead of waiting for the
 /// real `SubagentEnd{cancelled}` frame. `None` does nothing.
+///
+/// Both clicks of the cancel confirm repaint the row's button (armed label
+/// on the first, no button on the second) and that label is painted from
+/// the loop's CACHED display copy, which otherwise re-caches only on the
+/// 333 ms body ticker — so each sets `body_refresh_pending` on the click
+/// itself and the very next frame shows the new label (the rule lives in
+/// `app_mouse::outcome_repaints_body`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn after_mouse_outcome(
     outcome: MouseOutcome,
@@ -437,7 +446,11 @@ pub(crate) async fn after_mouse_outcome(
     turn_cancel: &std::sync::Arc<std::sync::Mutex<CancellationToken>>,
     mode_flash: &mut Option<(String, u32)>,
     anim_tick: u32,
+    body_refresh_pending: &mut bool,
 ) {
+    if outcome_repaints_body(&outcome) {
+        *body_refresh_pending = true;
+    }
     match outcome {
         MouseOutcome::None => {}
         MouseOutcome::SteerSubmit => {

@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 use crate::app_helpers::{start_turn, worker_dead};
 use crate::cache_salt_menu::CacheSaltMenu;
 use crate::chat::ChatView;
-use crate::command::{handle_command_key, CommandMenu, CommandOutcome};
+use crate::command::{CommandMenu, CommandOutcome, handle_command_key};
 use crate::keymap_menu::KeymapMenu;
 use crate::model_menu::ModelMenu;
 use crate::task::TaskPicker;
@@ -47,7 +47,7 @@ pub(crate) enum LoopFlow {
 /// title composer it relies on (extracted to keep this file within the
 /// iteration line cap). Re-exported so `app.rs` / tests keep the
 /// `app_loop::compute_display` path.
-pub(crate) use crate::app::app_display::{compute_display, DisplayState};
+pub(crate) use crate::app::app_display::{DisplayState, compute_display};
 // Test-only path stability: in-file test modules keep `super::body_is_top_level`.
 #[cfg(test)]
 pub(crate) use crate::app::app_display::body_is_top_level;
@@ -749,8 +749,8 @@ mod app_loop_actions;
 #[cfg(test)]
 pub(crate) use app_loop_actions::steer_submit_after_mouse;
 pub(crate) use app_loop_actions::{
-    after_mouse_outcome, append_subtask_result, cancel_running_turn, dispatch_mode_switch,
-    dispatch_slash_action, ModeSwitch,
+    ModeSwitch, after_mouse_outcome, append_subtask_result, cancel_running_turn,
+    dispatch_mode_switch, dispatch_slash_action,
 };
 
 /// Armed clear-context guard (fire / key / tick), split out of

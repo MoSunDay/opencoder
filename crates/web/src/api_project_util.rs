@@ -9,9 +9,9 @@ use axum::response::Response;
 use opencoder_project::Deps;
 use serde_json::Value;
 
+use crate::AppState;
 use crate::api::error_503;
 pub(crate) use crate::api::{error_400, error_404, error_409, error_500};
-use crate::AppState;
 
 /// Every `/api/project` handler starts here. An uninitialized
 /// `ProjectService` (an `AppState` built without `init`) answers 503 so the

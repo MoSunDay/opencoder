@@ -20,7 +20,7 @@ use opencoder_store::{
     SessionEventRecord, SessionFilter, SessionInput, SessionListItem, SessionMeta, SessionPatch,
     Store, SubagentTaskRecord, TodoEventRecord, TodoItemRecord, TodoWorkflowRecord, TursoStore,
 };
-use opencoder_todos::{types::*, Runtime};
+use opencoder_todos::{Runtime, types::*};
 use tokio_util::sync::CancellationToken;
 
 /// A delegating store whose `get_todo_workflow` FAILS once the workflow row
@@ -109,8 +109,14 @@ impl Store for ProbeFailingStore {
     async fn create_subagent_task(&self, r: &SubagentTaskRecord) -> Result<()> {
         self.inner.create_subagent_task(r).await
     }
-    async fn complete_subagent_task(&self, id: &str, res: &str, ok: bool) -> Result<()> {
-        self.inner.complete_subagent_task(id, res, ok).await
+    async fn complete_subagent_task(
+        &self,
+        parent: &str,
+        id: &str,
+        res: &str,
+        ok: bool,
+    ) -> Result<()> {
+        self.inner.complete_subagent_task(parent, id, res, ok).await
     }
     async fn list_subagent_tasks(&self, pid: &str) -> Result<Vec<SubagentTaskRecord>> {
         self.inner.list_subagent_tasks(pid).await
@@ -118,8 +124,8 @@ impl Store for ProbeFailingStore {
     async fn get_subagent_task(&self, id: &str) -> Result<Option<SubagentTaskRecord>> {
         self.inner.get_subagent_task(id).await
     }
-    async fn cancel_subagent_task(&self, id: &str) -> Result<()> {
-        self.inner.cancel_subagent_task(id).await
+    async fn cancel_subagent_task(&self, parent: &str, id: &str) -> Result<()> {
+        self.inner.cancel_subagent_task(parent, id).await
     }
     async fn create_todo_workflow(
         &self,

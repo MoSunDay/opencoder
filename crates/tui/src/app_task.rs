@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
-use opencoder_core::{resolve_agent, Config};
+use opencoder_core::{Config, resolve_agent};
 use opencoder_llm::ChatStream;
 use opencoder_session::{SessionState, SharedCancel};
 use opencoder_store::{Delivery, Store, SubagentStatus};
@@ -15,14 +15,14 @@ use ratatui::text::{Line, Span};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use crate::TuiOpts;
 use crate::app_helpers::sys_tokens_for;
 use crate::chat::ChatView;
 use crate::task::TaskPicker;
 use crate::theme;
 use crate::worker::{
-    gate_clear_all, rebind_session, spawn_task, ChildRuntimeHandles, ClearAllGate, UiCmd, UiEvent,
+    ChildRuntimeHandles, ClearAllGate, UiCmd, UiEvent, gate_clear_all, rebind_session, spawn_task,
 };
-use crate::TuiOpts;
 
 /// Runtime and display state produced by a fully prepared task switch.
 ///

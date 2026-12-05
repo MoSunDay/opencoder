@@ -9,6 +9,12 @@
 //!    `ResetCancel` preamble.
 //! 2. While a turn is running, the busy gate refuses with the busy flash
 //!    and sends nothing.
+//!
+//! Every path here that reaches a fire (`dispatch_popup` for `/act` and
+//! `/plan`, the clear-context guard's helpers) registers a `sys_tokens_bg`
+//! request in the process-wide shared slot, so the helpers hold
+//! `test_slot_guard()`: a parallel slot-shape test could otherwise clear the
+//! slot (or push a newer entry) between the request and an assertion.
 
 use super::super::*;
 use crate::chat::ChatBlock;
@@ -18,6 +24,7 @@ use opencoder_store::TursoStore;
 
 mod act_clear;
 mod act_clear_busy;
+mod act_clear_fire_estimate;
 
 /// Build a CommandMenu filtered to the given query.
 fn menu_for(query: &str) -> Option<CommandMenu> {
@@ -47,6 +54,9 @@ fn drain_cmd(cmd_rx: &mut mpsc::Receiver<UiCmd>) -> UiCmd {
 }
 
 /// Shared harness: dispatch the popup's highlighted command with Enter.
+/// Holds `test_slot_guard()` for the whole dispatch: a `/act` or `/plan`
+/// popup fires the mode switch, which requests the `[tok cost]` estimate in
+/// the shared slot (see the module docs).
 #[allow(clippy::too_many_arguments)]
 async fn dispatch_popup(
     command_menu: &mut Option<CommandMenu>,
@@ -61,6 +71,7 @@ async fn dispatch_popup(
     Option<(String, u32)>,
     Vec<String>,
 ) {
+    let _slot = crate::sys_tokens_bg::test_slot_guard().lock().await;
     let store: Arc<dyn Store> = Arc::new(TursoStore::open_memory().await.unwrap());
     let mut running = running;
     let mut follow = true;

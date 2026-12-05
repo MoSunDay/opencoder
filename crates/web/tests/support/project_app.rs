@@ -11,11 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::http::StatusCode;
 use axum::Router;
+use axum::http::StatusCode;
 use opencoder_llm::{ChatStream, CompletedToolCall, LlmEvent, MockChatClient};
 use opencoder_store::{ProjectStore, Store, TursoStore};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::authed_req;
 use tower::ServiceExt;

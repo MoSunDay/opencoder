@@ -1,8 +1,8 @@
 use std::{path::Path, sync::Arc};
 
-use opencoder_core::{resolve_agent, Config, ConfigMode, ModeConfig, ModesConfig};
+use opencoder_core::{Config, ConfigMode, ModeConfig, ModesConfig, resolve_agent};
 use opencoder_llm::{ChatStream, MockChatClient};
-use opencoder_session::{model::effective_config_for, resume, SessionState};
+use opencoder_session::{SessionState, model::effective_config_for, resume};
 use opencoder_store::{SessionMeta, SessionModelOverrides, Store, TursoStore};
 
 use crate::app_helpers::{
@@ -262,9 +262,11 @@ async fn deferred_reapply_writes_only_when_the_pending_persist_runs() {
     .with_store(fresh_store.clone());
     assert!(reapply_session_model_deferred(&mut fresh, &explicit).is_none());
     assert_eq!(fresh.effective_model(), "cli/model");
-    assert!(fresh_store
-        .get_session("tui-lazy-deferred")
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        fresh_store
+            .get_session("tui-lazy-deferred")
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

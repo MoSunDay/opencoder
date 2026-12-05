@@ -14,7 +14,7 @@
 //! reused through `super::*`.
 
 use super::*;
-use opencoder_store::{export_bundle, import_bundle, Delivery, SessionInput};
+use opencoder_store::{Delivery, SessionInput, export_bundle, import_bundle};
 
 /// A pending input row as the composer admits it (store assigns the seqs).
 fn input(session: &str, id: &str, delivery: Delivery) -> SessionInput {

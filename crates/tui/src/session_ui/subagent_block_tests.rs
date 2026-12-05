@@ -157,7 +157,13 @@ impl opencoder_store::Store for EmptyChildStore {
     ) -> anyhow::Result<()> {
         unimplemented!()
     }
-    async fn complete_subagent_task(&self, _: &str, _: &str, _: bool) -> anyhow::Result<()> {
+    async fn complete_subagent_task(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: bool,
+    ) -> anyhow::Result<()> {
         unimplemented!()
     }
     async fn list_subagent_tasks(
@@ -172,7 +178,7 @@ impl opencoder_store::Store for EmptyChildStore {
     ) -> anyhow::Result<Option<opencoder_store::SubagentTaskRecord>> {
         unimplemented!()
     }
-    async fn cancel_subagent_task(&self, _: &str) -> anyhow::Result<()> {
+    async fn cancel_subagent_task(&self, _: &str, _: &str) -> anyhow::Result<()> {
         unimplemented!()
     }
 }
@@ -182,7 +188,7 @@ pub(super) fn task_record(
     result: Option<&str>,
     ok: Option<bool>,
 ) -> SubagentTaskRecord {
-        SubagentTaskRecord {
+    SubagentTaskRecord {
         task_id: "task-1".into(),
         name: None,
         parent_session_id: "parent".into(),

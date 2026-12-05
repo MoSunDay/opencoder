@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use crate::TuiOpts;
 use crate::cache_salt_menu::CacheSaltMenu;
 use crate::chat::ChatView;
 use crate::command::CommandMenu;
-use crate::key_handler::{handle_key, KeyAction};
+use crate::key_handler::{KeyAction, handle_key};
 use crate::menu::SkillMenu;
 use crate::model_menu::ModelMenu;
 use crate::queue_admitter;
@@ -22,7 +23,6 @@ use crate::skill_persist::{act_plan_highlight, initial_skill_state};
 use crate::task::TaskPicker;
 use crate::terminal::consume_modifier_or_release;
 use crate::worker::{UiCmd, UiEvent};
-use crate::TuiOpts;
 #[path = "app_bootstrap.rs"]
 mod app_bootstrap;
 #[path = "app_display.rs"]
@@ -701,8 +701,8 @@ pub(super) async fn run_app(
                         )
                         .await;
                         app_loop::after_mouse_outcome(
-                            outcome, &cmd_tx, &mut cancel, &mut turn_gen, subagent_focus, &mut running,
-                            &mut chat, &mut follow, &child_runtime, &turn_cancel, &mut mode_flash, anim_tick,
+                            outcome, &cmd_tx, &mut cancel, &mut turn_gen, subagent_focus, &mut running, &mut chat,
+                            &mut follow, &child_runtime, &turn_cancel, &mut mode_flash, anim_tick, &mut body_refresh_pending,
                         ).await;
                         dirty = true;
                     }

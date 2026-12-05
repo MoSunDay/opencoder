@@ -14,8 +14,8 @@ use super::super::{
     },
 };
 use super::{
-    claim_one_queued, drain_mode_step, drain_one_queued, has_pending_queues, idle_drain,
-    reabsorb_tail, DrainModeAction, DrainOutcome, IdleAction,
+    DrainModeAction, DrainOutcome, IdleAction, claim_one_queued, drain_mode_step, drain_one_queued,
+    has_pending_queues, idle_drain, reabsorb_tail,
 };
 use crate::SessionEvent;
 use opencoder_core::Role;
@@ -189,15 +189,19 @@ async fn idle_drain_consumes_pending_queue() {
     let (mut session, store, _) = session_with_queue(&["late-msg"]).await;
     let action = idle_drain(&mut session, &mut |_| {}, None).await.unwrap();
     assert!(matches!(action, IdleAction::Continue));
-    assert!(store
-        .pending_inputs(&session.id, Delivery::Queue)
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(session
-        .messages
-        .iter()
-        .any(|m| m.role == Role::User && m.text().contains("late-msg")));
+    assert!(
+        store
+            .pending_inputs(&session.id, Delivery::Queue)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        session
+            .messages
+            .iter()
+            .any(|m| m.role == Role::User && m.text().contains("late-msg"))
+    );
 }
 
 #[tokio::test]
@@ -218,11 +222,13 @@ async fn claim_one_queued_completes_under_hard_cancel() {
     let (seq, input) = claim_one_queued(&mut session, &mut |_| {}).await.unwrap();
     assert_eq!(input.prompt, "survives-cancel");
     assert!(seq > 0);
-    assert!(store
-        .pending_inputs(&session.id, Delivery::Queue)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        store
+            .pending_inputs(&session.id, Delivery::Queue)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 // ---- Hard-cancel guards (cancel fired after claim must not apply items) ----
@@ -367,10 +373,12 @@ async fn steer_batch_hard_cancel_unpromotes_remaining_mode_cmd() {
         1,
         "only the first steer is consumed, got {events:?}"
     );
-    assert!(session
-        .messages
-        .iter()
-        .any(|m| m.role == Role::User && m.text().contains("hello")));
+    assert!(
+        session
+            .messages
+            .iter()
+            .any(|m| m.role == Role::User && m.text().contains("hello"))
+    );
     // …the second stays pending for the next explicit run.
     let pending = store
         .pending_inputs(&session.id, Delivery::Steer)
@@ -471,15 +479,19 @@ async fn idle_drain_prefers_pending_steer_and_leaves_queue_pending() {
     assert_eq!(steers.len(), 1, "steer absorbed first");
     let action = idle_drain(&mut session, &mut |_| {}, None).await.unwrap();
     assert!(matches!(action, IdleAction::Continue));
-    assert!(store
-        .pending_inputs(&session.id, Delivery::Queue)
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(session
-        .messages
-        .iter()
-        .any(|m| m.role == Role::User && m.text().contains("queued")));
+    assert!(
+        store
+            .pending_inputs(&session.id, Delivery::Queue)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        session
+            .messages
+            .iter()
+            .any(|m| m.role == Role::User && m.text().contains("queued"))
+    );
 }
 
 #[tokio::test]
@@ -503,10 +515,12 @@ async fn drain_mode_step_prefers_pending_steer_and_leaves_queue_pending() {
         1,
         "queued row must stay pending behind the steer"
     );
-    assert!(!session
-        .messages
-        .iter()
-        .any(|m| m.role == Role::User && m.text().contains("queued")));
+    assert!(
+        !session
+            .messages
+            .iter()
+            .any(|m| m.role == Role::User && m.text().contains("queued"))
+    );
 }
 
 /// User messages carried by one provider request, in transcript order.
@@ -735,11 +749,13 @@ async fn bare_command_steer_ends_run_queue_waits_for_reabsorb_tail() {
         .await
         .unwrap();
 
-    assert!(store
-        .pending_inputs(&sid, Delivery::Queue)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        store
+            .pending_inputs(&sid, Delivery::Queue)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         client.call_count(),
         1,

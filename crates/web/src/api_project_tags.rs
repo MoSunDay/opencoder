@@ -1,14 +1,14 @@
 //! Global, project and initiative tag catalog; same handlers on both HTTP surfaces.
 use crate::{
-    api_project_util::{error_400, error_404, error_409, require_deps},
     AppState,
+    api_project_util::{error_400, error_404, error_409, require_deps},
 };
 use axum::{
+    Json,
     extract::{Path, Query, State},
     response::{IntoResponse, Response},
-    Json,
 };
-use opencoder_store::project::{tags::TagError, ProjectTag};
+use opencoder_store::project::{ProjectTag, tags::TagError};
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -75,7 +75,7 @@ async fn validate_body(
         _ => {
             return Err(Box::new(error_400(
                 "tag scope must be global, project or initiative",
-            )))
+            )));
         }
     };
     match exists {

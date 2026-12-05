@@ -4,10 +4,10 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -15,13 +15,13 @@ use opencoder_core::message::now_ms;
 use opencoder_team::fs_store;
 use opencoder_team::layout;
 use opencoder_team::types::{
-    TopicMeta, FINISH_CANCELLED, FINISH_ERROR, TOPIC_EXECUTING, TOPIC_FINISHED,
+    FINISH_CANCELLED, FINISH_ERROR, TOPIC_EXECUTING, TOPIC_FINISHED, TopicMeta,
 };
 use opencoder_team::validate_team_name;
 
+use crate::AppState;
 use crate::api::{error_400, error_404, error_409, error_500};
 use crate::team_hub::spawn_topic_runtime;
-use crate::AppState;
 
 // ── topics ────────────────────────────────────────────────────────────────
 

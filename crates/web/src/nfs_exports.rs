@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 
 use opencoder_agents::{
-    nfs_status, spawn_nfs_server, NfsServerHandle, NfsServerOpts, NfsServerStatus,
+    NfsServerHandle, NfsServerOpts, NfsServerStatus, nfs_status, spawn_nfs_server,
 };
 
 /// Key of the agents-root export (`/api/agents/nfs`).
@@ -143,12 +143,14 @@ mod tests {
                 // A concurrent lifecycle operation holds the shared registry lock.
                 // Status must wait, not falsely report the live export as stopped.
                 let guard = EXPORTS.lock().await;
-                assert!(tokio::time::timeout(
-                    std::time::Duration::from_millis(10),
-                    status("test-export")
-                )
-                .await
-                .is_err());
+                assert!(
+                    tokio::time::timeout(
+                        std::time::Duration::from_millis(10),
+                        status("test-export")
+                    )
+                    .await
+                    .is_err()
+                );
                 drop(guard);
                 assert!(status("test-export").await.running);
 

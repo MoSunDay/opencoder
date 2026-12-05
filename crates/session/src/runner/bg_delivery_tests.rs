@@ -9,14 +9,14 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use opencoder_core::config::CompactionConfig;
-use opencoder_core::{resolve_agent, Config, Message, ToolOutput};
+use opencoder_core::{Config, Message, ToolOutput, resolve_agent};
 use opencoder_llm::{ChatStream, LlmEvent, MockChatClient, RequestPurpose};
 
 use super::super::bg::{BackgroundDone, Incoming};
 use super::super::compact_step::TurnGuards;
 use super::deliver_pending;
-use crate::runner::SessionEvent;
 use crate::SessionState;
+use crate::runner::SessionEvent;
 
 fn text_done(text: &str) -> LlmEvent {
     LlmEvent::Completed {

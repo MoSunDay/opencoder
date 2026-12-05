@@ -144,14 +144,22 @@ macro_rules! store_implementation_1 {
 
         }).await
     }
-    async fn complete_subagent_task(&self, task_id: &str, result: &str, ok: bool) -> Result<()> {
+    async fn complete_subagent_task(
+        &self,
+        parent_session_id: &str,
+        task_id: &str,
+        result: &str,
+        ok: bool,
+    ) -> Result<()> {
+        let parent_session_id = parent_session_id.to_owned();
         let task_id = task_id.to_owned();
         let result = result.to_owned();
         self.db.write(move |conn| async move {
+            let parent_session_id = parent_session_id.as_str();
             let task_id = task_id.as_str();
             let result = result.as_str();
 
-        subagent_tasks::complete(&conn, task_id, result, ok).await
+        subagent_tasks::complete(&conn, parent_session_id, task_id, result, ok).await
 
         }).await
     }
@@ -167,6 +175,33 @@ macro_rules! store_implementation_1 {
 
         }).await
     }
+    async fn list_subagent_task_meta(
+        &self,
+        parent_session_id: &str,
+    ) -> Result<Vec<SubagentTaskRecord>> {
+        let parent_session_id = parent_session_id.to_owned();
+        self.db.read(move |conn| async move {
+            let parent_session_id = parent_session_id.as_str();
+
+        subagent_tasks::list_meta(&conn, parent_session_id).await
+
+        }).await
+    }
+    async fn get_subagent_task_in_parent(
+        &self,
+        parent_session_id: &str,
+        task_id: &str,
+    ) -> Result<Option<SubagentTaskRecord>> {
+        let parent_session_id = parent_session_id.to_owned();
+        let task_id = task_id.to_owned();
+        self.db.read(move |conn| async move {
+            let parent_session_id = parent_session_id.as_str();
+            let task_id = task_id.as_str();
+
+        subagent_tasks::get_in_parent(&conn, parent_session_id, task_id).await
+
+        }).await
+    }
     async fn get_subagent_task(&self, task_id: &str) -> Result<Option<SubagentTaskRecord>> {
         let task_id = task_id.to_owned();
         self.db.read(move |conn| async move {
@@ -176,12 +211,14 @@ macro_rules! store_implementation_1 {
 
         }).await
     }
-    async fn cancel_subagent_task(&self, task_id: &str) -> Result<()> {
+    async fn cancel_subagent_task(&self, parent_session_id: &str, task_id: &str) -> Result<()> {
+        let parent_session_id = parent_session_id.to_owned();
         let task_id = task_id.to_owned();
         self.db.write(move |conn| async move {
+            let parent_session_id = parent_session_id.as_str();
             let task_id = task_id.as_str();
 
-        subagent_tasks::cancel(&conn, task_id).await
+        subagent_tasks::cancel(&conn, parent_session_id, task_id).await
 
         }).await
     }

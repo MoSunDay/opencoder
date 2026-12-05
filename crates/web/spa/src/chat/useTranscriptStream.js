@@ -2,8 +2,9 @@
 import { useCallback } from 'react';
 import { apiGet } from '../api.js';
 import { openStream } from '../sse.js';
-import { emptyStream, ensurePendingEcho, reduceFrame, resyncState, snapshotTurns, usageFromMessages } from '../reduce.js';
+import { carrySubagentLive, emptyStream, ensurePendingEcho, reduceFrame, resyncState, snapshotTurns, usageFromMessages } from '../reduce.js';
 import { err } from '../notice.js';
+import { appliedNotice } from './modelNotice.js';
 import { completionState } from './stream/completion.js';
 
 /// Best-effort read of a session's subagent task records (GET
@@ -22,12 +23,16 @@ export async function subagentTasksOf(sid) {
   }
 }
 
-export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, onNotice, selectionRef }) {
+export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, onNotice, selectionRef, onAgentSwitched }) {
   /// Normalize the transcript from the store once a run reaches `done` —
   /// mirrors the vanilla frontend's done → loadTranscript(). Kept best-effort:
   /// if the fetch fails or returns nothing we keep the streamed turns. The
   /// subagent records ride along (read in parallel) so the rebuilt transcript
-  /// keeps its 🤖 blocks instead of collapsing them into flat task rows.
+  /// keeps its 🤖 blocks instead of collapsing them into flat task rows, and
+  /// the live fold state of each block (child events / usage) travels across
+  /// the rebuild by id (carrySubagentLive) so an expanded block never blanks.
+  /// The live turns are read INSIDE the functional update — the latest state
+  /// at the moment the rebuild lands, not the caller's render-time copy.
   const reloadAfterDone = useCallback(async (sid) => {
     const owner = selectionRef.current.node;
     const current = () => aliveRef.current && selectionRef.current.node === owner && selectionRef.current.dialog === sid;
@@ -50,7 +55,7 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
             // in the snapshot nor re-pushed. The functional update reads the
             // LIVE pendingEcho; on the done path it is already null and the
             // snapshot itself carries the echo → no-op, behavior unchanged.
-            turns: ensurePendingEcho(snapshot.turns, s.pendingEcho, { dropEcho: snapshot.compactedPrompt }),
+            turns: ensurePendingEcho(carrySubagentLive(snapshot.turns, s.turns), s.pendingEcho, { dropEcho: snapshot.compactedPrompt }),
             usage: usageFromMessages(msgs),
           };
         });
@@ -101,13 +106,19 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
           const detail = await apiGet('/api/executions/' + encodeURIComponent(sessionId), { signal });
           if (!current()) return;
           let snapshot;
+          let subagents;
           try {
-            snapshot = await apiGet('/api/sessions/' + encodeURIComponent(sessionId), { signal });
+            // The subagent records ride along (best-effort, never rejects) so
+            // the completion rebuild keeps its 🤖 blocks like the done reload.
+            [snapshot, subagents] = await Promise.all([
+              apiGet('/api/sessions/' + encodeURIComponent(sessionId), { signal }),
+              subagentTasksOf(sessionId),
+            ]);
           } catch (error) {
             // Startup failures can have an execution receipt but no session.
             if (!detail.error && !['error', 'cancelled', 'interrupted'].includes(detail.execution?.status)) throw error;
           }
-          if (current()) setStream((s) => completionState(s, detail, snapshot));
+          if (current()) setStream((s) => completionState(s, detail, snapshot, subagents));
         } catch (error) {
           if (current()) setStream((s) => ({ ...s, status: 'error', error: '读取执行结果失败: ' + error.message }));
         } finally {
@@ -118,6 +129,15 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
         if (!current()) return;
         setConnecting(false);
         setStream((s) => reduceFrame(s, f, Date.now()));
+        // Live-only applied receipts (runner model_switch.rs): transient toast,
+        // never a transcript marker (reduce.js default arm keeps state untouched).
+        const n = appliedNotice(f);
+        if (n && onNotice) onNotice(n);
+        // A steer-admitted /agent switch echoes agent_switched mid-run — keep the
+        // toolbar's agent readout current (QueuePanel plan hiding reads it).
+        if (f && f.event === 'agent_switched' && f.data && f.data.agent && onAgentSwitched) {
+          onAgentSwitched(String(f.data.agent));
+        }
         // A consumed input frees a QueuePanel row — pull-only refresh.
         if (f && (f.event === 'queue_consumed' || f.event === 'steer_consumed')) {
           setQueueVersion((v) => v + 1);
@@ -166,14 +186,19 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
           if (!current()) {
             return null;
           }
-          setStream((s) => resyncState({
-            messages: (j && j.messages) || [],
-            meta: j && j.meta,
-            draining: !!(j && j.draining),
-            headSeq: head,
-            pendingEcho: s.pendingEcho,
-            subagents,
-          }));
+          setStream((s) => {
+            const next = resyncState({
+              messages: (j && j.messages) || [],
+              meta: j && j.meta,
+              draining: !!(j && j.draining),
+              headSeq: head,
+              pendingEcho: s.pendingEcho,
+              subagents,
+            });
+            // Same rebuild contract as the done reload: a 🤖 block the live
+            // fold already filled keeps its child events across the rebuild.
+            return { ...next, turns: carrySubagentLive(next.turns, s.turns) };
+          });
           return head;
         } catch {
           return null;
@@ -183,7 +208,7 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
     // Cancelling a subscription also invalidates its pending snapshot reads,
     // including when a newer stream belongs to the same session and node.
     streamRef.current = controller;
-  }, [onNotice, reloadAfterDone, selectionRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, streamRef]);
+  }, [onNotice, onAgentSwitched, reloadAfterDone, selectionRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, streamRef]);
 
   /// seq head → authenticated /events stream (prompt + 压缩 share the open path).
   /// `after` is the pre-POST seq head owned by the caller; when omitted we

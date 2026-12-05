@@ -25,8 +25,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{SessionEvent, SessionState, SharedCancel};
 
-use super::execute::fmt_dur;
 use super::SubagentSink;
+use super::execute::fmt_dur;
 
 /// Which interrupt/timeout signal won the Phase-1 race against a running
 /// subagent. Determines the grace-drain behaviour and the synthesized error
@@ -39,7 +39,8 @@ pub(crate) enum TaskSignal {
 
 /// Arc-only snapshot of what the supervisor needs while the child future is
 /// alive: the store and the three child registries (grace-expiry fallback),
-/// the parent's two interrupt tokens (Phase-1 arms) and the deadlines.
+/// the parent's two interrupt tokens (Phase-1 arms), its session id (half of
+/// the task-write identity) and the deadlines.
 pub(crate) struct SuperviseCtx {
     pub store: Option<Arc<dyn Store>>,
     pub child_cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
@@ -48,6 +49,10 @@ pub(crate) struct SuperviseCtx {
     pub parent_cancel: Option<CancellationToken>,
     pub parent_turn_cancel: Option<SharedCancel>,
     pub call_id: String,
+    /// The owning session's id: every task write is keyed by the identity
+    /// pair `(parent_session_id, task_id)`, so a task id another session
+    /// reused can never be touched from here.
+    pub parent_id: String,
     pub task_dur: Duration,
     pub drain: Duration,
 }
@@ -63,6 +68,7 @@ impl SuperviseCtx {
             parent_cancel: session.cancel.clone(),
             parent_turn_cancel: session.turn_cancel.clone(),
             call_id: call_id.to_string(),
+            parent_id: session.id.clone(),
             task_dur: session.config.task_timeout(),
             drain: session.config.subagent_drain(),
         }
@@ -109,6 +115,7 @@ pub(crate) async fn supervise<'a, S: SubagentSink>(
         parent_cancel,
         parent_turn_cancel,
         call_id,
+        parent_id,
         task_dur,
         drain,
     } = ctx;
@@ -181,7 +188,7 @@ pub(crate) async fn supervise<'a, S: SubagentSink>(
             // reality, and surface the timeout error to the parent.
             if matches!(signal, TaskSignal::Timeout) {
                 if let Some(store) = &store {
-                    let _ = store.cancel_subagent_task(&call_id).await;
+                    let _ = store.cancel_subagent_task(&parent_id, &call_id).await;
                 }
                 return ToolOutput::err(timeout_message(task_dur));
             }
@@ -197,6 +204,7 @@ pub(crate) async fn supervise<'a, S: SubagentSink>(
                 child_turn_cancels,
                 child_steer_gates,
                 sink,
+                &parent_id,
                 &call_id,
             )
             .await;
@@ -222,16 +230,18 @@ fn timeout_message(task_dur: Duration) -> String {
 /// remove the stale registry entries (keyed by call_id, so they are harmless
 /// but pruning keeps the maps tidy), and emit a terminal SubagentEnd so the UI
 /// clears the subagent panel. The caller synthesizes the ToolOutput message.
+/// `parent_id` completes the task's identity pair for the store write.
 pub(crate) async fn force_cancel_subagent<S: SubagentSink>(
     store: Option<Arc<dyn Store>>,
     child_cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
     child_turn_cancels: Arc<Mutex<HashMap<String, SharedCancel>>>,
     child_steer_gates: Arc<Mutex<HashMap<String, Arc<crate::SubagentSteerGate>>>>,
     sink: &S,
+    parent_id: &str,
     call_id: &str,
 ) {
     if let Some(store) = &store {
-        let _ = store.cancel_subagent_task(call_id).await;
+        let _ = store.cancel_subagent_task(parent_id, call_id).await;
     }
     if let Ok(mut map) = child_cancels.lock() {
         map.remove(call_id);

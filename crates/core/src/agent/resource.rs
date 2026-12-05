@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::meta::{agents_dir, read_agent_meta, MAX_NAME_LEN};
+use super::meta::{MAX_NAME_LEN, agents_dir, read_agent_meta};
 
 /// Category tokens (used everywhere: pool dirs, helpers, REST later).
 pub const AGENT_CATEGORIES: [&str; 4] = ["prompts", "skills", "tools", "memory"];
@@ -200,7 +200,7 @@ pub fn tools_paths(scope: crate::config::ToolsScope, agent: Option<&str>) -> Vec
 mod tests {
     use super::*;
     use crate::agent::meta::tests::OVERRIDE_LOCK;
-    use crate::agent::meta::{set_agents_dir_override, AgentMeta, AgentRefs};
+    use crate::agent::meta::{AgentMeta, AgentRefs, set_agents_dir_override};
     use crate::config::ToolsScope;
 
     /// Point the agents root at a fresh tempdir under the shared override

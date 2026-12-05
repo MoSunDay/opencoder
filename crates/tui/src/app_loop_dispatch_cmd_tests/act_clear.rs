@@ -77,19 +77,11 @@ async fn press_confirm_key(
     (cmd_rx, admit_rx)
 }
 
-/// Fire an armed guard through `fire_clear_confirm` with the usual loop
-/// state, `chat` / `running` as given. Returns the flow, post-fire `running`,
-/// the cmd/admit receivers, the flash, the body-refresh flag and the history
-/// — the observable outcome of a fire. The fire registers a `sys_tokens_bg`
-/// request in the process-wide shared slot, so the whole helper holds
-/// `test_slot_guard()`: a concurrent slot-shape test could otherwise clear
-/// the slot or make this push the newest entry mid-assertion.
-#[allow(clippy::type_complexity)]
-async fn fire_armed(
-    cc: crate::clear_confirm::ClearConfirm,
-    chat: &mut ChatView,
-    running: bool,
-) -> (
+/// What a fire leaves behind for a test to inspect: the flow, post-fire
+/// `running`, the cmd/admit receivers, the flash, the body-refresh flag,
+/// the history and the `[tok cost]` slot as the fire itself left it (before
+/// the ticker lands the deferred estimate).
+type FireOutcome = (
     LoopFlow,
     bool,
     mpsc::Receiver<UiCmd>,
@@ -97,8 +89,32 @@ async fn fire_armed(
     Option<(String, u32)>,
     bool,
     Vec<String>,
-) {
+    u64,
+);
+
+/// Fire an armed guard through `fire_clear_confirm` with the usual loop
+/// state, `chat` / `running` as given. The fire registers a `sys_tokens_bg`
+/// request in the process-wide shared slot, so the whole helper holds
+/// `test_slot_guard()`: a concurrent slot-shape test could otherwise clear
+/// the slot or make this push the newest entry mid-assertion. A test that
+/// must keep the slot pinned across its own waits holds the guard itself
+/// and calls [`fire_armed_locked`].
+async fn fire_armed(
+    cc: crate::clear_confirm::ClearConfirm,
+    chat: &mut ChatView,
+    running: bool,
+) -> FireOutcome {
     let _slot = crate::sys_tokens_bg::test_slot_guard().lock().await;
+    fire_armed_locked(cc, chat, running).await
+}
+
+/// [`fire_armed`] without taking the slot guard: the caller already holds
+/// `test_slot_guard()` (the guard is not reentrant — never call both).
+pub(super) async fn fire_armed_locked(
+    cc: crate::clear_confirm::ClearConfirm,
+    chat: &mut ChatView,
+    running: bool,
+) -> FireOutcome {
     let mut running = running;
     let mut follow = false;
     let mut sys_tokens = 0u64;
@@ -143,6 +159,7 @@ async fn fire_armed(
         mode_flash,
         body_pending,
         history,
+        sys_tokens,
     )
 }
 
@@ -266,7 +283,7 @@ async fn fired_guard_submits_canonical_prompt_when_idle() {
         agent: "plan".into(),
         ..Default::default()
     };
-    let (flow, running, mut cmd_rx, mut admit_rx, _, body_pending, history) = fire_armed(
+    let (flow, running, mut cmd_rx, mut admit_rx, _, body_pending, history, _) = fire_armed(
         crate::clear_confirm::arm(Some("finish the summary".into()), None),
         &mut chat,
         false,
@@ -331,7 +348,7 @@ async fn expired_guard_refuses_when_running() {
     };
     let mut confirm = None;
     arm_idle_plan(&mut confirm, &mut chat);
-    let (flow, running, mut cmd_rx, mut admit_rx, mode_flash, _, markers) =
+    let (flow, running, mut cmd_rx, mut admit_rx, mode_flash, _, markers, _) =
         fire_armed(confirm.take().unwrap(), &mut chat, true).await;
     assert!(matches!(flow, LoopFlow::Proceed));
     assert!(running, "the in-flight turn stays untouched");
@@ -369,7 +386,7 @@ async fn fire_recheck_refuses_when_mode_left_plan_while_armed() {
     let mut confirm = None;
     arm_idle_plan(&mut confirm, &mut chat);
     chat.agent = "act".into(); // the mode moved on while armed
-    let (flow, running, mut cmd_rx, _, mode_flash, _, history) =
+    let (flow, running, mut cmd_rx, _, mode_flash, _, history, _) =
         fire_armed(confirm.take().unwrap(), &mut chat, false).await;
     assert!(matches!(flow, LoopFlow::Proceed));
     assert!(!running, "a refused fire must not start a turn");
@@ -460,8 +477,8 @@ async fn manual_confirm_while_running_refuses_without_interrupt() {
 /// `control_cmd_string`, and the compound tail survives `head_rest`.
 #[test]
 fn backtab_and_typed_clear_context_are_one_path() {
-    use crate::clear_confirm::{head_rest, CLEAR_CONTEXT_CMD};
-    use crate::command::{control_cmd_string, parse, SlashAction};
+    use crate::clear_confirm::{CLEAR_CONTEXT_CMD, head_rest};
+    use crate::command::{SlashAction, control_cmd_string, parse};
 
     // Every spelling the UI can produce parses to the same action.
     assert_eq!(parse(CLEAR_CONTEXT_CMD), Some(SlashAction::ClearContext));

@@ -7,12 +7,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use opencoder_core::{resolve_agent, Config};
+use opencoder_core::{Config, resolve_agent};
 use opencoder_llm::ChatStream;
 use opencoder_session::{ResumeRepairs, SessionState};
 use opencoder_store::Store;
 use ratatui::backend::CrosstermBackend;
 
+use crate::TuiOpts;
 use crate::app_helpers::{
     open_store, preferred_explicit_model, reapply_session_model_deferred, resume_hint,
     spawn_model_persist,
@@ -20,7 +21,6 @@ use crate::app_helpers::{
 use crate::copy_wrap::{WrapAwareBackend, WrapPlan};
 use crate::render::Term;
 use crate::terminal::TerminalGuard;
-use crate::TuiOpts;
 
 /// Apply the process-level model before constructing either the client or a
 /// resumed session. Keeping this as a small seam lets bootstrap tests exercise
@@ -426,7 +426,7 @@ pub(super) async fn finish(
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_cli_model, finish, SHUTDOWN_WORKER_TIMEOUT};
+    use super::{SHUTDOWN_WORKER_TIMEOUT, apply_cli_model, finish};
 
     #[test]
     fn cli_model_precedes_every_configured_mode() {

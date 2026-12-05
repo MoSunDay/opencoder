@@ -5,14 +5,14 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde_json::json;
 
-use crate::api_project_util::{error_400, error_500, map_start_err, require_deps};
 use crate::AppState;
+use crate::api_project_util::{error_400, error_500, map_start_err, require_deps};
 
 /// GET /api/project/overview — full goal → initiative → todo tree plus the
 /// initiative-less backlog, built by the service.

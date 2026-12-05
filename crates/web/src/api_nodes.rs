@@ -7,10 +7,10 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::connect_info::ConnectInfo;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde_json::json;
 
 use opencoder_core::node_protocol::{
@@ -19,11 +19,11 @@ use opencoder_core::node_protocol::{
 };
 use opencoder_store::EventKind;
 
-use crate::api::{error_400, error_404, error_500};
-use crate::api_nodes_ops::{emit_closure, ClosureEvent};
-use crate::control_state::HEARTBEAT_CONTROL_BATCH;
-use crate::nodes_state::{compute_status, STALE_AFTER_MS};
 use crate::AppState;
+use crate::api::{error_400, error_404, error_500};
+use crate::api_nodes_ops::{ClosureEvent, emit_closure};
+use crate::control_state::HEARTBEAT_CONTROL_BATCH;
+use crate::nodes_state::{STALE_AFTER_MS, compute_status};
 
 /// GET /api/nodes — fleet registry view.
 ///

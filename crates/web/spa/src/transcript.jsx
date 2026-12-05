@@ -23,7 +23,11 @@
 //   subagent → placement start, variant borderless, 🤖 fold block with
 //            status tag + child replay drill-in (subagentBlock.jsx); its
 //            header shows the shared disclosure glyph (❯ / ▸) and ALL
-//            subagent blocks of the transcript open / close together
+//            subagent blocks of the transcript open / close together.
+//            Every 🤖 block (standalone bubble or absorbed part) is keyed
+//            by its tool-call id (bubbleItems.js subagentKey), so a done
+//            rebuild that re-folds the list never remounts an open block
+//            and its drill-in modal stays bound to the same subagent
 // Assistant Say stays visible at the Turn level — never folded into Steps.
 // Collapse-all: Ctrl/Cmd+L (window keydown) or the `⤒ 收起` link bumps an
 // epoch key on Bubble.List, remounting every bubble so the uncontrolled
@@ -33,6 +37,11 @@
 // here — not inside the remounted bubbles — and handed to every subagent
 // block through SubagentFoldContext: any subagent header toggles all of
 // them; the default is closed (▸).
+// Cancel pass-through: chat.jsx hands `sessionId` + `onNotice` and the view
+// wraps its content in SubagentCancelContext (subagentBlock.jsx) so a running
+// 🤖 block can show its `[✕ cancel]` link; every other caller passes neither,
+// the provider carries null and no link renders anywhere (drill-in child
+// view, execution replays).
 // UsageFooter / StatusTag (moved from render.jsx verbatim in spirit) stay
 // below the list; the empty-state hint keeps the old wording contract.
 
@@ -40,13 +49,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Bubble } from '@ant-design/x';
 import { RobotOutlined, UserOutlined } from '@ant-design/icons';
 import { Avatar, Collapse, Empty, Tag, Typography } from 'antd';
-import { isEmptyTranscript, itemsFromTurns, usageLine } from './bubbleItems.js';
+import { isEmptyTranscript, itemsFromTurns, subagentKey, usageLine } from './bubbleItems.js';
 import { disclosureIcon, SayStreamingContext, sayStreamingOf, StepsContent, StreamingSay, ThinkContent, ToolContent, TurnLiveRegion } from './stepsBlock.jsx';
 import { compactionHeader } from './transcript/compaction.js';
 import { sayPresentation } from './transcript/markdown.js';
 import { AssistantText, TextRows } from './transcript/text.jsx';
 import { Markdown } from './project/markdown.jsx';
-import { SubagentContent } from './subagentBlock.jsx';
+import { SubagentCancelContext, SubagentContent } from './subagentBlock.jsx';
 import { SubagentFoldContext } from './subagentFold.js';
 import { MONO_VAR } from './ui/mono.js';
 
@@ -130,7 +139,7 @@ function AssistantTurnContent({ turn }) {
       {/* The subagent section sits ABOVE the pair (never inside the Say):
           header row and Say body stay contiguous, like the TUI. */}
       {lead.map((part, index) => (
-        <div key={'subagent:' + index} style={{ marginBottom: 8 }}>
+        <div key={subagentKey(part, index)} style={{ marginBottom: 8 }}>
           <SubagentContent turn={part} />
         </div>
       ))}
@@ -145,7 +154,7 @@ function AssistantTurnContent({ turn }) {
               return <ThinkContent key={'think:' + index} turn={part} />;
             }
             if (part.kind === 'subagent') {
-              return <SubagentContent key={'subagent:' + index} turn={part} />;
+              return <SubagentContent key={subagentKey(part, index)} turn={part} />;
             }
             if (part.kind === 'sys') {
               // Absorbed retry/status row (bubbleItems): render as the centered
@@ -323,7 +332,7 @@ export function EmptyHint({ text }) {
   return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text} style={{ marginBlock: 24 }} />;
 }
 
-export function TranscriptView({ turns, usage, status, error, emptyText, active = true, autoScroll = true, sayStreaming = false }) {
+export function TranscriptView({ turns, usage, status, error, emptyText, active = true, autoScroll = true, sayStreaming = false, sessionId, onNotice }) {
   const empty = isEmptyTranscript(turns, usage);
   // Collapse-all epoch: Ctrl/Cmd+L (or the ⤒ link) bumps the key on
   // Bubble.List, remounting every bubble so the uncontrolled Collapses
@@ -352,35 +361,38 @@ export function TranscriptView({ turns, usage, status, error, emptyText, active 
     return () => window.removeEventListener('keydown', onKey);
   }, [collapseAll, active]);
   const fold = useMemo(() => ({ open: subagentsOpen, toggle: () => setSubagentsOpen((v) => !v) }), [subagentsOpen]);
+  // Cancel context pass-through (header): null without a session → no link.
   return (
-    <div>
-      {empty ? (
-        <EmptyHint text={emptyText || '暂无消息'} />
-      ) : (
-        <>
-          <div style={{ textAlign: 'right' }}>
-            <Typography.Link
-              onClick={collapseAll}
-              type="secondary"
-              style={{ fontFamily: MONO_VAR, fontSize: 12 }}
-            >
-              ⤒ 收起
-            </Typography.Link>
-          </div>
-          <SubagentFoldContext.Provider value={fold}>
-            {/* `sayStreaming` (a Say is streaming below the list): every
-                running ladder retires with the live region until the Say
-                seals — TUI chat_flatten.rs parity. A ladder left with zero
-                rows drops its (empty) bubble too (itemsFromTurns). */}
-            <SayStreamingContext.Provider value={sayStreaming === true}>
-              <Bubble.List key={epoch} items={itemsFromTurns(turns, sayStreaming)} role={BUBBLE_ROLES} autoScroll={autoScroll} />
-            </SayStreamingContext.Provider>
-          </SubagentFoldContext.Provider>
-        </>
-      )}
-      <UsageFooter usage={usage} />
-      <StatusTag status={status} error={error} />
-    </div>
+    <SubagentCancelContext.Provider value={sessionId ? { sessionId, onNotice } : null}>
+      <div>
+        {empty ? (
+          <EmptyHint text={emptyText || '暂无消息'} />
+        ) : (
+          <>
+            <div style={{ textAlign: 'right' }}>
+              <Typography.Link
+                onClick={collapseAll}
+                type="secondary"
+                style={{ fontFamily: MONO_VAR, fontSize: 12 }}
+              >
+                ⤒ 收起
+              </Typography.Link>
+            </div>
+            <SubagentFoldContext.Provider value={fold}>
+              {/* `sayStreaming` (a Say is streaming below the list): every
+                  running ladder retires with the live region until the Say
+                  seals — TUI chat_flatten.rs parity. A ladder left with zero
+                  rows drops its (empty) bubble too (itemsFromTurns). */}
+              <SayStreamingContext.Provider value={sayStreaming === true}>
+                <Bubble.List key={epoch} items={itemsFromTurns(turns, sayStreaming)} role={BUBBLE_ROLES} autoScroll={autoScroll} />
+              </SayStreamingContext.Provider>
+            </SubagentFoldContext.Provider>
+          </>
+        )}
+        <UsageFooter usage={usage} />
+        <StatusTag status={status} error={error} />
+      </div>
+    </SubagentCancelContext.Provider>
   );
 }
 

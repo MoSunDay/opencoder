@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 // QueuePanel DOM smoke: pending steer + queue rows render from the two
 // inputs endpoints, 删除 hits DELETE /inputs/:seq, the queue-only ↑/↓ hit
-// POST /inputs/reorder with the {a,b} seq pair. api.js is module-mocked
-// (same pattern as sse.test.js) — no signing, no network.
+// POST /inputs/reorder with the {a,b} seq pair, `›` (立即吸收) hits
+// POST /steer and maps the `action` to a notice (ok / info, err on refusal),
+// planActive folds the panel away and rows going 0 → N pop it open (TUI
+// rearm_queue_fold parity). api.js is module-mocked (same pattern as
+// sse.test.js) — no signing, no network.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -134,5 +137,82 @@ describe('QueuePanel', () => {
     apiGetMock.mockResolvedValue({});
     render(<QueuePanel sessionId="s1" refreshSignal={0} />);
     expect(await screen.findByText('暂无待处理输入')).toBeTruthy();
+  });
+
+  it('hides the whole panel in plan mode (TUI queue fold)', async () => {
+    const { container } = render(<QueuePanel sessionId="s1" refreshSignal={0} planActive />);
+    await act(async () => {});
+    expect(container.textContent).toBe('');
+  });
+
+  it('`›` posts /steer and maps a started drain to a success notice, then refreshes', async () => {
+    apiPostMock.mockResolvedValue({ ok: true, action: 'started' });
+    const onNotice = vi.fn();
+    render(<QueuePanel sessionId="s1" refreshSignal={0} onNotice={onNotice} />);
+    await screen.findByText('steer one');
+    const callsBefore = apiGetMock.mock.calls.length;
+    fireEvent.click(screen.getByLabelText('立即吸收'));
+    await waitFor(() => {
+      expect(apiPostMock).toHaveBeenCalledWith('/api/sessions/s1/steer');
+    });
+    expect(onNotice).toHaveBeenCalledTimes(1);
+    expect(onNotice.mock.calls[0][0]).toEqual({ type: 'success', text: '已启动排空，将立即消费待处理输入' });
+    // The click never toggled the fold underneath the button.
+    expect(screen.getByText('收起 ▾')).toBeTruthy();
+    expect(screen.getByText('steer one')).toBeTruthy();
+    // The panel pulls both endpoints again after the request.
+    await waitFor(() => {
+      expect(apiGetMock.mock.calls.length).toBeGreaterThan(callsBefore);
+    });
+  });
+
+  it('`›` maps a noop to an info notice, and a refused POST to an error notice', async () => {
+    apiPostMock.mockResolvedValueOnce({ ok: true, action: 'noop' });
+    const onNotice = vi.fn();
+    render(<QueuePanel sessionId="s1" refreshSignal={0} onNotice={onNotice} />);
+    await screen.findByText('steer one');
+    fireEvent.click(screen.getByLabelText('立即吸收'));
+    await waitFor(() => {
+      expect(onNotice).toHaveBeenCalledTimes(1);
+    });
+    expect(onNotice.mock.calls[0][0]).toEqual({ type: 'info', text: '暂无可立即吸收的待处理输入' });
+    cleanup();
+    apiPostMock.mockRejectedValueOnce(new Error('HTTP 500: boom'));
+    const failing = vi.fn();
+    render(<QueuePanel sessionId="s1" refreshSignal={0} onNotice={failing} />);
+    await screen.findByText('steer one');
+    fireEvent.click(screen.getByLabelText('立即吸收'));
+    await waitFor(() => {
+      expect(failing).toHaveBeenCalledTimes(1);
+    });
+    expect(failing.mock.calls[0][0]).toEqual({ type: 'error', text: '立即吸收失败: HTTP 500: boom' });
+  });
+
+  it('`›` is offered only while rows are pending', async () => {
+    apiGetMock.mockResolvedValue({});
+    render(<QueuePanel sessionId="s1" refreshSignal={0} />);
+    expect(await screen.findByText('暂无待处理输入')).toBeTruthy();
+    expect(screen.queryByLabelText('立即吸收')).toBeNull();
+  });
+
+  it('a newly admitted row (0 → N) pops a folded panel open', async () => {
+    apiGetMock.mockResolvedValue({});
+    const { rerender } = render(<QueuePanel sessionId="s1" refreshSignal={0} />);
+    expect(await screen.findByText('暂无待处理输入')).toBeTruthy();
+    // The user folds the empty panel, then a row gets admitted.
+    fireEvent.click(screen.getByText('收起 ▾'));
+    expect(screen.getByText('展开 ▸')).toBeTruthy();
+    installApi();
+    rerender(<QueuePanel sessionId="s1" refreshSignal={1} />);
+    expect(await screen.findByText('steer one')).toBeTruthy();
+    expect(screen.getByText('收起 ▾')).toBeTruthy();
+    // While rows stay pending the user's fold choice stands.
+    fireEvent.click(screen.getByText('收起 ▾'));
+    expect(screen.getByText('展开 ▸')).toBeTruthy();
+    expect(screen.queryByText('steer one')).toBeNull();
+    rerender(<QueuePanel sessionId="s1" refreshSignal={2} />);
+    await act(async () => {});
+    expect(screen.getByText('展开 ▸')).toBeTruthy();
+    expect(screen.queryByText('steer one')).toBeNull();
   });
 });

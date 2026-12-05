@@ -253,11 +253,14 @@ impl Store for FlakyClaimStore {
     }
     async fn complete_subagent_task(
         &self,
+        parent: &str,
         task_id: &str,
         result: &str,
         ok: bool,
     ) -> anyhow::Result<()> {
-        self.inner.complete_subagent_task(task_id, result, ok).await
+        self.inner
+            .complete_subagent_task(parent, task_id, result, ok)
+            .await
     }
     async fn list_subagent_tasks(
         &self,
@@ -271,7 +274,7 @@ impl Store for FlakyClaimStore {
     ) -> anyhow::Result<Option<opencoder_store::SubagentTaskRecord>> {
         self.inner.get_subagent_task(task_id).await
     }
-    async fn cancel_subagent_task(&self, task_id: &str) -> anyhow::Result<()> {
-        self.inner.cancel_subagent_task(task_id).await
+    async fn cancel_subagent_task(&self, parent: &str, task_id: &str) -> anyhow::Result<()> {
+        self.inner.cancel_subagent_task(parent, task_id).await
     }
 }

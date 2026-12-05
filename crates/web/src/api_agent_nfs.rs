@@ -17,16 +17,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
-use opencoder_agents::{default_opts_from_config, NfsServerStatus};
+use opencoder_agents::{NfsServerStatus, default_opts_from_config};
 use opencoder_core::Config;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::nfs_exports::{self, AGENTS_EXPORT};
 use crate::AppState;
+use crate::nfs_exports::{self, AGENTS_EXPORT};
 
 fn error_500(msg: String) -> Response {
     (

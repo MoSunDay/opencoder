@@ -25,8 +25,8 @@
 
 #![allow(dead_code)]
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -140,8 +140,16 @@ impl Store for OverlapStore {
     async fn create_subagent_task(&self, rec: &SubagentTaskRecord) -> Result<()> {
         self.inner.create_subagent_task(rec).await
     }
-    async fn complete_subagent_task(&self, task_id: &str, result: &str, ok: bool) -> Result<()> {
-        self.inner.complete_subagent_task(task_id, result, ok).await
+    async fn complete_subagent_task(
+        &self,
+        parent: &str,
+        task_id: &str,
+        result: &str,
+        ok: bool,
+    ) -> Result<()> {
+        self.inner
+            .complete_subagent_task(parent, task_id, result, ok)
+            .await
     }
     async fn list_subagent_tasks(&self, parent: &str) -> Result<Vec<SubagentTaskRecord>> {
         self.inner.list_subagent_tasks(parent).await
@@ -149,8 +157,8 @@ impl Store for OverlapStore {
     async fn get_subagent_task(&self, task_id: &str) -> Result<Option<SubagentTaskRecord>> {
         self.inner.get_subagent_task(task_id).await
     }
-    async fn cancel_subagent_task(&self, task_id: &str) -> Result<()> {
-        self.inner.cancel_subagent_task(task_id).await
+    async fn cancel_subagent_task(&self, parent: &str, task_id: &str) -> Result<()> {
+        self.inner.cancel_subagent_task(parent, task_id).await
     }
 }
 

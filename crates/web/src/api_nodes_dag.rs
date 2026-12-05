@@ -9,19 +9,19 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use opencoder_dag::protocol::DAG_EVENT_KINDS;
 use opencoder_dag::{DagClaimedRun, DagEventBatch, DagEventView, DagRunStatus, DagStatusReport};
 use opencoder_store::DagEventRecord;
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::AppState;
 use crate::api::{error_400, error_404, error_409, error_500};
 use crate::dag_state::shared_dag_hub;
-use crate::AppState;
 
 #[derive(Deserialize)]
 pub struct DagClaimQuery {
@@ -142,7 +142,7 @@ pub async fn post_status(
         other => {
             return error_400(format!(
                 "invalid status {other:?}: expected \"done\" | \"error\" | \"cancelled\""
-            ))
+            ));
         }
     };
     match state.store.get_dag_run(&rid).await {

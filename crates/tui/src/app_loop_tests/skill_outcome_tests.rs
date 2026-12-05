@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use super::{auto_ack_commands, HOME_TEST_LOCK};
+use super::{HOME_TEST_LOCK, auto_ack_commands};
 use crate::app::app_loop::*;
 use crate::chat::{ChatBlock, ChatView};
 use crate::skill_menu::{SkillList, SkillMenu};

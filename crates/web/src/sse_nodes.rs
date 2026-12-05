@@ -17,8 +17,8 @@ use opencoder_core::SseEvt;
 use opencoder_store::SessionEventRecord;
 use serde::Deserialize;
 
-use crate::api::{error_404, error_500};
 use crate::AppState;
+use crate::api::{error_404, error_500};
 
 #[derive(Deserialize, Default)]
 pub struct NodeEventsQuery {

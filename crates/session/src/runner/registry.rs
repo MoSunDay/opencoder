@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use opencoder_core::ToolArc;
 
-use crate::{mcp, SessionState};
+use crate::{SessionState, mcp};
 
 /// Build the builtin tool registry merged with any MCP tools discovered for
 /// this session.  Also synchronises the MCP connection pool so that enabled
@@ -21,9 +21,11 @@ pub(super) async fn build_full_registry(session: &SessionState) -> HashMap<Strin
         .into_iter()
         .map(|(n, c)| (n, c.clone()))
         .collect();
-    if !desired.is_empty() {
-        mcp::pool::sync(&session.id, &desired).await;
-    }
+    // Sync unconditionally: an empty `desired` means "everything disabled"
+    // and must tear the session's existing connections down (bug #5) —
+    // skipping the sync here would leave the old children running for the
+    // rest of the session.
+    mcp::pool::sync(&session.id, &desired).await;
     let mut reg = crate::tools::registry();
     // The registry's shell entry carries no session identity (schema/token
     // estimation only). Rebind it so the session's workloads drop to the

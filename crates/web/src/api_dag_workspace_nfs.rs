@@ -1,11 +1,11 @@
 use crate::{
-    nfs_exports::{self, DAG_WORKSPACE_EXPORT},
     AppState,
+    nfs_exports::{self, DAG_WORKSPACE_EXPORT},
 };
 use axum::{
+    Json,
     extract::State,
     response::{IntoResponse, Response},
-    Json,
 };
 use opencoder_agents::NfsServerOpts;
 use opencoder_core::Config;
@@ -69,7 +69,7 @@ pub async fn set_status(State(state): State<Arc<AppState>>, Json(body): Json<Set
                     axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                     Json(json!({"ok":false,"error":error.to_string()})),
                 )
-                    .into_response()
+                    .into_response();
             }
         };
         if let Err(error) = start(&config).await {

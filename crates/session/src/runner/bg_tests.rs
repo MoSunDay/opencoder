@@ -6,13 +6,13 @@
 
 use std::sync::{Arc, Mutex};
 
-use opencoder_core::{resolve_agent, Config, ToolOutput};
+use opencoder_core::{Config, ToolOutput, resolve_agent};
 use opencoder_llm::MockChatClient;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    truncate_result, BackgroundDone, BackgroundGuard, BackgroundHub, Incoming, SubagentSink,
-    TaskRef,
+    BackgroundDone, BackgroundGuard, BackgroundHub, Incoming, SubagentSink, TaskRef,
+    recorded_truncation, truncate_result,
 };
 use crate::runner::event::Sink;
 use crate::{SessionEvent, SessionState};
@@ -192,7 +192,11 @@ fn guard_drop_clears_parked_results() {
 fn truncate_result_caps_on_char_boundaries_with_a_notice() {
     assert_eq!(truncate_result("abc", 0, None), "abc", "0 disables the cap");
     assert_eq!(truncate_result("", 5, None), "", "empty text");
-    assert_eq!(truncate_result("abcde", 5, None), "abcde", "exactly at the limit");
+    assert_eq!(
+        truncate_result("abcde", 5, None),
+        "abcde",
+        "exactly at the limit"
+    );
     assert_eq!(truncate_result("abc", 5, None), "abc", "under the limit");
     assert_eq!(
         truncate_result("abcdef", 3, None),
@@ -205,7 +209,11 @@ fn truncate_result_caps_on_char_boundaries_with_a_notice() {
         truncate_result(text, 3, None),
         "日本語\n[truncated: first 3 of 8 chars]"
     );
-    assert_eq!(truncate_result(text, 8, None), text, "at the limit, verbatim");
+    assert_eq!(
+        truncate_result(text, 8, None),
+        text,
+        "at the limit, verbatim"
+    );
 }
 
 /// With a persisted task pointer, the notice also carries the `task_result`
@@ -214,7 +222,9 @@ fn truncate_result_caps_on_char_boundaries_with_a_notice() {
 /// (at most one line of overlap) instead of starting mid-word.
 #[test]
 fn truncate_result_pointer_offsets_are_line_aligned() {
-    let ptr = TaskRef { task_id: "t-9".into() };
+    let ptr = TaskRef {
+        task_id: "t-9".into(),
+    };
     // Mid-line cut: head "alpha\nbe" cuts through line 2 ("beta"); offset 2
     // re-reads that whole line.
     assert_eq!(
@@ -242,10 +252,24 @@ fn truncate_result_pointer_offsets_are_line_aligned() {
 /// or under the limit the text is verbatim and no pointer leaks in.
 #[test]
 fn truncate_result_pointer_never_appears_without_a_cap() {
-    let ptr = TaskRef { task_id: "t-9".into() };
-    assert_eq!(truncate_result("abc", 0, Some(&ptr)), "abc", "0 disables the cap");
-    assert_eq!(truncate_result("abc", 5, Some(&ptr)), "abc", "under the limit");
-    assert_eq!(truncate_result("abcde", 5, Some(&ptr)), "abcde", "at the limit");
+    let ptr = TaskRef {
+        task_id: "t-9".into(),
+    };
+    assert_eq!(
+        truncate_result("abc", 0, Some(&ptr)),
+        "abc",
+        "0 disables the cap"
+    );
+    assert_eq!(
+        truncate_result("abc", 5, Some(&ptr)),
+        "abc",
+        "under the limit"
+    );
+    assert_eq!(
+        truncate_result("abcde", 5, Some(&ptr)),
+        "abcde",
+        "at the limit"
+    );
 }
 
 /// Idempotent: a body that already ends with a truncation notice (it was
@@ -254,7 +278,9 @@ fn truncate_result_pointer_never_appears_without_a_cap() {
 /// misreport the totals.
 #[test]
 fn truncate_result_is_idempotent_on_an_already_truncated_body() {
-    let ptr = TaskRef { task_id: "t-9".into() };
+    let ptr = TaskRef {
+        task_id: "t-9".into(),
+    };
     let once = truncate_result("alpha\nbeta\ngamma", 8, Some(&ptr));
     assert_eq!(truncate_result(&once, 8, Some(&ptr)), once);
     // Even a much larger second cap leaves the first notice untouched.
@@ -271,6 +297,94 @@ fn truncate_result_is_idempotent_on_an_already_truncated_body() {
         "[truncated\n[truncated: first 10 of 36 chars; full result is stored — \
          continue with task_result(task_id=\"t-9\", offset=1)]"
     );
+}
+
+/// The idempotence guard is STRICT: the last line must parse as exactly the
+/// notice `truncate_result` writes, AND its recorded kept length must
+/// satisfy the CURRENT limit. A result that merely ends with a look-alike
+/// line is a plain result and gets capped; a body pre-capped under a larger
+/// limit than the one in force now is capped again instead of passing
+/// through over-sized.
+#[test]
+fn truncate_result_guard_parses_the_notice_strictly_and_honours_the_current_limit() {
+    // The parser accepts exactly the two shapes this function writes.
+    for (line, first) in [
+        ("[truncated: first 12 of 34 chars]", Some(12)),
+        (
+            "[truncated: first 12 of 34 chars; full result is stored — \
+             continue with task_result(task_id=\"t-9\", offset=3)]",
+            Some(12),
+        ),
+        ("[truncated: first 12 of 34 chars; ]", Some(12)),
+        ("[truncated: first 12 of 0 chars]", Some(12)),
+        // The continuation is free-form (`; .*`), only its marker is fixed.
+        (
+            "[truncated: first 12 of 34 chars; full result is stored]",
+            Some(12),
+        ),
+    ] {
+        assert_eq!(recorded_truncation(line), first, "{line:?}");
+    }
+    for line in [
+        "[truncated: first 12 of 34 chars extra]",
+        "[truncated: first 12 of 34 characters]",
+        "[truncated: first x of 34 chars]",
+        "[truncated: first 12 of y chars]",
+        "[truncated: first 12 of 34]",
+        "[truncated: first 12 of 34 chars;]",
+        "[truncated: first 12 or 34 chars]",
+        "[truncated: first  12 of 34 chars]",
+        "prefix [truncated: first 12 of 34 chars]",
+        "[truncated: first -1 of 34 chars]",
+        "[truncated: first 12 of 34 chars",
+        "[truncated: first 12 of 34 chars]]",
+    ] {
+        assert_eq!(recorded_truncation(line), None, "{line:?}");
+    }
+
+    // A real result ending with a look-alike line is NOT "already
+    // truncated": it is capped like any other text (the look-alike is cut
+    // through like the content it is).
+    let ptr = TaskRef {
+        task_id: "t-9".into(),
+    };
+    let lookalike = format!("{}\n[truncated: first 3 of 6 chars] extra", "a".repeat(16));
+    let capped = truncate_result(&lookalike, 10, Some(&ptr));
+    assert_eq!(
+        capped,
+        format!(
+            "{}\n[truncated: first 10 of {} chars; full result is stored — \
+             continue with task_result(task_id=\"t-9\", offset=1)]",
+            "a".repeat(10),
+            lookalike.chars().count()
+        )
+    );
+    assert_ne!(
+        capped, lookalike,
+        "the look-alike line did not pass for a notice"
+    );
+
+    // Pre-capped under a LARGER limit than the current one: the recorded
+    // first-N (30) exceeds the limit now in force (10), so the body is
+    // capped again -- the stale notice is cut through like any other text
+    // and the new pointer is computed over the new head.
+    let once = truncate_result(&"x".repeat(40), 30, Some(&ptr));
+    assert!(once.contains("[truncated: first 30 of 40 chars;"));
+    let again = truncate_result(&once, 10, Some(&ptr));
+    assert_eq!(
+        again,
+        format!(
+            "{}\n[truncated: first 10 of {} chars; full result is stored — \
+             continue with task_result(task_id=\"t-9\", offset=1)]",
+            "x".repeat(10),
+            once.chars().count()
+        )
+    );
+    // Recorded first-N within the limit (equal or larger limit): untouched.
+    assert_eq!(truncate_result(&once, 30, Some(&ptr)), once);
+    assert_eq!(truncate_result(&once, 40, Some(&ptr)), once);
+    // 0 disables the cap -- a pre-capped body passes through as-is.
+    assert_eq!(truncate_result(&once, 0, Some(&ptr)), once);
 }
 
 // ---- Cancel registry ----

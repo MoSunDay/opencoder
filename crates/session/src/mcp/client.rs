@@ -9,13 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde_json::Value;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use super::protocol::{
     ClientInfo, InitializeParams, InitializeResult, JsonRpcBase, JsonRpcRequest, JsonRpcResponse,
-    ToolCallResult, ToolsListResult, PROTOCOL_VERSION,
+    PROTOCOL_VERSION, ToolCallResult, ToolsListResult,
 };
 use super::transport::McpTransport;
 
@@ -30,37 +30,72 @@ pub struct McpClient {
     transport: Arc<dyn McpTransport>,
     next_id: AtomicU64,
     pending: Mutex<HashMap<u64, oneshot::Sender<JsonRpcResponse>>>,
+    /// Shutdown signal for the background reader. `Drop` fires it, so the
+    /// reader can never outlive the client: it releases its transport handle
+    /// and closes the transport (killing + reaping the child process).
+    shutdown: watch::Sender<bool>,
 }
 
 impl McpClient {
     /// Create a new client and spawn the background reader task that routes
     /// incoming JSON-RPC responses to waiting callers.
+    ///
+    /// The reader holds a [`Weak`] handle, not a strong `Arc`: it must not
+    /// extend the client's lifetime. Dropping the client — or calling
+    /// [`close`](Self::close) — wakes it through the shutdown watch channel;
+    /// it then closes the transport, which is what actually kills the child.
     pub fn new(transport: Arc<dyn McpTransport>) -> Arc<Self> {
+        let (shutdown, shutdown_rx) = watch::channel(false);
         let client = Arc::new(Self {
             transport,
             next_id: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
+            shutdown,
         });
-        client.spawn_reader();
+        client.spawn_reader(shutdown_rx);
         client
     }
 
-    fn spawn_reader(self: &Arc<Self>) {
-        let client = Arc::clone(self);
+    fn spawn_reader(self: &Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+        // Weak: the reader must never be the thing keeping the client (and
+        // therefore the child process) alive.
+        let client = Arc::downgrade(self);
+        // The transport clone is released when this task exits. Combined with
+        // the explicit `close` below, that guarantees the child is torn down
+        // even though the task itself owns no client reference.
+        let transport = Arc::clone(&self.transport);
         tokio::spawn(async move {
-            while let Ok(line) = client.transport.recv().await {
-                if let Ok(resp) = serde_json::from_str::<JsonRpcResponse>(&line) {
-                    let id = match resp.id {
-                        Some(id) => id,
-                        None => continue, // notification, ignore
-                    };
-                    if let Some(tx) = client.pending.lock().unwrap().remove(&id) {
-                        let _ = tx.send(resp);
-                    }
+            loop {
+                let line = tokio::select! {
+                    // `Drop` / `close()` fired, or every sender is gone.
+                    _ = shutdown.changed() => break,
+                    line = transport.recv() => match line {
+                        Ok(line) => line,
+                        Err(_) => break, // transport closed
+                    },
+                };
+                let Some(client) = client.upgrade() else {
+                    break;
+                };
+                let Ok(resp) = serde_json::from_str::<JsonRpcResponse>(&line) else {
+                    continue;
+                };
+                let Some(id) = resp.id else {
+                    continue; // notification, ignore
+                };
+                // Bind first so the pending-map guard drops before `client`
+                // (an upgraded temporary) does at the end of the iteration.
+                let tx = client.pending.lock().unwrap().remove(&id);
+                if let Some(tx) = tx {
+                    let _ = tx.send(resp);
                 }
             }
             // Fail all pending requests on transport close.
-            client.pending.lock().unwrap().clear();
+            if let Some(client) = client.upgrade() {
+                client.pending.lock().unwrap().clear();
+            }
+            // Kill and reap the child process (no-op for in-memory transports).
+            transport.close().await;
         });
     }
 
@@ -150,9 +185,25 @@ impl McpClient {
         Ok(call_result)
     }
 
-    /// Close the underlying transport.
+    /// Close the underlying transport and stop the background reader.
+    ///
+    /// Idempotent and safe to call while tool wrappers still hold an `Arc` to
+    /// this client: the transport is closed for every clone. `Drop` fires the
+    /// same shutdown signal, so plain drops (pool removal, session cleanup,
+    /// cancelled handshake) tear the child down as well.
     pub async fn close(&self) {
+        let _ = self.shutdown.send(true);
         self.transport.close().await;
+    }
+}
+
+impl Drop for McpClient {
+    fn drop(&mut self) {
+        // Wake the reader task; it owns the last transport handle and closes
+        // it (kill + reap). If the runtime never polls it again, dropping the
+        // task still drops that handle, and the child was spawned with
+        // `kill_on_drop` — so the process cannot outlive the client.
+        let _ = self.shutdown.send(true);
     }
 }
 

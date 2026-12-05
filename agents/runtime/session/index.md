@@ -21,14 +21,16 @@ Commit: 0abfe0c77
   [subagent.rs](../../../crates/session/src/runner/subagent.rs) 子代理
   （`subagent` 配置开关默认开启，关闭后隐藏 `task` 工具并拒绝派发、跳过
   恢复重放）：`prepare_launch` 校验输入并快照为自持的 `SubagentLaunch`（子硬取消
-  token 派生自父），`run_subagent_body<S: SubagentSink>` / `boxed_subagent_body` 让内联与
-  后台子代理共用同一子代理体、只换上报出口；turn 取消分支的 `SubagentEnd.summary` 为中性
-  `"cancelled"`（UI 取消与父 steer 共用同一 token，runner 不区分来源）；
+  token 派生自父；`parent_readback` = 父工具集是否放行 `task_result`；别名去重占用集经
+  `list_subagent_task_meta` 只读元数据、不加载结果文本），`run_subagent_body<S: SubagentSink>` /
+  `boxed_subagent_body` 让内联与后台子代理共用同一子代理体、只换上报出口；turn 取消分支的
+  `SubagentEnd.summary` 为中性 `"cancelled"`（UI 取消与父 steer 共用同一 token，runner 不区分来源）；
+  子代理任务的落库 / 完成 / 取消一律按 `(parent_session_id, task_id)` 身份对写入；
   [supervise.rs](../../../crates/session/src/runner/supervise.rs) 两阶段子代理监督（阶段 1
   子代理 vs 中断 / 空闲超时，阶段 2 宽限窗口等其自清理、到期才硬取消），不借用
-  `SessionState`（`SuperviseCtx::snapshot` 只取 Arc 句柄与 token，子代理经任意 `SubagentSink`
-  上报）；`force_cancel_subagent` 复刻子代理清理副作用（标记 Cancelled、清登记、发终态
-  `SubagentEnd`，summary `"(cancelled)"`），后台任务 panic 时同样复用；
+  `SessionState`（`SuperviseCtx::snapshot` 只取 Arc 句柄、token 与父会话 id，子代理经任意
+  `SubagentSink` 上报）；`force_cancel_subagent` 复刻子代理清理副作用（按父会话 id + call_id
+  标记 Cancelled、清登记、发终态 `SubagentEnd`，summary `"(cancelled)"`），后台任务 panic 时同样复用；
   [compact_step.rs](../../../crates/session/src/runner/compact_step.rs) 从 run loop 抽出的压缩步
   `maybe_compact`（手动模式硬上限门 + 3 次重试自动压缩）与 `TurnGuards`（doom 签名 /
   工具失败计数 / bash 超时去重的借用句柄），前台 turn 与后台结果注入共用同一压缩入口；
@@ -41,14 +43,14 @@ Commit: 0abfe0c77
   `BackgroundGuard` Drop 时取消仍存活的后台任务（覆盖含 `?` 传播在内的所有 run 出口）；
   [bg_wait.rs](../../../crates/session/src/runner/bg_wait.rs) 后台结果投递与空闲等待：
   `notification` 合成 user 消息（`synthetic = true`，display 短头——有存储别名时
-  `background subagent <别名> (<id 前 8 位>) finished`、无名退 `background subagent <id 前 8 位> finished`（`delivery_label`），模型可见 body **仅为结果文本**——经
-  `truncate_result(text, limit, pointer)` 按 `subagent_result_max_chars` 截断——默认 32_000 字符、0＝不截断；已落库结果（`persisted`）追加带续读指针的通知 `[truncated: first N of M chars; full result is stored — continue with task_result(task_id="…", offset=K)]`（`K`＝头部换行数 + 1，行中截断重读该行），未落库 / 写库失败退纯通知 `[truncated: first N of M chars]`；`truncate_result` 幂等——末行已是 `[truncated: first ` 即原样返回，通知处的第二次截断不削指针；不含提醒样板 / task_id / 类型 / prompt / status）；`deliver_pending` 按通道
-  顺序转发子帧、逐条注入已完成结果，每条之后独立跑一次 `maybe_compact`；`wait` 有偏
+  `background subagent <别名> (<id 前 8 位>) finished`、无名退 `background subagent <id 前 8 位> finished`（`delivery_label`），模型可见 body **仅为结果文本**（空结果以 `(no output)` 占位——`push_user` 会整体丢弃空 user 消息，请求不得以 assistant 结尾）——经
+  `truncate_result(text, limit, pointer)` 按 `subagent_result_max_chars` 截断——默认 32_000 字符、0＝不截断；已落库结果（`persisted`）追加带续读指针的通知 `[truncated: first N of M chars; full result is stored — continue with task_result(task_id="…", offset=K)]`（`K`＝头部换行数 + 1，行中截断重读该行），未落库 / 写库失败退纯通知 `[truncated: first N of M chars]`；`truncate_result` 幂等——仅当末行严格解析为 `[truncated: first N of M chars(; …)]` 且 `N ≤ 当前 limit` 才原样返回（防真实输出末行误命中；父 limit 收紧后仍会重截），通知处的第二次截断不削指针；不含提醒样板 / task_id / 类型 / prompt / status）；`deliver_pending` 按通道
+  顺序转发子帧（跳过缓冲的 `Done` 标记，后续子帧不丢）、逐条注入已完成结果，每条之后独立跑一次 `maybe_compact`；`wait` 有偏
   `select!`（父 cancel 转发缓冲子帧但不注入 → turn cancel 重置 token → 通道帧 → 250ms 轮询
   steer/队列）在 run 空闲边界等待全部后台子代理，返回
-  `WaitOutcome::{Cancelled, Proceed, Redrain}`（`Redrain` 不触发 LLM，`skip_llm` 重入空闲边界
+  `WaitOutcome::{Cancelled, Proceed, Redrain}`（事件通道关闭且仍有待注入 ⇒ `warn!` + `Cancelled` 收尾而非高频轮询；`Redrain` 不触发 LLM，`skip_llm` 重入空闲边界
   吸收唤醒它的输入）；`settle_wait` 折叠注入数与 `Done` 时机（全部投递后才发 `Done`，取消时补
-  `apply_queued_model_switches` + `Status("interrupted")` + `Done`）；
+  `apply_queued_model_switches` + `Status("interrupted")` + `Done`）；steer 命中裸控制命令而后台仍有待注入结果时由 run_loop 的 `SteerApplyOutcome::Done` 分支接管——`skip_llm` 重入空闲边界，全部注入完成后才发一次 `Done`（`apply_steer_batch` 不再自发 `Done`，后台子代理不被提前取消，守 drain 不变量）；失败路径的截断与续读指针基于同一份持久化文本（先组 `detail` 再截断，读回 offset 对齐）；`is_droppable` 递归 `SubagentChild` 背压分级；
   [entry/](../../../crates/session/src/runner/entry/mod.rs) 入口 future
   （`entry_registry` 对裸 agent 切换——`split_control_prefix` 判定
   `(SwitchAgent, None)`，与消费点短路同一解析器——返回空 registry：命令在
@@ -73,10 +75,13 @@ Commit: 0abfe0c77
   父转录只留截断头、全文落 `subagent_tasks`（DB 唯一事实源），截断通知携带 `task_id` + offset，
   `task_result(task_id, offset, limit)` 以 `read` 同款窗口语义（行号 / tab / 5000 token 预算 /
   resume footer，[tools/line_window.rs](../../../crates/session/src/tools/line_window.rs) 共享渲染）
-  从 store 分页读出；按父会话过滤（跨会话 task_id 互不可见），运行中拒绝轮询；执行由 runner
-  分派（registry 条目是 schema 存根），subagent 关闭时与 `task` 一起隐藏；act / plan
-  `ToolFilter::Allow` 与 `bash_guard` 准入集同步放行（sidecar 无 store、独立会话 id，读不到
-  任何任务，不放行）；子代理任务入库生成 `<形容词>-<名词>`
+  从 store 分页读出；按 `(parent_session_id, task_id)` 身份对查行
+  （`get_subagent_task_in_parent`，跨会话同名 task_id 互不可见、也不泄露「运行中」状态），
+  运行中拒绝轮询，`limit < 1` 为模型可见错误；执行由 runner 分派（registry 条目是 schema
+  存根），subagent 关闭时与 `task` 一起隐藏；act / plan / command `ToolFilter::Allow` 与
+  `bash_guard` 准入集同步放行（sidecar 无 store、独立会话 id，读不到任何任务，不放行）；
+  截断指针只在父工具集放行 `task_result` 时附带（落库成功 且 `parent_readback`，否则退纯截断
+  通知）；子代理任务入库生成 `<形容词>-<名词>`
   存储别名（[runner/subagent_name.rs](../../../crates/session/src/runner/subagent_name.rs)
   `for_task`：call_id 的 FNV-1a 确定性派生、撞名 `-2`/`-3` 去重；store v43 `name` 列 +
   `UNIQUE(parent_session_id, task_id)` best-effort 索引），ack / 通知头 / web API / SPA 显示别名，

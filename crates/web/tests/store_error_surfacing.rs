@@ -12,21 +12,21 @@
 
 #![allow(dead_code)]
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::routing::{get, post};
-use axum::Router;
 use opencoder_core::Message;
 use opencoder_llm::{ChatStream, MockChatClient};
 use opencoder_store::{
     Delivery, SessionEventRecord, SessionFilter, SessionInput, SessionListItem, SessionMeta,
     SessionPatch, Store, SubagentTaskRecord, TursoStore,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
 /// Wraps a real store and delegates every method to `inner`, EXCEPT
@@ -121,8 +121,16 @@ impl Store for ErrorStore {
     async fn create_subagent_task(&self, r: &SubagentTaskRecord) -> anyhow::Result<()> {
         self.inner.create_subagent_task(r).await
     }
-    async fn complete_subagent_task(&self, id: &str, result: &str, ok: bool) -> anyhow::Result<()> {
-        self.inner.complete_subagent_task(id, result, ok).await
+    async fn complete_subagent_task(
+        &self,
+        parent: &str,
+        id: &str,
+        result: &str,
+        ok: bool,
+    ) -> anyhow::Result<()> {
+        self.inner
+            .complete_subagent_task(parent, id, result, ok)
+            .await
     }
     async fn list_subagent_tasks(&self, sid: &str) -> anyhow::Result<Vec<SubagentTaskRecord>> {
         self.inner.list_subagent_tasks(sid).await
@@ -130,8 +138,8 @@ impl Store for ErrorStore {
     async fn get_subagent_task(&self, id: &str) -> anyhow::Result<Option<SubagentTaskRecord>> {
         self.inner.get_subagent_task(id).await
     }
-    async fn cancel_subagent_task(&self, id: &str) -> anyhow::Result<()> {
-        self.inner.cancel_subagent_task(id).await
+    async fn cancel_subagent_task(&self, parent: &str, id: &str) -> anyhow::Result<()> {
+        self.inner.cancel_subagent_task(parent, id).await
     }
     // ── node half (F7: registry read path drives the lost-node sweep) ──────
     async fn list_nodes(&self) -> anyhow::Result<Vec<opencoder_store::NodeRecord>> {

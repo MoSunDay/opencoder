@@ -6,11 +6,17 @@
 //! `running` alone made the manual confirm wait behind the still-draining
 //! turn, so act mode did not execute immediately (the double-Shift+Tab
 //! "looks idle" bug).
+//!
+//! The fire requests the `[tok cost]` estimate in the process-wide shared
+//! `sys_tokens_bg` slot, so the test holds `test_slot_guard()` for its whole
+//! duration: a parallel slot-shape test could otherwise clear the slot (or
+//! push a newer entry) between the request and its own assertions.
 
 use super::*;
 
 #[tokio::test]
 async fn manual_confirm_during_subagent_drain_fires_now() {
+    let _slot = crate::sys_tokens_bg::test_slot_guard().lock().await;
     // Idle plan session (the gate's admission) with a live subagent batch.
     let mut chat = ChatView {
         agent: "plan".into(),

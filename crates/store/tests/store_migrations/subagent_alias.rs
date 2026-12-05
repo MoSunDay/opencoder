@@ -1,10 +1,12 @@
 //! v43: the subagent result readback. A database written before the alias
 //! column opens, migrates, and keeps every pre-existing row readable with a
 //! `NULL` alias; a stale `schema_version` replayed over current tables is
-//! idempotent (guarded ADD COLUMN + IF NOT EXISTS index).
+//! idempotent (guarded ADD COLUMN + IF NOT EXISTS index). A legacy database
+//! with duplicate `(parent_session_id, task_id)` rows is repaired on open.
+
+use std::collections::HashMap;
 
 use opencoder_store::{SessionMeta, Store, SubagentStatus, SubagentTaskRecord, TursoStore};
-
 
 fn meta(id: &str) -> SessionMeta {
     SessionMeta {
@@ -103,6 +105,112 @@ async fn duplicate_parent_task_pair_is_rejected() {
         .create_subagent_task(&rec("t-dup", "p1", "c1", Some("a")))
         .await
         .unwrap();
-    let again = store.create_subagent_task(&rec("t-dup", "p1", "c1", Some("b"))).await;
-    assert!(again.is_err(), "duplicate (parent, task_id) must hit the unique index");
+    let again = store
+        .create_subagent_task(&rec("t-dup", "p1", "c1", Some("b")))
+        .await;
+    assert!(
+        again.is_err(),
+        "duplicate (parent, task_id) must hit the unique index"
+    );
+}
+
+/// A legacy database written before the unique index existed may carry
+/// duplicate `(parent_session_id, task_id)` rows. Bootstrap repairs them
+/// deterministically — only the newest row per pair (`seq`) survives — and
+/// the unique index then lands instead of failing (and merely warning) on
+/// every open forever. Reopening is idempotent and the index is enforced.
+#[tokio::test]
+async fn legacy_duplicate_parent_task_rows_are_deduplicated_on_bootstrap() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("legacy-duplicates.db");
+    // Raw legacy insert: the row shape `create_subagent_task` writes, minus
+    // the uniqueness the current schema enforces.
+    let insert = "\
+INSERT INTO subagent_tasks \
+  (task_id, parent_session_id, child_session_id, parent_message_id, agent, prompt, name, result, status, ok, started_at, completed_at) \
+VALUES (?1, 'p1', ?2, NULL, 'explore', ?3, NULL, NULL, 'running', NULL, ?4, NULL)";
+    {
+        let store = TursoStore::open(&db_path).await.unwrap();
+        for id in ["p1", "c1", "c2", "c3"] {
+            store.create_session(&meta(id)).await.unwrap();
+        }
+        let conn = store.conn().await.unwrap();
+        // Simulate the legacy shape: drop the unique index so the same
+        // (parent, task_id) pair can be written more than once. `seq` (the
+        // monotonic AUTOINCREMENT key) grows with every insert, so the last
+        // row of a pair is its newest.
+        conn.execute("DROP INDEX idx_subagent_tasks_parent_task", ())
+            .await
+            .unwrap();
+        conn.execute(insert, turso::params!["t-dup", "c1", "oldest", 1])
+            .await
+            .unwrap();
+        conn.execute(insert, turso::params!["t-dup", "c2", "middle", 2])
+            .await
+            .unwrap();
+        conn.execute(insert, turso::params!["t-dup", "c3", "newest", 3])
+            .await
+            .unwrap();
+        conn.execute(insert, turso::params!["t-single", "c1", "only", 4])
+            .await
+            .unwrap();
+        conn.execute(insert, turso::params!["t-pair", "c2", "old", 5])
+            .await
+            .unwrap();
+        conn.execute(insert, turso::params!["t-pair", "c3", "keep", 6])
+            .await
+            .unwrap();
+        // Stamp the legacy version so the reopen runs the upgrade bootstrap
+        // (a warm open at the current watermark skips it).
+        conn.execute("UPDATE schema_version SET version = 42", ())
+            .await
+            .unwrap();
+    }
+
+    // Bootstrap: dedup + unique index.
+    let store = TursoStore::open(&db_path).await.unwrap();
+    let tasks = store.list_subagent_tasks("p1").await.unwrap();
+    let by_task: HashMap<&str, &SubagentTaskRecord> =
+        tasks.iter().map(|t| (t.task_id.as_str(), t)).collect();
+    assert_eq!(tasks.len(), 3, "one row per key pair: {tasks:?}");
+    for (task_id, survivor) in [
+        ("t-dup", "newest"),
+        ("t-single", "only"),
+        ("t-pair", "keep"),
+    ] {
+        assert_eq!(
+            by_task.get(task_id).map(|t| t.prompt.as_str()),
+            Some(survivor),
+            "{task_id}: the newest row (greatest seq) must survive"
+        );
+    }
+    assert_eq!(
+        by_task["t-dup"].child_session_id, "c3",
+        "survivor is the whole newest row, not a merge"
+    );
+
+    let conn = store.conn().await.unwrap();
+    let mut rows = conn
+        .query(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_subagent_tasks_parent_task'",
+            (),
+        )
+        .await
+        .unwrap();
+    assert!(
+        rows.next().await.unwrap().is_some(),
+        "the unique index lands once the duplicates are gone"
+    );
+    let again = conn
+        .execute(insert, turso::params!["t-dup", "c1", "late duplicate", 7])
+        .await;
+    assert!(again.is_err(), "the index now rejects a duplicate pair");
+
+    // Reopening replays bootstrap over the repaired database: idempotent.
+    drop(store);
+    let store = TursoStore::open(&db_path).await.unwrap();
+    let again = store.list_subagent_tasks("p1").await.unwrap();
+    assert_eq!(again.len(), 3, "nothing further removed on reopen");
+    let got = store.get_subagent_task("t-dup").await.unwrap().unwrap();
+    assert_eq!(got.prompt, "newest", "readback returns the survivor");
 }

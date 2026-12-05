@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use opencoder_core::{resolve_agent, Config, ConfigMode, Message, ProviderConfig};
+use opencoder_core::{Config, ConfigMode, Message, ProviderConfig, resolve_agent};
 use opencoder_llm::{ChatStream, MockChatClient};
 use opencoder_store::{
     Delivery, SessionEventRecord, SessionFilter, SessionInput, SessionListItem, SessionMeta,
@@ -100,8 +100,16 @@ impl Store for FailingStore {
     async fn create_subagent_task(&self, record: &SubagentTaskRecord) -> Result<()> {
         self.inner.create_subagent_task(record).await
     }
-    async fn complete_subagent_task(&self, id: &str, result: &str, ok: bool) -> Result<()> {
-        self.inner.complete_subagent_task(id, result, ok).await
+    async fn complete_subagent_task(
+        &self,
+        parent: &str,
+        id: &str,
+        result: &str,
+        ok: bool,
+    ) -> Result<()> {
+        self.inner
+            .complete_subagent_task(parent, id, result, ok)
+            .await
     }
     async fn list_subagent_tasks(&self, id: &str) -> Result<Vec<SubagentTaskRecord>> {
         self.inner.list_subagent_tasks(id).await
@@ -109,8 +117,8 @@ impl Store for FailingStore {
     async fn get_subagent_task(&self, id: &str) -> Result<Option<SubagentTaskRecord>> {
         self.inner.get_subagent_task(id).await
     }
-    async fn cancel_subagent_task(&self, id: &str) -> Result<()> {
-        self.inner.cancel_subagent_task(id).await
+    async fn cancel_subagent_task(&self, parent: &str, id: &str) -> Result<()> {
+        self.inner.cancel_subagent_task(parent, id).await
     }
 }
 

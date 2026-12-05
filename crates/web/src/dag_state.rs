@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use opencoder_dag::DagEventView;
-use tokio::sync::{broadcast, Mutex};
+use tokio::sync::{Mutex, broadcast};
 
 /// Replay covers persistence, so the channel only bridges short read stalls;
 /// 256 frames of slack with bounded memory either way (same budget as NodeHub).

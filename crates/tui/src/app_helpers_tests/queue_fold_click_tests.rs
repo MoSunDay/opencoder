@@ -4,7 +4,7 @@
 //! over the enclosing body rect, and leaves scroll / follow / queue scroll
 //! untouched. Split from `mouse_tests.rs` to keep files within the caps.
 
-use super::mouse_helpers::{empty_hits, StubStore};
+use super::mouse_helpers::{StubStore, empty_hits};
 use crate::app_helpers::*;
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use opencoder_session::SessionEvent;

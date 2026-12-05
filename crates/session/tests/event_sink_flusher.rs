@@ -14,15 +14,15 @@
 //!   lands in `events_after` (zero loss), `append_events` is called O(turn)
 //!   (< N/10), seqs stay monotonic, and the assistant message is durable.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Result;
 use async_trait::async_trait;
 
-use opencoder_core::{resolve_agent, Config, Message, Role};
+use opencoder_core::{Config, Message, Role, resolve_agent};
 use opencoder_llm::{ChatStream, CompletedToolCall, LlmEvent, MockChatClient, Usage};
-use opencoder_session::{run, spawn_event_flusher, SessionState};
+use opencoder_session::{SessionState, run, spawn_event_flusher};
 use opencoder_store::{
     Delivery, ImportReport, SessionEventRecord, SessionFilter, SessionInput, SessionListItem,
     SessionMeta, SessionPatch, Store, SubagentTaskRecord, TursoStore,
@@ -111,8 +111,14 @@ impl Store for CountingStore {
     async fn create_subagent_task(&self, r: &SubagentTaskRecord) -> Result<()> {
         self.inner.create_subagent_task(r).await
     }
-    async fn complete_subagent_task(&self, id: &str, res: &str, ok: bool) -> Result<()> {
-        self.inner.complete_subagent_task(id, res, ok).await
+    async fn complete_subagent_task(
+        &self,
+        parent: &str,
+        id: &str,
+        res: &str,
+        ok: bool,
+    ) -> Result<()> {
+        self.inner.complete_subagent_task(parent, id, res, ok).await
     }
     async fn list_subagent_tasks(&self, sid: &str) -> Result<Vec<SubagentTaskRecord>> {
         self.inner.list_subagent_tasks(sid).await
@@ -120,8 +126,8 @@ impl Store for CountingStore {
     async fn get_subagent_task(&self, id: &str) -> Result<Option<SubagentTaskRecord>> {
         self.inner.get_subagent_task(id).await
     }
-    async fn cancel_subagent_task(&self, id: &str) -> Result<()> {
-        self.inner.cancel_subagent_task(id).await
+    async fn cancel_subagent_task(&self, parent: &str, id: &str) -> Result<()> {
+        self.inner.cancel_subagent_task(parent, id).await
     }
     async fn import_messages(&self, sid: &str, msgs: &[Message]) -> Result<ImportReport> {
         self.inner.import_messages(sid, msgs).await

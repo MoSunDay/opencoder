@@ -24,14 +24,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use anyhow::{anyhow, Result};
-use opencoder_core::{resolve_agent, Config, Message, Role, ToolArc};
+use anyhow::{Result, anyhow};
+use opencoder_core::{Config, Message, Role, ToolArc, resolve_agent};
 use opencoder_llm::ChatStream;
 
 use super::event::Sink;
 use super::registry::build_full_registry;
-use super::{emit, new_id, run_with_registry, SessionEvent};
-use crate::{control_cmd, SessionState};
+use super::{SessionEvent, emit, new_id, run_with_registry};
+use crate::{SessionState, control_cmd};
 
 /// Session-id prefix for sidecar conversations (mirrors `sub-` for task
 /// subagents). Keeps accidental store inspection unambiguous.

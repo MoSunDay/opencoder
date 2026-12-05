@@ -14,9 +14,9 @@ use super::super::bg::Incoming;
 use super::super::compact_step::TurnGuards;
 use super::super::steer::is_turn_cancelled;
 use super::bg_wait_tests::{done, guards, plain_session, statuses};
-use super::{settle_wait, wait, WaitOutcome};
-use crate::runner::SessionEvent;
+use super::{WaitOutcome, settle_wait, wait};
 use crate::SharedCancel;
+use crate::runner::SessionEvent;
 
 #[tokio::test]
 async fn wait_on_parent_cancel_forwards_frames_but_never_injects_results() {
@@ -139,6 +139,81 @@ async fn settle_wait_emits_terminal_frames_on_cancel() {
             "waiting for 1 background subagent(s)".to_string(),
             "interrupted".to_string(),
         ]
+    );
+    assert!(matches!(events.last(), Some(SessionEvent::Done)));
+}
+
+/// Frames buffered behind a `Done` marker still reach the sink: a `Done` on
+/// the channel only means "this child's stream ended", so forwarding must
+/// not stop at it. [A, Done, B] forwards A and B, nothing is injected (the
+/// run is ending), and the cancelled exit emits its terminal frame once.
+#[tokio::test]
+async fn forward_buffered_skips_done_keeps_events() {
+    let mut session = plain_session();
+    let hub = session.background.clone();
+    let mut rx = hub.begin_run();
+    hub.spawn_started();
+    hub.spawn_started();
+    let tx = hub.sender();
+    let cancel = CancellationToken::new();
+    session.cancel = Some(cancel.clone());
+    let parked = Arc::new(tokio::sync::Notify::new());
+    let handle = {
+        let parked = parked.clone();
+        tokio::spawn(async move {
+            let (mut doom, mut failures, mut bash_first) = guards();
+            let mut events = Vec::new();
+            let out = settle_wait(
+                &mut session,
+                &HashMap::new(),
+                &mut |ev| {
+                    if matches!(ev, SessionEvent::Status(_)) {
+                        parked.notify_one();
+                    }
+                    events.push(ev);
+                },
+                &mut rx,
+                &mut TurnGuards::new(&mut doom, &mut failures, &mut bash_first),
+            )
+            .await
+            .unwrap();
+            (out, session, events)
+        })
+    };
+    parked.notified().await;
+    let frame = |t: &str| Incoming::Event(SessionEvent::TextDelta(t.into()));
+    tx.send(frame("A")).await.unwrap();
+    tx.send(Incoming::Done(done("call-1", "never to land", false)))
+        .await
+        .unwrap();
+    tx.send(frame("B")).await.unwrap();
+    cancel.cancel();
+    let (out, session, events) = handle.await.unwrap();
+    assert_eq!(out, WaitOutcome::Cancelled);
+    let deltas: Vec<&str> = events
+        .iter()
+        .filter_map(|ev| match ev {
+            SessionEvent::TextDelta(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        deltas,
+        ["A", "B"],
+        "every frame around the Done is forwarded"
+    );
+    assert!(
+        session.messages.is_empty(),
+        "no result is injected on cancel"
+    );
+    assert!(hub.has_pending(), "the result was not consumed");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|ev| matches!(ev, SessionEvent::Done))
+            .count(),
+        1,
+        "exactly one terminal Done handling overall"
     );
     assert!(matches!(events.last(), Some(SessionEvent::Done)));
 }

@@ -14,18 +14,18 @@ pub mod resources;
 use std::io;
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use opencoder_agents::{
     delete_agent,
     write::{create_agent_with_profile, update_agent_with_profile},
 };
-use opencoder_core::agent::{list_agents, read_agent_meta, validate_agent_name, AgentRefs};
+use opencoder_core::agent::{AgentRefs, list_agents, read_agent_meta, validate_agent_name};
 
 use crate::AppState;
 

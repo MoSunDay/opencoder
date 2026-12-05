@@ -3,7 +3,7 @@
 // and the usage footer text that DOM smoke tests assert against.
 
 import { describe, expect, it } from 'vitest';
-import { isEmptyTranscript, itemsFromTurns, roleOfTurn, usageLine } from './bubbleItems.js';
+import { isEmptyTranscript, itemsFromTurns, roleOfTurn, subagentKey, usageLine } from './bubbleItems.js';
 
 describe('itemsFromTurns', () => {
   it('maps a mixed transcript to items with the expected role sequence', () => {
@@ -34,6 +34,35 @@ describe('itemsFromTurns', () => {
     expect(first).toEqual(second);
     expect(new Set(first).size).toBe(first.length);
     expect(first[1]).not.toBe(first[2]); // same-kind neighbours stay distinct
+  });
+
+  it('keys 🤖 subagent blocks by tool-call id so a re-fold never shifts their identity', () => {
+    const block = (id) => ({ kind: 'subagent', id, name: 'explore', status: 'done', events: [], usage: null });
+    const live = [
+      { kind: 'text', role: 'user', text: 'look around' },
+      block('sa1'),
+      block('sa2'),
+    ];
+    // The done rebuild folds the same run with an extra row in front of the
+    // blocks: their list positions move, their keys must not.
+    const rebuilt = [{ kind: 'text', role: 'user', text: 'look around' }, { kind: 'think', role: 'assistant', text: 'plan' }, block('sa1'), block('sa2')];
+    const keysOf = (turns) => itemsFromTurns(turns).filter((i) => i.role === 'subagent').map((i) => i.key);
+    expect(keysOf(live)).toEqual(['subagent:sa1', 'subagent:sa2']);
+    expect(keysOf(rebuilt)).toEqual(['subagent:sa1', 'subagent:sa2']);
+    // Inside an assistant turn (absorbed between the ladder and its Say)
+    // the block rides in `say`, still the same object the key is derived from.
+    const absorbed = itemsFromTurns([{ kind: 'text', role: 'user', text: 'go' }, { kind: 'steps', role: 'assistant', steps: [] }, block('sa1'), { kind: 'text', role: 'assistant', text: 'all set' }]);
+    expect(absorbed[1]).toMatchObject({ role: 'assistantTurn', key: 'assistant-turn:1' });
+    expect(absorbed[1].content.say).toMatchObject([{ kind: 'subagent', id: 'sa1' }, { kind: 'text', text: 'all set' }]);
+    // Degenerate blocks (no id) fall back to the list position and stay unique.
+    expect(subagentKey(block(null), 3)).toBe('subagent:i3');
+    expect(subagentKey(block(''), 7)).toBe('subagent:i7');
+    expect(subagentKey(null, 0)).toBe('subagent:i0');
+    const anon = [{ kind: 'subagent', events: [] }, { kind: 'subagent', events: [] }];
+    expect(itemsFromTurns(anon).map((i) => i.key)).toEqual(['subagent:i0', 'subagent:i1']);
+    // Every other kind keeps the position key.
+    expect(itemsFromTurns([{ kind: 'tool', name: 'bash' }, { kind: 'sys', text: 's' }, { kind: 'tool', name: 'ls' }]).map((i) => i.key))
+      .toEqual(['tool:0', 'sys:sys-1', 'tool:1']);
   });
 
   it('keeps an open text turn producing an ai item', () => {

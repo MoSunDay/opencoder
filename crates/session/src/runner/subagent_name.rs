@@ -26,14 +26,17 @@ fn fnv1a(s: &str) -> u64 {
 }
 
 const ADJECTIVES: &[&str] = &[
-    "amber", "brisk", "calm", "deft", "eager", "faint", "glad", "hasty", "idle", "jolly",
-    "keen", "lucid", "mellow", "nimble", "odd", "plucky", "quiet", "rapid", "stark", "tidy",
+    "amber", "brisk", "calm", "deft", "eager", "faint", "glad", "hasty", "idle", "jolly", "keen",
+    "lucid", "mellow", "nimble", "odd", "plucky", "quiet", "rapid", "stark", "tidy",
 ];
 
 const NOUNS: &[&str] = &[
     "otter", "heron", "lynx", "falcon", "badger", "comet", "ember", "harbor", "ibis", "juniper",
     "kestrel", "lumen", "maple", "nomad", "orbit", "pixel", "quarry", "reef", "sparrow", "tundra",
 ];
+
+/// Length of the call-id tail used when every numbered alias is taken.
+const TAIL_CHARS: usize = 6;
 
 /// The alias for a task launched under `call_id`, avoiding every name in
 /// `taken` (the aliases already recorded for the parent session). Same call id
@@ -58,8 +61,14 @@ pub(crate) fn for_task(call_id: &str, taken: &HashSet<String>) -> String {
         }
     }
     // Degenerate collision (30+ same-named launches in one session): the
-    // call-id tail is unique per launch, so this cannot collide again.
-    let tail: String = call_id.chars().rev().take(6).collect();
+    // call-id tail is unique per launch, so this cannot collide again. The
+    // tail reads FORWARD (the last chars in their original order, taken by
+    // slicing from the end) so the suffix stays a recognizable echo of the
+    // call id -- a `chars().rev().take(n)` collect would scramble it.
+    let chars: Vec<char> = call_id.chars().collect();
+    let tail: String = chars[chars.len().saturating_sub(TAIL_CHARS)..]
+        .iter()
+        .collect();
     format!("{base}-{tail}")
 }
 
@@ -78,17 +87,26 @@ mod tests {
         let mut parts = name.split('-');
         let adj = parts.next().unwrap();
         let noun = parts.next().unwrap();
-        assert!(parts.next().is_none(), "base name has exactly two parts: {name}");
+        assert!(
+            parts.next().is_none(),
+            "base name has exactly two parts: {name}"
+        );
         assert!(ADJECTIVES.contains(&adj), "{adj} not from the list");
         assert!(NOUNS.contains(&noun), "{noun} not from the list");
     }
 
     #[test]
     fn deterministic_per_call_id() {
-        assert_eq!(for_task("call-a", &HashSet::new()), for_task("call-a", &HashSet::new()));
+        assert_eq!(
+            for_task("call-a", &HashSet::new()),
+            for_task("call-a", &HashSet::new())
+        );
         // Different call ids spread over the pair space (identical names are
         // allowed across call ids when not taken).
-        assert_eq!(for_task("call-a", &HashSet::new()), for_task("call-a", &HashSet::new()));
+        assert_eq!(
+            for_task("call-a", &HashSet::new()),
+            for_task("call-a", &HashSet::new())
+        );
     }
 
     #[test]
@@ -110,7 +128,26 @@ mod tests {
         assert!(name.starts_with(&base_a), "{name}");
         assert!(!full.contains(&name), "{name} must not repeat a taken name");
         // An unrelated call id keeps its own base (no false suffix).
-        assert_eq!(for_task("call-b", &taken(&[&base_a])), for_task("call-b", &HashSet::new()));
+        assert_eq!(
+            for_task("call-b", &taken(&[&base_a])),
+            for_task("call-b", &HashSet::new())
+        );
+    }
+
+    #[test]
+    fn exhausted_suffixes_fall_back_to_a_forward_call_id_tail() {
+        // Every numbered alias taken for one call id: the fallback appends
+        // the id's last 6 chars IN ORDER (a reversed tail -- the old
+        // `chars().rev().take(6)` -- read as a scrambled id in headers).
+        let id = "01ABCDEFGH";
+        let base = for_task(id, &HashSet::new());
+        let full = taken(&[&base, &format!("{base}-2"), &format!("{base}-3")]);
+        assert_eq!(for_task(id, &full), format!("{base}-CDEFGH"));
+        // A shorter id: the whole id is the tail, still forward.
+        let short = "01AB";
+        let sbase = for_task(short, &HashSet::new());
+        let sfull = taken(&[&sbase, &format!("{sbase}-2"), &format!("{sbase}-3")]);
+        assert_eq!(for_task(short, &sfull), format!("{sbase}-{short}"));
     }
 
     #[test]

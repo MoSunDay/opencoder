@@ -11,16 +11,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::app::app_display::rearm_queue_fold;
-use crate::app_helpers::{handle_mouse, MouseOutcome};
+use crate::app_helpers::{MouseOutcome, handle_mouse};
 use crate::chat::ChatView;
 use crate::queue_panel::restore_pending_mirrors;
-use crate::render::{render, MouseHits};
+use crate::render::{MouseHits, render};
 use crate::render_viewport::ViewportCache;
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use opencoder_store::{Delivery, SessionInput, SessionMeta, Store, TursoStore};
+use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::text::Line;
-use ratatui::Terminal;
 
 fn session_meta(id: &str) -> SessionMeta {
     SessionMeta {

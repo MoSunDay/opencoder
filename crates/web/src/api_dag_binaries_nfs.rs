@@ -17,19 +17,19 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::State;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use opencoder_agents::{NfsServerOpts, NfsServerStatus};
 use opencoder_core::Config;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use opencoder_dag_binary::scope;
 
-use crate::nfs_exports::{self, DAG_BINARY_EXPORT};
 use crate::AppState;
+use crate::nfs_exports::{self, DAG_BINARY_EXPORT};
 
 /// Per-workdir data-dir default: `<data_dir>/dag/binary` (never created
 /// here; the write path `create_dir_all`s pool dirs under it).

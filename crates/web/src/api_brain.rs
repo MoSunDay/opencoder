@@ -20,15 +20,15 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::mpsc;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 use opencoder_brain::CapabilityInput;
 use opencoder_llm::{ChatRequest, ChatStream, LlmEvent};

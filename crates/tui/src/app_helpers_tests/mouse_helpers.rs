@@ -98,7 +98,13 @@ impl opencoder_store::Store for StubStore {
     async fn create_subagent_task(&self, _: &SubagentTaskRecord) -> anyhow::Result<()> {
         unimplemented!()
     }
-    async fn complete_subagent_task(&self, _: &str, _: &str, _: bool) -> anyhow::Result<()> {
+    async fn complete_subagent_task(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: bool,
+    ) -> anyhow::Result<()> {
         unimplemented!()
     }
     async fn list_subagent_tasks(&self, _: &str) -> anyhow::Result<Vec<SubagentTaskRecord>> {
@@ -107,7 +113,7 @@ impl opencoder_store::Store for StubStore {
     async fn get_subagent_task(&self, _: &str) -> anyhow::Result<Option<SubagentTaskRecord>> {
         unimplemented!()
     }
-    async fn cancel_subagent_task(&self, _: &str) -> anyhow::Result<()> {
+    async fn cancel_subagent_task(&self, _: &str, _: &str) -> anyhow::Result<()> {
         unimplemented!()
     }
 }

@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use anyhow::{anyhow, Result};
-use futures::stream::{FuturesUnordered, StreamExt};
+use anyhow::{Result, anyhow};
 use futures::FutureExt;
+use futures::stream::{FuturesUnordered, StreamExt};
 use opencoder_core::{
-    message::now_ms, resolve_agent, AgentKind, ContentBlock, Message, MessageUsage, Role, ToolArc,
-    ToolOutput,
+    AgentKind, ContentBlock, Message, MessageUsage, Role, ToolArc, ToolOutput, message::now_ms,
+    resolve_agent,
 };
 use opencoder_llm::ChatStream;
 use opencoder_store::{SessionEventRecord, SubagentStatus, SubagentTaskRecord};
@@ -14,8 +14,8 @@ use serde_json::Value;
 use std::panic::AssertUnwindSafe;
 
 // run_loop_one_shot: every primary run ends with the one-shot skill clear.
-use crate::skill_lifecycle::run_loop_one_shot;
 use crate::SessionState;
+use crate::skill_lifecycle::run_loop_one_shot;
 use registry::build_full_registry;
 
 pub(crate) mod bg;
@@ -42,19 +42,19 @@ mod test_fixtures;
 
 pub(crate) use bg::SubagentSink;
 pub use event::SessionEvent;
-use event::{Sink, DOOM_THRESHOLD};
+use event::{DOOM_THRESHOLD, Sink};
 
 use bg_wait::WaitOutcome;
-use compact_step::{maybe_compact, TurnGuards};
+use compact_step::{TurnGuards, maybe_compact};
 use drain::{
-    drain_mode_step, entry_drain_mode, idle_drain, reabsorb_tail, DrainModeAction, IdleAction,
-    MAX_CONSUME_STREAK,
+    DrainModeAction, IdleAction, MAX_CONSUME_STREAK, drain_mode_step, entry_drain_mode, idle_drain,
+    reabsorb_tail,
 };
 use execute::{execute_call, panic_message};
 use llm_call::{core_usage, run_one_llm_call};
 pub(crate) use steer::await_cancel;
 use steer::{
-    apply_steer_batch, claim_steers, is_turn_cancelled, reset_turn_cancel, SteerApplyOutcome,
+    SteerApplyOutcome, apply_steer_batch, claim_steers, is_turn_cancelled, reset_turn_cancel,
 };
 
 /// Emit an event through the shared sink. Best-effort: a poisoned mutex (only
@@ -87,8 +87,8 @@ pub use entry::{run, run_with_images, run_with_registry};
 /// entries are applied, never discarded. The in-loop `Error` sites drain
 /// inline; the `?` sites emit no terminal frame and are covered by the `Err`
 /// branch of `skill_lifecycle::run_loop_one_shot`. The same rule binds the
-/// terminal frames emitted by `steer::apply_steer_batch` and the bare
-/// control-command exit in `entry`.
+/// steer-batch `Done` exit in the loop (the helper itself emits only the
+/// hard-cancel pair) and the bare control-command exit in `entry`.
 pub(crate) async fn run_loop(
     session: &mut SessionState,
     registry: &HashMap<String, ToolArc>,
@@ -191,10 +191,26 @@ pub(crate) async fn run_loop(
             consume_streak = 0;
             match apply_steer_batch(session, &mut *on_event, &steer_prompts).await? {
                 SteerApplyOutcome::Continue { recorded } => steer_recorded = recorded,
-                // Sentinel/bare-command-only batch, or hard cancel mid-batch
-                // (Done / Status("interrupted") already emitted by the helper):
-                // end this run — the frontend resync restarts as needed.
-                SteerApplyOutcome::Done | SteerApplyOutcome::Cancelled => break,
+                // Hard cancel mid-batch (Status("interrupted") + Done already
+                // emitted by the helper): end this run — the frontend resync
+                // restarts as needed.
+                SteerApplyOutcome::Cancelled => break,
+                // Sentinel / bare-command-only batch: the terminal frame is
+                // emitted HERE, never in the helper. Detached subagents still
+                // pending keep the run alive (the drain invariant: the run
+                // guard would cancel them and drop their results on `break`),
+                // so the loop re-enters the idle boundary via `skip_llm` and
+                // `Done` is emitted there once nothing is pending -- exactly
+                // once, after every result was injected and answered.
+                SteerApplyOutcome::Done => {
+                    if session.background.has_pending() {
+                        skip_llm = true;
+                        continue;
+                    }
+                    crate::model_switch::apply_queued_model_switches(session, on_event).await;
+                    on_event(SessionEvent::Done);
+                    break;
+                }
             }
         }
         // Drain-mode pre-consume: process queue before the first LLM call

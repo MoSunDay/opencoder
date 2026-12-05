@@ -15,13 +15,13 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::cache_salt_menu::{handle_cache_salt_key, CacheSaltMenu, CacheSaltOutcome};
+use crate::cache_salt_menu::{CacheSaltMenu, CacheSaltOutcome, handle_cache_salt_key};
 use crate::chat::ChatView;
 use crate::command::CommandMenu;
 use crate::keymap::KeyBindings;
 use crate::model_menu::ModelMenu;
 use crate::render::Term;
-use crate::task::{handle_task_key, TaskOutcome, TaskPicker};
+use crate::task::{TaskOutcome, TaskPicker, handle_task_key};
 use crate::worker::UiCmd;
 
 /// Outcome of one popup-chain evaluation. `Redraw` additionally asks the

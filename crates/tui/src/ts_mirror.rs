@@ -438,8 +438,16 @@ impl Store for TsMirrorStore {
         self.inner.create_subagent_task(record).await
     }
 
-    async fn complete_subagent_task(&self, task_id: &str, result: &str, ok: bool) -> Result<()> {
-        self.inner.complete_subagent_task(task_id, result, ok).await
+    async fn complete_subagent_task(
+        &self,
+        parent: &str,
+        task_id: &str,
+        result: &str,
+        ok: bool,
+    ) -> Result<()> {
+        self.inner
+            .complete_subagent_task(parent, task_id, result, ok)
+            .await
     }
 
     async fn list_subagent_tasks(
@@ -453,8 +461,8 @@ impl Store for TsMirrorStore {
         self.inner.get_subagent_task(task_id).await
     }
 
-    async fn cancel_subagent_task(&self, task_id: &str) -> Result<()> {
-        self.inner.cancel_subagent_task(task_id).await
+    async fn cancel_subagent_task(&self, parent: &str, task_id: &str) -> Result<()> {
+        self.inner.cancel_subagent_task(parent, task_id).await
     }
 
     async fn import_messages(&self, session_id: &str, msgs: &[Message]) -> Result<ImportReport> {

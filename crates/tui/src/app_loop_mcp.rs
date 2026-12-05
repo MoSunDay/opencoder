@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 
 use crate::chat::ChatView;
 use crate::mcp_menu::patch::{colliding_server, normalized_server_name};
-use crate::mcp_menu::{handle_mcp_key, McpMenu, McpOutcome};
+use crate::mcp_menu::{McpMenu, McpOutcome, handle_mcp_key};
 use crate::theme;
 use crate::worker::{ConfigReloadScope, UiCmd};
 

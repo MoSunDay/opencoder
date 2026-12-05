@@ -1,9 +1,9 @@
 //! Minimal public people directory, without roles or credential metadata.
-use crate::{api_project_util::error_500, AppState};
+use crate::{AppState, api_project_util::error_500};
 use axum::{
+    Json,
     extract::State,
     response::{IntoResponse, Response},
-    Json,
 };
 use serde_json::json;
 use std::sync::Arc;

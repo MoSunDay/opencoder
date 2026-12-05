@@ -23,19 +23,21 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio_util::sync::CancellationToken;
 
-use super::bg::{truncate_result, BackgroundDone, Incoming, TaskRef};
-use super::compact_step::{maybe_compact, TurnGuards};
+use super::bg::{BackgroundDone, Incoming, TaskRef, truncate_result};
+use super::compact_step::{TurnGuards, maybe_compact};
 use super::drain::has_pending_queues;
 use super::new_id;
 use super::steer::{cancel_guard, has_pending_steers, reset_turn_cancel};
-use crate::runner::SessionEvent;
 use crate::SessionState;
+use crate::runner::SessionEvent;
 
 /// How often the wait re-checks for a steer / queued input admitted while
 /// the parent was parked on the background channel.
 const POLL_TICK: Duration = Duration::from_millis(250);
 /// Length of the task id echoed in the display header.
 const ID_ECHO_CHARS: usize = 8;
+/// Body of a notification whose result text is empty (see [`notification`]).
+pub(super) const NO_OUTPUT_PLACEHOLDER: &str = "(no output)";
 
 /// What the run loop does once a background wait has settled.
 #[derive(Debug, PartialEq, Eq)]
@@ -68,12 +70,17 @@ pub(super) fn notification(done: &BackgroundDone, result_max_chars: usize) -> Me
     // A persisted result may arrive pre-truncated (the body embeds the
     // pointer at its single truncation point); re-capping is a no-op then,
     // and an unpersisted result gets the plain notice.
-    let pointer = done
-        .persisted
-        .then(|| TaskRef {
-            task_id: done.call_id.clone(),
-        });
-    let body = truncate_result(&done.output.content, result_max_chars, pointer.as_ref());
+    let pointer = done.persisted.then(|| TaskRef {
+        task_id: done.call_id.clone(),
+    });
+    // An empty result must still reach the wire: `lower_messages` drops an
+    // empty user message entirely, which would leave the request ending in an
+    // assistant turn (some providers reject that with a 400). The body
+    // falls back to a visible placeholder so the user turn survives.
+    let body = match truncate_result(&done.output.content, result_max_chars, pointer.as_ref()) {
+        s if s.is_empty() => NO_OUTPUT_PLACEHOLDER.to_string(),
+        s => s,
+    };
     let header = delivery_label(done);
     let mut m = Message::user_with_display(new_id(), body, Some(header), &[]);
     m.synthetic = true;
@@ -86,7 +93,10 @@ pub(super) fn notification(done: &BackgroundDone, result_max_chars: usize) -> Me
 fn delivery_label(done: &BackgroundDone) -> String {
     match done.name.as_deref() {
         Some(n) if !n.is_empty() => {
-            format!("background subagent {n} ({}) finished", short_id(&done.call_id))
+            format!(
+                "background subagent {n} ({}) finished",
+                short_id(&done.call_id)
+            )
         }
         _ => format!("background subagent {} finished", short_id(&done.call_id)),
     }
@@ -147,13 +157,20 @@ pub(super) async fn deliver_pending(
 }
 
 /// Forward the child frames still buffered on the channel; results are not
-/// injected (the run is ending, nothing will answer them).
+/// injected (the run is ending, nothing will answer them) but they do not
+/// stop the forwarding either: a `Done` marker only means "the child's
+/// stream ended", so the frames queued behind it -- of the same or a later
+/// child -- still reach the sink before the channel runs dry.
 fn forward_buffered_events(
     rx: &mut mpsc::Receiver<Incoming>,
     on_event: &mut (dyn FnMut(SessionEvent) + Send),
 ) {
-    while let Ok(Incoming::Event(ev)) = rx.try_recv() {
-        on_event(ev);
+    loop {
+        match rx.try_recv() {
+            Ok(Incoming::Event(ev)) => on_event(ev),
+            Ok(Incoming::Done(_)) => {}
+            Err(_) => return,
+        }
     }
 }
 
@@ -173,7 +190,9 @@ fn turn_token(session: &SessionState) -> Option<CancellationToken> {
 /// pending and nothing was injected. Woken early by the parent's cancel
 /// (frames forwarded, no injection), a turn-level interrupt, or a steer /
 /// queued input admitted in the meantime (the loop top and the idle boundary
-/// absorb those).
+/// absorb those). A closed channel while results are still pending is
+/// reported as [`WaitOutcome::Cancelled`] too: nothing can deliver them, and
+/// a redrain would only spin.
 pub(super) async fn wait(
     session: &mut SessionState,
     registry: &HashMap<String, ToolArc>,
@@ -222,7 +241,18 @@ pub(super) async fn wait(
                     return Ok(WaitOutcome::Proceed);
                 }
                 // Channel closed: defensive, the hub keeps a sender for the
-                // whole run. Nothing more can arrive, so let the loop finish.
+                // whole run, so nothing more can ever arrive. With results
+                // still pending a `Redrain` would only bounce the loop back
+                // here (the idle boundary re-parks on the same pending set)
+                // in a hot spin, so end the run instead: `settle_wait` emits
+                // the terminal frames and the run guard cleans up.
+                None if session.background.has_pending() => {
+                    tracing::warn!(
+                        pending = session.background.pending_count(),
+                        "background: channel closed with results still pending; ending the run"
+                    );
+                    return Ok(WaitOutcome::Cancelled);
+                }
                 None => return Ok(WaitOutcome::Redrain),
             },
             _ = tokio::time::sleep(POLL_TICK) => {

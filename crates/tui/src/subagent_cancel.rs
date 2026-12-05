@@ -7,22 +7,30 @@
 //! state (`ChatView::cancel_arm`, never persisted); the firing side
 //! (`app_loop_actions::after_mouse_outcome`) marks the row done right away
 //! instead of waiting for the real `SubagentEnd{cancelled}` frame.
+//!
+//! The arm window is measured on the monotonic clock (`Instant`), never on
+//! wall-clock time: the "click again" prompt that advertises it counts anim
+//! ticks, so a wall-clock step (NTP adjustment, a suspended machine
+//! resuming) would otherwise lapse or stretch the window while the prompt
+//! stays up — or keep ` \u{2715} again? ` armed after the prompt is gone.
+
+use std::time::{Duration, Instant};
 
 use crate::chat::ChatView;
 
 /// Lifetime of the armed state, in milliseconds: the same 1.5 s the
 /// "click again" status flash lives: `MODE_FLASH_TICKS` (15, `frame.rs`) x
 /// `ANIM_TICK_MS` (100, `app_loop.rs`). Prompt and arm window lapse together.
-pub(crate) const SUBAGENT_CANCEL_ARM_MS: i64 = 1_500;
+pub(crate) const SUBAGENT_CANCEL_ARM_MS: u64 = 1_500;
 
 /// The armed button: which child's ` \u{2715} ` was clicked first, and when
-/// (unix ms). `pub` only because it is the type of the public
+/// (monotonic `Instant`). `pub` only because it is the type of the public
 /// `ChatView::cancel_arm` field; everything that reads or writes it is
 /// crate-internal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CancelArm {
     pub call_id: String,
-    pub armed_at: i64,
+    pub armed_at: Instant,
 }
 
 /// Result of routing a ` \u{2715} ` click through the arm state.
@@ -34,23 +42,31 @@ pub(crate) enum CancelClick {
     Fire,
 }
 
-/// Whether an arm set at `armed_at` is still live at `now_ms`.
-fn within_window(armed_at: i64, now_ms: i64) -> bool {
-    now_ms - armed_at <= SUBAGENT_CANCEL_ARM_MS
+/// The arm window as a duration (what [`within_window`] compares against).
+fn arm_window() -> Duration {
+    Duration::from_millis(SUBAGENT_CANCEL_ARM_MS)
+}
+
+/// Whether an arm set at `armed_at` is still live at `now` (monotonic clock,
+/// see the module docs). Saturating: a reading that somehow precedes the
+/// arm counts as live rather than panicking the UI thread — it can only
+/// mean the clocks disagree, never that the user waited out the window.
+fn within_window(armed_at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(armed_at) <= arm_window()
 }
 
 /// Route a click on `call_id`'s cancel button. Fires only when the current
 /// arm names that child AND is still inside the window (the arm is cleared
 /// then); otherwise (re)arms on that child and reports `Armed`. Pure state
 /// transition on `chat.cancel_arm`.
-pub(crate) fn handle_cancel_click(chat: &mut ChatView, call_id: &str, now_ms: i64) -> CancelClick {
-    if armed_at(chat, call_id, now_ms) {
+pub(crate) fn handle_cancel_click(chat: &mut ChatView, call_id: &str, now: Instant) -> CancelClick {
+    if armed_at(chat, call_id, now) {
         chat.cancel_arm = None;
         return CancelClick::Fire;
     }
     chat.cancel_arm = Some(CancelArm {
         call_id: call_id.to_string(),
-        armed_at: now_ms,
+        armed_at: now,
     });
     CancelClick::Armed
 }
@@ -60,20 +76,26 @@ pub(crate) fn handle_cancel_click(chat: &mut ChatView, call_id: &str, now_ms: i6
 /// single click lapses together with its flash instead of painting
 /// ` \u{2715} again? ` forever (the next click simply re-arms).
 pub(crate) fn armed_for(chat: &ChatView, call_id: &str) -> bool {
-    armed_at(chat, call_id, opencoder_core::message::now_ms())
+    armed_at(chat, call_id, Instant::now())
 }
 
-fn armed_at(chat: &ChatView, call_id: &str, now_ms: i64) -> bool {
+fn armed_at(chat: &ChatView, call_id: &str, now: Instant) -> bool {
     chat.cancel_arm
         .as_ref()
-        .is_some_and(|arm| arm.call_id == call_id && within_window(arm.armed_at, now_ms))
+        .is_some_and(|arm| arm.call_id == call_id && within_window(arm.armed_at, now))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn arm(chat: &mut ChatView, call_id: &str, armed_at: i64) {
+    /// `base + ms`, the test's injected clock: every click is stamped with
+    /// an explicit `Instant`, so no test reads the real clock or sleeps.
+    fn at(base: Instant, ms: u64) -> Instant {
+        base + Duration::from_millis(ms)
+    }
+
+    fn arm(chat: &mut ChatView, call_id: &str, armed_at: Instant) {
         chat.cancel_arm = Some(CancelArm {
             call_id: call_id.into(),
             armed_at,
@@ -85,18 +107,16 @@ mod tests {
     #[test]
     fn first_click_arms_and_reports_armed() {
         let mut chat = ChatView::default();
-        assert_eq!(
-            handle_cancel_click(&mut chat, "c1", 1_000),
-            CancelClick::Armed
-        );
+        let t0 = Instant::now();
+        assert_eq!(handle_cancel_click(&mut chat, "c1", t0), CancelClick::Armed);
         assert_eq!(
             chat.cancel_arm,
             Some(CancelArm {
                 call_id: "c1".into(),
-                armed_at: 1_000,
+                armed_at: t0,
             })
         );
-        assert!(armed_at(&chat, "c1", 1_000));
+        assert!(armed_at(&chat, "c1", t0));
     }
 
     /// A second click on the same child, up to and including the last
@@ -105,8 +125,9 @@ mod tests {
     #[test]
     fn second_click_on_the_same_child_inside_the_window_fires_and_clears() {
         let mut chat = ChatView::default();
-        handle_cancel_click(&mut chat, "c1", 1_000);
-        let again = 1_000 + SUBAGENT_CANCEL_ARM_MS;
+        let t0 = Instant::now();
+        handle_cancel_click(&mut chat, "c1", t0);
+        let again = at(t0, SUBAGENT_CANCEL_ARM_MS);
         assert_eq!(
             handle_cancel_click(&mut chat, "c1", again),
             CancelClick::Fire
@@ -114,7 +135,7 @@ mod tests {
         assert_eq!(chat.cancel_arm, None, "the arm is spent");
         assert!(!armed_at(&chat, "c1", again));
         assert_eq!(
-            handle_cancel_click(&mut chat, "c1", again + 1),
+            handle_cancel_click(&mut chat, "c1", again + Duration::from_millis(1)),
             CancelClick::Armed
         );
     }
@@ -124,21 +145,22 @@ mod tests {
     #[test]
     fn clicking_another_child_re_arms_on_it() {
         let mut chat = ChatView::default();
-        handle_cancel_click(&mut chat, "c1", 1_000);
+        let t0 = Instant::now();
+        handle_cancel_click(&mut chat, "c1", t0);
         assert_eq!(
-            handle_cancel_click(&mut chat, "c2", 1_100),
+            handle_cancel_click(&mut chat, "c2", at(t0, 100)),
             CancelClick::Armed
         );
         assert_eq!(
             chat.cancel_arm,
             Some(CancelArm {
                 call_id: "c2".into(),
-                armed_at: 1_100,
+                armed_at: at(t0, 100),
             })
         );
-        assert!(!armed_at(&chat, "c1", 1_100));
+        assert!(!armed_at(&chat, "c1", at(t0, 100)));
         assert_eq!(
-            handle_cancel_click(&mut chat, "c1", 1_200),
+            handle_cancel_click(&mut chat, "c1", at(t0, 200)),
             CancelClick::Armed
         );
     }
@@ -148,8 +170,9 @@ mod tests {
     #[test]
     fn expired_arm_re_arms_instead_of_firing() {
         let mut chat = ChatView::default();
-        handle_cancel_click(&mut chat, "c1", 1_000);
-        let late = 1_000 + SUBAGENT_CANCEL_ARM_MS + 1;
+        let t0 = Instant::now();
+        handle_cancel_click(&mut chat, "c1", t0);
+        let late = at(t0, SUBAGENT_CANCEL_ARM_MS + 1);
         assert_eq!(
             handle_cancel_click(&mut chat, "c1", late),
             CancelClick::Armed
@@ -162,7 +185,7 @@ mod tests {
             })
         );
         assert_eq!(
-            handle_cancel_click(&mut chat, "c1", late + 1),
+            handle_cancel_click(&mut chat, "c1", late + Duration::from_millis(1)),
             CancelClick::Fire
         );
     }
@@ -173,11 +196,31 @@ mod tests {
     fn armed_for_tracks_the_live_arm_of_that_child_only() {
         let mut chat = ChatView::default();
         assert!(!armed_for(&chat, "c1"), "nothing armed by default");
-        let now = opencoder_core::message::now_ms();
+        let now = Instant::now();
         arm(&mut chat, "c1", now);
         assert!(armed_for(&chat, "c1"));
         assert!(!armed_for(&chat, "c2"), "another child is unarmed");
-        arm(&mut chat, "c1", now - SUBAGENT_CANCEL_ARM_MS - 1);
+        arm(
+            &mut chat,
+            "c1",
+            now - Duration::from_millis(SUBAGENT_CANCEL_ARM_MS + 1),
+        );
         assert!(!armed_for(&chat, "c1"), "a lapsed arm is not armed");
+    }
+
+    /// Edges of the monotonic window comparison: the arm is live the
+    /// instant it is set and through its last millisecond, lapsed one
+    /// millisecond later, and an inverted reading (the clock somehow behind
+    /// the arm) counts as live instead of panicking the UI thread.
+    #[test]
+    fn window_is_live_through_its_last_millisecond_and_never_panics() {
+        let t0 = Instant::now();
+        assert!(within_window(t0, t0), "live the instant it is set");
+        assert!(within_window(t0, at(t0, SUBAGENT_CANCEL_ARM_MS)));
+        assert!(!within_window(t0, at(t0, SUBAGENT_CANCEL_ARM_MS + 1)));
+        assert!(
+            within_window(t0, t0 - Duration::from_millis(1)),
+            "an inverted reading is live, never a panic"
+        );
     }
 }

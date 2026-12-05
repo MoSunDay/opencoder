@@ -214,7 +214,17 @@ describe('turnsFromMessages subagent restore (snapshot + task records → 🤖 b
     expect(mapSubagentStatus('cancelled')).toBe('cancelled');
     expect(mapSubagentStatus('unknown')).toBe('running');
     expect(mapSubagentStatus(undefined)).toBe('running');
+    // A steer-cancelled task is recorded as failed + the runner's neutral
+    // 'cancelled' result text (its live subagent_end carries cancelled:
+    // true): the reloaded block reads gray `cancelled`, not a red error.
+    // Any other failed result stays an error; a completed task ignores it.
+    expect(mapSubagentStatus('failed', 'cancelled')).toBe('cancelled');
+    expect(mapSubagentStatus('failed', 'cancelled: retrying')).toBe('error');
+    expect(mapSubagentStatus('failed', null)).toBe('error');
+    expect(mapSubagentStatus('completed', 'cancelled')).toBe('done');
     const blockOf = (record) => turnsFromMessages(MESSAGES, [record])[2];
+    expect(blockOf({ ...RECORDS[0], status: 'failed', ok: false, result: 'cancelled' }))
+      .toMatchObject({ status: 'cancelled', ok: false, summary: 'cancelled' });
     expect(blockOf({ ...RECORDS[0], status: 'running', ok: null, result: null })).toMatchObject({ status: 'running', ok: false, summary: null });
     expect(blockOf({ ...RECORDS[0], status: 'failed', ok: false, result: 'boom' })).toMatchObject({ status: 'error', ok: false, summary: 'boom' });
     // A cancelled task never reads as ok, whatever the record says.

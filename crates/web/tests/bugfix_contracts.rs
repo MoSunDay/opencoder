@@ -14,8 +14,8 @@
 
 #![allow(dead_code)]
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -211,8 +211,16 @@ impl Store for FailingStore {
     ) -> anyhow::Result<()> {
         self.inner.create_subagent_task(r).await
     }
-    async fn complete_subagent_task(&self, id: &str, result: &str, ok: bool) -> anyhow::Result<()> {
-        self.inner.complete_subagent_task(id, result, ok).await
+    async fn complete_subagent_task(
+        &self,
+        parent: &str,
+        id: &str,
+        result: &str,
+        ok: bool,
+    ) -> anyhow::Result<()> {
+        self.inner
+            .complete_subagent_task(parent, id, result, ok)
+            .await
     }
     async fn list_subagent_tasks(
         &self,
@@ -226,8 +234,8 @@ impl Store for FailingStore {
     ) -> anyhow::Result<Option<opencoder_store::SubagentTaskRecord>> {
         self.inner.get_subagent_task(id).await
     }
-    async fn cancel_subagent_task(&self, id: &str) -> anyhow::Result<()> {
-        self.inner.cancel_subagent_task(id).await
+    async fn cancel_subagent_task(&self, parent: &str, id: &str) -> anyhow::Result<()> {
+        self.inner.cancel_subagent_task(parent, id).await
     }
 }
 

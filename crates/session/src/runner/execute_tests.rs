@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::*;
 use crate::SessionEvent;
-use opencoder_core::{resolve_agent, Config, Tool, ToolContext, ToolOutput};
+use opencoder_core::{Config, Tool, ToolContext, ToolOutput, resolve_agent};
 use opencoder_llm::{ChatStream, MockChatClient};
 use tokio_util::sync::CancellationToken;
 
@@ -336,7 +336,10 @@ async fn force_cancel_marks_task_and_prunes_registries() {
         .unwrap();
 
     // Build a session with the store and pre-populated registry entries.
+    // The session is the task's parent: the cancel is keyed by the
+    // (parent_session_id, task_id) identity pair.
     let mut session = make_session();
+    session.id = "force-cancel-parent".into();
     session = session.with_store(store.clone());
     let call_id = "call-1";
     let token = CancellationToken::new();
@@ -367,6 +370,7 @@ async fn force_cancel_marks_task_and_prunes_registries() {
         session.child_turn_cancels.clone(),
         session.child_steer_gates.clone(),
         &sink,
+        &session.id,
         call_id,
     )
     .await;

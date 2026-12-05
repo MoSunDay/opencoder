@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use opencoder_core::{data_dir_for, Config};
+use opencoder_core::{Config, data_dir_for};
 use opencoder_store::Store;
 use opencoder_team::{NodeDispatcher, TeamDispatcher, TeamRunConfig};
 

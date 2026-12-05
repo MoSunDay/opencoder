@@ -11,10 +11,11 @@ use super::subagent_cancel_btn::{
 };
 use super::*;
 use crate::chat::ChatView;
+use std::time::{Duration, Instant};
 
 /// Arm the first click on `id` at `armed_at` (what `handle_cancel_click`
-/// stores on the view).
-fn arm(v: &mut ChatView, id: &str, armed_at: i64) {
+/// stores on the view: a monotonic `Instant`).
+fn arm(v: &mut ChatView, id: &str, armed_at: Instant) {
     v.cancel_arm = Some(crate::subagent_cancel::CancelArm {
         call_id: id.into(),
         armed_at,
@@ -43,7 +44,7 @@ fn live_arm_marks_only_that_running_row_without_widening_the_strip() {
     let unarmed = cancel_hits(&running_done_cancelled(), 40, 0, 10);
     assert!(!unarmed[0].armed);
 
-    let now = opencoder_core::message::now_ms();
+    let now = Instant::now();
     let mut v = running_done_cancelled();
     arm(&mut v, "s1", now);
     let btns = cancel_hits(&v, 40, 0, 10);
@@ -60,7 +61,7 @@ fn live_arm_marks_only_that_running_row_without_widening_the_strip() {
     arm(
         &mut v,
         "s1",
-        now - crate::subagent_cancel::SUBAGENT_CANCEL_ARM_MS - 1,
+        now - Duration::from_millis(crate::subagent_cancel::SUBAGENT_CANCEL_ARM_MS + 1),
     );
     assert!(!cancel_hits(&v, 40, 0, 10)[0].armed, "lapsed arm");
 
@@ -91,7 +92,7 @@ fn live_arm_marks_only_that_running_row_without_widening_the_strip() {
 fn full_frame_paints_the_armed_label_inside_the_same_rect() {
     let mut hits = MouseHits::default();
     let mut v = running_done_cancelled();
-    arm(&mut v, "s1", opencoder_core::message::now_ms());
+    arm(&mut v, "s1", Instant::now());
     let buf = full_frame(&v, 60, &mut hits);
     assert_eq!(hits.subagent_cancel_btns.len(), 1);
     let btn = &hits.subagent_cancel_btns[0];

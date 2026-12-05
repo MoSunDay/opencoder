@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use futures::FutureExt;
@@ -12,10 +12,10 @@ use tokio::sync::mpsc;
 use crate::SessionState;
 
 use super::bg::{BackgroundDone, BackgroundHub, ChannelSink, Incoming};
-use super::event::{Sink, MAX_OUTPUT};
+use super::event::{MAX_OUTPUT, Sink};
 use super::steer::{await_cancel, await_turn_cancel};
-use super::subagent::{boxed_subagent_body, prepare_launch, SubagentLaunch};
-use super::supervise::{force_cancel_subagent, supervise, SuperviseCtx};
+use super::subagent::{SubagentLaunch, boxed_subagent_body, prepare_launch};
+use super::supervise::{SuperviseCtx, force_cancel_subagent, supervise};
 
 /// Safety-net timeout for a single leaf-tool execution. Prevents a hung tool
 /// (e.g. an ssh_pty tmux call that never returns, or a hung tool whose future
@@ -378,6 +378,7 @@ fn background_dispatch(
         ctx.child_cancels.clone(),
         ctx.child_turn_cancels.clone(),
         ctx.child_steer_gates.clone(),
+        ctx.parent_id.clone(),
     );
     // Identity of the finished task, echoed by the "started in the
     // background" acknowledgement and carried by the result frame.
@@ -403,13 +404,15 @@ fn background_dispatch(
         let output = match run.await {
             Ok(output) => output,
             Err(payload) => {
-                let (store, child_cancels, child_turn_cancels, child_steer_gates) = cleanup;
+                let (store, child_cancels, child_turn_cancels, child_steer_gates, parent_id) =
+                    cleanup;
                 force_cancel_subagent(
                     store,
                     child_cancels,
                     child_turn_cancels,
                     child_steer_gates,
                     &sink,
+                    &parent_id,
                     &call_id,
                 )
                 .await;

@@ -31,9 +31,17 @@ pub async fn run_with_images(
 /// preserved-seed path falls through to an LLM turn that needs tools) gets
 /// the full registry.
 async fn entry_registry(session: &SessionState, user_text: &str) -> HashMap<String, ToolArc> {
+    // Bare commands that never touch a tool skip the registry build — and
+    // with it the MCP pool sync, whose cold connects would otherwise gate a
+    // pure in-memory operation. `/agent <name>` (switch) and a bare `/agent`
+    // (list) both apply in `run_with_registry_scoped` before any tool runs.
     if matches!(
         crate::control_cmd::split_control_prefix(user_text),
-        Some((crate::control_cmd::ControlCmd::SwitchAgent(_), None))
+        Some((
+            crate::control_cmd::ControlCmd::SwitchAgent(_)
+                | crate::control_cmd::ControlCmd::AgentList,
+            None
+        ))
     ) {
         return HashMap::new();
     }

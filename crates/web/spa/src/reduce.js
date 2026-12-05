@@ -538,6 +538,68 @@ function foldFrame(state, frame, nowMs) {
   }
 }
 
+/// The statuses `subagent_end` lands on a block: once one of them is set the
+/// child's run is over and no later frame folds into it.
+function isTerminalSubagent(status) {
+  return status === 'done' || status === 'error' || status === 'cancelled';
+}
+
+/// Carry the LIVE 🤖 block internals across a snapshot rebuild (done reload,
+/// fleet completion, resync). turnsFromMessages rebuilds a block from its
+/// task record with `events: []` / `usage: null` — the store keeps no child
+/// frames — so a plain rebuild wiped the child transcript the live fold had
+/// accumulated: the expanded body went blank and the drill-in fell back to a
+/// replay. For every rebuilt block whose id matches a LIVE block the child
+/// fold state travels along (`events`, `usage`, `attemptTurns`, the child's
+/// streaming `pendingSay`); status / ok / summary stay the record's (the
+/// durable source). A live block still streaming while the record already
+/// reads terminal (its `subagent_end` frame sat at/below a replay watermark
+/// and is never re-delivered) lands its pending Say first, exactly like
+/// `subagent_end` would have. Turns the live list does not know — and every
+/// non-subagent turn — pass through untouched; the input array is returned
+/// as is when nothing is carried. Pure.
+export function carrySubagentLive(rebuilt, live) {
+  const next = Array.isArray(rebuilt) ? rebuilt : [];
+  const prev = Array.isArray(live) ? live : [];
+  if (next.length === 0 || prev.length === 0) {
+    return next;
+  }
+  const liveById = new Map();
+  for (const t of prev) {
+    if (t && t.kind === 'subagent' && t.id != null) {
+      liveById.set(t.id, t); // last match wins, like subagentIndex
+    }
+  }
+  if (liveById.size === 0) {
+    return next;
+  }
+  let out = null;
+  for (let i = 0; i < next.length; i += 1) {
+    const t = next[i];
+    const liveBlock = t && t.kind === 'subagent' && t.id != null ? liveById.get(t.id) : undefined;
+    if (!liveBlock) {
+      continue;
+    }
+    const events = Array.isArray(liveBlock.events) ? liveBlock.events : [];
+    const pendingSay = liveBlock.pendingSay || '';
+    if (events.length === 0 && liveBlock.usage == null && !pendingSay && !liveBlock.attemptTurns) {
+      continue; // nothing of the child fold to carry
+    }
+    const sealed = pendingSay && !isTerminalSubagent(liveBlock.status) && isTerminalSubagent(t.status)
+      ? flushPendingSay({ turns: events, pendingSay })
+      : null;
+    out ||= next.slice();
+    out[i] = {
+      ...t,
+      events: sealed ? sealed.turns : (events.length > 0 ? events : t.events),
+      usage: liveBlock.usage != null ? liveBlock.usage : t.usage,
+      attemptTurns: liveBlock.attemptTurns || t.attemptTurns,
+      pendingSay: sealed ? '' : pendingSay,
+    };
+  }
+  return out || next;
+}
+
 // Control command heads (crates/session/src/control_cmd.rs::split_control_prefix).
 const CONTROL_HEADS = new Set(['/act', '/plan', '/act_clear_context', '/clear_context']);
 

@@ -19,7 +19,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use opencoder_core::node_protocol::{ControlTask, FetchMessagesResult};
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{Mutex, oneshot};
 
 /// Upper bound on control tasks handed out per heartbeat. A worker that goes
 /// silent mid-batch would stall the queue otherwise; the small cap keeps one

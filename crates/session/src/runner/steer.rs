@@ -142,12 +142,16 @@ pub(super) enum SteerApplyOutcome {
     /// real user message or a preserved clear-context handoff directive (used
     /// by the skip-LLM idle-drain decision).
     Continue { recorded: bool },
-    /// Sentinel ClearContext or bare-control-command-only batch: `Done` was
-    /// emitted, run_loop must end the turn without an LLM call.
+    /// Sentinel ClearContext or bare-control-command-only batch: run_loop
+    /// goes idle without an LLM call. NO terminal frame was emitted here --
+    /// the caller emits `Done` (after the queued round-boundary changes) only
+    /// once no background subagent of the run is still pending, so a bare
+    /// command steered while the run waits on detached children cannot end
+    /// the run under them (the run guard would cancel them).
     Done,
     /// Hard cancel hit mid-batch: the remaining items (current included)
     /// were unpromoted for the next explicit run and `Status("interrupted")`
-    /// was emitted; run_loop must stop.
+    /// plus the terminal `Done` were emitted; run_loop must stop.
     Cancelled,
 }
 
@@ -243,9 +247,6 @@ pub(super) async fn apply_steer_batch(
     }
     // Sentinel ClearContext: go idle without an LM call.
     if clear_sentinel {
-        // Terminal-exit contract (run_loop): queued changes apply first.
-        crate::model_switch::apply_queued_model_switches(session, on_event).await;
-        on_event(SessionEvent::Done);
         return Ok(SteerApplyOutcome::Done);
     }
     // Bare control command(s) only (e.g. a bare "/plan" steer with no
@@ -256,9 +257,6 @@ pub(super) async fn apply_steer_batch(
     // steers were actually claimed this turn (an empty steer batch
     // with a pending `skip` is handled by the idle-drain block below).
     if !steer_prompts.is_empty() && !steer_recorded {
-        // Terminal-exit contract (run_loop): queued changes apply first.
-        crate::model_switch::apply_queued_model_switches(session, on_event).await;
-        on_event(SessionEvent::Done);
         return Ok(SteerApplyOutcome::Done);
     }
     Ok(SteerApplyOutcome::Continue {

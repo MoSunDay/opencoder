@@ -20,8 +20,8 @@
 //!   3. a second submit lines up behind a blocked first one, FIFO, with both
 //!      completions reconciling in arrival order.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -127,8 +127,14 @@ impl Store for DelayStore {
     async fn create_subagent_task(&self, r: &SubagentTaskRecord) -> Result<()> {
         self.inner.create_subagent_task(r).await
     }
-    async fn complete_subagent_task(&self, id: &str, res: &str, ok: bool) -> Result<()> {
-        self.inner.complete_subagent_task(id, res, ok).await
+    async fn complete_subagent_task(
+        &self,
+        parent: &str,
+        id: &str,
+        res: &str,
+        ok: bool,
+    ) -> Result<()> {
+        self.inner.complete_subagent_task(parent, id, res, ok).await
     }
     async fn list_subagent_tasks(&self, pid: &str) -> Result<Vec<SubagentTaskRecord>> {
         self.inner.list_subagent_tasks(pid).await
@@ -136,8 +142,8 @@ impl Store for DelayStore {
     async fn get_subagent_task(&self, id: &str) -> Result<Option<SubagentTaskRecord>> {
         self.inner.get_subagent_task(id).await
     }
-    async fn cancel_subagent_task(&self, id: &str) -> Result<()> {
-        self.inner.cancel_subagent_task(id).await
+    async fn cancel_subagent_task(&self, parent: &str, id: &str) -> Result<()> {
+        self.inner.cancel_subagent_task(parent, id).await
     }
 }
 

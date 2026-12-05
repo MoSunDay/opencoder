@@ -23,14 +23,17 @@
 
 use anyhow::Result;
 use opencoder_core::agent::list_agents;
+use opencoder_core::harness::HarnessRuntime;
 use opencoder_core::{
-    builtin_agents, message::now_ms, resolve_agent, AgentKind, AgentMode, ContentBlock, Message,
+    Agent, AgentKind, AgentMode, ContentBlock, Message, builtin_agents, message::now_ms,
+    resolve_agent,
 };
 use opencoder_store::SessionPatch;
+use std::path::PathBuf;
 
-use crate::runner::new_id;
-use crate::runner::SessionEvent;
 use crate::SessionState;
+use crate::runner::SessionEvent;
+use crate::runner::new_id;
 
 /// Sentinel value stored in `handoff_plan` so [`crate::resume`] reconstructs a
 /// fresh-start marker (not a directive boundary) after a
@@ -209,7 +212,9 @@ pub async fn apply(
                 && session.harness.thread_id.is_some()
                 && name != &session.agent.name
             {
-                return Err(anyhow::anyhow!("Codex agent instructions are fixed for this thread; start a new session to select another agent"));
+                return Err(anyhow::anyhow!(
+                    "Codex agent instructions are fixed for this thread; start a new session to select another agent"
+                ));
             }
             match resolve_agent(name) {
                 Some(a) => {
@@ -224,6 +229,7 @@ pub async fn apply(
                     // snapshots (tools PATH dirs + skill roots) so subsequent
                     // turns rebuild the system prompt from the new agent and
                     // the skill choke points / bash PATH follow it.
+                    let previous = capture_switch(session);
                     session.agent = a;
                     crate::agent_pools::refresh(session);
                     // Emit the switch BEFORE any IO: front-ends fold this
@@ -235,7 +241,29 @@ pub async fn apply(
                     // leaves the in-memory truth the UI now shows.
                     on_event(SessionEvent::AgentSwitch(name.clone()));
                     persist_agent(session, name).await?;
-                    crate::harness::prepare(session).await?;
+                    if let Err(error) = crate::harness::prepare(session).await {
+                        // Harness preparation mutates in place step by step
+                        // (pinned settings, materialized resource root, pool
+                        // snapshots) and a late step can fail after the
+                        // earlier ones landed: undo the WHOLE switch — not
+                        // just the harness — so no half-applied state
+                        // outlives the error. The chip is told again because
+                        // the in-memory truth it mirrors just moved back; the
+                        // row (already advanced by `persist_agent`) follows
+                        // best-effort so `resume()` cannot resurrect a switch
+                        // the user saw fail.
+                        restore_switch(session, previous);
+                        on_event(SessionEvent::AgentSwitch(session.agent.name.clone()));
+                        if let Err(restore_error) =
+                            persist_agent(session, &session.agent.name).await
+                        {
+                            tracing::warn!(
+                                error = %restore_error,
+                                "agent switch rollback could not re-persist the previous agent"
+                            );
+                        }
+                        return Err(error);
+                    }
                 }
                 // Unknown/unresolvable name: name it in an Error event instead
                 // of silently no-opping — a typo'd `/agent <name>` must tell
@@ -390,33 +418,69 @@ pub fn agent_listing(current: &str) -> String {
     format!("agents: {joined}")
 }
 
+/// Everything a [`ControlCmd::SwitchAgent`] mutates before harness
+/// preparation, captured up front so a failed `prepare` can be undone: the
+/// agent struct, its pool snapshots, and the whole harness runtime (pinned
+/// settings + resource root). Plain data; restore is a field-wise move.
+struct SwitchSnapshot {
+    agent: Agent,
+    tools_path: Vec<PathBuf>,
+    skill_roots: Vec<PathBuf>,
+    harness: HarnessRuntime,
+}
+
+fn capture_switch(session: &SessionState) -> SwitchSnapshot {
+    SwitchSnapshot {
+        agent: session.agent.clone(),
+        tools_path: session.tools_path.clone(),
+        skill_roots: session.skill_roots.clone(),
+        harness: session.harness.clone(),
+    }
+}
+
+fn restore_switch(session: &mut SessionState, previous: SwitchSnapshot) {
+    session.agent = previous.agent;
+    session.tools_path = previous.tools_path;
+    session.skill_roots = previous.skill_roots;
+    session.harness = previous.harness;
+}
+
 /// Persist an agent switch to the store. Closes the latent
 /// resume-persistence gap where a switch via the TUI key handler was not
 /// durably recorded: the worker now calls this so `resume()` and the `/task`
 /// picker read the switched agent.
+///
+/// The skip is keyed on the ROW, not on the in-memory `session_created` flag:
+/// the flag only tracks rows created through *this* `SessionState`, so a row
+/// seeded by another path (front-end bootstrap before the state was built, an
+/// adopted/resumed session) left it unset and the switch was silently dropped
+/// from the store while the memory state moved on. A plain read decides: no
+/// row, nothing to update; row present, the patch lands (and a store failure
+/// propagates instead of masquerading as the skip).
 pub async fn persist_agent(session: &SessionState, agent: &str) -> Result<()> {
+    let Some(store) = &session.store else {
+        return Ok(());
+    };
     // A session whose row is not materialized yet has nothing to update: the
     // patch would match zero rows and only pay write-lock/fsync latency on
     // the hot switch path (cross-process `BEGIN IMMEDIATE` contention backs
-    // off in retries). Durability is not lost — the lazy row creation on the
-    // first persisted record writes `session_meta()`, which already carries
-    // the switched agent — it just lands with the same write that creates
-    // the row.
-    if !session.session_created {
+    // off in retries). The probe is a read-connection lookup (no write lock).
+    // Durability is not lost — the lazy row creation on the first persisted
+    // record writes `session_meta()`, which already carries the switched
+    // agent — it just lands with the same write that creates the row.
+    if store.get_session(&session.id).await?.is_none() {
         return Ok(());
     }
-    if let Some(store) = &session.store {
-        store
-            .update_session(
-                &session.id,
-                &SessionPatch {
-                    agent: Some(agent.into()),
-                    updated_at: Some(now_ms()),
-                    ..Default::default()
-                },
-            )
-            .await?;
-    }
+    store
+        .update_session(
+            &session.id,
+            &SessionPatch {
+                agent: Some(agent.into()),
+                updated_at: Some(now_ms()),
+                ..Default::default()
+            },
+        )
+        .await?;
     Ok(())
 }
 

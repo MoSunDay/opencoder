@@ -95,8 +95,35 @@ fn notification_caps_the_result_at_the_char_limit() {
     // 0 disables the cap.
     let off = notification(&d, 0).text();
     assert_eq!(off, full);
-    // An empty result yields an empty body rather than a placeholder.
-    assert_eq!(notification(&done("call-empty", "", false), 0).text(), "");
+    // An empty result gets a visible placeholder body: an empty user message
+    // is dropped by `lower_messages`, which would end the request on an
+    // assistant turn (see `empty_result_notification_is_visible_on_wire`).
+    assert_eq!(
+        notification(&done("call-empty", "", false), 0).text(),
+        "(no output)"
+    );
+}
+
+/// An empty result must still reach the provider: the notification lowers to
+/// a real `role:"user"` frame with non-empty content. Before the placeholder,
+/// `push_user` dropped the empty user message and the request ended on an
+/// assistant turn -- a shape some providers reject with HTTP 400.
+#[test]
+fn empty_result_notification_is_visible_on_wire() {
+    let m = notification(&done("call-empty", "", false), 0);
+    let wire = opencoder_llm::lower_messages(&[m]);
+    assert_eq!(wire.len(), 1, "exactly one lowered frame, got {wire:?}");
+    assert_eq!(wire[0]["role"], "user", "a user frame: {wire:?}");
+    let content = wire[0]["content"].as_str().unwrap_or_default();
+    assert_eq!(
+        content, "(no output)",
+        "the body is the placeholder, non-empty on the wire"
+    );
+    // The same for a failed child that produced nothing.
+    let wire = opencoder_llm::lower_messages(&[notification(&done("call-9", "", true), 0)]);
+    assert_eq!(wire.len(), 1);
+    assert_eq!(wire[0]["role"], "user");
+    assert_eq!(wire[0]["content"], "(no output)");
 }
 
 /// A task with a stored alias (subagent v43) names it in the UI header;
@@ -111,7 +138,11 @@ fn notification_header_names_the_stored_alias_when_present() {
         m.display.as_deref(),
         Some("background subagent calm-heron (call-123) finished"),
     );
-    assert_eq!(m.text(), "all good", "the body is still only the result text");
+    assert_eq!(
+        m.text(),
+        "all good",
+        "the body is still only the result text"
+    );
 
     let mut blank = done("call-223456789", "ok", false);
     blank.name = Some(String::new());

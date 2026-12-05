@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 
 use opencoder_core::SseEvt;
-use tokio::sync::{broadcast, Mutex};
+use tokio::sync::{Mutex, broadcast};
 
 /// A node is considered `lost` when its last heartbeat is older than this.
 /// Generous versus typical heartbeat intervals (2–5 s) so one dropped beat or

@@ -60,13 +60,24 @@ async fn bootstrap_tx(conn: &Connection, runtime_reporting: bool) -> Result<()> 
     conn.execute(CREATE_INDEX_SA_CHILD, ()).await?;
     conn.execute(CREATE_INDEX_SA_TASK_ID, ()).await?;
     // The (parent_session_id, task_id) uniqueness guarantee is integrity, not
-    // a lookup path (reads go through the two SA indexes above), so a legacy
-    // database with pathological duplicate rows keeps opening: the failure is
-    // logged and every other statement still lands.
+    // a lookup path (reads go through the two SA indexes above). A legacy
+    // database written before the index existed may carry duplicate rows for
+    // that pair, which used to make the index fail (warned) on every open,
+    // forever. Repair first — deterministically, keeping the newest row per
+    // pair — so the index below lands; a no-op on a database without
+    // duplicates. The creation itself stays best-effort so an unexpected
+    // failure still leaves the database openable.
+    let removed = dedupe_subagent_tasks(conn).await?;
+    if removed > 0 {
+        tracing::info!(
+            removed,
+            "bootstrap: repaired duplicate (parent_session_id, task_id) rows in subagent_tasks"
+        );
+    }
     if let Err(e) = conn.execute(CREATE_INDEX_SA_TASK_UNIQUE, ()).await {
         tracing::warn!(
             error = %e,
-            "bootstrap: could not create unique subagent_tasks index (duplicate rows?)"
+            "bootstrap: could not create unique subagent_tasks index"
         );
     }
 
@@ -212,6 +223,46 @@ async fn add_column_if_absent(
     .await
     .with_context(|| format!("add column {table}.{column}"))?;
     Ok(())
+}
+
+/// Repair legacy duplicate `(parent_session_id, task_id)` rows in
+/// `subagent_tasks`: for every key pair with more than one row, delete all
+/// but the newest one and return how many rows were removed.
+///
+/// "Newest" is the greatest `seq` — the table's monotonic AUTOINCREMENT key
+/// and the order every readback lists rows in — so the survivor is the row a
+/// replay would have seen last, whatever the insertion history. Dialect-minimal
+/// on purpose (one grouped read, then one DELETE per duplicated pair) so it
+/// runs under the bootstrap transaction on every supported backend; no
+/// duplicates -> nothing beyond the grouped read.
+async fn dedupe_subagent_tasks(conn: &Connection) -> Result<usize> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT parent_session_id, task_id, COUNT(*), MAX(seq) FROM subagent_tasks \
+             GROUP BY parent_session_id, task_id",
+        )
+        .await?;
+    let mut rows = stmt.query(()).await?;
+    let mut duplicates: Vec<(String, String, i64)> = Vec::new();
+    while let Some(row) = rows.next().await? {
+        let count: i64 = row.get(2)?;
+        if count > 1 {
+            duplicates.push((row.get(0)?, row.get(1)?, row.get(3)?));
+        }
+    }
+    let mut removed = 0usize;
+    for (parent, task_id, keep) in duplicates {
+        let pair = format!("{parent}/{task_id}");
+        let deleted = conn
+            .execute(
+                "DELETE FROM subagent_tasks WHERE parent_session_id = ?1 AND task_id = ?2 AND seq <> ?3",
+                turso::params![parent, task_id, keep],
+            )
+            .await
+            .with_context(|| format!("dedupe subagent_tasks {pair}"))?;
+        removed += usize::try_from(deleted).unwrap_or(usize::MAX);
+    }
+    Ok(removed)
 }
 
 pub async fn current_version(conn: &Connection) -> Result<Option<i64>> {

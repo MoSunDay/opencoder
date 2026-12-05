@@ -20,8 +20,8 @@ use std::sync::Arc;
 
 use opencoder_store::TodoEventRecord;
 
-use crate::api_todo_util::{error_404, error_500};
 use crate::AppState;
+use crate::api_todo_util::{error_404, error_500};
 
 /// Poll cadence for the event tail.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);

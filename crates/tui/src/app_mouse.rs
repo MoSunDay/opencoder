@@ -4,6 +4,7 @@
 //! keep resolving unchanged.
 
 use std::path::Path;
+use std::time::Instant;
 
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use opencoder_store::Store;
@@ -11,7 +12,7 @@ use opencoder_store::Store;
 use super::sys_tokens_for;
 use crate::chat::ChatView;
 use crate::queue_panel;
-use crate::render::{in_rect, MouseHits};
+use crate::render::{MouseHits, in_rect};
 
 /// Outcome of a mouse event: `None` for normal handling (all effects are side
 /// effects on the caller's locals); `SteerSubmit` when the user clicked the
@@ -28,6 +29,21 @@ pub(crate) enum MouseOutcome {
     SteerSubmit,
     CancelSubagentArmed,
     CancelSubagent { call_id: String },
+}
+
+/// Whether a mouse outcome changed the painted BODY (not only the status
+/// line): both clicks of the two-click cancel confirm repaint the subagent
+/// row's button — ` \u{2715} again? ` on the first, no button at all on the
+/// second. The event loop paints that label from its CACHED display copy,
+/// which otherwise re-caches only on the 333 ms body ticker, so the caller
+/// marks the body dirty (`body_refresh_pending`) on the click itself: the
+/// very next frame flips the label and its hit region instead of lagging up
+/// to one body tick behind the click.
+pub(crate) fn outcome_repaints_body(outcome: &MouseOutcome) -> bool {
+    matches!(
+        outcome,
+        MouseOutcome::CancelSubagentArmed | MouseOutcome::CancelSubagent { .. }
+    )
 }
 
 /// Which `ChatView` a header click toggles: the focused subagent's child view
@@ -235,10 +251,12 @@ pub(crate) async fn handle_mouse(
                         Some(view) => view,
                         None => chat,
                     };
+                    // Stamped on the monotonic clock: the arm window must not
+                    // move under a wall-clock step (see `subagent_cancel`).
                     return match crate::subagent_cancel::handle_cancel_click(
                         view,
                         &btn.call_id,
-                        opencoder_core::message::now_ms(),
+                        Instant::now(),
                     ) {
                         crate::subagent_cancel::CancelClick::Armed => {
                             MouseOutcome::CancelSubagentArmed

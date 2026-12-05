@@ -9,18 +9,18 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use opencoder_core::share_fs::{read_json_opt, todo_env_binding_path, validate_share_name};
 use opencoder_llm::{ChatClient, ChatStream};
 use opencoder_todos::WorkflowSpec;
 
-use crate::api_todo_util::{error_400, error_404, error_409, error_500, share_root};
 use crate::AppState;
+use crate::api_todo_util::{error_400, error_404, error_409, error_500, share_root};
 
 /// LLM client for a spawned runtime: injected in tests, real `ChatClient`
 /// from the loaded config in production.

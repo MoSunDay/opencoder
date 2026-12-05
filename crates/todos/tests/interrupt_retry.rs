@@ -6,8 +6,8 @@
 
 use std::{
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -18,7 +18,7 @@ use opencoder_store::{
     SessionEventRecord, SessionFilter, SessionInput, SessionListItem, SessionMeta, SessionPatch,
     Store, SubagentTaskRecord, TodoEventRecord, TodoItemRecord, TodoWorkflowRecord, TursoStore,
 };
-use opencoder_todos::{types::*, Runtime};
+use opencoder_todos::{Runtime, types::*};
 use tokio_util::sync::CancellationToken;
 
 mod support;
@@ -122,11 +122,12 @@ impl Store for ConflictOnceStore {
     }
     async fn complete_subagent_task(
         &self,
+        parent: &str,
         id: &str,
         res: &str,
         ok: bool,
     ) -> Result<(), anyhow::Error> {
-        self.inner.complete_subagent_task(id, res, ok).await
+        self.inner.complete_subagent_task(parent, id, res, ok).await
     }
     async fn list_subagent_tasks(
         &self,
@@ -140,8 +141,8 @@ impl Store for ConflictOnceStore {
     ) -> Result<Option<SubagentTaskRecord>, anyhow::Error> {
         self.inner.get_subagent_task(id).await
     }
-    async fn cancel_subagent_task(&self, id: &str) -> Result<(), anyhow::Error> {
-        self.inner.cancel_subagent_task(id).await
+    async fn cancel_subagent_task(&self, parent: &str, id: &str) -> Result<(), anyhow::Error> {
+        self.inner.cancel_subagent_task(parent, id).await
     }
     async fn create_todo_workflow(
         &self,

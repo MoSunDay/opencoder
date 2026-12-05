@@ -393,11 +393,13 @@ mod tests {
 
         assert_eq!(outcome, AdmitOutcome::NotRunning);
         assert_eq!(images.len(), 1);
-        assert!(store
-            .pending_inputs(child_sid, Delivery::Steer)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            store
+                .pending_inputs(child_sid, Delivery::Steer)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

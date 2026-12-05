@@ -7,10 +7,10 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::routing::{get, post};
-use axum::Router;
 use tower::ServiceExt;
 
 use opencoder_llm::{ChatStream, MockChatClient};

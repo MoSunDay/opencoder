@@ -17,11 +17,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use async_trait::async_trait;
-use opencoder_core::{resolve_agent, Config, Message};
+use opencoder_core::{Config, Message, resolve_agent};
 use opencoder_llm::{ChatStream, LlmEvent, MockChatClient, Usage};
-use opencoder_session::{run, SessionEvent, SessionState};
+use opencoder_session::{SessionEvent, SessionState, run};
 use opencoder_store::{
     Delivery, SessionEventRecord, SessionFilter, SessionInput, SessionListItem, SessionMeta,
     SessionPatch, Store, SubagentTaskRecord, TursoStore,
@@ -112,8 +112,16 @@ impl Store for FailingClaimStore {
     async fn create_subagent_task(&self, rec: &SubagentTaskRecord) -> Result<()> {
         self.inner.create_subagent_task(rec).await
     }
-    async fn complete_subagent_task(&self, task_id: &str, result: &str, ok: bool) -> Result<()> {
-        self.inner.complete_subagent_task(task_id, result, ok).await
+    async fn complete_subagent_task(
+        &self,
+        parent: &str,
+        task_id: &str,
+        result: &str,
+        ok: bool,
+    ) -> Result<()> {
+        self.inner
+            .complete_subagent_task(parent, task_id, result, ok)
+            .await
     }
     async fn list_subagent_tasks(
         &self,
@@ -124,8 +132,8 @@ impl Store for FailingClaimStore {
     async fn get_subagent_task(&self, task_id: &str) -> Result<Option<SubagentTaskRecord>> {
         self.inner.get_subagent_task(task_id).await
     }
-    async fn cancel_subagent_task(&self, task_id: &str) -> Result<()> {
-        self.inner.cancel_subagent_task(task_id).await
+    async fn cancel_subagent_task(&self, parent: &str, task_id: &str) -> Result<()> {
+        self.inner.cancel_subagent_task(parent, task_id).await
     }
 }
 

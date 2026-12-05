@@ -165,7 +165,7 @@ async fn resume_and_replay_leaves_completed_tasks_untouched() {
         .await
         .unwrap();
     store
-        .complete_subagent_task("task-done", "already done", true)
+        .complete_subagent_task("parent", "task-done", "already done", true)
         .await
         .unwrap();
 

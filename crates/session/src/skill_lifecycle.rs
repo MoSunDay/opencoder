@@ -35,12 +35,12 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
-use opencoder_core::message::now_ms;
 use opencoder_core::ToolArc;
+use opencoder_core::message::now_ms;
 use opencoder_store::SessionPatch;
 
-use crate::runner::{run_loop, SessionEvent};
 use crate::SessionState;
+use crate::runner::{SessionEvent, run_loop};
 
 /// Clear BOTH halves of the in-memory skill state (`skill_prompt` +
 /// `active_skill_names`). The single seam for every clear site - the run-end
@@ -155,7 +155,7 @@ mod tests {
 
     use std::sync::Arc;
 
-    use opencoder_core::{resolve_agent, Config};
+    use opencoder_core::{Config, resolve_agent};
     use opencoder_llm::{ChatStream, LlmEvent, MockChatClient, Usage};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -382,11 +382,12 @@ mod tests {
         }
         async fn complete_subagent_task(
             &self,
+            parent: &str,
             id: &str,
             res: &str,
             ok: bool,
         ) -> anyhow::Result<()> {
-            self.inner.complete_subagent_task(id, res, ok).await
+            self.inner.complete_subagent_task(parent, id, res, ok).await
         }
         async fn list_subagent_tasks(
             &self,
@@ -400,8 +401,8 @@ mod tests {
         ) -> anyhow::Result<Option<opencoder_store::SubagentTaskRecord>> {
             self.inner.get_subagent_task(id).await
         }
-        async fn cancel_subagent_task(&self, id: &str) -> anyhow::Result<()> {
-            self.inner.cancel_subagent_task(id).await
+        async fn cancel_subagent_task(&self, parent: &str, id: &str) -> anyhow::Result<()> {
+            self.inner.cancel_subagent_task(parent, id).await
         }
     }
 

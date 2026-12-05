@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use anyhow::{anyhow, Result};
-use opencoder_core::{resolve_agent, Config, ContentBlock, Message, Role};
+use anyhow::{Result, anyhow};
+use opencoder_core::{Config, ContentBlock, Message, Role, resolve_agent};
 use opencoder_llm::ChatStream;
 use opencoder_store::{Store, SubagentStatus};
 
@@ -36,9 +36,11 @@ impl ResumeRepairs {
     }
 
     /// Apply best-effort: every failure is logged, none is fatal.
+    /// `session_id` is the resumed session -- the parent of every task in
+    /// `cancel_task_ids` (the list they were read from is scoped to it).
     pub async fn apply(self, store: Arc<dyn Store>, session_id: &str) {
         for task_id in &self.cancel_task_ids {
-            if let Err(error) = store.cancel_subagent_task(task_id).await {
+            if let Err(error) = store.cancel_subagent_task(session_id, task_id).await {
                 tracing::warn!(
                     task_id = %task_id,
                     error = %format!("{error:#}"),

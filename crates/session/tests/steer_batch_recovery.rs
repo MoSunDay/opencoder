@@ -17,9 +17,9 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 
-use opencoder_core::{resolve_agent, Config, Message};
+use opencoder_core::{Config, Message, resolve_agent};
 use opencoder_llm::{ChatStream, LlmEvent, MockChatClient};
-use opencoder_session::{run, SessionEvent, SessionState};
+use opencoder_session::{SessionEvent, SessionState, run};
 use opencoder_store::{
     Delivery, ImportReport, SessionEventRecord, SessionFilter, SessionInput, SessionListItem,
     SessionMeta, SessionPatch, Store, SubagentTaskRecord, TursoStore,
@@ -213,8 +213,14 @@ impl Store for FailingUpdateStore {
     async fn create_subagent_task(&self, r: &SubagentTaskRecord) -> Result<()> {
         self.inner.create_subagent_task(r).await
     }
-    async fn complete_subagent_task(&self, id: &str, res: &str, ok: bool) -> Result<()> {
-        self.inner.complete_subagent_task(id, res, ok).await
+    async fn complete_subagent_task(
+        &self,
+        parent: &str,
+        id: &str,
+        res: &str,
+        ok: bool,
+    ) -> Result<()> {
+        self.inner.complete_subagent_task(parent, id, res, ok).await
     }
     async fn list_subagent_tasks(&self, sid: &str) -> Result<Vec<SubagentTaskRecord>> {
         self.inner.list_subagent_tasks(sid).await
@@ -222,8 +228,8 @@ impl Store for FailingUpdateStore {
     async fn get_subagent_task(&self, id: &str) -> Result<Option<SubagentTaskRecord>> {
         self.inner.get_subagent_task(id).await
     }
-    async fn cancel_subagent_task(&self, id: &str) -> Result<()> {
-        self.inner.cancel_subagent_task(id).await
+    async fn cancel_subagent_task(&self, parent: &str, id: &str) -> Result<()> {
+        self.inner.cancel_subagent_task(parent, id).await
     }
     async fn import_messages(&self, sid: &str, msgs: &[Message]) -> Result<ImportReport> {
         self.inner.import_messages(sid, msgs).await

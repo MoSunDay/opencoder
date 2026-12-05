@@ -8,7 +8,8 @@
 //! pre-existing row behaviour).
 
 use super::*;
-use crate::render::{SubagentCancelBtn, SUBAGENT_CANCEL_BTN_W};
+use crate::render::{SUBAGENT_CANCEL_BTN_W, SubagentCancelBtn};
+use std::time::Instant;
 
 /// One running subagent (block 0) with the geometry the recorders emit: the
 /// whole row is the enter-view target, and the `SUBAGENT_CANCEL_BTN_W`-cell
@@ -118,7 +119,7 @@ async fn first_click_on_any_strip_cell_arms_and_leaves_view_state_alone() {
         let mut st = scrolled_away();
         let mut subagent_sys = 0u64;
         chat.cancel_arm = None;
-        let before = opencoder_core::message::now_ms();
+        let before = Instant::now();
         let outcome = click(&hits, &mut chat, &mut st, &mut subagent_sys, column, btn.y).await;
         assert_eq!(
             outcome,
@@ -148,7 +149,7 @@ async fn second_click_on_the_armed_child_fires_and_spends_the_arm() {
     let first = click(&hits, &mut chat, &mut st, &mut subagent_sys, btn.x, btn.y).await;
     assert_eq!(first, MouseOutcome::CancelSubagentArmed);
     if let Some(arm) = chat.cancel_arm.as_mut() {
-        arm.armed_at = opencoder_core::message::now_ms();
+        arm.armed_at = Instant::now();
     }
     let second = click(
         &hits,
@@ -287,4 +288,18 @@ async fn row_without_a_button_enters_the_view_on_every_cell() {
     .await;
     assert_eq!(outcome, MouseOutcome::None);
     assert_eq!(st.focus, Some(0));
+}
+
+/// Only the two cancel-confirm outcomes repaint the body (armed label on the
+/// first click, button gone on the second): they are the ones the event loop
+/// must re-cache on the click's own loop turn. An ordinary click and the
+/// steer submit leave the display cache to the body ticker as before.
+#[test]
+fn only_the_cancel_confirm_outcomes_repaint_the_body() {
+    assert!(outcome_repaints_body(&MouseOutcome::CancelSubagentArmed));
+    assert!(outcome_repaints_body(&MouseOutcome::CancelSubagent {
+        call_id: "call-1".into(),
+    }));
+    assert!(!outcome_repaints_body(&MouseOutcome::None));
+    assert!(!outcome_repaints_body(&MouseOutcome::SteerSubmit));
 }

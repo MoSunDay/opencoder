@@ -9,13 +9,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
-use opencoder_core::{message::now_ms, Config, ContentBlock, Message, MessageUsage, Role};
+use opencoder_core::{Config, ContentBlock, Message, MessageUsage, Role, message::now_ms};
 use opencoder_llm::ChatStream;
 use opencoder_store::{Delivery, Store, SubagentStatus, SubagentTaskRecord};
 
+use crate::SessionState;
 use crate::resume::resume;
 use crate::resume_replay_child::replay_child;
-use crate::SessionState;
 use tokio_util::sync::CancellationToken;
 
 /// Replay subagent tasks stuck in `Running` for `id`, then resume the parent.
@@ -103,7 +103,9 @@ pub async fn resume_and_replay(
                 (format!("subagent resume failed: {e:#}"), false)
             }
         };
-        let _ = store.complete_subagent_task(&task.task_id, &text, ok).await;
+        let _ = store
+            .complete_subagent_task(&task.parent_session_id, &task.task_id, &text, ok)
+            .await;
         backfill.push(ContentBlock::ToolResult {
             tool_use_id: task.task_id.clone(),
             content: text,
@@ -315,7 +317,9 @@ pub async fn replay_cancelled_tasks(session: &mut SessionState, has_new_input: b
                 (format!("subagent resume failed: {e:#}"), false)
             }
         };
-        let _ = store.complete_subagent_task(&task.task_id, &text, ok).await;
+        let _ = store
+            .complete_subagent_task(&task.parent_session_id, &task.task_id, &text, ok)
+            .await;
         backfill.push(ContentBlock::ToolResult {
             tool_use_id: task.task_id.clone(),
             content: text,
@@ -357,7 +361,7 @@ async fn abandon_cancelled_tasks(
     let mut backfill: Vec<ContentBlock> = Vec::with_capacity(tasks.len());
     for task in tasks {
         let _ = store
-            .complete_subagent_task(&task.task_id, MSG, false)
+            .complete_subagent_task(&task.parent_session_id, &task.task_id, MSG, false)
             .await;
         backfill.push(ContentBlock::ToolResult {
             tool_use_id: task.task_id.clone(),

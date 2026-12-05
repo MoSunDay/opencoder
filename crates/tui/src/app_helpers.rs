@@ -8,13 +8,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use anyhow::Result;
-use opencoder_core::{resolve_agent, Config, Endpoint};
+use opencoder_core::{Config, Endpoint, resolve_agent};
 use opencoder_llm::estimate;
 use opencoder_session::{PendingModelPersist, SessionState};
 use opencoder_store::{Delivery, SessionInput, Store, TursoStore};
+use ratatui::Terminal;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::Terminal;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -732,7 +732,7 @@ pub(crate) fn apply_force_redraw<B: ratatui::backend::Backend>(
 #[path = "app_mouse.rs"]
 mod app_mouse;
 
-pub(crate) use app_mouse::{collapse_view, handle_mouse, MouseOutcome};
+pub(crate) use app_mouse::{MouseOutcome, collapse_view, handle_mouse, outcome_repaints_body};
 
 #[cfg(test)]
 #[path = "app_helpers_tests/mod.rs"]

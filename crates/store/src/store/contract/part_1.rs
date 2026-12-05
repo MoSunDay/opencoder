@@ -281,25 +281,61 @@ macro_rules! store_contract_0 {
     /// Mark a subagent task as completed with its final result text and
     /// success/failure flag.
     ///
-    /// Precondition: `task_id` is a globally unique call id (`new_id()`).
-    /// The v43 identity contract is `(parent_session_id, task_id)` — the
-    /// unique key would permit reuse across parents — but every
-    /// task_id-keyed write/read path (this, [`Store::cancel_subagent_task`],
-    /// [`Store::get_subagent_task`]) relies on production ids never being
-    /// reused.
-    async fn complete_subagent_task(&self, task_id: &str, result: &str, ok: bool) -> Result<()>;
-    /// List all subagent tasks for a given parent session.
+    /// Identity is the pair `(parent_session_id, task_id)` (store v43): the
+    /// `task_id` is the provider's tool_call id, which another session may
+    /// reuse, so the write is scoped to the named parent — the same id under
+    /// a different parent is never touched. A missing pair is an error.
+    async fn complete_subagent_task(
+        &self,
+        parent_session_id: &str,
+        task_id: &str,
+        result: &str,
+        ok: bool,
+    ) -> Result<()>;
+    /// List all subagent tasks for a given parent session (in insertion
+    /// order), including every stored `result` text.
     async fn list_subagent_tasks(&self, parent_session_id: &str)
         -> Result<Vec<SubagentTaskRecord>>;
-    /// Look up a single subagent task by its `task_id`. Returns `None` if no
-    /// task matches. Used by `--session <task_id>` to resolve the parent
-    /// session for resume.
+    /// Metadata-only variant of [`Store::list_subagent_tasks`]: the same
+    /// rows in the same order, but `result` is never read (every record
+    /// carries `result: None`). For callers that only need ids / names /
+    /// status — alias dedup at launch, replayable-set checks — so no bulky
+    /// result text rides along. Default: fall back to the full list (test
+    /// doubles); the native store overrides it with a narrower SELECT.
+    async fn list_subagent_task_meta(&self, parent_session_id: &str)
+        -> Result<Vec<SubagentTaskRecord>>
+    {
+        self.list_subagent_tasks(parent_session_id).await
+    }
+    /// Look up one subagent task by its identity pair `(parent_session_id,
+    /// task_id)` — the scoped read behind `complete` / `cancel`. Returns
+    /// `None` when the parent holds no such task. Default: list-and-find
+    /// over [`Store::list_subagent_tasks`]; the native store overrides it
+    /// with a single-row SELECT.
+    async fn get_subagent_task_in_parent(
+        &self,
+        parent_session_id: &str,
+        task_id: &str,
+    ) -> Result<Option<SubagentTaskRecord>> {
+        let task = task_id.to_owned();
+        Ok(self
+            .list_subagent_tasks(parent_session_id)
+            .await?
+            .into_iter()
+            .find(|t| t.task_id == task))
+    }
+    /// Look up a single subagent task by its `task_id` alone — the
+    /// id-first resolution for `--session <task_id>` (resume) and the web /
+    /// TUI drill-in, where the parent is exactly what is being looked up.
+    /// Returns `None` if no task matches. When several parents reused the
+    /// id, the most recently inserted row wins (deterministic).
     async fn get_subagent_task(&self, task_id: &str) -> Result<Option<SubagentTaskRecord>>;
     /// Mark a subagent task as cancelled (interrupted mid-run). Unlike
     /// `complete_subagent_task`, a cancelled task records no result -- its
     /// parent `task` tool_use stays open so the child can be replayed on the
-    /// next user turn.
-    async fn cancel_subagent_task(&self, task_id: &str) -> Result<()>;
+    /// next user turn. Same `(parent_session_id, task_id)` identity and
+    /// missing-pair error as [`Store::complete_subagent_task`].
+    async fn cancel_subagent_task(&self, parent_session_id: &str, task_id: &str) -> Result<()>;
 
     async fn create_todo_workflow(
         &self,

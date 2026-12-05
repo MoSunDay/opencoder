@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use opencoder_core::Config;
-use opencoder_llm::{estimate, ChatStream};
+use opencoder_llm::{ChatStream, estimate};
 use opencoder_store::Store;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;

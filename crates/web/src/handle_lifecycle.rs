@@ -9,8 +9,8 @@
 //! 安全地把事件同时送到直播与持久层」的话题，放在这里让 `handle.rs`
 //! 保持在文件预算内。
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use tokio::sync::OwnedMutexGuard;
 
@@ -19,7 +19,7 @@ use opencoder_session::SessionEvent;
 use opencoder_store::{SessionEventRecord, Store};
 use tracing::warn;
 
-use crate::handle::{sse_from_session_event, HandleMap, SessionHandle};
+use crate::handle::{HandleMap, SessionHandle, sse_from_session_event};
 
 /// Return the current per-session handle with its lifecycle mutex held.
 ///

@@ -142,7 +142,7 @@ fn parse_compound_recognized_as_command() {
     );
 }
 
-use opencoder_core::{resolve_agent, Config, ContentBlock};
+use opencoder_core::{Config, ContentBlock, resolve_agent};
 use opencoder_llm::{ChatStream, MockChatClient};
 use opencoder_store::TursoStore;
 
@@ -186,13 +186,56 @@ async fn apply_switch_agent_changes_agent_and_emits() {
 
     let evs = collect_events(&mut session, ControlCmd::SwitchAgent("plan".into()));
     assert_eq!(session.agent.name, "plan");
-    assert!(evs
-        .iter()
-        .any(|e| matches!(e, SessionEvent::AgentSwitch(a) if a == "plan")));
+    assert!(
+        evs.iter()
+            .any(|e| matches!(e, SessionEvent::AgentSwitch(a) if a == "plan"))
+    );
 
     // Persisted to the store.
     let meta = store.get_session(&session.id).await.unwrap().unwrap();
     assert_eq!(meta.agent.as_deref(), Some("plan"));
+}
+
+/// Regression (#28): the persistence skip is keyed on the ROW, not on the
+/// in-memory `session_created` flag. A row seeded through the store while the
+/// `SessionState` was never marked created (front-end bootstrap, adopted
+/// session) must still receive the switched agent; a state without any row
+/// keeps skipping (nothing to update, nothing created).
+#[tokio::test]
+async fn persist_agent_keys_skip_on_row_existence_not_the_flag() {
+    let store =
+        Arc::new(TursoStore::open_memory().await.unwrap()) as Arc<dyn opencoder_store::Store>;
+    let seeded = make_session(None).with_store(store.clone());
+    assert!(
+        store.get_session(&seeded.id).await.unwrap().is_none(),
+        "fixture precondition: no row yet"
+    );
+
+    // Row absent: skipped, and the call must not materialize a row.
+    persist_agent(&seeded, "plan").await.unwrap();
+    assert!(
+        store.get_session(&seeded.id).await.unwrap().is_none(),
+        "no row -> no write, no lazy create"
+    );
+
+    // Row seeded by another path, flag still unset: the switch must land.
+    store
+        .create_session(&opencoder_store::SessionMeta {
+            id: seeded.id.clone(),
+            agent: Some("act".into()),
+            created_at: 0,
+            updated_at: 0,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    persist_agent(&seeded, "plan").await.unwrap();
+    let meta = store.get_session(&seeded.id).await.unwrap().unwrap();
+    assert_eq!(
+        meta.agent.as_deref(),
+        Some("plan"),
+        "an existing row receives the switch even when session_created is unset"
+    );
 }
 
 #[tokio::test]
@@ -436,6 +479,124 @@ async fn apply_clear_context_on_plan_hands_off_to_act() {
     let meta = store.get_session("sess-ctrl").await.unwrap().unwrap();
     assert_eq!(meta.agent.as_deref(), Some("act"));
     assert_eq!(meta.handoff_plan.as_deref(), Some("task done"));
+}
+
+/// Regression (#31): a harness preparation failure mid-switch must not leave
+/// the half-applied switch behind. The file agent resolves (its prompt pool
+/// exists) but its card references a missing skills pool, so
+/// `harness::prepare` fails AFTER pinning the agent's Codex profile into the
+/// runtime and after the row was advanced: the switch is then undone in
+/// memory (agent, pool snapshots, whole harness runtime), the chip is told,
+/// and the durable row keeps the previous agent.
+#[tokio::test]
+async fn apply_switch_rolls_back_when_harness_prepare_fails() {
+    use opencoder_core::agent::scope::with_root;
+    use opencoder_core::harness::{CodexSettings, Harness, Versioned};
+
+    let agents = tempfile::tempdir().unwrap();
+    let workdir = tempfile::tempdir().unwrap();
+    // prompts pool v1 exists, so `resolve_agent("worker")` succeeds ...
+    let pool = agents.path().join("prompts").join("soul-set");
+    std::fs::create_dir_all(pool.join("v1")).unwrap();
+    std::fs::write(pool.join("v1").join("soul.md"), "Worker soul.").unwrap();
+    std::fs::write(
+        pool.join("meta.json"),
+        r#"{"name":"soul-set","current":1,"history":[1]}"#,
+    )
+    .unwrap();
+    // ... but the card's skills ref dangles: materialization fails on it.
+    std::fs::create_dir_all(agents.path().join("worker")).unwrap();
+    std::fs::write(
+        agents.path().join("worker").join("meta.json"),
+        r#"{"name":"worker","harness":"codex","harness_profile":"p","current":{"prompt":"soul-set","skills":"missing-set"}}"#,
+    )
+    .unwrap();
+
+    let mut cfg = Config::default();
+    cfg.agent.agents_dir = Some(agents.path().to_path_buf());
+    cfg.agent.runtime.profiles.insert(
+        "p".into(),
+        Versioned {
+            revision: 1,
+            settings: CodexSettings {
+                model: Some("m".into()),
+                ..Default::default()
+            },
+        },
+    );
+    let store =
+        Arc::new(TursoStore::open_memory().await.unwrap()) as Arc<dyn opencoder_store::Store>;
+    store
+        .create_session(&opencoder_store::SessionMeta {
+            id: "sess-ctrl".into(),
+            agent: Some("act".into()),
+            created_at: 0,
+            updated_at: 0,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let mut session = SessionState::new(
+        "sess-ctrl",
+        resolve_agent("act").unwrap(),
+        cfg,
+        Arc::new(MockChatClient::new()) as Arc<dyn ChatStream>,
+        workdir.path().to_path_buf(),
+    )
+    .with_store(store.clone())
+    .mark_session_created();
+    // Codex runtime without a thread yet: the switch is allowed and pins
+    // the new agent's profile into the runtime (the mutation to undo).
+    session.harness.harness = Harness::Codex;
+    let before_harness = serde_json::to_value(&session.harness).unwrap();
+    let before_tools = session.tools_path.clone();
+    let before_skills = session.skill_roots.clone();
+
+    let mut evs = Vec::new();
+    let result = with_root(Some(agents.path().to_path_buf()), async {
+        apply(
+            &mut session,
+            &ControlCmd::SwitchAgent("worker".into()),
+            &mut |ev| evs.push(ev),
+        )
+        .await
+    })
+    .await;
+    let error = result.expect_err("prepare must fail on the dangling skills ref");
+    assert!(
+        error.to_string().contains("skills/missing-set"),
+        "failure comes from resource materialization: {error}"
+    );
+
+    // The whole switch is undone, not just the agent name.
+    assert_eq!(session.agent.name, "act", "agent rolled back");
+    assert_eq!(
+        session.tools_path, before_tools,
+        "tools snapshot rolled back"
+    );
+    assert_eq!(
+        session.skill_roots, before_skills,
+        "skill roots rolled back"
+    );
+    assert_eq!(
+        serde_json::to_value(&session.harness).unwrap(),
+        before_harness,
+        "harness runtime (pinned profile included) rolled back"
+    );
+    let meta = store.get_session("sess-ctrl").await.unwrap().unwrap();
+    assert_eq!(
+        meta.agent.as_deref(),
+        Some("act"),
+        "row keeps the previous agent"
+    );
+    assert!(
+        matches!(
+            &evs[..],
+            [SessionEvent::AgentSwitch(new), SessionEvent::AgentSwitch(back)]
+                if new == "worker" && back == "act"
+        ),
+        "chip told about the switch and then about the restore: {evs:?}"
+    );
 }
 
 #[test]

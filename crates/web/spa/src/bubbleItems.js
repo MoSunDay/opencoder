@@ -27,9 +27,22 @@ export function roleOfTurn(turn) {
 /// may emit several same-kind turns (e.g. consecutive tool rows), so kind
 /// alone would collide, and turn objects have no id in the common path. The
 /// same turns array always yields the same key sequence across renders.
+/// A 🤖 subagent block is the exception: it keys by its tool-call id
+/// (subagentKey) so the block's React identity — and with it the block-local
+/// drill-in `viewing` flag — survives the done rebuild, whose snapshot
+/// fold can place the block at a different list position than the live
+/// stream did.
 function turnKey(turn, index) {
   const kind = (turn && turn.kind) || 'text';
-  return kind + ':' + index;
+  return kind === 'subagent' ? subagentKey(turn, index) : kind + ':' + index;
+}
+
+/// React key of a subagent block: `'subagent:' + id` (the tool-call id the
+/// reducer keys the block by); a block without an id (a malformed
+/// subagent_start) falls back to the list position.
+export function subagentKey(turn, index) {
+  const id = turn && turn.id;
+  return 'subagent:' + (id != null && id !== '' ? id : 'i' + index);
 }
 
 function isAssistantTurnPart(turn) {

@@ -111,6 +111,21 @@ fn cell_placeholder(cell: &EstimateCell) -> (String, EstimateCell) {
     (String::new(), Arc::clone(cell))
 }
 
+/// Tags pending in the shared slot, oldest first (tests): names the request
+/// a path registered BEFORE its value lands — [`poll_named`] answers only
+/// once the computation finished, so a not-yet-landed entry would read as
+/// "never requested" either way. Read-only; hold [`test_slot_guard`] around
+/// the request and this read.
+#[cfg(test)]
+pub(crate) fn pending_tags() -> Vec<String> {
+    PENDING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(|(tag, _)| tag.clone())
+        .collect()
+}
+
 /// Serializes tests that observe the shared pending slot's shape (emptiness,
 /// ordering): `request` registers unconditionally, so concurrent slot-shape
 /// assertions would race. Waiters that match by name (`poll_named`) need no

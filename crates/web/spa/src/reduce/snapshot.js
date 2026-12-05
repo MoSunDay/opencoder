@@ -87,16 +87,20 @@ export function foldedMessages(messages, meta) {
 /// Subagent task record status (store SubagentStatus, snake_case: running /
 /// completed / failed / cancelled / unknown) → the status the 🤖 block
 /// renders (the values reduce.js `subagent_end` lands). Anything unknown
-/// reads as still in flight, never as neutral.
-export function mapSubagentStatus(status) {
+/// reads as still in flight, never as neutral. `result` (optional) refines
+/// one recorded shape: a steer-cancelled task is COMPLETED as failed with
+/// the runner's neutral `'cancelled'` text (the live `subagent_end` of the
+/// same frame carries `cancelled: true`), so it reads `cancelled` — gray —
+/// and not as a red error after a reload.
+export function mapSubagentStatus(status, result) {
   if (status === 'completed') {
     return 'done';
   }
+  if (status === 'cancelled' || (status === 'failed' && result === 'cancelled')) {
+    return 'cancelled';
+  }
   if (status === 'failed') {
     return 'error';
-  }
-  if (status === 'cancelled') {
-    return 'cancelled';
   }
   return 'running';
 }
@@ -119,7 +123,11 @@ function taskRecordsById(subagents) {
 /// A restored 🤖 block for a `task` tool_use with a matching task record:
 /// the reduce.js `subagent_start` + `subagent_end` shape, so the live block
 /// and the rebuilt one render (and drill in) identically. `events` start
-/// empty — the view replays the child session (subagentView.jsx).
+/// empty — the view replays the child session (subagentView.jsx), and a
+/// rebuild that follows a live fold gets the child's events back through
+/// reduce.js `carrySubagentLive`. `summary` is the record's full result text
+/// (task_result readback); the header clips it (subagentBlock.jsx
+/// `summaryTextOf`), the drill-in shows the whole child transcript.
 function subagentTurnOf(b, record) {
   const input = b && b.input && typeof b.input === 'object' ? b.input : {};
   return {
@@ -129,7 +137,7 @@ function subagentTurnOf(b, record) {
     name: record.name || record.kind || 'subagent',
     prompt: typeof input.prompt === 'string' ? input.prompt : '',
     childSessionId: record.child_session_id,
-    status: mapSubagentStatus(record.status),
+    status: mapSubagentStatus(record.status, record.result),
     ok: record.ok === true && record.status !== 'cancelled',
     summary: typeof record.result === 'string' ? record.result : null,
     events: [],

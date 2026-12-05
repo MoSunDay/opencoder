@@ -3,7 +3,7 @@
 //! confirmed delete) must land in the `cli.json` domain file, and a
 //! domain-only patch must never create or touch `config.json`.
 
-use super::{auto_ack_commands, HOME_TEST_LOCK};
+use super::{HOME_TEST_LOCK, auto_ack_commands};
 use crate::app::app_loop::*;
 use crate::chat::{ChatBlock, ChatView};
 use crate::cli_menu::{CliField, CliForm, CliList, CliMenu};

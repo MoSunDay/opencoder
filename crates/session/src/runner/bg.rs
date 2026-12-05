@@ -86,10 +86,15 @@ pub(crate) enum Incoming {
 /// Idempotent: a body that already ends with a truncation notice (the body
 /// pre-caps itself once, at the single point where persistence is known) is
 /// returned unchanged, so a second cap at the same limit cannot clip the
-/// pointer or misreport the total.
+/// pointer or misreport the total. The guard is STRICT: the last line must
+/// parse exactly as this function's own notice (`[truncated: first N of M
+/// chars]`, optionally with the `; ...` continuation) AND its kept length
+/// `N` must satisfy the CURRENT limit (`N <= limit`) -- a real result that
+/// merely ends with a look-alike line, or a body pre-capped under a larger
+/// limit than the one in force now, is capped again.
 pub(crate) fn truncate_result(text: &str, limit: usize, pointer: Option<&TaskRef>) -> String {
-    if let Some(last) = text.lines().next_back() {
-        if last.starts_with("[truncated: first ") {
+    if let Some(first) = text.lines().next_back().and_then(recorded_truncation) {
+        if first <= limit {
             return text.to_string();
         }
     }
@@ -110,6 +115,25 @@ pub(crate) fn truncate_result(text: &str, limit: usize, pointer: Option<&TaskRef
         }
     };
     format!("{head}{notice}")
+}
+
+/// Parse a line as the exact tail notice [`truncate_result`] appends --
+/// `[truncated: first N of M chars]` or the same with the `; ...`
+/// continuation before the closing bracket -- and return the recorded kept
+/// length `N`. Anything else (a look-alike with different wording, a
+/// non-numeric count, text outside the bracket) is `None`, so it never
+/// passes for "already truncated".
+fn recorded_truncation(line: &str) -> Option<usize> {
+    let rest = line.strip_prefix("[truncated: first ")?;
+    let (first, rest) = rest.split_once(" of ")?;
+    let (total, rest) = rest.split_once(" chars")?;
+    let continuation = rest.strip_suffix(']')?;
+    if !(continuation.is_empty() || continuation.starts_with("; ")) {
+        return None;
+    }
+    let first = first.parse::<usize>().ok()?;
+    total.parse::<usize>().ok()?;
+    Some(first)
 }
 
 /// Where a subagent reports its frames: the parent's borrowed [`Sink`] for a
@@ -133,18 +157,23 @@ impl SubagentSink for Sink<'_> {
 /// Frames that may be shed under backpressure: stream fragments and
 /// lifecycle hints whose absence costs only a momentary display gap. Every
 /// other frame (tool boundaries, subagent end, `Done`, `Error`) is structural
-/// and is only dropped with a warning.
+/// and is only dropped with a warning. A nested `SubagentChild` frame (a
+/// grandchild reporting through a detached child) is graded by its PAYLOAD:
+/// a wrapped delta is as droppable as a top-level one, a wrapped tool
+/// boundary as structural -- grading the wrapper alone would flood the log
+/// with structural-drop warnings over stream fragments.
 fn is_droppable(ev: &SessionEvent) -> bool {
-    matches!(
-        ev,
+    match ev {
+        SessionEvent::SubagentChild { ev, .. } => is_droppable(ev),
         SessionEvent::TextDelta(_)
-            | SessionEvent::ReasoningDelta(_)
-            | SessionEvent::CompactionDelta(_)
-            | SessionEvent::LlmUsage { .. }
-            | SessionEvent::Status(_)
-            | SessionEvent::LlmRoundStart { .. }
-            | SessionEvent::LlmRoundEnd
-    )
+        | SessionEvent::ReasoningDelta(_)
+        | SessionEvent::CompactionDelta(_)
+        | SessionEvent::LlmUsage { .. }
+        | SessionEvent::Status(_)
+        | SessionEvent::LlmRoundStart { .. }
+        | SessionEvent::LlmRoundEnd => true,
+        _ => false,
+    }
 }
 
 /// [`SubagentSink`] for detached tasks: pushes into the hub's channel without

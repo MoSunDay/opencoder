@@ -5,6 +5,10 @@
 //! (`cancelled`) right away and counts it like the real `SubagentEnd` frame
 //! (which then must not count it a second time); an unknown child only
 //! flashes; `SteerSubmit` still runs the steer-click flow; `None` is a no-op.
+//! Both clicks of the confirm repaint the row's button, so each also marks
+//! the loop's body dirty (`body_refresh_pending`) on the click itself - the
+//! label is painted from the cached display copy, which would otherwise
+//! lag up to one 333 ms body tick behind the click.
 
 use super::*;
 use crate::app_helpers::MouseOutcome;
@@ -14,6 +18,7 @@ use crate::worker::ChildRuntimeHandles;
 use opencoder_session::SessionEvent;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// Child runtime whose cancel registry holds one live token per call_id;
 /// returns the tokens in the same order for assertions.
@@ -48,6 +53,7 @@ async fn dispatch(
     cmd_tx: &mpsc::Sender<UiCmd>,
     chat: &mut ChatView,
     child_runtime: &ChildRuntimeHandles,
+    body_pending: &mut bool,
 ) -> Option<(String, u32)> {
     let mut cancel = CancellationToken::new();
     let mut turn_gen = 0u64;
@@ -68,6 +74,7 @@ async fn dispatch(
         &turn_cancel,
         &mut mode_flash,
         7,
+        body_pending,
     )
     .await;
     assert!(running, "a mouse click alone never flips `running` off");
@@ -78,7 +85,7 @@ async fn dispatch(
 fn armed(chat: &mut ChatView, call_id: &str) {
     chat.cancel_arm = Some(CancelArm {
         call_id: call_id.into(),
-        armed_at: opencoder_core::message::now_ms(),
+        armed_at: Instant::now(),
     });
 }
 
@@ -117,6 +124,7 @@ async fn armed_outcome_only_flashes_the_prompt_and_keeps_the_arm() {
         &cmd_tx,
         &mut chat,
         &child_runtime,
+        &mut false,
     )
     .await;
     assert_eq!(
@@ -138,6 +146,84 @@ async fn armed_outcome_only_flashes_the_prompt_and_keeps_the_arm() {
     );
     assert_eq!(chat.subagents_running, 1);
     assert!(cmd_rx.try_recv().is_err(), "no worker command is needed");
+}
+
+/// The first click flips the row's button label (` \u{2715} cancel ` to
+/// ` \u{2715} again? `), and the event loop paints that label from its CACHED
+/// display copy, which re-caches only on the 333 ms body ticker. The armed
+/// outcome therefore marks the body dirty on the click itself: the next loop
+/// turn re-caches, so the label (and the hit strip's `armed` flag) flips
+/// with the very next frame instead of up to one body tick later - no body
+/// tick needs to advance in between.
+#[tokio::test]
+async fn armed_outcome_marks_the_body_dirty_so_the_next_frame_flips_the_label() {
+    let (child_runtime, _tokens) = runtime_with_children(&["call-1"]);
+    let (cmd_tx, _cmd_rx) = mpsc::channel::<UiCmd>(4);
+    let mut chat = ChatView::default();
+    chat.apply(&SessionEvent::SubagentStart {
+        id: "call-1".into(),
+        kind: "explore".into(),
+        prompt: "dig".into(),
+        child_session_id: "c1".into(),
+    });
+    // The copy the previous frame was painted from: a running row, button
+    // unarmed (the recorder reads `armed_for`, exactly like `render_hits`).
+    let painted_before = chat.clone();
+    assert!(
+        !crate::subagent_cancel::armed_for(&painted_before, "call-1"),
+        "the pre-click copy paints the plain label"
+    );
+    armed(&mut chat, "call-1"); // what `handle_mouse` did on the click
+    assert!(
+        crate::subagent_cancel::armed_for(&chat, "call-1"),
+        "the live view holds the arm"
+    );
+
+    // No body tick is pending when the click's outcome is dispatched.
+    let mut body_pending = false;
+    let flash = dispatch(
+        MouseOutcome::CancelSubagentArmed,
+        &cmd_tx,
+        &mut chat,
+        &child_runtime,
+        &mut body_pending,
+    )
+    .await;
+    assert!(flash.is_some(), "the prompt flash is still raised");
+    assert!(
+        body_pending,
+        "the armed click must re-cache the display copy on its own loop turn"
+    );
+
+    // The loop's cache gate (`app.rs`): with the flag set the display copy
+    // is taken from the live view on this very turn; without it the stale
+    // copy would keep painting ` \u{2715} cancel ` until the body ticker.
+    let mut painted_next = painted_before.clone();
+    if body_pending {
+        painted_next = chat.clone();
+    }
+    assert!(
+        crate::subagent_cancel::armed_for(&painted_next, "call-1"),
+        "the next frame paints the armed label without a body tick"
+    );
+
+    // The second click repaints too (the button vanishes with the row's
+    // running state): it must mark the body dirty the same way.
+    let mut body_pending = false;
+    dispatch(
+        MouseOutcome::CancelSubagent {
+            call_id: "call-1".into(),
+        },
+        &cmd_tx,
+        &mut chat,
+        &child_runtime,
+        &mut body_pending,
+    )
+    .await;
+    assert!(
+        body_pending,
+        "the firing click must re-cache so the spent button drops at once"
+    );
 }
 
 /// The second click: the clicked child's token fires, its sibling's does not,
@@ -167,6 +253,7 @@ async fn cancel_subagent_outcome_fires_only_the_clicked_child_and_marks_it_done_
         &cmd_tx,
         &mut chat,
         &child_runtime,
+        &mut false,
     )
     .await;
     assert!(tokens[0].is_cancelled(), "the clicked child is cancelled");
@@ -231,6 +318,7 @@ async fn cancel_outcome_clears_a_stale_arm_of_another_child() {
         &cmd_tx,
         &mut chat,
         &child_runtime,
+        &mut false,
     )
     .await;
     assert!(tokens[0].is_cancelled());
@@ -264,6 +352,7 @@ async fn cancel_subagent_outcome_for_an_unknown_child_only_flashes() {
         &cmd_tx,
         &mut chat,
         &child_runtime,
+        &mut false,
     )
     .await;
     assert!(
@@ -286,7 +375,7 @@ async fn cancel_subagent_outcome_for_an_unknown_child_only_flashes() {
 fn arm_window_equals_the_flash_lifetime() {
     assert_eq!(
         SUBAGENT_CANCEL_ARM_MS,
-        crate::frame::MODE_FLASH_TICKS as i64 * ANIM_TICK_MS as i64
+        u64::from(crate::frame::MODE_FLASH_TICKS) * ANIM_TICK_MS
     );
 }
 
@@ -296,10 +385,21 @@ async fn none_outcome_is_a_no_op() {
     let (child_runtime, tokens) = runtime_with_children(&["call-1"]);
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<UiCmd>(4);
     let mut chat = ChatView::default();
-    let flash = dispatch(MouseOutcome::None, &cmd_tx, &mut chat, &child_runtime).await;
+    let mut body_pending = false;
+    let flash = dispatch(
+        MouseOutcome::None,
+        &cmd_tx,
+        &mut chat,
+        &child_runtime,
+        &mut body_pending,
+    )
+    .await;
     assert_eq!(flash, None);
     assert!(!tokens[0].is_cancelled());
     assert!(cmd_rx.try_recv().is_err());
+    // Nothing was repainted: an ordinary click must not force a display
+    // re-cache either (that is the cancel confirm's rule, not every click's).
+    assert!(!body_pending, "a no-op outcome leaves the body flag alone");
 }
 
 /// The steer branch is unchanged by the dispatch: a remote running parent's
@@ -318,6 +418,7 @@ async fn steer_submit_outcome_still_runs_the_steer_flow() {
         &cmd_tx,
         &mut chat,
         &child_runtime,
+        &mut false,
     )
     .await;
     assert_eq!(flash, None, "the steer path has no flash of its own");

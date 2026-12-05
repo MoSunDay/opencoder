@@ -6,7 +6,7 @@ use opencoder_core::{Agent, Config};
 use opencoder_store::Store;
 use tokio_util::sync::CancellationToken;
 
-use super::bg::{truncate_result, TaskRef};
+use super::bg::{TaskRef, truncate_result};
 use super::*;
 use crate::SharedCancel;
 
@@ -44,8 +44,10 @@ pub(super) fn valid_subagent_options(hide_build: bool) -> String {
 pub(crate) struct TaskOutcome {
     /// The stored alias for this task (header display).
     pub name: Option<String>,
-    /// The full result was written to the store: a truncated delivery may
-    /// point at `task_result` for the readback.
+    /// The full result was written to the store AND the parent can read it
+    /// back (`task_result` in its tool allow list): only then may a
+    /// truncated delivery point at `task_result`. A parent without the tool
+    /// gets the plain truncation notice instead of a hint it cannot follow.
     pub persisted: bool,
 }
 
@@ -61,6 +63,10 @@ pub(crate) struct SubagentLaunch {
     pub working_dir: PathBuf,
     pub store: Option<Arc<dyn Store>>,
     pub parent_id: String,
+    /// Whether the parent's tool allow list admits `task_result`: a
+    /// truncated result may only point at the readback when the parent can
+    /// actually call it (otherwise the pointer names a tool it does not have).
+    pub parent_readback: bool,
     pub parent_msg_id: Option<String>,
     pub parent_cancel: Option<CancellationToken>,
     pub child_cancel: CancellationToken,
@@ -76,9 +82,10 @@ pub(crate) struct SubagentLaunch {
 /// parent-child link); a parent without a token leaves the child on a fresh,
 /// independent one.
 ///
-/// One IO step: with a store, the session's task aliases are read once so the
-/// generated name (`subagent_name::for_task`) dedupes against them. A failed
-/// read degrades to an unnamed task — the launch itself never fails on it.
+/// One IO step: with a store, the session's task aliases are read once
+/// (metadata-only: the result texts are never loaded) so the generated name
+/// (`subagent_name::for_task`) dedupes against them. A failed read degrades
+/// to an unnamed task — the launch itself never fails on it.
 pub(crate) async fn prepare_launch(
     input: Value,
     call_id: &str,
@@ -135,10 +142,9 @@ pub(crate) async fn prepare_launch(
         .find(|m| m.role == Role::Assistant)
         .map(|m| m.id.clone());
     let name = match &parent.store {
-        Some(store) => match store.list_subagent_tasks(&parent.id).await {
+        Some(store) => match store.list_subagent_task_meta(&parent.id).await {
             Ok(tasks) => {
-                let taken: HashSet<String> =
-                    tasks.iter().filter_map(|t| t.name.clone()).collect();
+                let taken: HashSet<String> = tasks.iter().filter_map(|t| t.name.clone()).collect();
                 Some(super::subagent_name::for_task(call_id, &taken))
             }
             Err(e) => {
@@ -161,6 +167,7 @@ pub(crate) async fn prepare_launch(
         working_dir: parent.working_dir.clone(),
         store: parent.store.clone(),
         parent_id: parent.id.clone(),
+        parent_readback: parent.agent.tools.allows("task_result"),
         parent_msg_id,
         parent_cancel,
         child_cancel,
@@ -194,6 +201,7 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
         working_dir,
         store,
         parent_id,
+        parent_readback,
         parent_msg_id,
         parent_cancel,
         child_cancel,
@@ -278,7 +286,7 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
         let rec = SubagentTaskRecord {
             task_id: call_id.clone(),
             name: name.clone(),
-            parent_session_id: parent_id,
+            parent_session_id: parent_id.clone(),
             child_session_id: child_session_id.clone(),
             parent_message_id: parent_msg_id,
             agent: kind.clone(),
@@ -289,7 +297,16 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
             started_at: now_ms(),
             completed_at: None,
         };
-        let _ = store.create_subagent_task(&rec).await;
+        // Non-fatal on purpose (a duplicate task_id UNIQUE hit is the known
+        // benign case), but never silent: a row that failed to land leaves
+        // the task without a `task_result` readback.
+        if let Err(e) = store.create_subagent_task(&rec).await {
+            tracing::warn!(
+                error = %e,
+                task_id = %call_id,
+                "subagent: task row not persisted; result readback unavailable"
+            );
+        }
     }
 
     // Forward child events to the parent sink and persist them for replay.
@@ -444,7 +461,7 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
         if timed_out.load(std::sync::atomic::Ordering::SeqCst) {
             const TIMEOUT_MSG: &str = "cancelled: timed out";
             if let Some(store) = &store {
-                let _ = store.cancel_subagent_task(&call_id).await;
+                let _ = store.cancel_subagent_task(&parent_id, &call_id).await;
             }
             sink.emit(SessionEvent::SubagentEnd {
                 id: call_id.clone(),
@@ -464,7 +481,7 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
             const STEER_MSG: &str = "cancelled";
             if let Some(store) = &store {
                 let _ = store
-                    .complete_subagent_task(&call_id, STEER_MSG, false)
+                    .complete_subagent_task(&parent_id, &call_id, STEER_MSG, false)
                     .await;
             }
             sink.emit(SessionEvent::SubagentEnd {
@@ -476,7 +493,7 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
             return ToolOutput::err(STEER_MSG);
         }
         if let Some(store) = &store {
-            let _ = store.cancel_subagent_task(&call_id).await;
+            let _ = store.cancel_subagent_task(&parent_id, &call_id).await;
         }
         sink.emit(SessionEvent::SubagentEnd {
             id: call_id.clone(),
@@ -495,6 +512,12 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
         .find(|m| m.role == Role::Assistant)
         .map(|m| m.text())
         .unwrap_or_default();
+    // The ONE text the store row and the parent-visible result share (see
+    // `final_result_text`): the cap and its `task_result` pointer are computed
+    // over exactly what gets persisted, so the pointer's line offset addresses
+    // the stored text (a prefix added only on the parent side used to shift
+    // it by the lines of that prefix).
+    let stored = final_result_text(res.as_ref().err(), &text);
 
     // Record completion: prompt + result in Turso. The write result decides
     // whether a truncated delivery may promise a readback: only a successful
@@ -502,7 +525,10 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
     // plain truncation notice (logged, never silent).
     let mut persisted = false;
     if let Some(store) = &store {
-        match store.complete_subagent_task(&call_id, &text, ok).await {
+        match store
+            .complete_subagent_task(&parent_id, &call_id, &stored, ok)
+            .await
+        {
             Ok(()) => persisted = true,
             Err(e) => tracing::warn!(
                 error = %e,
@@ -510,6 +536,11 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
             ),
         }
     }
+    // The pointer may only name `task_result` when the parent's allow list
+    // admits it: a parent without the tool would be pointed at a readback it
+    // cannot perform, so it gets the plain truncation notice (the row is
+    // still written -- replay and the UI keep reading it).
+    let persisted = persisted && parent_readback;
     if let Ok(mut slot) = outcome.lock() {
         *slot = Some(TaskOutcome {
             name: name.clone(),
@@ -528,43 +559,43 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
         cancelled: false,
         summary: format!("({} tool calls) {}", child_tools, summary_preview),
     });
+    // The parent transcript gets the result capped at the configured
+    // size (the stored task above keeps the full text), the same cap the
+    // background notification applies -- to a failure too, so a long failure
+    // detail cannot flood the parent context, and over the very text that
+    // was persisted, so the pointer's offset lines up with the readback.
+    let pointer = persisted.then(|| TaskRef {
+        task_id: call_id.clone(),
+    });
+    let content = truncate_result(
+        &stored,
+        child.config.subagent_result_max_chars(),
+        pointer.as_ref(),
+    );
     if ok {
-        // The parent transcript gets the result capped at the configured
-        // size (the stored task above keeps the full text), the same cap the
-        // background notification applies.
-        let pointer = persisted.then(|| TaskRef {
-            task_id: call_id.clone(),
-        });
-        ToolOutput::ok(truncate_result(
-            &text,
-            child.config.subagent_result_max_chars(),
-            pointer.as_ref(),
-        ))
+        ToolOutput::ok(content)
     } else {
-        // Surface the real failure reason instead of an opaque banner. The
-        // child's `run_loop` returns Err for hard failures (LLM error, stream
-        // ended without completion, panic); `text` holds whatever final
-        // assistant text the child produced (often empty on a hard crash).
-        // Combine both so the parent model can react to the actual cause.
-        let detail = match res.as_ref().err() {
-            Some(e) => {
-                let mut s = format!("subagent failed: {e}");
-                if !text.is_empty() {
-                    s.push_str("\n\n");
-                    s.push_str(&text);
-                }
-                s
-            }
-            None => {
-                if text.is_empty() {
-                    "subagent failed".to_string()
-                } else {
-                    text
-                }
-            }
-        };
-        ToolOutput::err(detail)
+        ToolOutput::err(content)
     }
+}
+
+/// The final text of a finished child, shared by the store row and the
+/// parent-visible result. Success: the child's own final assistant text.
+/// Failure: the real failure reason instead of an opaque banner -- the
+/// child's `run_loop` returns Err for hard failures (LLM error, stream ended
+/// without completion, panic); `text` holds whatever final assistant text
+/// the child produced (often empty on a hard crash). Both are combined so
+/// the parent model can react to the actual cause.
+pub(super) fn final_result_text(err: Option<&anyhow::Error>, text: &str) -> String {
+    let Some(e) = err else {
+        return text.to_string();
+    };
+    let mut s = format!("subagent failed: {e}");
+    if !text.is_empty() {
+        s.push_str("\n\n");
+        s.push_str(text);
+    }
+    s
 }
 
 /// Box the body future behind `dyn Future + Send` so callers (the inline
@@ -620,10 +651,14 @@ impl Drop for FlushAbortOnDrop {
 }
 
 #[cfg(test)]
+#[path = "subagent_launch_tests.rs"]
+mod launch_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
     /// Dropping a `FlushAbortOnDrop` that still holds its handle must abort
@@ -671,8 +706,8 @@ mod tests {
             .take()
             .expect("handle must be present after construction");
         drop(guard); // disarmed — must NOT abort
-                     // Awaiting must succeed — if take() had failed and drop(guard) had
-                     // aborted the task, this would panic with a JoinError.
+        // Awaiting must succeed — if take() had failed and drop(guard) had
+        // aborted the task, this would panic with a JoinError.
         taken.await.unwrap();
     }
 }

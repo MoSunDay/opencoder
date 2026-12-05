@@ -359,8 +359,16 @@ impl Store for OrderSpyStore {
     async fn create_subagent_task(&self, rec: &opencoder_store::SubagentTaskRecord) -> Result<()> {
         self.inner.create_subagent_task(rec).await
     }
-    async fn complete_subagent_task(&self, task_id: &str, result: &str, ok: bool) -> Result<()> {
-        self.inner.complete_subagent_task(task_id, result, ok).await
+    async fn complete_subagent_task(
+        &self,
+        parent: &str,
+        task_id: &str,
+        result: &str,
+        ok: bool,
+    ) -> Result<()> {
+        self.inner
+            .complete_subagent_task(parent, task_id, result, ok)
+            .await
     }
     async fn list_subagent_tasks(
         &self,
@@ -374,8 +382,8 @@ impl Store for OrderSpyStore {
     ) -> Result<Option<opencoder_store::SubagentTaskRecord>> {
         self.inner.get_subagent_task(task_id).await
     }
-    async fn cancel_subagent_task(&self, task_id: &str) -> Result<()> {
-        self.inner.cancel_subagent_task(task_id).await
+    async fn cancel_subagent_task(&self, parent: &str, task_id: &str) -> Result<()> {
+        self.inner.cancel_subagent_task(parent, task_id).await
     }
 }
 

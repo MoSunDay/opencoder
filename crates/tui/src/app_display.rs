@@ -370,10 +370,12 @@ mod tests {
         // tok-cost corner), separators muted, model accent, thinking level
         // pink (Thinking block header).
         assert_eq!(line.spans[0].style.fg, Some(theme::status_label_color()));
-        assert!(line.spans[0]
-            .style
-            .add_modifier
-            .contains(ratatui::style::Modifier::BOLD));
+        assert!(
+            line.spans[0]
+                .style
+                .add_modifier
+                .contains(ratatui::style::Modifier::BOLD)
+        );
         assert_eq!(line.spans[1].style.fg, Some(theme::muted()));
         assert_eq!(line.spans[2].style.fg, Some(theme::accent()));
         assert_eq!(line.spans[3].style.fg, Some(theme::muted()));

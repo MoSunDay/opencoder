@@ -63,7 +63,8 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。
   settle 即无），settle 后实时区清空；与 TUI `chat_live_turn.rs` 同契约；Say 开始流式
   （`sayStreamingOf(pendingSay)`，首个**非空**分片）即退役整个 running 阶梯与实时区、
   只留原始 Say（TUI `chat_flatten.rs`）：`bubbleItems.js::itemsFromTurns(turns, sayStreaming)`
-  丢弃零行的阶梯气泡（run 内仍有其它部件如吸收的 subagent 块时保留，位置 key 不变），
+  丢弃零行的阶梯气泡（run 内仍有其它部件如吸收的 subagent 块时保留；subagent 块 key 用
+  `bubbleItems.js::subagentKey` 的 `'subagent:'+id` 稳定 id，done 重建 / resync 后弹窗不串位），
   封口后以 `N Steps` 行 + Say 回归；夹在
   阶梯与其 Say 之间的 subagent 块对配对透明：`bubbleItems.js::itemsFromTurns`
   把 run 内 `subagent` 部分与 `sys` 同样吸收进同一气泡（保持块序），
@@ -93,7 +94,7 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。
   转录级统一披露（TUI `toggle_subagents` 同契约）：`TranscriptView` 持有唯一的
   `{ open, toggle }`（默认收起）经 `SubagentFoldContext` 下发，每个 subagent 头部显示
   阶梯同款 `❯`/`▸`（`stepsBlock.jsx::disclosureIcon`），点击任一头部即同时开 / 合全部
-  subagent 块（`[→ view]` 阻止冒泡，打开子会话完整视图弹窗）；Ctrl/Cmd+L 与 `⤒ 收起` 走同一
+  subagent 块（`[→ view]` 阻止冒泡，打开子会话完整视图弹窗；restored 头部摘要 120 字上限 + 省略号，展开无事件时保留摘要与 `[→ view]`）；done 重建 / resync 按块 id 合并旧 live 块的 `events`/`usage`（`reduce.js::carrySubagentLive`，展开不再空白）；`failed` 且 result 为 `cancelled` 映射灰 `cancelled`，刷新后不渲染红 error；`completionState` 透传 `subagents`，🤖 块重建不塌；Ctrl/Cmd+L 与 `⤒ 收起` 走同一
   `collapseAll`：bump epoch 重挂气泡并把 subagent 披露置为收起（见
   [changelog](../../../features/changelog/2026-11-27/subagent-fold-toggle.md)）
   running 块另有行级 `✕ cancel`（`subagentCancel.js` 双击确认状态机：首击武装 ` ✕ again? `

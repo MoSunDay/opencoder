@@ -91,8 +91,14 @@ impl Store for DelayStore {
     async fn create_subagent_task(&self, r: &SubagentTaskRecord) -> Result<()> {
         self.0.create_subagent_task(r).await
     }
-    async fn complete_subagent_task(&self, id: &str, r: &str, ok: bool) -> Result<()> {
-        self.0.complete_subagent_task(id, r, ok).await
+    async fn complete_subagent_task(
+        &self,
+        parent: &str,
+        id: &str,
+        r: &str,
+        ok: bool,
+    ) -> Result<()> {
+        self.0.complete_subagent_task(parent, id, r, ok).await
     }
     async fn list_subagent_tasks(&self, pid: &str) -> Result<Vec<SubagentTaskRecord>> {
         self.0.list_subagent_tasks(pid).await
@@ -100,8 +106,8 @@ impl Store for DelayStore {
     async fn get_subagent_task(&self, id: &str) -> Result<Option<SubagentTaskRecord>> {
         self.0.get_subagent_task(id).await
     }
-    async fn cancel_subagent_task(&self, id: &str) -> Result<()> {
-        self.0.cancel_subagent_task(id).await
+    async fn cancel_subagent_task(&self, parent: &str, id: &str) -> Result<()> {
+        self.0.cancel_subagent_task(parent, id).await
     }
 }
 

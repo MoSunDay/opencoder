@@ -14,11 +14,11 @@ use tokio::sync::mpsc;
 use crate::chat::ChatView;
 use crate::command::SlashAction;
 use crate::model_menu::{
-    handle_model_key, EnvMenu, ModeMenuKind, ModeSelection, ModelMenu, ModelOutcome,
+    EnvMenu, ModeMenuKind, ModeSelection, ModelMenu, ModelOutcome, handle_model_key,
 };
 use crate::model_session_switch::switch_session;
 use crate::theme;
-use crate::worker::{acknowledged_config_reload, ConfigReloadScope, UiCmd};
+use crate::worker::{ConfigReloadScope, UiCmd, acknowledged_config_reload};
 
 use super::LoopFlow;
 

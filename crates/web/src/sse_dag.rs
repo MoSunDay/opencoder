@@ -15,9 +15,9 @@ use futures::stream::StreamExt;
 use opencoder_dag::DagEventView;
 use serde::Deserialize;
 
+use crate::AppState;
 use crate::api::{error_404, error_500};
 use crate::dag_state::shared_dag_hub;
-use crate::AppState;
 
 /// Replay slice bound for the persisted prefix (same budget shape as the
 /// node-task stream; a browser reconnects with `Last-Event-ID` for more).

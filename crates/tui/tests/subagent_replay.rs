@@ -117,7 +117,7 @@ async fn replay_reconstructs_subagent_blocks_with_status_and_child_view() {
         .await
         .unwrap();
     store
-        .complete_subagent_task("task-ok", "found 5 TODOs", true)
+        .complete_subagent_task("parent", "task-ok", "found 5 TODOs", true)
         .await
         .unwrap();
 
@@ -135,7 +135,7 @@ async fn replay_reconstructs_subagent_blocks_with_status_and_child_view() {
         .await
         .unwrap();
     store
-        .complete_subagent_task("task-fail", "build failed", false)
+        .complete_subagent_task("parent", "task-fail", "build failed", false)
         .await
         .unwrap();
 
@@ -299,7 +299,7 @@ async fn replay_falls_back_to_message_replay_when_no_events() {
         .await
         .unwrap();
     store
-        .complete_subagent_task("task-noev", "done", true)
+        .complete_subagent_task("parent", "task-noev", "done", true)
         .await
         .unwrap();
 
@@ -436,7 +436,7 @@ async fn replay_refreshes_status_after_subagent_completes() {
 
     // Subagent completes in the store *after* the first replay.
     store
-        .complete_subagent_task("task-refresh", "all 42 tests passed", true)
+        .complete_subagent_task("parent", "task-refresh", "all 42 tests passed", true)
         .await
         .unwrap();
     store

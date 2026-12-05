@@ -9,8 +9,8 @@ use ratatui::text::{Line, Span};
 use tokio::sync::mpsc;
 
 use crate::chat::ChatView;
-use crate::cli_menu::{handle_cli_key, CliMenu, CliOutcome};
-use crate::worker::{acknowledged_config_reload, ConfigReloadScope, UiCmd};
+use crate::cli_menu::{CliMenu, CliOutcome, handle_cli_key};
+use crate::worker::{ConfigReloadScope, UiCmd, acknowledged_config_reload};
 
 use super::LoopFlow;
 

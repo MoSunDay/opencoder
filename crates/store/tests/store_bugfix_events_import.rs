@@ -12,8 +12,8 @@
 //!   `import_jsonl_dir` and blocking re-import forever. The stub row must now
 //!   be rolled back so a retry can succeed.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -174,8 +174,14 @@ impl Store for FailingAppendStore {
     async fn create_subagent_task(&self, r: &SubagentTaskRecord) -> Result<()> {
         self.inner.create_subagent_task(r).await
     }
-    async fn complete_subagent_task(&self, id: &str, res: &str, ok: bool) -> Result<()> {
-        self.inner.complete_subagent_task(id, res, ok).await
+    async fn complete_subagent_task(
+        &self,
+        parent: &str,
+        id: &str,
+        res: &str,
+        ok: bool,
+    ) -> Result<()> {
+        self.inner.complete_subagent_task(parent, id, res, ok).await
     }
     async fn list_subagent_tasks(&self, sid: &str) -> Result<Vec<SubagentTaskRecord>> {
         self.inner.list_subagent_tasks(sid).await
@@ -183,8 +189,8 @@ impl Store for FailingAppendStore {
     async fn get_subagent_task(&self, id: &str) -> Result<Option<SubagentTaskRecord>> {
         self.inner.get_subagent_task(id).await
     }
-    async fn cancel_subagent_task(&self, id: &str) -> Result<()> {
-        self.inner.cancel_subagent_task(id).await
+    async fn cancel_subagent_task(&self, parent: &str, id: &str) -> Result<()> {
+        self.inner.cancel_subagent_task(parent, id).await
     }
     async fn import_messages(&self, sid: &str, msgs: &[Message]) -> Result<ImportReport> {
         self.inner.import_messages(sid, msgs).await

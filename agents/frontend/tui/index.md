@@ -70,7 +70,7 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   （`/act_clear_context`、`/clear_context` 与 plan 下 Shift+Tab）的 TUI 直接武装/触发路径
   门禁单一来源 `gate(running, agent)`：父任务运行中拒绝武装（共享 busy flash）、非 plan
   拒绝（「仅 plan 模式空闲时可用」）、否则武装；`/` 弹窗、空闲 Enter / Tab、Shift+Tab 与
-  触发复检同走此门，拒绝不武装不动草稿，触发复检拒绝把命令文本入 history。运行中的键入
+  触发复检同走此门，拒绝不武装不动草稿，触发复检拒绝把命令文本入 history；触发（fire）按生效模式 `act` 请求 token 估算并 flash `→ act mode`（不以命令名请求，避免 `sys_tokens=0` 落库挤掉在飞估算）。运行中的键入
   文本不走此门（提交与生效分离）：Enter 转 steer、Tab 入队，原始文本由 runner 在下一消费点
   应用折叠；subagent 聚焦时的 Enter / Tab 仍在键层拒绝（命令会应用到子会话）。
   仅 TUI 侧直接路径门禁，runner / Web API / CLI 仍任意状态可用（见
@@ -147,14 +147,14 @@ ratatui + crossterm 终端交互界面。细节以代码为准。
   紧贴正文右缘；正文宽 < `SUBAGENT_CANCEL_MIN_TEXT_W`＝30 不画不记）：`subagent_cancel_btns`
   按行的屏幕行记录 `SubagentCancelBtn{call_id, rect, armed}`（仅 `done == false` 的行；收起态、
   滚出视口、done / cancelled 行无按钮）。点击按钮在整行「进入子视图」目标之前命中，不动滚动 /
-  follow / focus，双击确认：首次点击进入武装态（`ChatView.cancel_arm` 记动画 tick，
-  `SUBAGENT_CANCEL_ARM_MS`＝1.5s 窗口；按钮换 ` ✕ again? `，flash "click ✕ again to cancel
+  follow / focus，双击确认：首次点击进入武装态（`ChatView.cancel_arm` 记 `Instant::now()`，
+  `SUBAGENT_CANCEL_ARM_MS`＝1.5s 单调窗口；武装当帧置 `body_refresh_pending`，按钮标签下一帧即翻转，不等 body tick；按钮换 ` ✕ again? `，flash "click ✕ again to cancel
   this subagent"）；窗口内再点击返回 `MouseOutcome::CancelSubagent{call_id}`——`app_loop_actions::
   after_mouse_outcome` 乐观 `chat_helpers::mark_subagent_cancelled`（行即刻置 cancelled、live
   计数递减、按钮消失，不等事件回流）+ flash "✕ subagent cancelled"；已结束则两阶段都 flash
   "subagent already finished" 不取消。`chat.rs mark_subagent_done` 仅在 running→done 翻转时
   返回 true，`SubagentEnd{cancelled}` 回流只在翻转时递减——乐观标记不双递减；武装窗超时自动
-  失效（动画 tick 驱动）。同行其余区域仍是进入子视图（见
+  失效（`Instant` 单调窗驱动）。同行其余区域仍是进入子视图（见
   [changelog](../../../features/changelog/2026-12-02/tui-subagent-cancel-double-click-confirm.md)）
 - [chat_steps_replay.rs](../../../crates/tui/src/chat_steps_replay.rs) — 回放侧
   Step 阶梯归一：`coalesce_steps` 折叠 Thinking、按 Say 闭合并组（与

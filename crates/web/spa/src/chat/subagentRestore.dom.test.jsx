@@ -6,17 +6,20 @@
 // so a reloaded transcript keeps its foldable blocks (childSessionId, status,
 // summary) instead of collapsing them into flat `task` rows. The read is
 // best-effort: a failure degrades to the legacy rows and raises no notice.
-// ./sse.js is module-mocked so the stream config (onResync) is reachable;
-// ./api.js is mocked for the JSON reads (same pattern as
-// stream/completion.dom.test.jsx).
+// The live fold state of a block (child events / usage, reduce.js
+// carrySubagentLive) survives the rebuild, so the live → done transition
+// never blanks an expanded block. ./sse.js is module-mocked so the stream
+// config (onResync) is reachable; ./api.js is mocked for the JSON reads
+// (same pattern as stream/completion.dom.test.jsx).
 
 import '../test/setup-dom.js';
-import { act, renderHook } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { useTranscriptStream } from './useTranscriptStream.js';
-import { emptyStream } from '../reduce.js';
+import { emptyStream, reduceFrame } from '../reduce.js';
 import { apiGet } from '../api.js';
+import { TranscriptView } from '../transcript.jsx';
 
 const { openStreamMock, abortMock } = vi.hoisted(() => ({ openStreamMock: vi.fn(), abortMock: vi.fn() }));
 vi.mock('../sse.js', () => ({ openStream: openStreamMock }));
@@ -36,8 +39,10 @@ const refs = { streamRef: { current: null }, aliveRef: { current: true },
   selectionRef: { current: { node: 'node-a', kind: 'operator', dialog: 's1' } } };
 const { onNotice } = vi.hoisted(() => ({ onNotice: vi.fn() }));
 
-function useChatStream() {
-  const [stream, setStream] = useState(emptyStream);
+/// `seed` = the live stream state a test starts from (the fold a run left
+/// behind when `done` landed); default: the empty idle stream.
+function useChatStream(seed) {
+  const [stream, setStream] = useState(() => seed || emptyStream);
   const [busy, setBusy] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const actions = useTranscriptStream({ ...refs, setStream, setBusy, setConnecting, setQueueVersion: vi.fn(), onNotice, selectionRef: refs.selectionRef });
@@ -66,7 +71,7 @@ beforeEach(() => {
   onNotice.mockReset();
 });
 
-afterEach(() => { refs.streamRef.current?.abort(); vi.resetAllMocks(); });
+afterEach(() => { refs.streamRef.current?.abort(); cleanup(); vi.resetAllMocks(); });
 
 const kindsOf = (stream) => stream.turns.map((t) => t.kind);
 
@@ -117,4 +122,46 @@ it('onResync hands the records to resyncState at the seq watermark', async () =>
   await act(async () => { head = await cfg.onResync(); });
   expect(head).toBe(8);
   expect(kindsOf(result.current.stream)).toEqual(['text', 'tool', 'text']);
+});
+
+/// The live fold of the run behind MESSAGES when `done` lands: the 🤖 block
+/// already carries the child's Say and usage (subagent_start / _child frames).
+function liveDoneStream() {
+  let st = reduceFrame(emptyStream(), { event: 'subagent_start', data: { id: 'task-1', kind: 'explore', prompt: 'scan the tree', child_session_id: 'child-9' } }, 0);
+  st = reduceFrame(st, { event: 'subagent_child', data: { id: 'task-1', event: { TextDelta: 'child says hi' } } }, 1);
+  st = reduceFrame(st, { event: 'subagent_child', data: { id: 'task-1', event: { LlmUsage: { input_tokens: 3, output_tokens: 4, total_tokens: 7 } } } }, 2);
+  st = reduceFrame(st, { event: 'subagent_end', data: { id: 'task-1', ok: true, cancelled: false, summary: 'found 3 files' } }, 3);
+  return {
+    ...st,
+    status: 'done',
+    turns: [{ kind: 'text', role: 'user', text: 'look around' }, ...st.turns, { kind: 'text', role: 'assistant', text: 'all set' }],
+  };
+}
+
+it('the live → done rebuild keeps the block\'s child events / usage — an expanded block does not go blank', async () => {
+  routeApi({ tasks: RECORDS });
+  const live = liveDoneStream();
+  expect(live.turns[1]).toMatchObject({ kind: 'subagent', id: 'task-1', status: 'done', usage: { total: 7 } });
+  expect(live.turns[1].events).toMatchObject([{ kind: 'text', text: 'child says hi' }]);
+  const { result } = renderHook(() => useChatStream(live));
+  await act(async () => { await result.current.reloadAfterDone('s1'); });
+  const block = result.current.stream.turns[1];
+  // The record still owns status / ok / summary; the child fold rides along.
+  expect(block).toMatchObject({
+    kind: 'subagent', id: 'task-1', status: 'done', ok: true, summary: 'found 3 files', childSessionId: 'child-9',
+    usage: { input: 3, output: 4, total: 7 },
+  });
+  expect(block.events).toEqual(live.turns[1].events);
+  // Rendered: expanding the rebuilt block shows the child lines and the
+  // usage chip — not the empty pane a bare `events: []` rebuild produced.
+  const view = render(<TranscriptView turns={result.current.stream.turns} usage={null} status="done" error={null} emptyText="无" />);
+  fireEvent.click(view.container.querySelector('.ant-collapse-header'));
+  await waitFor(() => { expect(view.getByText('child says hi')).toBeTruthy(); });
+  expect(view.getByText('Σ 7 tokens')).toBeTruthy();
+  view.unmount();
+  // Without a live block to carry from (a cold reload) the rebuilt block
+  // starts with empty events, exactly as before.
+  const cold = renderHook(() => useChatStream());
+  await act(async () => { await cold.result.current.reloadAfterDone('s1'); });
+  expect(cold.result.current.stream.turns[1]).toMatchObject({ kind: 'subagent', events: [], usage: null });
 });

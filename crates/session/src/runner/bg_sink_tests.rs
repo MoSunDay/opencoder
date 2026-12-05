@@ -10,8 +10,8 @@ use tokio::sync::mpsc;
 
 use super::bg_tests::{delta, label};
 use super::{
-    is_droppable, synthesized_terminal_frame, terminal_summary, ChannelSink, Incoming,
-    SubagentSink, CHANNEL_CAPACITY,
+    CHANNEL_CAPACITY, ChannelSink, Incoming, SubagentSink, is_droppable,
+    synthesized_terminal_frame, terminal_summary,
 };
 use crate::SessionEvent;
 
@@ -73,6 +73,45 @@ fn droppable_covers_only_stream_fragments_and_lifecycle_hints() {
     }
 }
 
+/// A nested `SubagentChild` frame (a grandchild reporting through a detached
+/// child) is graded by its PAYLOAD, not by the wrapper: a wrapped delta is as
+/// droppable as a top-level one -- shedding it quietly instead of warning on
+/// every frame -- while a wrapped tool boundary or terminal frame stays
+/// structural. The recursion goes all the way down.
+#[test]
+fn droppable_recurses_into_nested_subagent_child_frames() {
+    let nested = |ev| SessionEvent::SubagentChild {
+        id: "grandchild-1".into(),
+        ev: Box::new(ev),
+    };
+    for ev in [
+        nested(SessionEvent::TextDelta("t".into())),
+        nested(SessionEvent::ReasoningDelta("r".into())),
+        nested(SessionEvent::Status("running".into())),
+        nested(nested(SessionEvent::CompactionDelta("c".into()))),
+        nested(nested(nested(SessionEvent::LlmRoundEnd))),
+    ] {
+        assert!(is_droppable(&ev), "{ev:?}");
+    }
+    for ev in [
+        nested(SessionEvent::ToolStart {
+            id: "t1".into(),
+            name: "read".into(),
+            input: serde_json::json!({}),
+        }),
+        nested(SessionEvent::SubagentEnd {
+            id: "child-2".into(),
+            ok: true,
+            cancelled: false,
+            summary: String::new(),
+        }),
+        nested(nested(SessionEvent::Done)),
+        nested(nested(SessionEvent::Error("boom".into()))),
+    ] {
+        assert!(!is_droppable(&ev), "{ev:?}");
+    }
+}
+
 #[tokio::test]
 async fn channel_sink_sheds_deltas_when_full_and_flows_again_after_a_drain() {
     let (tx, mut rx) = mpsc::channel(CHANNEL_CAPACITY);
@@ -110,9 +149,11 @@ async fn channel_sink_sheds_a_structural_event_when_full_without_panicking() {
     sink.emit(SessionEvent::Done);
     let frames = drain(&mut rx);
     assert_eq!(frames.len(), CHANNEL_CAPACITY);
-    assert!(frames
-        .iter()
-        .all(|f| !matches!(f, Incoming::Event(SessionEvent::Done))));
+    assert!(
+        frames
+            .iter()
+            .all(|f| !matches!(f, Incoming::Event(SessionEvent::Done)))
+    );
 }
 
 #[tokio::test]
@@ -222,12 +263,14 @@ fn missing_terminal_frame_is_synthesized_from_the_result_until_one_is_enqueued()
     // The child's own frame got through afterwards: nothing is duplicated,
     // whatever the result.
     sink.emit(terminal("call-1", false, "cancelled"));
-    assert!(sink
-        .missing_terminal_frame("call-1", &ToolOutput::err("cancelled"))
-        .is_none());
-    assert!(sink
-        .missing_terminal_frame("call-2", &ToolOutput::ok("child findings"))
-        .is_none());
+    assert!(
+        sink.missing_terminal_frame("call-1", &ToolOutput::err("cancelled"))
+            .is_none()
+    );
+    assert!(
+        sink.missing_terminal_frame("call-2", &ToolOutput::ok("child findings"))
+            .is_none()
+    );
 }
 
 #[test]

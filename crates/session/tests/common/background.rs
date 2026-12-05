@@ -14,15 +14,15 @@ use std::time::Duration;
 use anyhow::Result;
 use async_trait::async_trait;
 use opencoder_core::{
-    resolve_agent, Config, Message, Role, Tool, ToolArc, ToolContext, ToolOutput,
+    Config, Message, Role, Tool, ToolArc, ToolContext, ToolOutput, resolve_agent,
 };
 use opencoder_llm::{ChatRequest, ChatStream, CompletedToolCall, LlmEvent, Usage};
 use opencoder_session::{
-    fire_child_cancel, fire_turn_cancel, run_with_registry, SessionEvent, SessionState,
+    SessionEvent, SessionState, fire_child_cancel, fire_turn_cancel, run_with_registry,
 };
 use opencoder_store::{Store, SubagentTaskRecord, TursoStore};
-use serde_json::{json, Value};
-use tokio::sync::{mpsc, Notify};
+use serde_json::{Value, json};
+use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
 
 /// Marker the child's prompt starts with: the stream routes on it.

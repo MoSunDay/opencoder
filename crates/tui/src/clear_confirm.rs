@@ -34,6 +34,14 @@ pub(crate) const CLEAR_CONFIRM_WINDOW_MS: u64 = 5_000;
 /// silent legacy alias (persisted inputs may still carry it).
 pub(crate) const CLEAR_CONTEXT_CMD: &str = "/act_clear_context";
 
+/// The mode the fold converges to: from plan the clear preserves the plan as
+/// an execution directive and the worker's `AgentSwitch` lands the session in
+/// act (the `act` prefix of [`CLEAR_CONTEXT_CMD`] names it). Anything that
+/// describes the session AFTER the fire — the `[tok cost]` estimate, the
+/// fire flash — names this mode, never the command itself (which resolves to
+/// no agent).
+pub(crate) const CLEAR_CONTEXT_MODE: &str = "act";
+
 /// An armed, pending clear-context confirmation.
 #[derive(Debug)]
 pub(crate) struct ClearConfirm {

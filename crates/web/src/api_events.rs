@@ -10,20 +10,20 @@
 //! 近期广播 ring 快照，本 handler 把其中未被回放覆盖（指纹/seq 去重后仍
 //! 存活）的条目补发在回放之后，弥合该窗口。
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use futures::stream::StreamExt;
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::AppState;
 use crate::api::{error_404, error_500};
 use crate::handle::{SessionHandle, SseEvt};
-use crate::AppState;
 
 #[derive(Deserialize, Default)]
 pub struct EventsQuery {

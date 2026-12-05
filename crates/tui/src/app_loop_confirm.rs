@@ -13,8 +13,8 @@ use std::path::Path;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::app_loop_actions::cancel_running_turn;
 use super::LoopFlow;
+use super::app_loop_actions::cancel_running_turn;
 use crate::app_helpers::{start_turn, worker_dead};
 use crate::chat::ChatView;
 use crate::clear_confirm::refuse_fire;
@@ -62,15 +62,21 @@ pub(crate) async fn fire_clear_confirm(
     crate::app_helpers::echo_clear_context_fire(chat, &text);
     // ↑ recalls the fired command, same as the mode-switch dispatch.
     crate::app_helpers::push_history(history, hist_idx, &text);
-    let name = crate::clear_confirm::CLEAR_CONTEXT_CMD.trim_start_matches('/');
     // Same defer-and-backfill contract as `dispatch_mode_switch`
     // (`sys_tokens_bg`): the estimate is plain FS IO and must not gate the
     // fire frame; the ticker lands it within one anim tick.
-    let estimate = crate::sys_tokens_bg::request(name, workdir, None);
+    //
+    // Requested under the MODE the fire enters (act), like the mode-switch
+    // dispatch — never under the command name: `act_clear_context` is no
+    // agent, so its estimate is 0; the ticker serves the newest entry and
+    // clears the rest, so that zero would land in `sys_tokens` and evict the
+    // real in-flight estimate queued behind it.
+    let mode = crate::clear_confirm::CLEAR_CONTEXT_MODE;
+    let estimate = crate::sys_tokens_bg::request(mode, workdir, None);
     if let Some(value) = crate::sys_tokens_bg::peek(&estimate) {
         *sys_tokens = value;
     }
-    *mode_flash = Some((format!("\u{2192} {name} mode"), anim_tick));
+    *mode_flash = Some((format!("\u{2192} {mode} mode"), anim_tick));
     if !start_turn(cmd_tx, cancel, turn_gen, UiCmd::Prompt(text, Vec::new())).await {
         worker_dead(chat);
         return LoopFlow::Quit;

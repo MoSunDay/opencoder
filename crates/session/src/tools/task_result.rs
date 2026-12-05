@@ -8,13 +8,14 @@
 //! `read`'s exact window semantics (numbered lines, tab expansion, one token
 //! budget, resume footer) via `line_window`.
 //!
-//! Scope: a session may only read its OWN tasks (`parent_session_id` gate).
-//! Registry entry is a schema stub — execution is dispatched by the runner,
-//! which is the only place the session's store handle is reachable.
+//! Scope: a session may only read its OWN tasks (the lookup is keyed by the
+//! `(parent_session_id, task_id)` identity pair). Registry entry is a schema
+//! stub — execution is dispatched by the runner, which is the only place the
+//! session's store handle is reachable.
 
 use anyhow::Result;
 use async_trait::async_trait;
-use opencoder_core::{json, Tool, ToolContext, ToolOutput};
+use opencoder_core::{Tool, ToolContext, ToolOutput, json};
 use opencoder_store::{Store, SubagentStatus};
 use serde_json::Value;
 
@@ -42,7 +43,9 @@ impl Tool for TaskResultTool {
         let mut props = serde_json::Map::new();
         props.insert(
             "task_id".into(),
-            json::prop_str("The task_id named in the truncation notice (or the task tool call id)."),
+            json::prop_str(
+                "The task_id named in the truncation notice (or the task tool call id).",
+            ),
         );
         props.insert(
             "offset".into(),
@@ -78,23 +81,22 @@ pub(crate) async fn run(
         _ => return ToolOutput::err("task_result requires a task_id"),
     };
 
-    // The identity contract is (parent_session_id, task_id): list the
-    // session's tasks and match the id, so another session's task id can
-    // never be probed through this tool (it reads as "no such task").
-    let tasks = match store.list_subagent_tasks(session_id).await {
-        Ok(t) => t,
-        Err(e) => return ToolOutput::err(format!("task_result: store read failed: {e:#}")),
-    };
-    let record = match tasks.iter().find(|t| t.task_id == task_id) {
-        Some(r) => r,
-        None => {
+    // The identity contract is (parent_session_id, task_id): the lookup is
+    // keyed by that pair, so another session's task id can never be probed
+    // through this tool (it reads as "no such task") -- not even when that
+    // other session reused this very id.
+    let record = match store
+        .get_subagent_task_in_parent(session_id, &task_id)
+        .await
+    {
+        Ok(Some(r)) => r,
+        Ok(None) => {
             return ToolOutput::err(format!("no subagent task {task_id} in this session"));
         }
+        Err(e) => return ToolOutput::err(format!("task_result: store read failed: {e:#}")),
     };
     if record.status == SubagentStatus::Running && record.result.is_none() {
-        return ToolOutput::err(
-            "still running; delivered when it finishes — do not poll",
-        );
+        return ToolOutput::err("still running; delivered when it finishes — do not poll");
     }
     let result = record.result.as_deref().unwrap_or("");
     let offset = input
@@ -102,12 +104,16 @@ pub(crate) async fn run(
         .and_then(|v| v.as_u64())
         .unwrap_or(0)
         .max(1) as usize;
-    let limit = input
-        .get("limit")
-        .and_then(|v| v.as_u64())
-        .map(|n| (n as usize).min(MAX_LIMIT))
-        .unwrap_or(DEFAULT_LIMIT)
-        .min(MAX_LIMIT);
+    // A limit below 1 is a rejected input rather than an empty window: the
+    // model asked for nothing and would only re-ask. A non-integer falls
+    // back to the default, the same leniency as `read`.
+    let limit = match input.get("limit").and_then(|v| v.as_i64()) {
+        Some(n) if n < 1 => {
+            return ToolOutput::err("task_result: limit must be at least 1");
+        }
+        Some(n) => (n as usize).min(MAX_LIMIT),
+        None => DEFAULT_LIMIT,
+    };
 
     let lines: Vec<&str> = result.lines().collect();
     let (window, meta) = render_line_window(&lines, offset, limit);

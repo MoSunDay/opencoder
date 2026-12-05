@@ -178,7 +178,7 @@ async fn resume_leaves_completed_subagent_untouched() {
         .unwrap();
     // Mark it completed (the normal path).
     store
-        .complete_subagent_task("task-done", "found stuff", true)
+        .complete_subagent_task("parent-done", "task-done", "found stuff", true)
         .await
         .unwrap();
 

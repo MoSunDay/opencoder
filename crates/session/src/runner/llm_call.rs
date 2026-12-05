@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use opencoder_core::{AgentMode, Config, MessageUsage, ToolArc};
 use opencoder_llm::tool_call::CompletedToolCall;
 use opencoder_llm::{ChatRequest, ChatStream, LlmEvent, Usage};
 
+use crate::SessionState;
 use crate::prompt::build_session_system;
 use crate::tools::schema_for;
-use crate::SessionState;
 
 use super::event::SessionEvent;
 use super::steer::{await_cancel, await_turn_cancel};
@@ -254,7 +254,7 @@ mod tests {
     use anyhow::Result;
     use tokio::sync::mpsc;
 
-    use opencoder_core::{resolve_agent, Config, ToolArc};
+    use opencoder_core::{Config, ToolArc, resolve_agent};
     use opencoder_llm::{ChatRequest, ChatStream, LlmEvent, MockChatClient};
 
     use crate::SessionState;

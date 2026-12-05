@@ -14,20 +14,20 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
-use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use opencoder_dag_binary::{
-    binary_bin, binary_root, create_binary, delete_binary, list_pools, read_pool_meta,
-    read_version_meta, rollback_binary, save_binary_version, validate_binary_bytes, validate_name,
-    BinaryVersionMeta, MAX_BINARY_BYTES,
+    BinaryVersionMeta, MAX_BINARY_BYTES, binary_bin, binary_root, create_binary, delete_binary,
+    list_pools, read_pool_meta, read_version_meta, rollback_binary, save_binary_version,
+    validate_binary_bytes, validate_name,
 };
 
 use crate::AppState;
@@ -284,7 +284,7 @@ pub async fn download(
     let bytes = match std::fs::read(binary_bin(&root, &name, version)) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return error_404(&format!("unknown binary version: {name}/v{version}"))
+            return error_404(&format!("unknown binary version: {name}/v{version}"));
         }
         Err(e) => return error_500(format!("read binary module: {e}")),
     };

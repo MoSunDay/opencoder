@@ -83,7 +83,7 @@ async fn seed_task(
         // result/ok/completed_at are set only by the completion lifecycle
         state
             .store
-            .complete_subagent_task(task_id, "done", true)
+            .complete_subagent_task(parent, task_id, "done", true)
             .await
             .unwrap();
     }

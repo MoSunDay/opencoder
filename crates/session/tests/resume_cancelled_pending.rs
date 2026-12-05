@@ -59,7 +59,10 @@ async fn resume_and_replay_replays_cancelled_task() {
         .await
         .unwrap();
     // Simulate a prior hard-abort: the task is now Cancelled.
-    store.cancel_subagent_task("task-cancelled").await.unwrap();
+    store
+        .cancel_subagent_task("parent", "task-cancelled")
+        .await
+        .unwrap();
 
     // Mock: the child's continuation produces a final answer.
     let mock =
@@ -181,7 +184,10 @@ async fn resume_and_replay_mixed_running_and_cancelled() {
             .unwrap();
     }
     // One Running, one Cancelled (prior hard-abort).
-    store.cancel_subagent_task("task-cancelled").await.unwrap();
+    store
+        .cancel_subagent_task("parent", "task-cancelled")
+        .await
+        .unwrap();
 
     let mock = Arc::new(
         MockChatClient::new()

@@ -25,8 +25,8 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio_util::sync::CancellationToken;
 
-use super::config_busy_gate_tests::{config, notice_texts, press};
 use super::HOME_TEST_LOCK;
+use super::config_busy_gate_tests::{config, notice_texts, press};
 use crate::app::app_loop::*;
 use crate::chat::{ChatBlock, ChatView};
 use crate::model_menu::{ModelMenu, ProviderList};

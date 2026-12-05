@@ -25,14 +25,13 @@ pub mod resource;
 
 pub use compose::compose_prompt;
 pub use meta::{
-    agent_description, agent_dir, agents_dir, list_agents, read_agent_meta,
-    set_agents_dir_override, validate_agent_name, AgentHistoryEntry, AgentMeta, AgentReferences,
-    AgentRefs,
+    AgentHistoryEntry, AgentMeta, AgentReferences, AgentRefs, agent_description, agent_dir,
+    agents_dir, list_agents, read_agent_meta, set_agents_dir_override, validate_agent_name,
 };
 pub use resource::{
-    agent_skill_roots, agent_tools_dirs, all_tools_dirs, category_dir, list_resources,
-    read_resource_meta, resource_current_version_dir, resource_version_dir, tools_paths,
-    validate_resource_name, ResourceMeta, AGENT_CATEGORIES,
+    AGENT_CATEGORIES, ResourceMeta, agent_skill_roots, agent_tools_dirs, all_tools_dirs,
+    category_dir, list_resources, read_resource_meta, resource_current_version_dir,
+    resource_version_dir, tools_paths, validate_resource_name,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -237,7 +236,12 @@ pub fn builtin_agents() -> Vec<Agent> {
             mode: AgentMode::Primary,
             description: "One-shot single-turn agent. Runs a single prompt to completion without interactive follow-up.".into(),
             prompt: base_prompt_act(),
-            tools: ToolFilter::Allow(vec!["bash".into(), "task".into()]),
+            // `task_result` rides with `task`: a truncated child result names
+            // the readback, so a `task`-capable parent must be able to follow
+            // it (the runner also gates the pointer on this list).
+            tools: ToolFilter::Allow(vec![
+                "bash".into(), "task".into(), "task_result".into(),
+            ]),
         },
         Agent {
             name: "workflow".into(),
@@ -340,24 +344,26 @@ pub fn base_prompt_explore() -> String {
 }
 
 pub fn base_prompt_build() -> String {
-    crate::platform::shell::prompt("You are an implementation subagent. You have bash (terminal ops; use cat/grep/sed to read files) \
+    crate::platform::shell::prompt(
+        "You are an implementation subagent. You have bash (terminal ops; use cat/grep/sed to read files) \
      and edit (precise string replacement) tools. Complete the specific task delegated to you: \
      inspect code, make edits, run bash commands, and verify your work. \
      Do not ask questions; infer reasonable defaults and proceed. \
      After finishing, briefly state what you changed and the key file paths. \
-     Your final message is the result handed back to the parent and long results are truncated, so put the essentials first."
+     Your final message is the result handed back to the parent and long results are truncated, so put the essentials first.",
     )
 }
 
 pub fn base_prompt_sidecar() -> String {
-    crate::platform::shell::prompt("You are the sidecar observer of a main agent session: a temporary bypass loop that answers \
+    crate::platform::shell::prompt(
+        "You are the sidecar observer of a main agent session: a temporary bypass loop that answers \
      questions about the main task's progress, status, or plan. The user message carries a \
      snapshot of the main session's conversation context as background - treat it as read-only \
      reference material. You have read, search, and ls tools, plus bash for read-only \
      inspection commands (git log, grep, wc) when the snapshot is not enough. Every \
      state-changing bash command is intercepted and refused - do not retry or look for \
      another write path. You CANNOT edit or write files and must never claim any change was made. \
-     Answer concisely and progress-oriented: what is done, what is in flight, what comes next."
+     Answer concisely and progress-oriented: what is done, what is in flight, what comes next.",
     )
 }
 

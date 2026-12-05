@@ -345,11 +345,12 @@ mod tests {
         }
         async fn complete_subagent_task(
             &self,
+            parent: &str,
             id: &str,
             res: &str,
             ok: bool,
         ) -> anyhow::Result<()> {
-            self.inner.complete_subagent_task(id, res, ok).await
+            self.inner.complete_subagent_task(parent, id, res, ok).await
         }
         async fn list_subagent_tasks(
             &self,
@@ -363,8 +364,8 @@ mod tests {
         ) -> anyhow::Result<Option<opencoder_store::SubagentTaskRecord>> {
             self.inner.get_subagent_task(id).await
         }
-        async fn cancel_subagent_task(&self, id: &str) -> anyhow::Result<()> {
-            self.inner.cancel_subagent_task(id).await
+        async fn cancel_subagent_task(&self, parent: &str, id: &str) -> anyhow::Result<()> {
+            self.inner.cancel_subagent_task(parent, id).await
         }
     }
 

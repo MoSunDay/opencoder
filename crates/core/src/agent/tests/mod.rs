@@ -86,6 +86,32 @@ fn sidecar_observer_is_read_only() {
     assert!(prompt.contains("CANNOT edit or write"), "got: {prompt}");
 }
 
+/// Every agent that can spawn subagents (`task`) must also carry
+/// `task_result`: the truncation notice of an over-long child result points
+/// at the readback, so without it the pointer is a dead end for the model
+/// (the `command` agent used to ship exactly that hole). Agents without
+/// `task` never see the readback either. Structural guard (rules/01)
+/// mirroring the builtin `ToolFilter::Allow` lists.
+#[test]
+fn task_capable_agents_also_allow_the_result_readback() {
+    for name in ["act", "plan", "command"] {
+        let a = resolve_agent(name).unwrap_or_else(|| panic!("{name} agent registered"));
+        assert!(a.tools.allows("task"), "{name} must allow 'task'");
+        assert!(
+            a.tools.allows("task_result"),
+            "{name} spawns subagents, so it must allow the 'task_result' readback"
+        );
+    }
+    for other in ["explore", "build", "sidecar", "workflow"] {
+        let a = resolve_agent(other).expect("agent registered");
+        assert!(!a.tools.allows("task"), "{other} must not allow 'task'");
+        assert!(
+            !a.tools.allows("task_result"),
+            "{other} must not allow 'task_result'"
+        );
+    }
+}
+
 /// The plan prompt requires a focused plan without reviving the old rigid
 /// Goal/TODO/Verify/Risks/Align template or an automatic act handoff.
 #[test]

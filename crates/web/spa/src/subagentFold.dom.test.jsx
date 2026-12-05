@@ -6,8 +6,10 @@
 // or closes ALL blocks of the transcript at once. Ctrl+L and the `⤒ 收起`
 // link close them too (transcript.jsx collapseAll), while the [→ view]
 // drill-in link leaves the disclosure alone. Mounted outside a transcript
-// (no provider) a block falls back to its own toggle. ./sse.js is
-// module-mocked and ./api.js is mocked because sse.js consumes it (same
+// (no provider) a block falls back to its own toggle. Every 🤖 block is
+// keyed by its tool-call id (bubbleItems.js subagentKey), so the
+// block-local drill-in flag survives the done rebuild of the list. ./sse.js
+// is module-mocked and ./api.js is mocked because sse.js consumes it (same
 // pattern as subagentBlock.dom.test.jsx).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -182,5 +184,73 @@ describe('useSubagentFold without a provider', () => {
     fireEvent.click(headers()[0]);
     expect(glyphs()).toEqual(['▸', '▸']);
     expect(itemsActive()).toEqual([false, false]);
+  });
+});
+
+describe('stable block identity across a done rebuild', () => {
+  const modalRoot = () => document.querySelector('.ant-modal');
+  const view = (turns) => (
+    <TranscriptView turns={turns} usage={null} status="done" error={null} emptyText="无" />
+  );
+
+  it('keeps the open drill-in modal bound to the same block when the list re-folds', async () => {
+    // Live list: the two blocks are standalone items right behind the echo.
+    const { rerender } = render(view([
+      { kind: 'text', role: 'user', text: 'look around' },
+      firstTurn(),
+      secondTurn(),
+    ]));
+    fireEvent.click(screen.getAllByText('[→ view]')[1]);
+    await screen.findByText(/· 🤖 review · done/);
+    expect(within(modalRoot()).getByText(SECOND_TEXT)).toBeTruthy();
+    // done → reloadAfterDone rebuilds the list from the store snapshot. The
+    // fold can place the blocks at OTHER positions than the live stream did
+    // (an orphan think row lands in front of them here): position-keyed
+    // blocks remounted, dropping the block-local `viewing` flag — the open
+    // modal vanished or jumped to a different subagent.
+    rerender(view([
+      { kind: 'text', role: 'user', text: 'look around' },
+      { kind: 'think', role: 'assistant', text: 'plan first' },
+      firstTurn(),
+      secondTurn(),
+    ]));
+    // Still the same open modal on the same subagent — no remount, so the
+    // replay stream was never (re)opened for the live-events block.
+    expect(document.querySelectorAll('.ant-modal')).toHaveLength(1);
+    expect(within(modalRoot()).getByText(/· 🤖 review · done/)).toBeTruthy();
+    expect(within(modalRoot()).getByText(SECOND_TEXT)).toBeTruthy();
+    expect(within(modalRoot()).queryByText(FIRST_TEXT)).toBeNull();
+    expect(openStreamMock).not.toHaveBeenCalled();
+    // The transcript itself shows the shifted list (the think row in front
+    // of the two blocks, which keep their headers).
+    expect(screen.getByText('💭 Thinking')).toBeTruthy();
+    expect(headers().filter((h) => h.textContent.includes('🤖'))).toHaveLength(2);
+  });
+
+  it('a block absorbed into an assistant turn keeps its open modal when the ladder re-folds', async () => {
+    // Absorbed between the ladder and its Say (itemsFromTurns): the block is
+    // a `say` part of the assistant-turn item, keyed by id inside it (the
+    // standalone-item path above is where positions actually shift).
+    const ladder = (extra) => ({ kind: 'steps', role: 'assistant', progressActive: false, steps: [{ thinking: extra ? 'plan' : '', calls: [{ kind: 'tool', name: 'ls', output: 'a', isError: false }] }] });
+    const say = { kind: 'text', role: 'assistant', text: 'all set' };
+    const { rerender } = render(view([
+      { kind: 'text', role: 'user', text: 'look around' },
+      ladder(false),
+      firstTurn(),
+      say,
+    ]));
+    fireEvent.click(screen.getByText('[→ view]'));
+    await screen.findByText(/· 🤖 explore · done/);
+    // The rebuilt fold changes the ladder ahead of the block: same id, same
+    // block — the modal stays.
+    rerender(view([
+      { kind: 'text', role: 'user', text: 'look around' },
+      ladder(true),
+      firstTurn(),
+      say,
+    ]));
+    expect(within(modalRoot()).getByText(/· 🤖 explore · done/)).toBeTruthy();
+    expect(within(modalRoot()).getByText(FIRST_TEXT)).toBeTruthy();
+    expect(openStreamMock).not.toHaveBeenCalled();
   });
 });

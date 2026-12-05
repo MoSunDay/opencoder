@@ -7,7 +7,7 @@ use std::sync::Arc;
 use opencoder_core::Message;
 use opencoder_store::{SessionMeta, SessionPatch, Store, TsRecord, TsRegistry, TursoStore};
 
-use super::{maybe_wrap_at, TsMirrorStore};
+use super::{TsMirrorStore, maybe_wrap_at};
 
 /// A registry file the mirror can wrap: created by a short-lived writer
 /// (schema installed, writer dropped) and then opened read-only, exactly the

@@ -1,22 +1,22 @@
 //! Metadata endpoints for the web UI: requirement annotation, provider/model
 //! catalog, skill catalog.
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
 use opencoder_core::Config;
 use opencoder_store::SessionPatch;
 
+use crate::AppState;
 use crate::api::error_500;
 use crate::cmd::DrainCmd;
 use crate::handle::send_cmd;
-use crate::AppState;
 
 #[derive(Deserialize, Default)]
 pub struct AnnotationBody {

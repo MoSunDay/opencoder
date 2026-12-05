@@ -14,15 +14,15 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Result;
 use async_trait::async_trait;
 
-use opencoder_core::{resolve_agent, Config, ContentBlock, Message, Role};
+use opencoder_core::{Config, ContentBlock, Message, Role, resolve_agent};
 use opencoder_llm::{ChatRequest, ChatStream, LlmEvent, MockChatClient};
-use opencoder_session::{run, SessionState};
+use opencoder_session::{SessionState, run};
 use opencoder_store::{
     Delivery, SessionEventRecord, SessionFilter, SessionInput, SessionListItem, SessionMeta,
     SessionPatch, Store, SubagentTaskRecord, TursoStore,
@@ -129,6 +129,12 @@ fn user_texts(msgs: &[Message]) -> Vec<String> {
 
 struct FailingUpdateStore {
     inner: Arc<TursoStore>,
+    /// Times `update_session` was reached. The row-existence probe in
+    /// `persist_agent` decides whether the write is attempted at all, so a
+    /// failing run is only "for the right reason" when this is > 0 (the
+    /// seeded row was found and the failing write was hit) — and the
+    /// row-absent skip is only proven when it stays 0.
+    update_calls: Arc<AtomicUsize>,
 }
 
 #[async_trait]
@@ -146,6 +152,7 @@ impl Store for FailingUpdateStore {
         self.inner.list_sessions(f).await
     }
     async fn update_session(&self, _id: &str, _patch: &SessionPatch) -> Result<()> {
+        self.update_calls.fetch_add(1, Ordering::SeqCst);
         Err(anyhow::anyhow!("simulated store failure on update_session"))
     }
     async fn delete_session(&self, id: &str) -> Result<()> {
@@ -210,8 +217,14 @@ impl Store for FailingUpdateStore {
     async fn create_subagent_task(&self, r: &SubagentTaskRecord) -> Result<()> {
         self.inner.create_subagent_task(r).await
     }
-    async fn complete_subagent_task(&self, id: &str, res: &str, ok: bool) -> Result<()> {
-        self.inner.complete_subagent_task(id, res, ok).await
+    async fn complete_subagent_task(
+        &self,
+        parent: &str,
+        id: &str,
+        res: &str,
+        ok: bool,
+    ) -> Result<()> {
+        self.inner.complete_subagent_task(parent, id, res, ok).await
     }
     async fn list_subagent_tasks(&self, sid: &str) -> Result<Vec<SubagentTaskRecord>> {
         self.inner.list_subagent_tasks(sid).await
@@ -219,8 +232,8 @@ impl Store for FailingUpdateStore {
     async fn get_subagent_task(&self, id: &str) -> Result<Option<SubagentTaskRecord>> {
         self.inner.get_subagent_task(id).await
     }
-    async fn cancel_subagent_task(&self, id: &str) -> Result<()> {
-        self.inner.cancel_subagent_task(id).await
+    async fn cancel_subagent_task(&self, parent: &str, id: &str) -> Result<()> {
+        self.inner.cancel_subagent_task(parent, id).await
     }
 }
 
@@ -266,11 +279,13 @@ async fn orphan_recovery_reabsorbs_promoted_unrecorded_input() {
             .any(|t| t.contains("orphaned follow-up")),
         "orphaned input must be re-absorbed as a persisted user message"
     );
-    assert!(store
-        .pending_inputs(SID, Delivery::Queue)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        store
+            .pending_inputs(SID, Delivery::Queue)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// Zero-resubmit (LLM failure): a run whose LLM turn fails must NOT
@@ -339,10 +354,21 @@ async fn llm_failure_leaves_queue_pending_without_resubmit() {
 /// layer: both items remain PENDING (visible, recoverable), never
 /// stranded-promoted (invisible, lost) — and the failure aborts the run
 /// instead of re-entering drain mode for another consumption round.
+///
+/// The session row here is seeded through the store, never through the
+/// `SessionState` (`session_created` stays false). The run must still reach
+/// the failing write — `persist_agent` keys its skip on the row's actual
+/// existence, not on that flag — so the failure is asserted through the
+/// store's own `update_session` counter, not merely through the run's error.
 #[tokio::test]
 async fn store_failure_leaves_queue_pending_unpromoted() {
     let inner = Arc::new(TursoStore::open_memory().await.unwrap());
-    let failing: Arc<dyn Store> = Arc::new(FailingUpdateStore { inner });
+    let failing = Arc::new(FailingUpdateStore {
+        inner,
+        update_calls: Arc::new(AtomicUsize::new(0)),
+    });
+    let update_calls = Arc::clone(&failing.update_calls);
+    let failing: Arc<dyn Store> = failing;
 
     let (_dir, mut s) = session(failing.clone(), mock_reply());
     seed(&failing).await;
@@ -353,6 +379,12 @@ async fn store_failure_leaves_queue_pending_unpromoted() {
     assert!(
         outcome.is_err(),
         "run must fail — persist_agent error propagated"
+    );
+    assert_eq!(
+        update_calls.load(Ordering::SeqCst),
+        1,
+        "the failing store must actually be hit: the seeded row exists, so \
+         persist_agent must attempt update_session exactly once (the switch)"
     );
 
     // Both items: still pending (the failed item is unpromoted back in place
@@ -371,6 +403,45 @@ async fn store_failure_leaves_queue_pending_unpromoted() {
         failing.recover_orphan_inputs(SID).await.unwrap(),
         0,
         "no promoted-but-unrecorded rows may survive the failed run"
+    );
+}
+
+/// The counterpart of the test above: with NO session row (the state was
+/// never seeded and `session_created` is false), the bare "/plan" switch must
+/// skip persistence entirely — the same store whose `update_session` fails
+/// is never reached, the switch succeeds in memory, and no row is
+/// materialized by the switch alone. Together the two cases pin the skip
+/// rule as "row absent", not "flag unset" and not "always write".
+#[tokio::test]
+async fn row_absent_switch_skips_store_write() {
+    let inner = Arc::new(TursoStore::open_memory().await.unwrap());
+    let failing = Arc::new(FailingUpdateStore {
+        inner,
+        update_calls: Arc::new(AtomicUsize::new(0)),
+    });
+    let update_calls = Arc::clone(&failing.update_calls);
+    let failing: Arc<dyn Store> = failing;
+
+    let (_dir, mut s) = session(failing.clone(), mock_reply());
+    assert!(
+        failing.get_session(SID).await.unwrap().is_none(),
+        "fixture precondition: no row was seeded for this session"
+    );
+
+    let outcome = run(&mut s, "/plan".into(), |_| {}).await;
+    assert!(
+        outcome.is_ok(),
+        "a switch on a row-less session must not touch the failing write: {outcome:?}"
+    );
+    assert_eq!(s.agent.name, "plan", "the switch still applies in memory");
+    assert_eq!(
+        update_calls.load(Ordering::SeqCst),
+        0,
+        "row absent -> update_session must be skipped"
+    );
+    assert!(
+        failing.get_session(SID).await.unwrap().is_none(),
+        "no row materialized by the switch alone"
     );
 }
 
@@ -411,9 +482,11 @@ async fn steer_claim_survives_hard_cancel_without_lost_promote() {
             .any(|t| t.contains("steer after cancel")),
         "steer must be consumed as a persisted user message"
     );
-    assert!(store
-        .pending_inputs(SID, Delivery::Steer)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        store
+            .pending_inputs(SID, Delivery::Steer)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

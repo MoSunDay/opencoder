@@ -193,7 +193,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     else if (modeKind === 'agent' && sessionAgent) setSessionAgent('');
   }, [agents, sessionAgent, modeKind]);
 
-  const { reloadAfterDone, openSessionStream } = useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, onNotice, selectionRef });
+  // onAgentSwitched: a steer-admitted /agent switch echoed mid-run keeps the toolbar agent current.
+  const { reloadAfterDone, openSessionStream } = useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, onNotice, selectionRef, onAgentSwitched: (name) => setSessionAgent(name) });
 
   const sendSession = async (prompt, delivery) => {
     let sid = dialogSel;
@@ -699,6 +700,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
               error={stream.error}
               sayStreaming={sayStreaming}
               emptyText={dialogSel ? '该对话暂无消息，输入提示词开始' : '选中节点后输入提示词，即新建对话'}
+              sessionId={dialogSel}
+              onNotice={notice}
             />
           </Spin>
           {/* STREAMING SAY → live region — both ride the transcript scroll. */}
@@ -706,7 +709,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           <TurnLiveRegion turns={stream.turns} sayStreaming={sayStreaming} />
         </div>
 
-        <QueuePanel sessionId={hasNode ? dialogSel : null} refreshSignal={queueVersion} />
+        <QueuePanel sessionId={hasNode ? dialogSel : null} refreshSignal={queueVersion} planActive={sessionAgent === 'plan'} onNotice={notice} />
 
         <div style={{ marginTop: 12, position: 'relative' }}>
           {menuEntries.length > 0 ? (

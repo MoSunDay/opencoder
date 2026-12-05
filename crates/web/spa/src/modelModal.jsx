@@ -1,9 +1,14 @@
 // modelModal.jsx — model picker for the chat toolbar's 模型 button and the
 // /model slash command. GET /api/models lists configured ids (default first),
-// POST /api/sessions/:id/model {value} switches (409 while a drain runs —
-// surfaced through onNotice). `persist_default` is deliberately omitted:
-// switching is per-session here, like the TUI's /model. The endpoint
-// broadcasts `model_switched`, so the transcript reflects the change by itself.
+// POST /api/sessions/:id/model {value} switches (crates/web/src/api_model.rs).
+// TUI parity: a pick while the session is idle applies at once
+// ({ok, model}); while a drain runs it is QUEUED for the next request
+// ({ok, model, queued:true}) and announced as such through onNotice — the
+// applied receipt (`model_override_applied`) arrives later on the stream
+// (chat/modelNotice.js). Only a real refusal (400/409/500) is an error.
+// `persist_default` is deliberately omitted: switching is per-session here,
+// like the TUI's /model. The endpoint broadcasts `model_switched`, so the
+// transcript reflects the change by itself.
 
 import { Alert, Button, Modal, Radio, Typography } from 'antd';
 import { useEffect, useState } from 'react';
@@ -45,9 +50,10 @@ export function ModelModal({ open, sessionId, nodeId, onClose, onNotice }) {
     }
     setBusy(true);
     try {
-      await apiPost('/api/sessions/' + encodeURIComponent(sessionId) + '/model', { value: sel });
+      const j = await apiPost('/api/sessions/' + encodeURIComponent(sessionId) + '/model', { value: sel });
       if (onNotice) {
-        onNotice(ok('模型已切换: ' + sel));
+        // Running → queued for the next request (TUI parity); idle → applied now.
+        onNotice(ok(j && j.queued ? '模型将在下一次请求生效: ' + sel : '模型已切换: ' + sel));
       }
       onClose();
     } catch (e) {

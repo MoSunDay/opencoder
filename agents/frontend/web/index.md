@@ -10,6 +10,15 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。
 - `src/api.rs`、`src/api_*.rs` — 各域 HTTP API
   （prompt/events/agents/dag/todo/team/…）；`map_broadcast_result`/`lag_payload`
   为 SSE 广播 lag 帧的共享 wire 契约（`error` + 数值 `lag` 标记）
+- 会话写端点（web 交互对齐 TUI，见
+  [changelog](../../../features/changelog/2026-12-04/web-queue-steer-now-and-panel-parity.md)）：
+  `api_model.rs::post_model`（`POST /api/sessions/:id/model`——idle 立即生效 `{ok,model}`；
+  running 经 `handle.model_switch_queue` 入队 `{ok,model,queued:true}`，drain 每轮请求边界吸收；
+  `persist_default` 仅 idle 放行，codex 两路径 409）、
+  `api_subagents.rs::post_subagent_cancel`（`POST …/subagents/:task_id/cancel`——仅 live
+  token 触发才 200；404 未知/外域，409 非 Running / stale 无 token）、
+  `api_inputs.rs::post_steer_now`（`POST /api/sessions/:id/steer`——TUI steer_dispatch 同表：
+  running 软取消父轮、硬取消 live 子代理；idle 空 prompt drain；noop 零 token；node 会话 409）
 - [sse_dag.rs](../../../crates/web/src/sse_dag.rs) — DAG 运行事件流（回放+直播、
   Last-Event-ID 续传、exact-seq 去重）；直播 `Lagged` 合成带 `lag` 标记的
   `error` 帧（id 复用回放头作重连游标），不再静默丢弃
@@ -87,6 +96,9 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。
   subagent 块（`[→ view]` 阻止冒泡，打开子会话完整视图弹窗）；Ctrl/Cmd+L 与 `⤒ 收起` 走同一
   `collapseAll`：bump epoch 重挂气泡并把 subagent 披露置为收起（见
   [changelog](../../../features/changelog/2026-11-27/subagent-fold-toggle.md)）
+  running 块另有行级 `✕ cancel`（`subagentCancel.js` 双击确认状态机：首击武装 ` ✕ again? `
+  1.5s、窗内再击才 POST `/subagents/:task_id/cancel`，成功乐观置灰、失败恢复链接，见
+  [changelog](../../../features/changelog/2026-12-04/web-subagent-single-cancel-double-click.md)）
 - [subagentView.jsx](../../../crates/web/spa/src/subagentView.jsx) — subagent
   子会话完整视图（`SubagentViewModal`，宽 `min(96vw, 1100px)`，标题
   `← back · 🤖 name · status`）：主体复用 `LiveTranscriptFlow`，优先父转录 turn
@@ -101,6 +113,16 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。
   读 `record.name || record.kind || 'subagent'`（`/api/sessions/:id/subagents` 的
   `task_json` 携带 `name`），`subagentView.jsx` 标题读 `t.name`，见
   [changelog](../../../features/changelog/2026-12-03/subagent-result-readback-and-random-name.md)
+- [queuePanel.jsx](../../../crates/web/spa/src/queuePanel.jsx) — 队列面板
+  （pending 行 + `›`「立即吸收」接 `POST /api/sessions/:id/steer`，按 action 映射中文 toast 并
+  刷新；`stopPropagation` 防头部折叠误触；0→N 自动展开）
+- [modelModal.jsx](../../../crates/web/spa/src/modelModal.jsx) — 模型选择弹窗
+  （idle `{ok,model}` → 「模型已切换」；running `{queued:true}` → 「模型将在下一次请求生效」；
+  拒绝 → 错误 toast 且弹窗不关）
+- [chat/modelNotice.js](../../../crates/web/spa/src/chat/modelNotice.js) — applied 帧 → toast
+  纯函数（`ModelOverrideApplied` ok/err、`ConfigReloadApplied` err→提示、ok 静默），由
+  `chat/useTranscriptStream.js` 的 `onFrame` 接线；`agent_switched` 帧经可选
+  `onAgentSwitched` 外呼（`queue_consumed` 仍驱动面板刷新）
 - [chat/inputAttempt.js](../../../crates/web/spa/src/chat/inputAttempt.js) — 人工输入 ID
   的生成与重试规则
 - [nav.js](../../../crates/web/spa/src/nav.js)、

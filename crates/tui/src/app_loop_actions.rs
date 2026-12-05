@@ -71,8 +71,10 @@ impl ModeSwitch {
 /// shared busy flash (`mode_switch_busy_flash`) — a mid-turn switch would
 /// re-aim the session the worker is streaming into, so it is neither applied
 /// nor deferred to a boundary; the user retries when idle. A live subagent
-/// does not count as busy: the parent session is idle, exactly when
-/// switching is safe.
+/// counts as busy too (`chat.subagents_running > 0`): its result drains
+/// into the parent transcript, so the switch is refused while it runs and
+/// the user retries once the parent is fully idle. A refusal never flips
+/// the chip optimistically; the flash is its only visible effect.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn dispatch_mode_switch(
     mode: ModeSwitch,
@@ -94,7 +96,7 @@ pub(crate) async fn dispatch_mode_switch(
         ));
         return LoopFlow::Proceed;
     }
-    match gate_switch(*running) {
+    match gate_switch(*running, chat.subagents_running) {
         SwitchGate::Run => {
             let name = mode.prompt().trim_start_matches('/');
             // Optimistic chip flip: the worker round-trip (persist + harness
@@ -131,7 +133,8 @@ pub(crate) async fn dispatch_mode_switch(
             chat.begin_turn();
         }
         SwitchGate::SkipRunning => {
-            // Refuse, don't queue: the in-flight turn owns the session and a
+            // Refuse, don't queue: the in-flight turn (or a live subagent
+            // draining into the parent transcript) owns the session and a
             // mid-flight re-aim is exactly what the gate exists to prevent.
             *mode_flash = Some(crate::app_helpers::mode_switch_busy_flash(anim_tick));
         }

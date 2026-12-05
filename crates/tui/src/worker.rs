@@ -284,11 +284,15 @@ pub fn gate_config_menu(busy: bool) -> ConfigMenuGate {
 /// its consumption point, while the DIRECT arm/fire path keeps its own
 /// admission (`clear_confirm::gate` — plan mode while idle; Shift+Tab
 /// itself refuses while running).
-/// Busy (`running` — the caller passes the parent session's state; a live
-/// subagent does NOT count: the parent is idle, exactly when steer/queue
-/// entries are consumed automatically) means the worker is mid-
-/// `run_session`; starting a control-command turn then would race the
-/// in-flight turn at an arbitrary partial boundary.
+/// Busy means the parent turn is in flight (`running`, the caller passes
+/// the parent session's state) OR any subagent of the session is still live
+/// (`subagents_running > 0`). Background children inject their results
+/// into the parent transcript, so a switch mid-drain would re-aim the
+/// session underneath them; a parent turn in flight means the worker is
+/// mid-`run_session`, and starting a control-command turn then would race
+/// the in-flight turn at an arbitrary partial boundary. Only the DIRECT
+/// switch is gated here; queued (Tab) admission is not: enqueueing stays
+/// allowed and the runner defers its consumption.
 /// Pure so the running-guard is unit-testable independent of the async event
 /// loop.
 ///
@@ -301,8 +305,8 @@ pub enum SwitchGate {
     SkipRunning,
 }
 
-pub fn gate_switch(busy: bool) -> SwitchGate {
-    if busy {
+pub fn gate_switch(busy: bool, subagents_running: u32) -> SwitchGate {
+    if busy || subagents_running > 0 {
         SwitchGate::SkipRunning
     } else {
         SwitchGate::Run

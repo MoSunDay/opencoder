@@ -112,8 +112,10 @@ fn child_live_reset_reattaches_grandchild_cards_under_their_parent_message() {
 }
 
 /// A grandchild whose spawning message was folded away keeps its card — the
-/// store replay would drop the record — appended like an orphan task, so the
-/// counters and the visible cards stay consistent across the nested reset.
+/// store replay keeps the record too, as a detached block ABOVE its
+/// Compaction block — spliced in above the Compaction block the same way, so
+/// the counters and the visible cards stay consistent across the nested
+/// reset and the order matches the store-aware parent rebuild.
 #[test]
 fn child_live_reset_keeps_grandchild_cards_whose_spawning_message_was_folded() {
     let mut parent = parent_with_running_grandchild();
@@ -124,17 +126,62 @@ fn child_live_reset_keeps_grandchild_cards_whose_spawning_message_was_folded() {
     parent.apply(&child_event("s1", SessionEvent::TranscriptReset(folded)));
 
     let view = child_view(&parent.blocks[0]);
-    assert!(matches!(
-        view.blocks.first(),
-        Some(ChatBlock::Compaction { .. })
-    ));
+    let compaction_index = view
+        .blocks
+        .iter()
+        .position(|b| matches!(b, ChatBlock::Compaction { .. }))
+        .expect("the fold renders its Compaction block");
+    let cards = subagent_card_positions(view);
+    assert_eq!(cards.len(), 1, "the live card is kept, not dropped");
+    assert!(
+        cards[0] < compaction_index,
+        "spliced ABOVE the Compaction block like the store replay's detached record (card at {}, Compaction at {})",
+        cards[0],
+        compaction_index
+    );
+    let tail = view
+        .blocks
+        .iter()
+        .position(|b| matches!(b, ChatBlock::User { .. }))
+        .expect("tail prompt replayed");
+    assert!(
+        compaction_index < tail,
+        "the retained tail still renders below the Compaction block"
+    );
+    assert_eq!(view.subagents_total as usize, cards.len());
+    assert_eq!(view.subagents_running, 1);
+}
+
+/// A non-compacting (clear-context) nested reset keeps the old shape: no
+/// summary in the list means no Compaction block, and the carried card still
+/// appends at the very end like an orphan task, below the retained tail.
+#[test]
+fn non_compacting_reset_still_appends_carried_cards() {
+    let mut parent = parent_with_running_grandchild();
+    let reset = vec![Message::user("u2", "tail prompt")];
+    parent.apply(&child_event("s1", SessionEvent::TranscriptReset(reset)));
+
+    let view = child_view(&parent.blocks[0]);
+    assert!(
+        !view
+            .blocks
+            .iter()
+            .any(|b| matches!(b, ChatBlock::Compaction { .. })),
+        "no summary in the list, no Compaction block"
+    );
     let cards = subagent_card_positions(view);
     assert_eq!(cards.len(), 1, "the live card is kept, not dropped");
     assert_eq!(
         cards[0],
         view.blocks.len() - 1,
-        "appended after the retained tail like an orphan task"
+        "clear-context still appends the carried card at the very end"
     );
+    let tail = view
+        .blocks
+        .iter()
+        .position(|b| matches!(b, ChatBlock::User { .. }))
+        .expect("tail prompt replayed");
+    assert!(tail < cards[0], "the card lands below the retained tail");
     assert_eq!(view.subagents_total as usize, cards.len());
     assert_eq!(view.subagents_running, 1);
 }

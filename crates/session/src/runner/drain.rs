@@ -3,6 +3,8 @@
 //! ConsumeNext streak cap, and the bounded post-run_loop re-absorb tail.
 //! Steer claiming/peeking itself lives in `steer.rs`; this module owns the
 //! Queue side plus the shared drain stepping that ties both together.
+//! Both drain entries share one rule: while a detached (background) subagent
+//! of the run is still pending, NO input is consumed and the run parks.
 
 use std::collections::HashMap;
 
@@ -182,11 +184,20 @@ pub(super) enum IdleAction {
 /// Drain one queued item at an idle boundary and determine the next action.
 /// Encapsulates pop-one + late-steer/queue peek so [`run_loop`] can call it
 /// from both the normal idle path and the skip-LLM path without duplication.
+/// The background gate comes FIRST: while a detached subagent of this run is
+/// still pending, nothing is consumed (steer or queued row) and the run parks.
 pub(super) async fn idle_drain(
     session: &mut SessionState,
     on_event: &mut (dyn FnMut(SessionEvent) + Send),
     steer_epoch: Option<u64>,
 ) -> Result<IdleAction> {
+    // Background gate FIRST: while any detached subagent of this run is
+    // still pending, nothing is consumed (steer or queued row) and the run
+    // parks until every result is injected. The idle boundary is only
+    // reached with an answered transcript, so no `needs_llm` check here.
+    if session.background.has_pending() {
+        return Ok(IdleAction::WaitBackground);
+    }
     // Steer priority, at most one pending input per provider request: a
     // steer pending at this boundary is claimed at the top of the next loop
     // iteration and submitted ALONE. Popping a queued input here would
@@ -253,14 +264,43 @@ pub(super) enum DrainModeAction {
     WaitBackground,
 }
 
+/// Whether the transcript ends with an input the model still has to answer:
+/// a trailing Role::Tool result or a real (non clear-context-sentinel) User
+/// message -- the exact shape an injected background result leaves behind.
+fn needs_llm(session: &SessionState) -> bool {
+    let last_role = session.messages.last().map(|m| m.role);
+    match last_role {
+        Some(Role::Tool) => true,
+        Some(Role::User) => !session
+            .handoff_plan
+            .as_deref()
+            .is_some_and(crate::control_cmd::is_clear_context_handoff),
+        _ => false,
+    }
+}
+
 /// One step of drain-mode pre-consume: pop a queued input and decide whether
 /// to proceed to the LLM call, loop back for the next item, or go idle.
-/// Called only when `drain_mode` is active and no steers are pending.
+/// Called only when `drain_mode` is active and the loop-top steer claim came
+/// back empty (while the background gate holds, that is also the case with
+/// steers still pending in the store). The background gate comes FIRST.
 pub(super) async fn drain_mode_step(
     session: &mut SessionState,
     on_event: &mut (dyn FnMut(SessionEvent) + Send),
     steer_epoch: Option<u64>,
 ) -> Result<DrainModeAction> {
+    // Background gate FIRST: while any detached subagent of this run is
+    // still pending, no queued or steered input is consumed and the run
+    // parks again. `needs_llm` is checked before the park: an injected
+    // result ends the transcript with a User message and must be answered
+    // before the run waits on the next one.
+    if session.background.has_pending() {
+        return Ok(if needs_llm(session) {
+            DrainModeAction::Proceed
+        } else {
+            DrainModeAction::WaitBackground
+        });
+    }
     // Steer priority (same rule as `idle_drain`): a steer admitted in the
     // gap since the loop-top `claim_steers` must be absorbed before any
     // queue pop, so the steer and the popped item never share one provider
@@ -280,15 +320,7 @@ pub(super) async fn drain_mode_step(
             // ran a tool call (driven by a steer) would go Idle with the
             // tool result stranded and never answered.
             // Exclude the clear-context fresh-start sentinel.
-            let last_role = session.messages.last().map(|m| m.role);
-            let needs_llm = match last_role {
-                Some(Role::Tool) => true,
-                Some(Role::User) => !session
-                    .handoff_plan
-                    .as_deref()
-                    .is_some_and(crate::control_cmd::is_clear_context_handoff),
-                _ => false,
-            };
+            let needs_llm = needs_llm(session);
             // Late-check FIRST: a steer/queue admitted after the pop must be
             // consumed before we proceed to the LLM, otherwise the item is
             // stranded for the duration of the thinking phase.
@@ -298,9 +330,12 @@ pub(super) async fn drain_mode_step(
             if needs_llm {
                 return Ok(DrainModeAction::Proceed);
             }
-            // Only once the transcript is answered: an injected result ends
-            // the transcript with a User message (`needs_llm` above), so it
-            // is never left stranded behind the wait.
+            // Fallback behind the top background gate (the pending set cannot
+            // change within this step, so the gate above already caught it;
+            // kept so this branch stays correct on its own). Only once the
+            // transcript is answered: an injected result ends the transcript
+            // with a User message (`needs_llm` above), so it is never left
+            // stranded behind the wait.
             if session.background.has_pending() {
                 return Ok(DrainModeAction::WaitBackground);
             }
@@ -420,3 +455,7 @@ pub(super) async fn entry_drain_mode(
 #[cfg(test)]
 #[path = "drain_tests.rs"]
 mod drain_tests;
+
+#[cfg(test)]
+#[path = "drain_bg_gate_tests.rs"]
+mod drain_bg_gate_tests;

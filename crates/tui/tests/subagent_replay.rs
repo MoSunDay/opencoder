@@ -476,3 +476,136 @@ async fn replay_refreshes_status_after_subagent_completes() {
         }
     }
 }
+
+/// Compacting rebuild (`[summary, retained tail...]`): a record whose
+/// spawning message the fold removed used to be dropped silently (it sat in
+/// `tasks_by_parent` under an id no message carries). It is now kept ABOVE
+/// the Compaction block, in `started_at` order together with the parent-less
+/// records — the order the live finalize shows — while a record whose parent
+/// message survived the fold still interleaves right under that message.
+#[tokio::test]
+async fn replay_keeps_detached_subagent_records_above_the_compaction_block() {
+    let (_dir, store) = fresh().await;
+    make_session(&store, "parent").await;
+    for child in ["child-attached", "child-missing", "child-orphan"] {
+        make_session(&store, child).await;
+        // A fixed spend per child: the parent total must count each card
+        // exactly once.
+        store
+            .append_event(&child_event(
+                child,
+                &SessionEvent::LlmUsage {
+                    total_tokens: 70,
+                    input_tokens: 60,
+                    output_tokens: 10,
+                },
+                EventKind::Step,
+                2000,
+            ))
+            .await
+            .unwrap();
+    }
+
+    // Folded transcript: `[summary, retained tail user, retained tail assistant]`.
+    let mut summary = Message::user(
+        "u-summary",
+        format!(
+            "{}\nfolded: earlier work",
+            opencoder_session::compaction::SUMMARY_PREFIX
+        ),
+    );
+    summary.synthetic = true;
+    let mut tail_asst = Message::assistant("a-tail");
+    tail_asst.blocks.push(ContentBlock::text("kept going"));
+    let messages = vec![summary, Message::user("u-tail", "tail prompt"), tail_asst];
+
+    // (a) parent message still in the transcript: interleaves under it.
+    store
+        .create_subagent_task(&running_task(
+            "task-attached",
+            "parent",
+            "child-attached",
+            "a-tail",
+            "explore",
+            "attached",
+            1100,
+        ))
+        .await
+        .unwrap();
+    // (b) parent message "a-folded" is NOT in the transcript.
+    store
+        .create_subagent_task(&running_task(
+            "task-missing",
+            "parent",
+            "child-missing",
+            "a-folded",
+            "explore",
+            "folded away",
+            1101,
+        ))
+        .await
+        .unwrap();
+    // (c) no parent at all.
+    let mut orphan = running_task(
+        "task-orphan",
+        "parent",
+        "child-orphan",
+        "unused",
+        "explore",
+        "no parent",
+        1102,
+    );
+    orphan.parent_message_id = None;
+    store.create_subagent_task(&orphan).await.unwrap();
+
+    let store_arc: Arc<dyn Store> = store.clone();
+    let chat = replay_into_chat("act", &messages, &store_arc, "parent", 0).await;
+
+    let position = |id: &str| {
+        chat.blocks
+            .iter()
+            .position(|b| matches!(b, ChatBlock::Subagent { id: bid, .. } if bid == id))
+            .unwrap_or_else(|| panic!("subagent block {id} must exist"))
+    };
+    let compaction_index = chat
+        .blocks
+        .iter()
+        .position(|b| matches!(b, ChatBlock::Compaction { .. }))
+        .expect("the folded transcript renders its Compaction block");
+    let missing = position("task-missing");
+    let orphan = position("task-orphan");
+    let attached = position("task-attached");
+    let tail_user = chat
+        .blocks
+        .iter()
+        .position(|b| matches!(b, ChatBlock::User { .. }))
+        .expect("retained tail user prompt replayed");
+
+    // Detached records sit ABOVE the Compaction block, started_at order.
+    assert!(
+        missing < orphan && orphan < compaction_index,
+        "detached records above the Compaction block in started_at order: missing {missing}, orphan {orphan}, Compaction {compaction_index}"
+    );
+    // The attached record hangs on its surviving parent: below the Compaction
+    // block, directly after the retained tail assistant's Say.
+    assert!(
+        compaction_index < tail_user && tail_user < attached,
+        "attached record stays under its parent message below the fold: Compaction {compaction_index}, tail user {tail_user}, attached {attached}"
+    );
+    let say = chat.blocks[..attached]
+        .iter()
+        .rposition(|b| !matches!(b, ChatBlock::Marker(_)))
+        .expect("the tail assistant Say precedes the attached record");
+    assert!(
+        matches!(chat.blocks[say], ChatBlock::Assistant { .. }),
+        "the attached card directly follows the tail assistant's block"
+    );
+    // Each card pushed exactly once: three child spends, no double count.
+    let subagent_cards = chat
+        .blocks
+        .iter()
+        .filter(|b| matches!(b, ChatBlock::Subagent { .. }))
+        .count();
+    assert_eq!(subagent_cards, 3, "each record renders exactly one card");
+    assert_eq!(chat.tokens_total, 3 * 70, "one child spend per card");
+}

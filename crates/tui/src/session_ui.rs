@@ -7,7 +7,6 @@ use crate::chat::ChatView;
 mod carry;
 mod replay;
 mod reset_fold;
-pub(crate) use carry::carry_view_state;
 pub use replay::rebuild_after_reset;
 pub use replay::replay_into_chat;
 pub use replay::replay_messages;

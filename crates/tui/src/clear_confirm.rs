@@ -144,7 +144,8 @@ pub(crate) fn engage(
 /// Admission gate for the clear-context fold: only a plan-mode session with
 /// no parent turn in flight may arm the countdown guard. `running` is the
 /// parent's own turn only — a live subagent drain does not count as busy
-/// (same reading as `worker::gate_switch`).
+/// for THIS gate (unlike `worker::gate_switch`, which also refuses the bare
+/// switch while any subagent of the session is live).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ClearGate {
     Arm,

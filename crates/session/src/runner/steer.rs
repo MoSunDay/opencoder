@@ -87,6 +87,20 @@ pub(super) async fn claim_steers(session: &mut SessionState) -> Vec<(i64, String
     match_promoted(&pending, &promoted_seqs)
 }
 
+/// Loop-top steer claim, gated on the run's detached subagents: while any
+/// background result is still pending, NOTHING is claimed -- the rows stay
+/// pending so a steer admitted while the run is parked on the background
+/// wait cannot be absorbed ahead of the results it races with. Mirrors the
+/// drain gates in `drain.rs`.
+pub(super) async fn claim_steers_after_background(
+    session: &mut SessionState,
+) -> Vec<(i64, String, Vec<String>)> {
+    if session.background.has_pending() {
+        return Vec::new();
+    }
+    claim_steers(session).await
+}
+
 /// Match promoted PK seqs to their authoritative input data by identity.
 /// Robust against concurrent insertion/deletion between the two independent
 /// `pending_inputs` and `promote_inputs` DB calls: instead of blindly zipping
@@ -302,7 +316,9 @@ pub(crate) fn reset_turn_cancel(session: &mut SessionState) {
 #[cfg(test)]
 mod tests {
     use super::super::test_fixtures::session_with_pending;
-    use super::{claim_steers, has_pending_steers, match_promoted};
+    use super::{
+        claim_steers, claim_steers_after_background, has_pending_steers, match_promoted,
+    };
     use opencoder_store::{Delivery, SessionInput};
     use tokio_util::sync::CancellationToken;
 
@@ -452,5 +468,48 @@ mod tests {
             "row must keep promoted_seq NULL so a later claim_steers can still pick it up"
         );
         assert_eq!(still_pending[0].prompt, "interrupt!");
+    }
+
+    // ---- loop-top claim gated on pending detached subagents ----
+
+    #[tokio::test]
+    async fn claim_steers_after_background_defers_while_background_pending() {
+        let (mut session, store, _token) = session_with_pending().await;
+        session.background.spawn_started();
+
+        let steers = claim_steers_after_background(&mut session).await;
+        assert!(
+            steers.is_empty(),
+            "nothing is claimed while a detached subagent is still pending"
+        );
+
+        let still_pending = store
+            .pending_inputs(&session.id, Delivery::Steer)
+            .await
+            .unwrap();
+        assert_eq!(
+            still_pending.len(),
+            1,
+            "the steer row stays pending (not promoted, not lost)"
+        );
+        assert!(still_pending[0].promoted_seq.is_none());
+        assert_eq!(still_pending[0].prompt, "interrupt!");
+    }
+
+    #[tokio::test]
+    async fn claim_steers_after_background_claims_once_background_clears() {
+        let (mut session, _store, _token) = session_with_pending().await;
+        session.background.spawn_started();
+        assert!(
+            claim_steers_after_background(&mut session).await.is_empty(),
+            "held while pending"
+        );
+
+        // The result was injected: the pending set drains and the very same
+        // claim absorbs the steer.
+        session.background.mark_delivered();
+        let steers = claim_steers_after_background(&mut session).await;
+        assert_eq!(steers.len(), 1);
+        assert_eq!(steers[0].1, "interrupt!");
     }
 }

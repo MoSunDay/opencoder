@@ -191,10 +191,10 @@ pub(crate) async fn fold_ui_events(
                 }
                 if let SessionEvent::TranscriptReset(msgs) = &sev {
                     if chat.remote {
-                        let label = chat.agent.clone();
-                        let mut rebuilt = crate::session_ui::replay_messages(&label, msgs);
-                        crate::session_ui::carry_view_state(chat, &mut rebuilt);
-                        *chat = rebuilt;
+                        // Shared store-free rebuild: the nested fold's carry
+                        // set (tokens floor, echo, counters, cards ABOVE the
+                        // Compaction block) instead of a bare text replay.
+                        crate::session_ui::rebuild_view_from_messages(chat, msgs);
                         chat.remote = true;
                         chat.submitted = true;
                     } else {

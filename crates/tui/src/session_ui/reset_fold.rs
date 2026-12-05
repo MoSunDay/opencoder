@@ -15,8 +15,9 @@
 //! are carried across instead of being rebuilt from records: every card is
 //! re-attached under the assistant message that spawned it (the task id IS
 //! its `task` tool_use id — the identity `replay_one` keys on too) and, when
-//! that message was folded away, kept by appending it like the store replay's
-//! orphan tasks — so a running grandchild stays visible AND routable
+//! that message was folded away, kept ABOVE the Compaction block like the
+//! store replay's detached records (appended at the end only for a
+//! non-compacting fold) — so a running grandchild stays visible AND routable
 //! (`SubagentChild` routing looks the card up by task id). A card's token
 //! spend already sits inside the carried-over `tokens_total`, so
 //! re-attaching never re-adds it (unlike `replay::push_subagent_block`).
@@ -74,9 +75,24 @@ pub(super) fn replay_messages_with(
         replay_one(&mut chat, msg, &empty);
         attach_spawned_by(&mut chat, msg, &mut carried);
     }
-    // The store replay drops a record whose parent message left the
-    // transcript (nothing to hang it on); the live card is kept instead.
-    chat.blocks.extend(carried);
+    // A record whose spawning message the fold removed is kept by the store
+    // replay as a detached block ABOVE its Compaction block; the live card
+    // mirrors it: after a COMPACTING fold it is spliced in ABOVE the
+    // Compaction block (same order as the store replay), on a non-compacting
+    // (clear-context) fold it still appends at the end like an orphan task.
+    if has_compaction_summary(messages) {
+        // Position first, then splice: never mutate while iterating.
+        let compaction_at = chat
+            .blocks
+            .iter()
+            .position(|b| matches!(b, ChatBlock::Compaction { .. }));
+        match compaction_at {
+            Some(at) => drop(chat.blocks.splice(at..at, carried)),
+            None => chat.blocks.extend(carried),
+        }
+    } else {
+        chat.blocks.extend(carried);
+    }
     // Same fold as `replay_into_chat` — one shared step-shape guarantee.
     coalesce_steps(&mut chat.blocks);
     chat.context_used = estimate_messages_for_display(messages) as u64;

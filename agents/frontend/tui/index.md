@@ -93,7 +93,9 @@ ratatui + crossterm 终端交互界面。细节以代码为准；历史只在条
   `compaction_block.rs::finalize_compaction` 对回放孪生块幂等去重；mid-run 压缩重建丢弃在途 prompt 的
   `User` 回显（clear-context 重建仍补回显边界）。嵌套子视图同契约：`ChatView::apply(TranscriptReset)` →
   `session_ui/reset_fold.rs::rebuild_view_from_messages` 就地折叠（一个摘要块恒在头部，连续压缩只留最新），
-  孙代理卡片随折叠重挂；[session_ui/carry.rs](../../../crates/tui/src/session_ui/carry.rs) `carry_view_state`
+  孙代理卡片随折叠重挂——压缩折叠后无法挂回 spawning 消息的卡片/记录置于 `Compaction` 块上方
+  （store-aware 与 store-free 及 remote 内联重建同一顺序契约，clear-context 保持末尾/丢弃旧语义；见
+  [changelog](../../../features/changelog/2026-12-05/background-subagent-gates-queued-input-and-mode-switch.md)）；[session_ui/carry.rs](../../../crates/tui/src/session_ui/carry.rs) `carry_view_state`
   是重建唯一携带集合（`subagents_collapsed` / `live_collapsed`，三条重建路径同用；见
   [changelog](../../../features/changelog/2026-11-27/subagent-compaction-fold.md)）
 - [src/model_menu/](../../../crates/tui/src/model_menu/mod.rs) — `/model` 与 `/config` 只选 Act/Plan

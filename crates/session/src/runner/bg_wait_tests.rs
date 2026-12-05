@@ -1,16 +1,18 @@
 //! Behavior tests for `runner::bg_wait::wait`: the `Proceed` exit (a result
 //! injected) and the serial-delivery contract (one injected result per wait,
 //! the rest parked and still pending). The cancel exits and `settle_wait`
-//! are in the sibling `bg_wait_cancel_tests.rs`.
+//! are in the sibling `bg_wait_cancel_tests.rs`. The run_loop-level case at
+//! the end pins the gated input contract of a parked run: a steer admitted
+//! while detached subagents are pending is held until the result is injected.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use opencoder_core::{Config, Role, ToolOutput, resolve_agent};
+use opencoder_core::{Config, Message, Role, ToolOutput, resolve_agent};
 use opencoder_llm::{ChatStream, MockChatClient};
 use opencoder_store::{Delivery, SessionInput};
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::super::bg::{BackgroundDone, Incoming};
@@ -337,65 +339,91 @@ async fn closed_channel_with_pending_results_ends_the_run_instead_of_spinning() 
 
 // ---- run_loop: a bare control command steered while detached children are pending ----
 
-/// Steer of a bare control command (here `/plan`) while the run is parked on
-/// a detached subagent. Before the fix the steer helper emitted `Done`
-/// itself, the loop broke on it and the run guard cancelled the live child
-/// and dropped its result -- violating the drain invariant ("`Done` stays
-/// withheld until every detached subagent has reported"). Now the loop
-/// re-enters the idle boundary instead: the child keeps running, its result
-/// is injected, the model answers it, and `Done` is emitted exactly once,
-/// after the injection.
+/// A bare control command (here `/plan`) steered while the run is parked on
+/// a detached subagent is HELD until the child's result was injected.
+///
+/// The loop-top steer claim is gated on the run's pending detached
+/// subagents (`claim_steers_after_background`), exactly like the two drain
+/// entries in `drain.rs`: while the run waits, the steer row stays in the
+/// store -- neither applied nor dropped, and never absorbed ahead of the
+/// result it races with. Before the gate the claim ran ungated at the very
+/// top of the loop, so a steer admitted during the park was consumed on the
+/// first poll-tick wake (`SteerConsumed` before the injection, the mode
+/// switch landing ahead of the child's findings). Now the order is pinned:
+/// the wait wakes on the pending steer, re-parks WITHOUT claiming it, the
+/// result is injected and announced, and only then does the loop claim the
+/// steer, apply the switch and end with exactly one `Done` after the
+/// injection. The live child survives the whole run: the run guard never
+/// fires its cancel token. (Only the gate is pinned here; "answer an injected
+/// result before anything else" is the drain-mode rule covered by
+/// `drain_bg_gate_tests.rs` and `background_subagent_delivery.rs`.)
 #[tokio::test]
-async fn bare_command_steer_keeps_background_alive() {
-    let (mut session, store, client) = make_session_with_client("bg-steer").await;
-    store
-        .admit_input(&SessionInput {
-            seq: None,
-            id: "steer-plan".into(),
-            session_id: "bg-steer".into(),
-            delivery: Delivery::Steer,
-            prompt: "/plan".into(),
-            images: vec![],
-            admitted_seq: 0,
-            promoted_seq: None,
-            display_text: None,
-        })
-        .await
-        .unwrap();
+async fn bare_command_steer_is_held_until_background_result_injected() {
+    let (mut session, store, _client) = make_session_with_client("bg-steer").await;
     let hub = session.background.clone();
     let token = CancellationToken::new();
     hub.register_cancel("call-bg", token.clone());
+    // The first user turn drives the run into its first model round, whose
+    // idle boundary parks on the (fake) detached child below.
+    session
+        .record(Message::user("u1", "go"))
+        .await;
 
-    // The run swaps in a fresh channel pair when it begins, so the fake
-    // detached child is counted and wired from inside the first frame the
-    // loop emits (`SteerConsumed`), and reports once the loop is parked on
-    // the wait -- deregistering its cancel token first, exactly like the
-    // real detached task does before it sends `Done`.
-    let armed: Arc<Mutex<Option<mpsc::Sender<Incoming>>>> = Arc::new(Mutex::new(None));
+    // `run_loop` resets the hub counters in `begin_run`, so the fake child
+    // cannot be armed before the call: it is counted from inside the FIRST
+    // frame the loop emits, i.e. before the run's first idle boundary.
+    let armed = Arc::new(AtomicBool::new(false));
     let events: Arc<Mutex<Vec<SessionEvent>>> = Arc::new(Mutex::new(Vec::new()));
-    let (hub_e, armed_e, events_e) = (hub.clone(), armed.clone(), events.clone());
+    let (events_e, armed_e, hub_e) = (events.clone(), armed.clone(), hub.clone());
     let mut on_event = move |ev: SessionEvent| {
-        match &ev {
-            SessionEvent::SteerConsumed { .. } => {
-                let mut slot = armed_e.lock().unwrap();
-                if slot.is_none() {
-                    hub_e.spawn_started();
-                    *slot = Some(hub_e.sender());
-                }
-            }
-            SessionEvent::Status(s) if s.starts_with("waiting for ") => {
-                let tx = armed_e.lock().unwrap().clone().expect("armed");
-                hub_e.remove_cancel("call-bg");
-                tx.try_send(Incoming::Done(done("call-bg", "late result", false)))
-                    .unwrap();
-            }
-            _ => {}
+        if !armed_e.swap(true, Ordering::SeqCst) {
+            hub_e.spawn_started();
         }
         events_e.lock().unwrap().push(ev);
     };
+
+    // The user steers a bare `/plan` once the run is parked, then holds the
+    // child for >= 2 poll ticks: the wait wakes on the pending steer and the
+    // loop re-enters the idle boundary with the steer still pending before
+    // the result lands -- the gate must hold it every time. Exactly like the
+    // real detached task, the child deregisters its cancel token before it
+    // sends `Done` through the CURRENT run's sender.
+    let firer = tokio::spawn({
+        let events = events.clone();
+        let store = store.clone();
+        let hub = hub.clone();
+        async move {
+            while !events.lock().unwrap().iter().any(
+                |ev| matches!(ev, SessionEvent::Status(s) if s.starts_with("waiting for ")),
+            ) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            store
+                .admit_input(&SessionInput {
+                    seq: None,
+                    id: "steer-plan".into(),
+                    session_id: "bg-steer".into(),
+                    delivery: Delivery::Steer,
+                    prompt: "/plan".into(),
+                    images: vec![],
+                    admitted_seq: 0,
+                    promoted_seq: None,
+                    display_text: None,
+                })
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            hub.remove_cancel("call-bg");
+            hub.sender()
+                .send(Incoming::Done(done("call-bg", "late result", false)))
+                .await
+                .unwrap();
+        }
+    });
     run_loop(&mut session, &HashMap::new(), &mut on_event, false)
         .await
         .unwrap();
+    firer.await.unwrap();
 
     assert!(
         !token.is_cancelled(),
@@ -409,16 +437,47 @@ async fn bare_command_steer_keeps_background_alive() {
         .map(|m| m.text())
         .collect();
     assert_eq!(injected, ["late result".to_string()]);
-    // The model answered it: one request, carrying the notification last.
-    let requests = client.requests();
-    assert_eq!(requests.len(), 1, "one model turn for the injected result");
-    assert_eq!(requests[0].messages.last().unwrap().text(), "late result");
-    // Done: exactly once, after the injection, as the last frame.
+    assert!(
+        store
+            .pending_inputs(&session.id, Delivery::Steer)
+            .await
+            .unwrap()
+            .is_empty(),
+        "the steer was applied after the injection, not dropped"
+    );
+
     let events = events.lock().unwrap();
     let finished = events
         .iter()
         .position(|ev| matches!(ev, SessionEvent::Status(s) if s.starts_with("background subagent ") && s.ends_with(" finished")))
         .expect("the injection must be announced");
+    let parks = events
+        .iter()
+        .filter(|ev| matches!(ev, SessionEvent::Status(s) if s.starts_with("waiting for ")))
+        .count();
+    assert!(
+        parks >= 2,
+        "the run re-parked on the pending steer before the result: {parks} parks"
+    );
+    // THE regression pin: the steer is claimed only after the result landed.
+    let steer_at = events
+        .iter()
+        .position(|ev| matches!(ev, SessionEvent::SteerConsumed { .. }))
+        .expect("the steer must be consumed once the gate opened");
+    assert!(
+        steer_at > finished,
+        "SteerConsumed follows the injection: {steer_at} vs {finished}"
+    );
+    let switch_at = events
+        .iter()
+        .position(|ev| matches!(ev, SessionEvent::AgentSwitch(a) if a == "plan"))
+        .expect("the bare /plan steer switches the agent");
+    assert!(
+        switch_at > finished,
+        "AgentSwitch(plan) follows the injection: {switch_at} vs {finished}"
+    );
+    assert_eq!(session.agent.name, "plan");
+    // Done: exactly once, after the injection, as the last frame.
     let dones: Vec<usize> = events
         .iter()
         .enumerate()

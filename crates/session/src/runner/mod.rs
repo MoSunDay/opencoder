@@ -54,7 +54,8 @@ use execute::{execute_call, panic_message};
 use llm_call::{core_usage, run_one_llm_call};
 pub(crate) use steer::await_cancel;
 use steer::{
-    SteerApplyOutcome, apply_steer_batch, claim_steers, is_turn_cancelled, reset_turn_cancel,
+    SteerApplyOutcome, apply_steer_batch, claim_steers_after_background, is_turn_cancelled,
+    reset_turn_cancel,
 };
 
 /// Emit an event through the shared sink. Best-effort: a poisoned mutex (only
@@ -176,7 +177,10 @@ pub(crate) async fn run_loop(
         // cannot close until another boundary has observed the new input.
         let mut steer_epoch = session.steer_gate.as_ref().map(|gate| gate.epoch());
         let mut steer_recorded = false;
-        let steer_prompts = claim_steers(session).await;
+        // Gated claim: while detached subagents of this run are pending,
+        // steers stay in the store; the parked loop absorbs them only after
+        // every result was injected (see `claim_steers_after_background`).
+        let steer_prompts = claim_steers_after_background(session).await;
         // Admissions committed while the store poll was running are either
         // already in `steer_prompts` or remain durable pending rows that the
         // idle late-peek below will see. Advancing the observed epoch here

@@ -47,16 +47,32 @@ fn gate_clear_all_rejects_when_running() {
 }
 
 #[test]
-fn gate_switch_runs_when_idle() {
-    // Idle: a clean turn boundary — the switch applies immediately.
-    assert_eq!(gate_switch(false), SwitchGate::Run);
+fn gate_switch_runs_only_when_fully_idle() {
+    // Fully idle: no parent turn and no live subagent, a clean turn
+    // boundary where the switch applies immediately.
+    assert_eq!(gate_switch(false, 0), SwitchGate::Run);
 }
 
 #[test]
 fn gate_switch_rejects_when_running() {
     // A turn in flight: applying the mode switch now would start the next
     // turn with a stale agent at an arbitrary partial boundary.
-    assert_eq!(gate_switch(true), SwitchGate::SkipRunning);
+    assert_eq!(gate_switch(true, 0), SwitchGate::SkipRunning);
+}
+
+#[test]
+fn gate_switch_rejects_while_subagents_running() {
+    // Parent idle but a subagent is live: the child drains its result into
+    // the parent transcript, so a switch now would re-aim the session
+    // underneath that pending injection.
+    assert_eq!(gate_switch(false, 1), SwitchGate::SkipRunning);
+}
+
+#[test]
+fn gate_switch_rejects_when_running_with_subagents() {
+    // Both busy signals at once: either alone refuses, so together they
+    // must refuse as well.
+    assert_eq!(gate_switch(true, 2), SwitchGate::SkipRunning);
 }
 
 // ── control-command worker semantics (pure prompt path) ─────────────────────

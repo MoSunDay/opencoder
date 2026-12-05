@@ -371,6 +371,181 @@ async fn remote_reset_still_replays_synchronously() {
     );
 }
 
+/// A remote attach's `TranscriptReset` goes through the shared store-free
+/// rebuild: a subagent card whose spawning message the fold removed survives
+/// ABOVE the Compaction block (the bare text replay lost it with the old
+/// view), its spend is floored in rather than re-added, and the remote /
+/// submitted flags stay set.
+#[tokio::test]
+async fn remote_transcript_reset_keeps_subagent_cards_above_compaction() {
+    let store: Arc<dyn Store> = Arc::new(TursoStore::open_memory().await.unwrap());
+    store
+        .create_session(&SessionMeta {
+            id: "sess-remote-cards".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    // Pre-reset live view: one running subagent card whose child already
+    // spent 70 tokens (counted in the parent AND inside the card), plus a
+    // local tail the fold must replace.
+    let mut chat = ChatView {
+        agent: "act".into(),
+        ..Default::default()
+    };
+    chat.remote = true;
+    chat.submitted = true;
+    chat.apply(&SessionEvent::SubagentStart {
+        id: "s1".into(),
+        kind: "explore".into(),
+        prompt: "find x".into(),
+        child_session_id: "c1".into(),
+    });
+    chat.apply(&SessionEvent::SubagentChild {
+        id: "s1".into(),
+        ev: Box::new(SessionEvent::LlmUsage {
+            total_tokens: 70,
+            input_tokens: 60,
+            output_tokens: 10,
+        }),
+    });
+    crate::app_helpers::push_user(
+        &mut chat,
+        &mut Vec::new(),
+        &mut None,
+        "u1",
+        "stale-local-tail",
+    );
+    let Some(ChatBlock::Subagent { view, .. }) = chat.blocks.first() else {
+        panic!("the subagent card opens the pre-reset view");
+    };
+    assert_eq!(view.tokens_total, 70, "the card carries its own spend");
+    assert_eq!(chat.tokens_total, 70, "the parent counted it once");
+
+    // Folded transcript headed by the summary: the message that spawned the
+    // card is gone, so nothing in `msgs` can hang it on.
+    let mut summary = Message::user(
+        "u-summary",
+        format!(
+            "{}\nfolded: earlier work",
+            opencoder_session::compaction::SUMMARY_PREFIX
+        ),
+    );
+    summary.synthetic = true;
+    let msgs = vec![summary, Message::user("u2", "tail prompt")];
+
+    let (cmd_tx, _cmd_rx) = mpsc::channel::<UiCmd>(64);
+    let mut cancel = CancellationToken::new();
+    let (_evt_tx, mut evt_rx) = mpsc::channel::<UiEvent>(64);
+    let mut queue_items: Vec<(i64, String)> = Vec::new();
+    let mut plan_skill_active = false;
+    let mut admit = crate::queue_admitter::AdmitUiState::default();
+    let mut running = false;
+    let mut cancelled = false;
+    let mut drain_pending = false;
+    let mut skip_next_render = false;
+    let mut follow = true;
+    let mut notepad: Option<crate::notepad::NotepadView> = None;
+    let mut question_menu = None;
+    let question_hub = std::sync::Arc::new(opencoder_session::QuestionHub::default());
+    let mut turn_gen = 0u64;
+    let mut reset = crate::reset_rebuild::ResetRebuildState::default();
+
+    let flow = fold_ui_events(
+        Some(UiEvent::Session(SessionEvent::TranscriptReset(msgs))),
+        &mut chat,
+        &opencoder_core::Config::default(),
+        &store,
+        "sess-remote-cards",
+        &mut queue_items,
+        &mut plan_skill_active,
+        &mut admit,
+        &mut running,
+        &mut cancelled,
+        &mut drain_pending,
+        &mut skip_next_render,
+        &mut follow,
+        &cmd_tx,
+        &mut cancel,
+        &mut turn_gen,
+        &mut evt_rx,
+        &mut notepad,
+        &mut question_menu,
+        &question_hub,
+        &mut reset,
+    )
+    .await;
+
+    assert!(matches!(flow, LoopFlow::Proceed));
+    assert!(
+        !reset.is_pending(),
+        "remote resets never spawn an off-loop rebuild"
+    );
+    assert!(
+        chat.remote && chat.submitted,
+        "remote flags survive the inline rebuild"
+    );
+    assert_eq!(chat.agent, "act", "the agent label is untouched");
+
+    let compaction_index = chat
+        .blocks
+        .iter()
+        .position(|b| matches!(b, ChatBlock::Compaction { .. }))
+        .expect("the fold renders its Compaction block");
+    let cards: Vec<usize> = chat
+        .blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| matches!(b, ChatBlock::Subagent { id, .. } if id == "s1"))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(cards.len(), 1, "the card survives exactly once");
+    assert_eq!(
+        compaction_index, 1,
+        "the card, then the summary at the head of the fold"
+    );
+    assert!(
+        cards[0] < compaction_index,
+        "card at {} sits ABOVE the Compaction block at {}",
+        cards[0],
+        compaction_index
+    );
+    let user_text = |b: &ChatBlock| match b {
+        ChatBlock::User { rendered } => Some(
+            rendered
+                .iter()
+                .map(|l| l.to_string())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        _ => None,
+    };
+    assert!(
+        !chat.blocks.iter().any(|b| user_text(b)
+            .as_deref()
+            .is_some_and(|t| t.contains("stale-local-tail"))),
+        "the pre-reset local view is gone after the inline rebuild"
+    );
+    assert!(
+        chat.blocks.iter().any(|b| user_text(b)
+            .as_deref()
+            .is_some_and(|t| t.contains("tail prompt"))),
+        "the reset's own message list is what renders"
+    );
+    // Cross-reset carry of the shared path: the spend is floored in (never
+    // re-added by the card), the counters match the visible card, a
+    // compacting fold drops the remembered echo, and completion repair
+    // never targets pre-reset blocks.
+    assert_eq!(chat.tokens_total, 70, "the card's spend is not re-added");
+    assert_eq!(chat.subagents_total, 1);
+    assert_eq!(chat.subagents_running, 1);
+    assert!(
+        chat.pending_turn_echo.is_none(),
+        "compaction drops the echo"
+    );
+    assert_eq!(chat.turn_block_start, chat.blocks.len());
+}
+
 /// Unit contract of `echo_clear_context_fire` (the confirm-path echo
 /// discipline): a compound tail echoes and is remembered; a BARE command
 /// records nothing and DROPS any echo residue left by an interrupted

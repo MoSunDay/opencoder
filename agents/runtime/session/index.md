@@ -42,7 +42,7 @@ Commit: 0abfe0c77
   - [drain.rs](../../../crates/session/src/runner/drain.rs) — 队列消费与空闲出口 `IdleAction` / `DrainModeAction`
     （`WaitBackground`：仍有未投递后台结果时停驻而非 `Done`；drain 模式下「转录以 User 结尾即刚注入的结果」先作答再等待）。
     后台门最先：`has_pending()` 为真时 `idle_drain` / `drain_mode_step` 与循环顶 `claim_steers_after_background`（steer.rs）一律不消费输入、原地停驻（drain 模式按纯函数 `needs_llm` 先作答刚注入的结果）。见
-    [changelog](../../../features/changelog/2026-12-05/session-background-gate-holds-inputs-while-detached-pending.md)
+    [changelog](../../../features/changelog/2026-12-05/background-subagent-gates-queued-input-and-mode-switch.md)
     steer 优先于队列、每次提交至多吸收一条待处理输入：`idle_drain` / `drain_mode_step` pop 队列前先探测 pending steer，
     交回循环顶 `claim_steers`（[steer.rs](../../../crates/session/src/runner/steer.rs)）单独提交，队列行顺延到下一空闲
     边界；steer 命中裸控制命令而后台仍有待注入结果时由 `SteerApplyOutcome::Done` 分支接管——`skip_llm` 重入空闲边界，

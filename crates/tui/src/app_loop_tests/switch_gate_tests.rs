@@ -1,11 +1,12 @@
 //! Busy-gate tests for the agent-switch slash dispatch (`/act`, `/plan`).
 //! Idle starts the control-command turn now; while a turn is in flight
-//! (`running`) the switch is REFUSED with the shared busy flash — a mode
-//! switch never applies mid-flight and is never queued. A live subagent does
-//! not count as busy: the parent session is idle, exactly when switching is
-//! safe. Ctrl+T and Shift+Tab (act→plan) feed this same dispatch after key
-//! handling; slash commands and the shortcuts therefore share persistence,
-//! gating, and status updates.
+//! (`running`) OR any subagent of the session is still live
+//! (`subagents_running > 0`) the switch is REFUSED with the shared busy
+//! flash: a mode switch never applies mid-flight and is never queued, and
+//! the fully idle parent (no turn, no live children) is exactly when
+//! switching is safe. Ctrl+T and Shift+Tab (act→plan) feed this same
+//! dispatch after key handling; slash commands and the shortcuts therefore
+//! share persistence, gating, and status updates.
 //!
 //! The Run arm registers a `sys_tokens_bg` request in a process-wide shared
 //! slot, and the waiters below collect it from there. Every test that drives
@@ -101,30 +102,54 @@ async fn mode_switch_while_running_refuses_with_busy_flash() {
     }
 }
 
-/// A live subagent does not gate the switch: the parent session is idle
-/// (`running == false`), exactly when steer/queue entries are consumed
-/// automatically — so the switch applies now via the Run arm.
+/// While a subagent is live the switch is REFUSED even though the parent
+/// session itself is idle (`running == false`): the child injects its result
+/// into the parent transcript, so a switch now would re-aim the session
+/// underneath that pending drain, so it can never do so. The refusal is the
+/// shared busy flash only: no `UiCmd` is sent, no optimistic chip flip
+/// happens (`agent` keeps the fixture's starting value, never the target),
+/// `sys_tokens` stays untouched, and nothing lands in the transcript; the
+/// user retries once the parent is fully idle. (This inverts the earlier
+/// pin that ran the switch at the parent's idle boundary regardless of
+/// live children.)
 #[tokio::test]
-async fn mode_switch_with_live_subagent_runs_at_parent_idle_boundary() {
+async fn mode_switch_with_live_subagent_is_refused() {
+    // Serializes against other slot-touching tests (see the module docs).
     let _slot = crate::sys_tokens_bg::test_slot_guard().lock().await;
+    // The fixture starts from `ChatView::default()` with only
+    // `subagents_running` overridden: this is the pre-call `agent`.
+    let agent_before = ChatView::default().agent;
     for (mode, prompt) in [(ModeSwitch::Act, "/act"), (ModeSwitch::Plan, "/plan")] {
-        let (chat, running, _, _, mut cmd_rx) = drive_mode_switch(mode, false, 1).await;
-        assert_eq!(
-            chat.agent,
-            prompt.trim_start_matches('/'),
-            "the optimistic chip flip applies at the idle boundary too"
+        let target = prompt.trim_start_matches('/');
+        let (chat, running, sys_tokens, mode_flash, mut cmd_rx) =
+            drive_mode_switch(mode, false, 1).await;
+        assert!(
+            !running,
+            "no switch turn may start while a subagent is live"
+        );
+        assert_eq!(sys_tokens, 42, "sys_tokens untouched: switch not applied");
+        let flash = mode_flash.expect("the busy refusal flash must be set");
+        assert!(
+            flash.0.contains("任务运行中不可切换状态"),
+            "flash must name the shared busy refusal for {prompt}; got {:?}",
+            flash.0
         );
         assert!(
-            running,
-            "the switch turn starts at the idle parent boundary"
+            cmd_rx.try_recv().is_err(),
+            "no command should be sent while a subagent is live"
         );
-        let first = cmd_rx.try_recv().expect("the switch must be submitted");
-        assert!(matches!(first, UiCmd::ResetCancel(_, _)));
-        match cmd_rx.try_recv().unwrap() {
-            UiCmd::Prompt(text, _) => assert_eq!(text, prompt),
-            other => panic!("expected Prompt({prompt}), got {other:?}"),
-        }
-        assert!(chat.blocks.is_empty(), "no refusal marker on the Run path");
+        assert_eq!(
+            chat.agent, agent_before,
+            "no optimistic chip flip while a subagent is live"
+        );
+        assert_ne!(
+            chat.agent, target,
+            "the chip must not read {target} after a refusal"
+        );
+        assert!(
+            chat.blocks.is_empty(),
+            "the refusal is a status flash, not a transcript marker, for {mode:?}"
+        );
     }
 }
 

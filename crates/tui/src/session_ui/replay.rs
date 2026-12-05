@@ -4,7 +4,7 @@
 //! Extracted from `session_ui.rs` to keep that module focused on UI-state
 //! snapshot/restore. The public entry point is [`replay_into_chat`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use opencoder_core::{ContentBlock, Message, Role};
@@ -404,27 +404,40 @@ async fn replay_into_chat_inner(
         .list_subagent_tasks(session_id)
         .await
         .unwrap_or_default();
-    let mut tasks_by_parent: HashMap<String, Vec<SubagentTaskRecord>> = HashMap::new();
+    // Hoisted above the partition: `compacting` decides what a record the
+    // transcript cannot hang anything on becomes (see the pre-loop push).
+    let compacting = has_compaction_summary(messages);
+    // Partition by what the transcript can hang a record on: a parent id
+    // still present interleaves under that message; a parent id the fold
+    // removed lands in `missing_tasks`; a record without a parent in
+    // `orphan_tasks`. Bucket keys are the transcript's own id slices (via
+    // `live_ids`), never a borrow into the record — the record itself moves
+    // into its bucket. Clear-context rebuilds keep today's shape for the
+    // leftovers: parent-less cards append at the end, the rest is dropped.
+    let live_ids: HashSet<&str> = messages.iter().map(|m| m.id.as_str()).collect();
+    let mut tasks_by_parent: HashMap<&str, Vec<SubagentTaskRecord>> = HashMap::new();
+    let mut missing_tasks: Vec<SubagentTaskRecord> = Vec::new();
     let mut orphan_tasks: Vec<SubagentTaskRecord> = Vec::new();
     for task in tasks {
-        match &task.parent_message_id {
-            Some(mid) => {
-                tasks_by_parent.entry(mid.clone()).or_default().push(task);
-            }
-            None => {
-                orphan_tasks.push(task);
-            }
+        let parent = task
+            .parent_message_id
+            .as_deref()
+            .and_then(|mid| live_ids.get(mid).copied());
+        match parent {
+            Some(mid) => tasks_by_parent.entry(mid).or_default().push(task),
+            None if task.parent_message_id.is_some() => missing_tasks.push(task),
+            None => orphan_tasks.push(task),
         }
     }
     for group in tasks_by_parent.values_mut() {
         group.sort_by_key(|t| t.started_at);
     }
+    missing_tasks.sort_by_key(|t| t.started_at);
     orphan_tasks.sort_by_key(|t| t.started_at);
 
     // Pre-fetch HTTP image URLs so remote images render during synchronous
     // replay. Data URIs are handled inline by `render_image_from_url`.
     let prefetched = prefetch_image_bytes(messages).await;
-    let compacting = has_compaction_summary(messages);
 
     // The in-flight prompt must be the LAST visible user message; anything
     // earlier with the same text is ordinary history and stays where it was.
@@ -439,6 +452,19 @@ async fn replay_into_chat_inner(
             (text.trim() == echo.trim()).then_some(idx)
         });
 
+    // Compacting rebuild: records whose spawning message was folded away (and
+    // parent-less records) are re-pushed BEFORE the message loop, so they sit
+    // ABOVE the Compaction block the loop pushes at the summary's position —
+    // the same order the live finalize shows (`[detached records, Compaction,
+    // retained tail, continued run]`). `push_subagent_block` keeps the token
+    // accounting, so nothing is double-counted.
+    if compacting {
+        for task in missing_tasks.iter().chain(orphan_tasks.iter()) {
+            let block = build_subagent_block(task, store).await;
+            push_subagent_block(&mut chat, block);
+        }
+    }
+
     for (idx, msg) in messages.iter().enumerate() {
         if Some(idx) == deferred_user_idx {
             continue;
@@ -450,7 +476,7 @@ async fn replay_into_chat_inner(
         replay_one(&mut chat, msg, &prefetched);
         // Interleave child blocks under their parent assistant message.
         if msg.role == Role::Assistant {
-            if let Some(task_list) = tasks_by_parent.remove(&msg.id) {
+            if let Some(task_list) = tasks_by_parent.remove(msg.id.as_str()) {
                 for task in task_list {
                     let block = build_subagent_block(&task, store).await;
                     push_subagent_block(&mut chat, block);
@@ -459,9 +485,15 @@ async fn replay_into_chat_inner(
         }
     }
 
-    for task in orphan_tasks {
-        let block = build_subagent_block(&task, store).await;
-        push_subagent_block(&mut chat, block);
+    // Clear-context keeps the old shape: parent-less cards append at the end
+    // and records whose parent message left the transcript are dropped —
+    // clear-context is a fresh start, not a compaction of the same story.
+    // A compacting rebuild already pushed both groups above the fold.
+    if !compacting {
+        for task in orphan_tasks {
+            let block = build_subagent_block(&task, store).await;
+            push_subagent_block(&mut chat, block);
+        }
     }
 
     // Fold replayed blocks into the step model: trailing `Thinking` runs

@@ -72,7 +72,7 @@ async fn control_command_waits_for_inflight_turn_to_settle() {
     let mock = Arc::new(MockChatClient::new().push_hang(release.clone()));
     let mut sess = act_session("blocked-switch", mock.clone()).await;
 
-    let idle_gate = gate_switch(false);
+    let idle_gate = gate_switch(false, 0);
     assert_eq!(idle_gate, SwitchGate::Run, "idle submissions start a turn");
 
     // Start the in-flight turn on a task so the test can observe it mid-air.
@@ -95,7 +95,7 @@ async fn control_command_waits_for_inflight_turn_to_settle() {
     // Mid-flight: the gate refuses a new turn. The UI queues the raw text for
     // the runner's idle boundary instead of starting a second process_cmd.
     assert_eq!(
-        gate_switch(true),
+        gate_switch(true, 0),
         SwitchGate::SkipRunning,
         "a busy worker must refuse to start another turn"
     );
@@ -161,7 +161,7 @@ async fn switch_events_never_interleave_a_running_turn() {
         (quit, sess)
     });
     wait_for_call(&mock, 1).await;
-    assert_eq!(gate_switch(true), SwitchGate::SkipRunning);
+    assert_eq!(gate_switch(true, 0), SwitchGate::SkipRunning);
 
     release.notify_waiters();
     let (_, mut sess) = handle.await.expect("worker task joins");

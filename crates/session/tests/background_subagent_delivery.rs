@@ -14,10 +14,14 @@
 //! 6. a parent turn interrupt that the child absorbs and recovers from
 //!    within the grace window is delivered as a normal completion: the
 //!    child's own `ok` terminal frame, injected result carrying the findings,
-//!    then `Done`.
+//!    then `Done`;
+//! 7. a queued or steered input admitted while the run is parked (4) is
+//!    HELD until every result was injected: the parked run consumes nothing,
+//!    the injection is answered first and only then does the queued input
+//!    apply at the next idle boundary.
 //!
 //! Cancel-path cases (5-6) live in `background_subagent_cancel.rs`; this
-//! file exercises the delivery contract (1-4). Several results landing in
+//! file exercises the delivery contract (1-4, 7). Several results landing in
 //! one burst (one per LLM round, the rest parked) are covered by
 //! `serial_delivery.rs`. All share the harness in `common::background`.
 
@@ -32,9 +36,19 @@ use common::background::*;
 use opencoder_core::{resolve_agent, Message, Role, ToolArc};
 use opencoder_llm::{ChatRequest, ChatStream};
 use opencoder_session::{run_with_registry, SessionEvent, SessionState};
-use opencoder_store::{Store, SubagentStatus, TursoStore};
+use opencoder_store::{Delivery, SessionInput, Store, SubagentStatus, TursoStore};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
+
+/// Body of the synthetic notification a request carries, identified by its
+/// display header (the body is the child's result text alone, so it carries
+/// nothing to recognize it by).
+fn notification_text(r: &ChatRequest) -> Option<String> {
+    r.messages
+        .iter()
+        .find(|m| m.synthetic && m.display.as_deref().is_some_and(is_notification_header))
+        .map(Message::text)
+}
 
 #[tokio::test]
 async fn background_subagent_result_is_delivered_before_the_run_ends() {
@@ -131,10 +145,7 @@ async fn background_subagent_result_is_delivered_before_the_run_ends() {
         .iter()
         .position(|ev| matches!(ev, SessionEvent::Status(s) if s.starts_with("background subagent ") && s.ends_with(" finished")))
         .expect("the injected result must be announced");
-    assert!(
-        waiting < finished,
-        "the wait precedes the delivery: {waiting} vs {finished}"
-    );
+    assert!(waiting < finished, "the wait precedes the delivery: {waiting} vs {finished}");
     let done_count = events
         .iter()
         .filter(|ev| matches!(ev, SessionEvent::Done))
@@ -177,12 +188,6 @@ async fn background_subagent_result_is_delivered_before_the_run_ends() {
     // the notification body is the child's result text ALONE -- no harness
     // boilerplate (reminder header, task id / type / prompt / status lines)
     // around it, only the UI display header identifies it.
-    let notification_text = |r: &ChatRequest| -> Option<String> {
-        r.messages
-            .iter()
-            .find(|m| m.synthetic && m.display.as_deref().is_some_and(is_notification_header))
-            .map(Message::text)
-    };
     let answered: Vec<&ChatRequest> = requests
         .iter()
         .filter(|r| notification_text(r).is_some())
@@ -207,6 +212,185 @@ async fn background_subagent_result_is_delivered_before_the_run_ends() {
     );
 
     // 4. The run ended only after the task row was closed.
+    let tasks = store.list_subagent_tasks(&session_id).await.unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert!(matches!(tasks[0].status, SubagentStatus::Completed));
+}
+
+/// A queued input (here the bare mode switch `/plan`) admitted while the run
+/// is parked on a detached subagent is HELD until every result was injected.
+///
+/// Both drain entries gate on the run's pending detached subagents: the wait
+/// wakes on the poll tick that sees the queued row, the loop re-enters the
+/// idle boundary and parks again WITHOUT popping it, and only the injection
+/// opens the gate. Observed order, pinned below: injection announcement ->
+/// the injected result is answered in the next model round (the loop top
+/// never pops the queue) -> the queued switch applies at the following idle
+/// boundary (`AgentSwitch`, no LLM turn for a bare command) -> a single
+/// final `Done`. Before the gate the first wake popped the row and switched
+/// the agent ahead of the child's findings.
+#[tokio::test]
+async fn queued_mode_switch_is_held_until_background_results_delivered() {
+    let store: Arc<dyn Store> = Arc::new(TursoStore::open_memory().await.unwrap());
+    let mock = Arc::new(Scripted {
+        requests: Mutex::new(Vec::new()),
+        parent_calls: AtomicUsize::new(0),
+        child_calls: AtomicUsize::new(0),
+        child_blocks_again: false,
+    });
+    let release = Arc::new(Notify::new());
+    let mut registry: HashMap<String, ToolArc> = opencoder_session::tools::registry();
+    registry.insert(
+        "gate".into(),
+        Arc::new(Gate {
+            release: release.clone(),
+        }) as ToolArc,
+    );
+    let mut session = SessionState::new(
+        "bg-delivery-queued",
+        resolve_agent("act").unwrap(),
+        config(),
+        mock.clone() as Arc<dyn ChatStream>,
+        std::env::temp_dir(),
+    )
+    .with_store(store.clone())
+    .with_cancel(CancellationToken::new());
+    let session_id = session.id.clone();
+
+    let events: Arc<Mutex<Vec<SessionEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events_for_run = events.clone();
+    // Once the parent is parked: admit a queued bare `/plan`, hold the child
+    // for >= 2 poll ticks (the wait wakes on the row and re-parks), prove the
+    // gate held (no switch, row still pending), then release the child.
+    let firer = tokio::spawn({
+        let events = events.clone();
+        let store = store.clone();
+        let session_id = session_id.clone();
+        async move {
+            wait_until(|| parked_on_background_wait(&events.lock().unwrap())).await;
+            store
+                .admit_input(&SessionInput {
+                    seq: None,
+                    id: "queue-plan".into(),
+                    session_id: session_id.clone(),
+                    delivery: Delivery::Queue,
+                    prompt: "/plan".into(),
+                    images: vec![],
+                    admitted_seq: 0,
+                    promoted_seq: None,
+                    display_text: None,
+                })
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            assert!(
+                !events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|ev| matches!(ev, SessionEvent::AgentSwitch(_))),
+                "the queued switch must not apply while the child is still running"
+            );
+            let rows = store
+                .pending_inputs(&session_id, Delivery::Queue)
+                .await
+                .unwrap();
+            assert_eq!(rows.len(), 1, "the queued row stays pending while parked");
+            assert!(rows[0].promoted_seq.is_none());
+            release.notify_one();
+        }
+    });
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(30),
+        run_with_registry(
+            &mut session,
+            "go".into(),
+            Vec::new(),
+            &registry,
+            move |ev| events_for_run.lock().unwrap().push(ev),
+        ),
+    )
+    .await;
+    firer.await.unwrap();
+    assert!(result.is_ok(), "run did not finish within 30s");
+    assert!(result.unwrap().is_ok(), "run returned an error");
+
+    let events = events.lock().unwrap().clone();
+    let waiting = find_status(&events, "waiting for 1 background subagent(s)")
+        .expect("the parent must announce the background wait");
+    let finished = events
+        .iter()
+        .position(|ev| matches!(ev, SessionEvent::Status(s) if s.starts_with("background subagent ") && s.ends_with(" finished")))
+        .expect("the injected result must be announced");
+    assert!(waiting < finished, "the wait precedes the delivery: {waiting} vs {finished}");
+
+    // 1. The queued switch applied only AFTER the injection.
+    let switches: Vec<usize> = events
+        .iter()
+        .enumerate()
+        .filter(|(_, ev)| matches!(ev, SessionEvent::AgentSwitch(_)))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(switches.len(), 1, "exactly one switch frame");
+    assert!(
+        switches[0] > finished,
+        "the switch follows the injection: {} vs {finished}",
+        switches[0]
+    );
+    assert!(matches!(&events[switches[0]], SessionEvent::AgentSwitch(a) if a == "plan"));
+    assert_eq!(session.agent.name, "plan");
+    assert!(
+        store
+            .pending_inputs(&session_id, Delivery::Queue)
+            .await
+            .unwrap()
+            .is_empty(),
+        "the queued row was consumed once the gate opened"
+    );
+
+    // 2. The injected result was answered BEFORE the switch: parent turns are
+    //    dispatch, moving on, answer -- and the answer is the last request,
+    //    ending with the notification body (the child's result text alone).
+    let requests = mock.requests.lock().unwrap().clone();
+    assert_eq!(
+        mock.parent_calls.load(Ordering::SeqCst),
+        3,
+        "parent turns: dispatch, moving on, answer"
+    );
+    assert_eq!(
+        mock.child_calls.load(Ordering::SeqCst),
+        2,
+        "child turns: gate, report"
+    );
+    let last = requests.last().unwrap();
+    assert!(
+        last.messages.last().is_some_and(|m| m.synthetic
+            && m.display.as_deref().is_some_and(is_notification_header)),
+        "the last request ends with the injected notification"
+    );
+    assert_eq!(
+        notification_text(last).as_deref(),
+        Some(CHILD_FINDINGS),
+        "the notification body is the child's result text, nothing else"
+    );
+    let last = session.messages.last().unwrap();
+    assert!(last.role == Role::Assistant && last.text().contains("final answer"), "got {:?}", last.text());
+
+    // 3. A single terminal frame, only after the injection; the task row is
+    //    closed.
+    let dones: Vec<usize> = events
+        .iter()
+        .enumerate()
+        .filter(|(_, ev)| matches!(ev, SessionEvent::Done))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(dones, [events.len() - 1], "exactly one Done, the last frame");
+    assert!(
+        dones[0] > finished,
+        "Done follows the injection: {:?} vs {finished}",
+        dones
+    );
     let tasks = store.list_subagent_tasks(&session_id).await.unwrap();
     assert_eq!(tasks.len(), 1);
     assert!(matches!(tasks[0].status, SubagentStatus::Completed));

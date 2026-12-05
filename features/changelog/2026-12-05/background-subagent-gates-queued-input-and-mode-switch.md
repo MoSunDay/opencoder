@@ -105,3 +105,10 @@ TUI 直连模式切换一律拒绝（busy flash）；压缩重建后无法挂回
 - 直接影响链路补充：`--lib transcript_reset` 10 passed；`--test switch_blocked_while_running` 2 passed；session 侧 steer/queue/后台消费链路（`steer_reabsorb` `parent_steer_terminal` `bare_steer_short_circuit` `subagent_steer` `steer_followup` `drain_mode` `reabsorb_checks_queues` `parent_turn_cancel_steer` `bg_kill_all` `child_cancel` `background_subagent_cancel` `subagent_toggle` `hard_abort_subagent` `steer_batch_recovery`）全部通过，无既有测试断言需改。
 - 判别力：临时关闭三处 runner 门 / TUI 门 / 压缩前置推入后，新增用例各自失败，恢复后全过。
 - `cargo clippy -p opencoder-session -p opencoder-tui --all-targets -- -D warnings` → 零警告。
+
+## 收尾补验（提交后追加）
+
+- web 直接影响链路：`cargo test -p opencoder-web --test web_drain_contract --test drain_no_restart_on_error` → 7 + 2 passed / 0 failed（在含并行流未提交改动的混流树下执行，`drain_mode_step` 门与 web drain 契约无冲突）。
+- 凭据扫描：`de915a530` diff 无 key/secret/token/password/私钥命中（`sk-` 类命中均为 `task-attached` 等单词误报，已排除复核）。
+- 格式检查：`cargo fmt -p opencoder-session -p opencoder-tui -- --check` 的漂移为仓库既有——8 个改动文件中 6 个父版本即漂移，全仓 `cargo fmt --all -- --check`（CI lint 同款命令）实测 532 处，系 rustfmt 1.11 新默认风格与本仓历史风格（uppercase-first import 等）系统性不一致所致；本次新增代码遵循仓库既有风格，未夹带无关重排。全仓风格统一 + CI fmt 绿化属另立专项。
+- CI：本地 gh 未认证无法核验 `de915a530` 的 workflow 结果，需人工在 GitHub Actions 页面确认（lint 的 fmt 项按上条归因大概率红色，属既有状态）。

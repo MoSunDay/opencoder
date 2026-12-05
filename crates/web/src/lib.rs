@@ -11,6 +11,7 @@ pub mod api_dag_workspace_nfs;
 pub mod api_events;
 pub mod api_inputs;
 pub mod api_meta;
+pub mod api_model;
 pub mod api_nodes;
 pub mod api_nodes_dag;
 pub mod api_nodes_ops;
@@ -56,8 +57,8 @@ pub mod todo_hub;
 use std::sync::Arc;
 
 use anyhow::Result;
-use axum::routing::{delete, get, patch, post, put};
 use axum::Router;
+use axum::routing::{delete, get, patch, post, put};
 use opencoder_store::{Store, TursoStore};
 
 use crate::control_state::ControlHub;
@@ -241,7 +242,10 @@ pub fn build_app(state: Arc<AppState>, token: Option<String>, web: bool) -> axum
         .route("/api/sessions/:id/events", get(api::get_events))
         .route("/api/sessions/:id/seq", get(api::get_event_seq))
         .route("/api/sessions/:id/agent", post(api::post_agent))
-        .route("/api/sessions/:id/model", post(api::post_model))
+        .route(
+            "/api/sessions/:id/model",
+            post(crate::api_model::post_model),
+        )
         .route("/api/sessions/:id/interrupt", post(api::post_interrupt))
         .route(
             "/api/sessions/:id/subagents",
@@ -251,6 +255,11 @@ pub fn build_app(state: Arc<AppState>, token: Option<String>, web: bool) -> axum
             "/api/sessions/:id/subagents/:task_id/steer",
             post(api::post_subagent_steer),
         )
+        .route(
+            "/api/sessions/:id/subagents/:task_id/cancel",
+            post(api_subagents::post_subagent_cancel),
+        )
+        .route("/api/sessions/:id/steer", post(api_inputs::post_steer_now))
         .route("/api/sessions/:id/fork", post(api_ops::fork_session))
         .route("/api/sessions/:id/compact", post(api_ops::post_compact))
         .route("/api/sessions/:id/handoff", post(api_ops::post_handoff))
@@ -602,7 +611,7 @@ pub use opencoder_core::data_dir_for;
 
 #[cfg(test)]
 mod tests {
-    use super::{build_app, data_dir_for, handle, AppState};
+    use super::{AppState, build_app, data_dir_for, handle};
     use std::path::Path;
     use std::sync::Arc;
 

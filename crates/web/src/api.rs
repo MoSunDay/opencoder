@@ -2,19 +2,19 @@
 //! streaming happens via the SSE `/events` endpoint. Agent/model switches and
 //! interrupt mutate the live session handle.
 
-// Events endpoints live in `api_events.rs` (file-size budget); re-exported so
-// router wiring and tests keep using `api::get_events` / `api::get_event_seq`.
-pub use crate::api_events::{get_event_seq, get_events, EventsQuery};
+// Events and model endpoints live in dedicated modules (file-size budget);
+// re-exported so router wiring and tests keep using `api::post_model` etc.
+pub use crate::api_events::{EventsQuery, get_event_seq, get_events};
+pub use crate::api_model::{ModelBody, post_model};
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
-use tracing::warn;
 
 use opencoder_core::Config;
 use opencoder_llm::{ChatClient, ChatStream};
@@ -23,8 +23,8 @@ use opencoder_store::{
     Delivery, EventKind, SessionFilter, SessionMeta, SessionModelOverrides, SessionPatch,
 };
 
-use crate::handle::{admit_and_drain_guarded, AdmissionError, SseEvt};
 use crate::AppState;
+use crate::handle::{AdmissionError, SseEvt, admit_and_drain_guarded};
 
 #[derive(Deserialize)]
 pub struct CreateBody {
@@ -473,80 +473,6 @@ pub async fn post_agent(
     )
     .await;
     Json(json!({ "ok": true, "agent": body.value })).into_response()
-}
-
-/// Request body for `POST /sessions/:id/model`.
-///
-/// `persist_default = true` additionally writes the model as the global
-/// default in `opencoder.json` via `Config::save` (defaults to false, i.e.
-/// session-only — matching the TUI's default).
-#[derive(Deserialize)]
-pub struct ModelBody {
-    pub value: String,
-    #[serde(default)]
-    pub persist_default: bool,
-}
-
-pub async fn post_model(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-    Json(body): Json<ModelBody>,
-) -> Response {
-    if let Some(resp) = reject_node_session(&state, &id).await {
-        return resp;
-    }
-    // get-or-create the handle so the override is never dropped, even right
-    // after create_session when no drain has started yet.
-    let (handle, _lifecycle) =
-        crate::handle_lifecycle::lock_session_lifecycle(&state.handles, &id).await;
-    if handle.draining.load(Ordering::SeqCst) {
-        return error_409("model switch refused while drain running");
-    }
-    if let Some(response) = crate::api_ops::reject_codex_override(&state, &id).await {
-        return response;
-    }
-    // Keep the old value only for a global-config save failure rollback.
-    let old_model = match state.store.get_session(&id).await {
-        Ok(m) => m,
-        Err(e) => {
-            warn!(error = %e, session_id = %id, "post_model: get_session for rollback failed");
-            None
-        }
-    };
-    if let Err(e) = state
-        .store
-        .update_session(
-            &id,
-            &SessionPatch {
-                model: Some(body.value.clone()),
-                updated_at: Some(opencoder_core::message::now_ms()),
-                ..Default::default()
-            },
-        )
-        .await
-    {
-        return error_500(format!("update_session: {e:#}"));
-    }
-    // A refused request never mutates the global default. Save failure rolls
-    // back the session meta while the lifecycle lock still excludes a drain.
-    if body.persist_default {
-        let patch = serde_json::json!({ "model": &body.value });
-        if let Err(e) = Config::save(&state.workdir, &patch) {
-            let rollback = SessionPatch::rollback_model(old_model.as_ref());
-            let _ = state.store.update_session(&id, &rollback).await;
-            return error_500(format!("persist_default failed: {e:#}"));
-        }
-    }
-    handle.overrides.lock().await.model = Some(body.value.clone());
-    // TUI parity: same broadcast+persist contract as POST /agent above.
-    crate::handle::broadcast_persist_event(
-        &state.store,
-        &handle,
-        &id,
-        SessionEvent::ModelSwitch(body.value.clone()),
-    )
-    .await;
-    Json(json!({ "ok": true, "model": body.value })).into_response()
 }
 
 pub async fn post_interrupt(

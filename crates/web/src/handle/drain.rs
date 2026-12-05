@@ -96,6 +96,11 @@ pub(super) async fn drain_to_completion(
     session.child_turn_cancels = handle.child_turn_cancels.clone();
     session.child_steer_gates = handle.child_steer_gates.clone();
     session.child_cancels = handle.child_cancels.clone();
+    // The handle's queue is the stable instance: picks `post_model` enqueued
+    // while THIS drain was starting (or while an earlier one ran) land in the
+    // queue the runner observes at its round boundaries; a pick queued after
+    // the last boundary survives here for the next drain's first boundary.
+    session.model_switch_queue = handle.model_switch_queue.clone();
     session.turn_cancel = Some(handle.turn_cancel.clone());
     // Rebind the question hub to the handle's stable instance and mark a web
     // listener as attached: `resume_session` builds a fresh (unattached) hub,
@@ -120,9 +125,19 @@ pub(super) async fn drain_to_completion(
     // one. Deliberate semantic change of the former bounded drain-restart
     // loop; the drops below run exactly once, after this single attempt.
     let mut run_emitted_error = false;
+    // Last successful mid-run `/model` pick the runner applied at a round
+    // boundary (ModelOverrideApplied{error:None} is live-only; the durable
+    // session model metadata was written by the same runner step).
+    let mut applied_model: Option<String> = None;
     let result = run(&mut session, String::new(), |ev| {
         if matches!(ev, SessionEvent::Error(_)) {
             run_emitted_error = true;
+        }
+        if let SessionEvent::ModelOverrideApplied {
+            error: None, model, ..
+        } = &ev
+        {
+            applied_model = Some(model.clone());
         }
         let (sse, _kind) = sse_from_session_event(&sid, &ev);
         bcast.broadcast_evt(sse);
@@ -170,6 +185,13 @@ pub(super) async fn drain_to_completion(
     drop(rx_guard);
     if let Err(e) = result {
         warn!(session_id, error = %e, "drain ended with error");
+    }
+    // Mirror the last applied mid-run pick into the runtime override (TUI
+    // worker parity): the next drain's `config.model` must start from what
+    // the user saw applied, not from the stale pre-pick base. Held until
+    // after the flusher drained so no concurrent drain can read a torn pair.
+    if let Some(model) = applied_model {
+        handle.overrides.lock().await.model = Some(model);
     }
     // Keep `draining` true through every teardown step. Clearing it before
     // the event flusher finished and `cmd_rx` was restored opened a tail race:

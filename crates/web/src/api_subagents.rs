@@ -11,19 +11,19 @@
 //!   teardown as `DELETE /api/sessions/:id` before the FK-cascading bulk
 //!   delete.
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
-use opencoder_store::SubagentTaskRecord;
+use opencoder_store::{SubagentStatus, SubagentTaskRecord};
 
-use crate::api::{error_400, error_404, error_409, error_500};
 use crate::AppState;
+use crate::api::{error_400, error_404, error_409, error_500};
 
 #[derive(Deserialize, Default)]
 pub struct ClearQuery {
@@ -49,6 +49,46 @@ pub async fn list_subagents(
     };
     let items = tasks.iter().map(task_json).collect::<Vec<_>>();
     Json(json!({ "tasks": items })).into_response()
+}
+
+/// POST /api/sessions/:id/subagents/:task_id/cancel — hard-cancel ONE running
+/// subagent (TUI `✕ cancel` parity over HTTP; the SPA arms the button and this
+/// endpoint is the confirmed second click). Ownership is checked against the
+/// parent path segment: a task_id that belongs to another session is 404, the
+/// same as a missing one. A non-Running record is 409. Firing succeeds only
+/// when the parent still holds a live cancel token for the call id; a stale
+/// Running row (drain died without writing the terminal status) refuses with
+/// 409 "subagent is no longer running" — the HTTP equivalent of the TUI's
+/// "already finished" flash.
+pub async fn post_subagent_cancel(
+    State(state): State<Arc<AppState>>,
+    Path((id, task_id)): Path<(String, String)>,
+) -> Response {
+    if let Some(resp) = crate::api::reject_node_session(&state, &id).await {
+        return resp;
+    }
+    let tasks = match state.store.list_subagent_tasks(&id).await {
+        Ok(t) => t,
+        Err(e) => return error_500(format!("list_subagent_tasks: {e:#}")),
+    };
+    let record = match tasks.iter().find(|t| t.task_id == task_id) {
+        Some(r) => r,
+        None => return error_404(format!("subagent task not found: {task_id}")),
+    };
+    if record.status != SubagentStatus::Running {
+        return error_409(format!(
+            "subagent is not running: {}",
+            record.status.as_str()
+        ));
+    }
+    let handle = { state.handles.lock().await.get(&id).cloned() };
+    let live = handle
+        .map(|h| opencoder_session::fire_child_cancel(&h.child_cancels, &task_id))
+        .unwrap_or(false);
+    if !live {
+        return error_409("subagent is no longer running");
+    }
+    Json(json!({ "ok": true })).into_response()
 }
 
 fn task_json(t: &SubagentTaskRecord) -> serde_json::Value {

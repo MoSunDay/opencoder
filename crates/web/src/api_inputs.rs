@@ -3,16 +3,16 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
 use opencoder_store::Delivery;
 
-use crate::api::{error_400, error_500};
 use crate::AppState;
+use crate::api::{error_400, error_500};
 
 #[derive(Deserialize, Default)]
 pub struct InputsQuery {
@@ -35,7 +35,7 @@ pub async fn list_inputs(
             None => {
                 return error_400(format!(
                     "invalid delivery {s:?}: expected \"steer\" or \"queue\""
-                ))
+                ));
             }
         },
     };
@@ -92,6 +92,72 @@ pub async fn delete_input(
     }
 }
 
+/// POST /api/sessions/:id/steer — the queue panel's `>` button: absorb the
+/// already-pending steer NOW instead of waiting for the next boundary (TUI
+/// `>` SteerSubmit parity; session-scoped, not per-input). Pure decisions:
+/// - draining + pending steer: `fire_turn_cancel` so the parent's current
+///   turn ends and the steer is absorbed at the boundary (never a hard
+///   abort), plus `fire_child_cancels` when children are live (TUI
+///   CancelChildrenAndSteer / SteerParent);
+/// - draining + children but no pending steer: children only
+///   (CancelChildren) — a queued child result unblocks the parent loop;
+/// - idle + any pending row: start an empty-prompt drain that consumes one
+///   pending input immediately (StartTurn); a hard interrupt is not
+///   resurrected, the drain simply runs its round boundaries;
+/// - otherwise: noop — NO token is fired, no drain spawned.
+pub async fn post_steer_now(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    runtime_config: Option<axum::Extension<opencoder_core::Config>>,
+) -> Response {
+    if let Some(resp) = crate::api::reject_node_session(&state, &id).await {
+        return resp;
+    }
+    let (handle, _lifecycle) =
+        crate::handle_lifecycle::lock_session_lifecycle(&state.handles, &id).await;
+    if handle.draining.load(std::sync::atomic::Ordering::SeqCst) {
+        let has_steer = has_pending(&state, &id, Delivery::Steer).await;
+        // `fire_child_cancels` is a no-op on an empty registry, so calling it
+        // unconditionally fires nothing when no child is live.
+        let children_fired = opencoder_session::fire_child_cancels(&handle.child_cancels);
+        if has_steer {
+            opencoder_session::fire_turn_cancel(&handle.turn_cancel);
+        }
+        let action = match (has_steer, children_fired) {
+            (true, true) => "cancelled_children_and_steered",
+            (true, false) => "steered",
+            (false, true) => "cancelled_children",
+            (false, false) => "noop",
+        };
+        return Json(json!({ "ok": true, "action": action })).into_response();
+    }
+    let pending = has_pending(&state, &id, Delivery::Steer).await
+        || has_pending(&state, &id, Delivery::Queue).await;
+    if !pending {
+        return Json(json!({ "ok": true, "action": "noop" })).into_response();
+    }
+    let config = match crate::api_ops::load_config(&state, runtime_config) {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let client = match crate::api_ops::build_client(&state, &config) {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    crate::handle::start_drain_locked(
+        state.handles.clone(),
+        state.store.clone(),
+        &id,
+        client,
+        state.workdir.clone(),
+        state.config_home.clone(),
+        config,
+        &handle,
+    )
+    .await;
+    Json(json!({ "ok": true, "action": "started" })).into_response()
+}
+
 #[derive(Deserialize)]
 pub struct ReorderBody {
     pub a: i64,
@@ -112,4 +178,12 @@ pub async fn reorder_inputs(
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => error_500(format!("swap_input_order: {e:#}")),
     }
+}
+
+/// True when at least one unpromoted input of `delivery` is still pending.
+async fn has_pending(state: &AppState, id: &str, delivery: Delivery) -> bool {
+    matches!(
+        state.store.pending_inputs(id, delivery).await,
+        Ok(rows) if !rows.is_empty()
+    )
 }

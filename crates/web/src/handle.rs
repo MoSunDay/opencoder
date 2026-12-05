@@ -7,26 +7,26 @@
 //! broadcast — so any process (or browser tab) sees a consistent stream.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use anyhow::Result;
 use opencoder_core::Config;
 use opencoder_llm::{ChatClient, ChatStream};
+use opencoder_session::SessionEvent;
 use opencoder_session::compaction;
 use opencoder_session::handoff;
 use opencoder_session::tools::registry as build_registry;
-use opencoder_session::SessionEvent;
 use opencoder_store::{
     Delivery, EventKind, InputAdmission, InputConflict, SessionInput, SessionPatch, Store,
 };
-use tokio::sync::{broadcast, mpsc, Mutex};
+use tokio::sync::{Mutex, broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use crate::cmd::DrainCmd;
 mod drain;
-use drain::{drain_to_completion, DrainContext};
+use drain::{DrainContext, drain_to_completion};
 
 /// Shared SSE envelope (re-exported from `opencoder-core` so the server and a
 /// remote client agree on the wire shape).
@@ -79,6 +79,11 @@ pub struct SessionHandle {
     /// Receiver for drain commands. `Option` so the drain task can `take()` it
     /// for exclusive access, then put it back. Panic-safe via `CmdRxGuard`.
     pub cmd_rx: std::sync::Mutex<Option<mpsc::UnboundedReceiver<DrainCmd>>>,
+    /// Stable round-boundary change queue (TUI `/model` mid-run parity):
+    /// `post_model` enqueues picks here while a drain runs and every drain
+    /// rebinds this instance into the session before `run()`, so a pick can
+    /// never land in a queue the current runner will not observe.
+    pub model_switch_queue: opencoder_session::ModelSwitchQueue,
     pub child_turn_cancels: Arc<std::sync::Mutex<HashMap<String, opencoder_session::SharedCancel>>>,
     pub child_steer_gates:
         Arc<std::sync::Mutex<HashMap<String, Arc<opencoder_session::SubagentSteerGate>>>>,
@@ -144,6 +149,7 @@ impl SessionHandle {
             subscribers: AtomicUsize::new(0),
             cmd_tx,
             cmd_rx: std::sync::Mutex::new(Some(cmd_rx)),
+            model_switch_queue: opencoder_session::ModelSwitchQueue::default(),
             child_turn_cancels: Arc::new(std::sync::Mutex::new(HashMap::new())),
             child_steer_gates: Arc::new(std::sync::Mutex::new(HashMap::new())),
             child_cancels: Arc::new(std::sync::Mutex::new(HashMap::new())),

@@ -1,12 +1,12 @@
 //! Additional HTTP handlers for feature-parity with the TUI:
 //! fork, compact, handoff, config, skill, and background-process management.
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 use tracing::warn;
@@ -15,14 +15,18 @@ use opencoder_core::Config;
 use opencoder_llm::{ChatClient, ChatStream};
 use opencoder_store::SessionPatch;
 
+use crate::AppState;
 use crate::api::{error_400, error_404, error_409, error_500};
 use crate::cmd::DrainCmd;
 use crate::handle::{send_cmd, start_drain_locked};
-use crate::AppState;
 
 pub(crate) async fn reject_codex_override(state: &AppState, id: &str) -> Option<Response> {
     match state.store.harness_runtime(id).await {
-        Ok(Some(runtime)) if runtime.harness == opencoder_core::harness::Harness::Codex => Some(error_409("Codex owns its model, instructions and context; use a new session to change launch settings")),
+        Ok(Some(runtime)) if runtime.harness == opencoder_core::harness::Harness::Codex => {
+            Some(error_409(
+                "Codex owns its model, instructions and context; use a new session to change launch settings",
+            ))
+        }
         Ok(_) => None,
         Err(error) => Some(error_500(format!("harness state: {error:#}"))),
     }
@@ -165,7 +169,7 @@ pub(crate) fn apply_prompt_model(config: &mut Config, model: Option<String>) -> 
         Some(m) => {
             return Some(error_400(format!(
                 "invalid model `{m}`: malformed, expected \"provider/model\" with each side at least 2 chars"
-            )))
+            )));
         }
         None => {}
     }
@@ -285,7 +289,10 @@ pub(crate) fn load_config(
         .map_err(|e| Box::new(error_500(format!("config: {e:#}"))))
 }
 
-fn build_client(state: &AppState, config: &Config) -> Result<Arc<dyn ChatStream>, Box<Response>> {
+pub(crate) fn build_client(
+    state: &AppState,
+    config: &Config,
+) -> Result<Arc<dyn ChatStream>, Box<Response>> {
     if let Some(c) = state.client_override.clone() {
         return Ok(c);
     }

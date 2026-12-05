@@ -14,11 +14,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
-use axum::Router;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -455,10 +455,11 @@ async fn post_model_switches_stored_meta() {
 }
 
 /// RUNNING-GATE: POST /model while the session's drain is actively running
-/// must be refused with 409 CONFLICT — a model override has the identical
-/// deferred-next-drain semantics as the agent switch.
+/// queues the pick on the model switch queue (`{ok, model, queued:true}`) —
+/// the drain absorbs it at the next request boundary, so unlike the agent
+/// switch this is no longer a 409. Nothing persists until a drain applies it.
 #[tokio::test]
-async fn switch_model_refused_while_draining() {
+async fn switch_model_queued_while_draining() {
     let (app, state) = app().await;
     let sid = Uuid::new_v4().to_string();
     seed(&state, &sid, None, "act", "old-model").await;
@@ -479,22 +480,26 @@ async fn switch_model_refused_while_draining() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(resp.status(), StatusCode::OK);
     let bytes = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
     let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(v["ok"], false);
-    assert!(
-        v["error"].as_str().unwrap().contains("drain running"),
-        "error should mention the drain running guard; got {:?}",
-        v["error"]
-    );
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["model"], "new-model");
+    assert_eq!(v["queued"], true);
 
-    // Atomicity: store meta untouched.
+    // Queue-backed: store meta stays untouched until a drain applies the
+    // switch, and the pick sits on the handle's model switch queue.
     let meta = state.store.get_session(&sid).await.unwrap().unwrap();
     assert_eq!(
         meta.model.as_deref(),
         Some("old-model"),
-        "store meta must be untouched when refused"
+        "store meta must stay untouched while the pick is queued"
+    );
+    let h = state.handles.lock().await.get(&sid).unwrap().clone();
+    assert_eq!(
+        opencoder_session::pending_model_switches(&h.model_switch_queue),
+        1,
+        "the pick must be queued for the next request boundary"
     );
 }
 

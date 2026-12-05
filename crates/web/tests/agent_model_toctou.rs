@@ -1,9 +1,11 @@
 //! Lifecycle serialization regression tests. Drain starts and idle-only
 //! setting changes must contend on the same per-session mutex, so whichever
-//! operation wins is complete before the other observes `draining`.
+//! operation wins is complete before the other observes `draining`. The
+//! model endpoint is the deliberate exception: a mid-drain pick is enqueued
+//! on the handle's stable switch queue instead of refused.
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::response::IntoResponse;
@@ -114,10 +116,12 @@ async fn drain_start_wins_mutex_then_agent_and_model_are_refused() {
         status(agent.await.unwrap()).await,
         axum::http::StatusCode::CONFLICT
     );
-    assert_eq!(
-        status(model.await.unwrap()).await,
-        axum::http::StatusCode::CONFLICT
-    );
+    // The agent FIELD switch stays busy-refused (it rewrites session config),
+    // but a model pick is TUI-parity ENQUEUED: 200 + queued:true, still
+    // side-effect free under the lifecycle race (no meta write, no override
+    // flip — the runner owns both when it applies the pick at a boundary).
+    let model_resp = model.await.unwrap();
+    assert_eq!(status(model_resp).await, axum::http::StatusCode::OK);
     let meta = state.store.get_session(sid).await.unwrap().unwrap();
     assert_eq!(meta.agent.as_deref(), Some("act"));
     assert_eq!(meta.model.as_deref(), Some("old/model"));
@@ -125,6 +129,11 @@ async fn drain_start_wins_mutex_then_agent_and_model_are_refused() {
     assert!(overrides.agent.is_none());
     assert!(overrides.model.is_none());
     drop(overrides);
+    assert_eq!(
+        opencoder_session::pending_model_switches(&handle.model_switch_queue),
+        1,
+        "the raced pick sits in the handle queue"
+    );
     handle.cancel.lock().await.cancel();
 }
 

@@ -207,24 +207,24 @@ pub(crate) async fn handle_submit_action(
             // — echo/replay surfaces show the user's input, never a resolved
             // trigger body. (The runner-side activation is idempotent against
             // resolve_persist's: same body lands on the shared handle.)
-            let image_uris = snapshot_image_uris(pending_images);
-            if !start_turn(
+            if !begin_submitted_turn(
+                text.clone(),
                 cmd_tx,
                 cancel,
                 turn_gen,
-                UiCmd::Prompt(text.clone(), image_uris),
+                pending_images,
+                task_elapsed_ms,
+                running,
+                cancelled,
+                follow,
+                body_refresh_pending,
+                chat,
             )
             .await
             {
                 worker_dead(chat);
                 return LoopFlow::Quit;
             }
-            pending_images.clear();
-            *task_elapsed_ms = 0;
-            *running = true;
-            *follow = true;
-            chat.begin_turn();
-            *body_refresh_pending = true;
         }
     } else {
         // Echo the VERBATIM input: the compound tail keeps its `$skill`
@@ -240,20 +240,62 @@ pub(crate) async fn handle_submit_action(
             push_user(chat, history, hist_idx, &echo, &text);
             chat.context_used += estimate(&clean) as u64;
         }
-        let image_uris = snapshot_image_uris(pending_images);
-        if !start_turn(cmd_tx, cancel, turn_gen, UiCmd::Prompt(clean, image_uris)).await {
+        if !begin_submitted_turn(
+            clean,
+            cmd_tx,
+            cancel,
+            turn_gen,
+            pending_images,
+            task_elapsed_ms,
+            running,
+            cancelled,
+            follow,
+            body_refresh_pending,
+            chat,
+        )
+        .await
+        {
             worker_dead(chat);
             return LoopFlow::Quit;
         }
-        pending_images.clear();
-        *task_elapsed_ms = 0;
-        *cancelled = false;
-        *running = true;
-        *follow = true;
-        chat.begin_turn();
-        *body_refresh_pending = true;
     }
     LoopFlow::Proceed
+}
+
+/// Shared launch tail of both idle-submit paths (plain prompt and skill-only
+/// `$token`): start the turn, clear the pending-image stash, re-arm the
+/// run/follow/body state and clear `cancelled` together with the
+/// `interrupt_latched` latch. An explicit Enter submit is always the user's
+/// deliberate start, so a prior Esc / Ctrl+C no longer suppresses the
+/// queue+steer auto-drain for this new turn. Returns `false` when the worker
+/// is dead (callers report it and quit).
+#[allow(clippy::too_many_arguments)]
+async fn begin_submitted_turn(
+    prompt: String,
+    cmd_tx: &mpsc::Sender<UiCmd>,
+    cancel: &mut CancellationToken,
+    turn_gen: &mut u64,
+    pending_images: &mut Vec<(String, String)>,
+    task_elapsed_ms: &mut u64,
+    running: &mut bool,
+    cancelled: &mut bool,
+    follow: &mut bool,
+    body_refresh_pending: &mut bool,
+    chat: &mut ChatView,
+) -> bool {
+    let image_uris = snapshot_image_uris(pending_images);
+    if !start_turn(cmd_tx, cancel, turn_gen, UiCmd::Prompt(prompt, image_uris)).await {
+        return false;
+    }
+    pending_images.clear();
+    *task_elapsed_ms = 0;
+    *cancelled = false;
+    chat.interrupt_latched = false;
+    *running = true;
+    *follow = true;
+    chat.begin_turn();
+    *body_refresh_pending = true;
+    true
 }
 
 /// `@<capability> <question>` one-shot subtask dispatch: route the

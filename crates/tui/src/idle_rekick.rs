@@ -139,6 +139,7 @@ mod tests {
             "s",
             &cmd_tx,
             &mut cancel,
+            false,
         )
         .await;
         assert_eq!(
@@ -194,6 +195,7 @@ mod tests {
             "s",
             &cmd_tx,
             &mut cancel,
+            false,
         )
         .await;
 
@@ -216,6 +218,64 @@ mod tests {
             }
             _ => panic!("expected empty Prompt, got a different command"),
         }
+    }
+
+    /// Hard-cancel latch: even a CURRENT-generation admit completing while
+    /// idle must not re-kick the drain when the user interrupted — the row
+    /// reconciles (temp -> real seq) and stays visible, but waits for an
+    /// explicit submit instead of auto-committing after the cancel.
+    #[tokio::test]
+    async fn latched_admit_done_does_not_rekick() {
+        use opencoder_store::Delivery;
+        let store = seeded_store().await;
+        store
+            .admit_input(&opencoder_store::SessionInput {
+                seq: None,
+                id: "q-latched".into(),
+                session_id: "s".into(),
+                delivery: Delivery::Queue,
+                prompt: "stranded".into(),
+                images: vec![],
+                display_text: None,
+                admitted_seq: 0,
+                promoted_seq: None,
+            })
+            .await
+            .unwrap();
+        let mut st = crate::queue_admitter::AdmitUiState::default();
+        let mut queue_items = vec![(-1, "stranded".to_string())];
+        let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel::<crate::worker::UiCmd>(8);
+        let mut cancel = tokio_util::sync::CancellationToken::new();
+        let mut turn_gen = 0u64;
+
+        let o = on_admit_done(
+            ok_done(-1, 1), // same generation: the guard is the latch alone
+            &mut st,
+            &mut queue_items,
+            &mut vec![],
+            &mut vec![],
+            false, // idle
+            &mut turn_gen,
+            &store,
+            "s",
+            &cmd_tx,
+            &mut cancel,
+            true, // interrupt_latched
+        )
+        .await;
+
+        assert_eq!(
+            o.flow,
+            AdmitDoneFlow::Ok,
+            "latched idle admit must not re-kick the drain"
+        );
+        assert!(
+            cmd_rx.try_recv().is_err(),
+            "no drain restart while the interrupt latch holds"
+        );
+        // apply_done still reconciled the temp row to its real store seq.
+        assert_eq!(queue_items, vec![(1, "stranded".to_string())]);
+        assert!(o.flash.is_none(), "the reconcile itself is not a failure");
     }
 
     /// While a drain is RUNNING the re-kick must not fire (the live drain's
@@ -256,6 +316,7 @@ mod tests {
             "s",
             &cmd_tx,
             &mut cancel,
+            false,
         )
         .await;
         assert_eq!(o.flow, AdmitDoneFlow::Ok);
@@ -281,6 +342,7 @@ mod tests {
             "s",
             &cmd_tx,
             &mut cancel,
+            false,
         )
         .await;
         assert_eq!(o.flow, AdmitDoneFlow::Ok);
@@ -310,6 +372,7 @@ mod tests {
             "s",
             &cmd_tx,
             &mut cancel,
+            false,
         )
         .await;
         assert_eq!(o.flow, AdmitDoneFlow::Ok);
@@ -364,7 +427,12 @@ pub(crate) struct AdmitDoneOutcome {
 /// started — bumping the generation) must NOT restart the drain. Restarting
 /// there resurrected work right after an interrupt — the "cancel did
 /// nothing" regression: pending rows are deliberately preserved by cancel,
-/// so a late completion would otherwise always find them stranded.
+/// so a late completion would otherwise always find them stranded. The
+/// hard-cancel latch (`chat.interrupt_latched`) is the second guard: even a
+/// CURRENT-generation admit completing while idle must not auto-commit rows
+/// the user queued after an interrupt — they wait for an explicit submit.
+/// `apply_done` still runs in both cases, so the temp row reconciles to its
+/// real store seq and stays visible.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn on_admit_done(
     done: crate::queue_admitter::AdmitDone,
@@ -378,6 +446,7 @@ pub(crate) async fn on_admit_done(
     session_id: &str,
     cmd_tx: &tokio::sync::mpsc::Sender<crate::worker::UiCmd>,
     cancel: &mut tokio_util::sync::CancellationToken,
+    interrupt_latched: bool,
 ) -> AdmitDoneOutcome {
     // Capture the outcome before `apply_done` consumes `done`.
     let admit_ok = done.result.is_ok();
@@ -390,7 +459,11 @@ pub(crate) async fn on_admit_done(
         pending_images,
         session_id,
     );
-    if !admit_ok || running || done_turn != *turn_gen || !stranded_pending(store, session_id).await
+    if !admit_ok
+        || running
+        || interrupt_latched
+        || done_turn != *turn_gen
+        || !stranded_pending(store, session_id).await
     {
         return AdmitDoneOutcome {
             flash,

@@ -394,6 +394,9 @@ pub(crate) async fn steer_submit_after_mouse(
         chat,
     );
     if outcome == crate::app::steer_fire::SteerSubmitOutcome::StartTurn {
+        // A `>` click is an explicit submit-now: it lifts the hard-cancel
+        // latch so the fresh turn resumes the normal drain semantics.
+        chat.interrupt_latched = false;
         crate::app_helpers::start_turn(
             cmd_tx,
             cancel,
@@ -524,7 +527,11 @@ fn subagent_cancel_flash(
 /// `/interrupt` semantics, where cancelling a run also preserves queued
 /// input. We deliberately do NOT auto-restart the drain after cancel: the
 /// user just explicitly cancelled, so silently resuming work would be
-/// counterintuitive. Extracted to keep `app.rs` under the line cap.
+/// counterintuitive. The cancel also latches `chat.interrupt_latched`, which
+/// keeps the idle Done boundary and the stranded-admit re-kick from arming
+/// that auto-drain later — the rows wait for an explicit submit (Enter or a
+/// `>` submit-now click) or a whole-view replacement. Extracted to keep
+/// `app.rs` under the line cap.
 pub(crate) async fn cancel_running_turn(
     chat: &mut crate::chat::ChatView,
     cancel: &mut CancellationToken,
@@ -548,6 +555,10 @@ pub(crate) async fn cancel_running_turn(
     *running = false;
     *cancelled = true;
     *follow = true;
+    // Latch the interrupt: until the user explicitly submits again (or the
+    // view is replaced wholesale), no idle boundary may auto-commit the
+    // preserved queue/steer rows.
+    chat.interrupt_latched = true;
 }
 
 /// Ctrl+Enter / subtask-detail action: format the finished subtask's

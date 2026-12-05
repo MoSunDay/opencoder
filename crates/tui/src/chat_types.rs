@@ -251,6 +251,17 @@ pub struct ChatView {
     /// `SteerConsumed` handler can resolve seq -> prompt text and drop the row
     /// in one place. The single source of truth for steer display state.
     pub steer_items: Vec<(i64, String)>,
+    /// Hard-interrupt latch: set by every hard cancel (`cancel_running_turn`)
+    /// and cleared only by an EXPLICIT user submit (the composer's Enter in
+    /// `app_submit`, the queue-panel `>` submit-now click) or by replacing the
+    /// whole view (`switch_session`, remote snapshot, reset rebuild). While
+    /// latched, the idle Done boundary still re-syncs the queue/steer mirrors
+    /// from the store (the panel keeps showing the rows) but NEVER arms the
+    /// `drain_pending` auto-drain, and the stranded-admit re-kick is
+    /// suppressed: queued input after a cancel waits for the user instead of
+    /// silently committing work they just stopped. Invariant: latched implies
+    /// the loop's `drain_pending` is false.
+    pub interrupt_latched: bool,
     /// Number of subagents currently in flight (SubagentStart seen, no matching
     /// SubagentEnd yet). Surfaced in the status bar as a live "running" badge so
     /// concurrent dispatch is visible.

@@ -107,6 +107,10 @@ async fn cancel_running_turn_keeps_pending_rows_in_store_and_mirrors() {
     assert!(!running, "running flips false");
     assert!(cancelled, "cancelled flag set");
     assert!(follow, "follow re-armed so the marker is visible");
+    assert!(
+        chat.interrupt_latched,
+        "cancel latches the view: no idle boundary may auto-commit the kept rows"
+    );
     // The mirror handed to cancel survives untouched.
     assert_eq!(
         chat.steer_items,

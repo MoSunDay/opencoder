@@ -115,10 +115,12 @@ async fn stale_turn_done_is_dropped_entirely() {
     )
     .await;
 
-    // The cancelled turn's completion arrives with the OLD generation:
-    // cancel_running_turn bumped turn_gen to 1 while the worker had already
-    // armed its TurnDone tagged with generation 0.
-    turn_gen = 1; // what cancel_running_turn's bump leaves behind
+    // A plain turn hand-off (double-Shift+Tab act fire) bumped turn_gen to 1
+    // while the superseded turn's TurnDone still carries generation 0. The
+    // hand-off leaves `cancelled` false, so the stale completion keeps the
+    // armed drain for the superseding turn (cancel-caused drops are covered
+    // by `stale_turn_done_after_cancel_clears_drain_arm`).
+    turn_gen = 1;
     let mut queue_items: Vec<(i64, String)> = Vec::new();
     let mut skip_next_render = false;
     let mut follow = true;

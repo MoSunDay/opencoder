@@ -39,7 +39,11 @@ pub(crate) fn auto_ack_commands(
 
 mod cancel_keep_pending;
 mod cancel_receipts_before_done;
+
+// Hard-cancel latch: queue+steer rows never auto-commit after an interrupt.
 mod cli_outcome_tests;
+mod hard_cancel_explicit_submit;
+mod hard_cancel_no_auto_drain;
 mod mcp_outcome_tests;
 mod model_outcome_tests;
 mod skill_outcome_tests;

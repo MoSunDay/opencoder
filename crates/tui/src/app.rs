@@ -718,7 +718,7 @@ pub(super) async fn run_app(
             maybe_done = admit_done_rx.recv(), if admitter_alive => {
                 match maybe_done {
                     Some(done) => {
-                        let o = crate::idle_rekick::on_admit_done(done, &mut admit_st, &mut queue_items, &mut chat.steer_items, &mut pending_images, running, &mut turn_gen, &store, &session_id, &cmd_tx, &mut cancel).await;
+                        let o = crate::idle_rekick::on_admit_done(done, &mut admit_st, &mut queue_items, &mut chat.steer_items, &mut pending_images, running, &mut turn_gen, &store, &session_id, &cmd_tx, &mut cancel, chat.interrupt_latched).await;
                         if let Some(flash) = o.flash { mode_flash = Some((flash.to_string(), anim_tick)); }
                         match o.flow {
                             crate::idle_rekick::AdmitDoneFlow::Started => { running = true; follow = true; cancelled = false; chat.begin_turn(); }

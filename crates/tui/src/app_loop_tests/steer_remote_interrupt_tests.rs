@@ -27,6 +27,46 @@ fn empty_child_runtime() -> crate::worker::ChildRuntimeHandles {
     }
 }
 
+/// Local idle `>` click after a hard cancel: submit-now is an explicit user
+/// action, so it clears the `interrupt_latched` latch and starts the fresh
+/// (empty-prompt drain) turn.
+#[tokio::test]
+async fn local_idle_steer_click_after_interrupt_clears_latch() {
+    let (cmd_tx, mut cmd_rx) = mpsc::channel::<UiCmd>(4);
+    let mut cancel = CancellationToken::new();
+    let mut turn_gen = 0u64;
+    let mut running = false;
+    let mut chat = ChatView {
+        steer_items: vec![(1, "stop now".to_string())],
+        interrupt_latched: true,
+        ..ChatView::default()
+    };
+    let mut follow = false;
+    let child_runtime = empty_child_runtime();
+    let turn_cancel = fresh_turn_cancel();
+
+    steer_submit_after_mouse(
+        &cmd_tx,
+        &mut cancel,
+        &mut turn_gen,
+        None,
+        &mut running,
+        &mut chat,
+        &mut follow,
+        &child_runtime,
+        &turn_cancel,
+    )
+    .await;
+
+    assert!(
+        !chat.interrupt_latched,
+        "the explicit submit-now click must lift the interrupt latch"
+    );
+    assert!(running, "the `>` click started the fresh turn");
+    assert!(matches!(cmd_rx.try_recv(), Ok(UiCmd::ResetCancel(_, _))));
+    assert!(matches!(cmd_rx.try_recv(), Ok(UiCmd::Prompt(_, _))));
+}
+
 /// Remote + running parent + pending steer: the `>` click must surface as a
 /// `UiCmd::Interrupt` on the worker channel. The local turn_cancel firing is
 /// harmless on remote sessions and deliberately NOT asserted. No StartTurn

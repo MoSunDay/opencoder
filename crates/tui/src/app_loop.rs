@@ -299,8 +299,11 @@ pub(crate) async fn fold_ui_events(
                     if *cancelled {
                         // Stale event from a cancelled turn — consume without
                         // affecting running or clearing items belonging to a
-                        // potentially-new turn.
+                        // potentially-new turn. A drain arm left over from the
+                        // cancelled turn dies with it: after a hard cancel no
+                        // TurnDone may auto-commit the preserved rows.
                         *cancelled = false;
+                        *drain_pending = false;
                     } else if !*drain_pending {
                         if matches!(sev, SessionEvent::Done) {
                             // Re-sync both queue AND steer mirrors from the
@@ -323,7 +326,14 @@ pub(crate) async fn fold_ui_events(
                                     .await
                                     .unwrap_or_default(),
                             );
-                            if !queue_items.is_empty() || !chat.steer_items.is_empty() {
+                            if chat.interrupt_latched {
+                                // Hard-cancel latch: the user interrupted, so
+                                // stranded rows must wait for an explicit
+                                // submit — the mirrors above still re-sync (the
+                                // panel keeps showing the rows) but no drain is
+                                // ever armed.
+                                *running = false;
+                            } else if !queue_items.is_empty() || !chat.steer_items.is_empty() {
                                 // Stranded inputs found — arm drain_pending so
                                 // the next TurnDone restarts the drain loop.
                                 *drain_pending = true;
@@ -366,8 +376,18 @@ pub(crate) async fn fold_ui_events(
                 // generation) or started a newer turn, this completion
                 // belongs to the OLD turn — dropping it keeps `running`
                 // armed for the superseding turn (double-Shift+Tab act fire)
-                // and keeps the chip from snapping back mid-handoff.
+                // and keeps the chip from snapping back mid-handoff. When the
+                // drop is caused by a cancel that landed between this turn's
+                // Done and its TurnDone, the cancel also kills the drain arm
+                // the Done armed: a hard cancel must not auto-commit its
+                // preserved rows via a completion from a dead generation.
+                // (A plain turn hand-off leaves `cancelled` false and keeps
+                // the armed drain for the superseding turn.)
                 if *turn_gen != turn {
+                    if *cancelled {
+                        *cancelled = false;
+                        *drain_pending = false;
+                    }
                     continue;
                 }
                 // Reconcile the status chip from the authoritative agent.

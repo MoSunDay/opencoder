@@ -58,6 +58,7 @@ struct Outcome {
     plan_skill_active: bool,
     history: Vec<String>,
     running: bool,
+    cancelled: bool,
     cmd_rx: mpsc::Receiver<UiCmd>,
 }
 
@@ -90,7 +91,7 @@ async fn submit(text: &str, chat: &mut ChatView, store: &Arc<dyn Store>) -> Outc
     let mut config = Config::default();
     let mut cancel = CancellationToken::new();
     let mut task_elapsed_ms = 0u64;
-    let mut cancelled = false;
+    let mut cancelled = true;
     let mut follow = true;
     let mut body_refresh_pending = false;
     let mut agent_menu = None;
@@ -154,8 +155,43 @@ async fn submit(text: &str, chat: &mut ChatView, store: &Arc<dyn Store>) -> Outc
         plan_skill_active,
         history,
         running,
+        cancelled,
         cmd_rx,
     }
+}
+
+/// Skill-only `$token` submit (the `clean == empty` path) clears the
+/// hard-cancel latch and the cancel flag through the shared
+/// `begin_submitted_turn` tail — parity with the plain-prompt submit.
+#[tokio::test]
+async fn skill_only_submit_clears_interrupt_latch_and_cancelled() {
+    with_probe_skill(async {
+        let store = seeded_store().await;
+        let mut chat = ChatView {
+            agent: "act".into(),
+            interrupt_latched: true,
+            ..Default::default()
+        };
+        let mut out = submit("$probe", &mut chat, &store).await;
+        assert!(matches!(out.flow, LoopFlow::Proceed));
+        assert!(
+            !chat.interrupt_latched,
+            "skill-only submit lifts the hard-cancel latch"
+        );
+        assert!(!out.cancelled, "skill-only submit consumes the cancel flag");
+        assert!(out.running, "the submitted turn started");
+        assert_eq!(out.active_skill.as_deref(), Some("probe"));
+        assert!(matches!(
+            out.cmd_rx.try_recv(),
+            Ok(UiCmd::ResetCancel(_, _))
+        ));
+        match out.cmd_rx.try_recv() {
+            // The RAW `$token` goes to the runner (resolved at consumption).
+            Ok(UiCmd::Prompt(text, _)) => assert_eq!(text, "$probe"),
+            other => panic!("expected the raw skill token prompt, got {other:?}"),
+        }
+    })
+    .await;
 }
 
 async fn persisted_skill(store: &Arc<dyn Store>) -> Option<String> {

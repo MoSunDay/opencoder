@@ -2,22 +2,22 @@ Commit: 6c3491fd94ec48f28aa51058feb4dd7c9e3daf83
 
 # node 模块
 
-Worker 侧节点运行时：向中心 Server 注册，本地执行派发任务并回传事件。
+节点侧运行时：出站 WebSocket 向中心 Server 注册、心跳、RPC 与报告，本地执行派发任务并回传事件。
+仅依赖 core/llm/session/store，不拉入 HTTP 服务栈。
 
 ## 索引
 
 - `src/lib.rs` — 节点装配入口
-- `src/runner.rs` — 本地会话执行与事件回传
-- `src/executor.rs`、`src/batcher.rs` — 任务执行与事件批处理
-- `src/control.rs`、`src/uplink.rs` — 控制通道与上行
-- [fleet/mod.rs](../../../crates/node/src/fleet/mod.rs) — `NodeService` trait
+- `src/runner.rs` — 注册与心跳主循环：认领派发任务、逐个本地执行
+- `src/executor.rs` — 单任务执行（session 公共原语）；`src/batcher.rs` — 节点→服务器事件批处理（纯累积逻辑，无 IO）
+- `src/control.rs` — 节点侧控制面（`fetch_messages` 控制任务）；`src/uplink.rs` — REST 上行（共享 Bearer）
+- [fleet/mod.rs](../../../crates/node/src/fleet/mod.rs) — 出站多路复用传输与 `NodeService` trait
 - [fleet/client.rs](../../../crates/node/src/fleet/client.rs) — Bearer WS 注册、心跳及
   连接内 RPC/报告调度
-- [fleet/client/report.rs](../../../crates/node/src/fleet/client/report.rs) — 报告游标与
-  逐批发送
+- [fleet/client/report.rs](../../../crates/node/src/fleet/client/report.rs) — 有界报告游标与逐批发送
 - [fleet/client/skip.rs](../../../crates/node/src/fleet/client/skip.rs) — 快照对比纯函数
 - [fleet/client/delta.rs](../../../crates/node/src/fleet/client/delta.rs) — 连接内增量基准
-- `src/fleet/client/tests/` — 客户端测试（heartbeat / incremental / skip 等）
+- `src/fleet/client/tests/` — 客户端测试（heartbeat / incremental / publication / report_failure / skip）
 - [protocol.rs](../../../crates/core/src/fleet/protocol.rs) — 协议定义（core）；
   `NodeOperation` 区分只读查询与状态变更
 

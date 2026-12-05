@@ -3,9 +3,8 @@ Commit: 6c3491fd94ec48f28aa51058feb4dd7c9e3daf83
 # event 模块
 
 `opencoder-event`：事件驱动调度的通用基建。默认纯内存、零存储引擎
-依赖；不附带任何持久化后端。尚未接入任何生产
-dispatcher，基础存储（turso 的 [store](../store/index.md)）不受本 crate
-影响。
+依赖；不附带任何持久化后端，基础存储（turso 的 [store](../store/index.md)）不受本 crate
+影响；生产接线状态见「生产边界」。
 
 ## 索引
 - [src/domain/](../../../crates/event/src/domain) — 纯域：事件词汇与不可变
@@ -15,7 +14,7 @@ dispatcher，基础存储（turso 的 [store](../store/index.md)）不受本 cra
 - [src/ledger.rs](../../../crates/event/src/ledger.rs) — `EventLedger` 持久化
   契约（日志追加/严格游标读、监听器 CRUD、暂停等待登记、消费者游标）与
   默认实现 `MemoryLedger`（参考语义，测试用）
-- [src/bus.rs](../../../crates/event/src/bus.rs) — 广播总线：broadcast hub
+- [src/bus.rs](../../../crates/event/src/bus.rs) — 广播总线 `EventBus`：broadcast hub
   扇出，不保留重放历史（持久重放归 ledger）；慢订阅者 Lagged 不阻塞快订阅者
 - [src/executor.rs](../../../crates/event/src/executor.rs) — 触发规划与执行：
   `plan` 纯函数 + `dispatch`/`dispatch_gated`，逐监听器上报结果；门控结果

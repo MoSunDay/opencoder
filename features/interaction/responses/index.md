@@ -19,5 +19,4 @@ compaction 保持完整工具组与续聊 output。
 
 ## 相关
 
-- [agents/llm](../../../agents/foundation/llm/index.md) — 协议路由
 - [agents/session](../../../agents/runtime/session/index.md) — 状态持久化

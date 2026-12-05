@@ -6,9 +6,8 @@ Commit: 6c3491fd94ec48f28aa51058feb4dd7c9e3daf83
 看板指派走控制面执行入口。
 
 ## 索引
-- `crates/project/src/` — 旧项目执行入口与领域服务
-- `crates/project/src/executor/dag_state.rs` — `ProjectService` 的 DAG
-  受理回执与恢复
+- `crates/project/src/` — 旧项目执行入口与领域服务（`service.rs` 的 `ProjectService`）
+- `crates/project/src/executor/dag_state.rs` — DAG 受理回执（`Accepted`）落盘与恢复读取
 - `crates/store/src/project.rs` — `ProjectStore` 存储接缝与执行持久化
 - `crates/store/src/project/overview.rs` — 概览快照与纯进度投影
 - `crates/store/src/project/summary.rs` — 用户维护概述与版本数上限

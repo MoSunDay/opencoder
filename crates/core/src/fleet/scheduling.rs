@@ -248,6 +248,7 @@ mod tests {
             name: "t".into(),
             captain: "a".into(),
             members: vec![],
+            memory_estimate_bytes: None,
         };
         assert!(team.validate().is_err());
     }

@@ -394,6 +394,9 @@ pub struct TeamDefinition {
     pub name: String,
     pub captain: String,
     pub members: Vec<TeamMember>,
+    /// Optional placement hint in bytes; see `scheduling::memory_fits`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_estimate_bytes: Option<u64>,
 }
 
 impl TeamDefinition {

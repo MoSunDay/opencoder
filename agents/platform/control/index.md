@@ -29,7 +29,9 @@ Server 侧执行索引只保存五字段 `ExecutionIndex`（id / created_at / ki
   （`?kind=operator|agent` 泳道）
 - `src/api/executions/` — 首轮提交、结果读取、能力要求与私有文件合同；执行定义可声明可选
   `memory_estimate_bytes`（非负整数字节，缺省/null 不约束，非法值 400），受理选点时作为硬性内存约束
-  （节点未上报内存则不约束；见 [规则 06](../../../rules/06-brain-scheduling-contract.md)）
+  （节点未上报内存则不约束，所有节点可用内存都不足时受理为 503；见 [规则 06](../../../rules/06-brain-scheduling-contract.md)）；
+  DAG 定义放在信封顶层（与 `spec` 并列，`POST /api/dag/defs` 持久化，仅改预估也算编辑），Team 定义为类型化字段
+  （`POST /api/teams` 持久化，解析重序列化时保留），二者均随 Assignment 原样到达节点
   （submit / results / capabilities / private_context）
 - [api/resource_admission/](../../../crates/control/src/api/resource_admission/mod.rs) — 外部资源提供方准入、查询与释放
 - `src/api/users.rs`、`api/users/tokens.rs` — 用户与独立 Token 管理

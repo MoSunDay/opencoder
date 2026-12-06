@@ -304,3 +304,50 @@ async fn padded_team_member_names_normalize_before_the_freeze() {
         .unwrap_or_else(|| panic!("trimmed member act missing: {pinned}"));
     assert_eq!(act["capabilities"], json!(["padded freeze summary"]));
 }
+
+/// The memory estimate is a typed field of the team definition: `POST /api/teams`
+/// stores it and the resolve-time re-serialization that freezes member
+/// capability snapshots keeps it on the pinned definition; a non-integer is
+/// refused by the typed extractor before storage.
+#[tokio::test]
+async fn team_memory_estimate_survives_save_and_reaches_the_pinned_definition() {
+    let h = Harness::new().await;
+    let gib = 1u64 << 30;
+    let mut team: serde_json::Value = serde_json::from_str(TEAM).unwrap();
+    team["memory_estimate_bytes"] = json!(2 * gib);
+    let (status, body) = h.req(Method::POST, "/api/teams", Some(team)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["memory_estimate_bytes"], json!(2 * gib));
+
+    let (status, body) = h.req(Method::GET, "/api/teams", None).await;
+    assert_eq!(status, 200, "{body}");
+    let stored = body["teams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == json!("demo"))
+        .unwrap();
+    assert_eq!(stored["memory_estimate_bytes"], json!(2 * gib));
+
+    let (status, body) = h
+        .req(
+            Method::POST,
+            "/api/executions",
+            Some(
+                json!({"id": "team-estimate-1", "kind": "team", "target": "demo",
+                "node_id": "node-e2e"}),
+            ),
+        )
+        .await;
+    assert_eq!(status, 202, "{body}");
+    let pinned = h
+        .node
+        .pinned_definition("team-estimate-1")
+        .expect("assignment reached the node");
+    assert_eq!(pinned["memory_estimate_bytes"], json!(2 * gib));
+
+    let mut malformed: serde_json::Value = serde_json::from_str(TEAM).unwrap();
+    malformed["memory_estimate_bytes"] = json!("2GiB");
+    let (status, body) = h.req(Method::POST, "/api/teams", Some(malformed)).await;
+    assert_eq!(status, 422, "{body}");
+}

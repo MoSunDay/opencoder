@@ -135,6 +135,12 @@ pub async fn save_dag(State(state): State<Arc<AppState>>, Json(body): Json<Value
     if let Err(errors) = opencoder_dag::validate(&spec) {
         return error_400(errors.join("; "));
     }
+    // The estimate is definition metadata next to `spec`, not part of the
+    // strictly decoded spec itself; malformed values never reach storage.
+    let estimate = match crate::api::executions::memory_estimate_bytes(Some(&body)) {
+        Ok(estimate) => estimate,
+        Err(reply) => return response(reply),
+    };
     // A rolling release may have multiple Server processes saving the same
     // definition. Serialize the read/replace so creation time stays stable.
     let _lock = match state.fleet.request_lock("dag_definition", &spec.name).await {
@@ -145,9 +151,10 @@ pub async fn save_dag(State(state): State<Arc<AppState>>, Json(body): Json<Value
         Ok(previous) => previous,
         Err(error) => return error_500(error.to_string()),
     };
-    if previous.as_ref().is_some_and(|old| {
-        old["created_at"].is_i64() && old["updated_at"].is_i64() && old["spec"] == json!(spec)
-    }) {
+    if previous
+        .as_ref()
+        .is_some_and(|old| dag_unchanged(old, &spec, estimate))
+    {
         return response(RpcReply::ok(previous.expect("existing definition")));
     }
     match crate::catalog_guard::duplicate_dag(&state, &spec).await {
@@ -155,7 +162,12 @@ pub async fn save_dag(State(state): State<Arc<AppState>>, Json(body): Json<Value
         Ok(None) => {}
         Err(error) => return error_500(error.to_string()),
     }
-    let definition = dag_definition(&spec, previous.as_ref(), opencoder_core::message::now_ms());
+    let definition = dag_definition(
+        &spec,
+        previous.as_ref(),
+        opencoder_core::message::now_ms(),
+        estimate,
+    );
     match state
         .fleet
         .put_definition("dag", &spec.name, &definition)
@@ -166,10 +178,27 @@ pub async fn save_dag(State(state): State<Arc<AppState>>, Json(body): Json<Value
     }
 }
 
+/// True when a save would change nothing the envelope tracks: spec, the
+/// optional memory estimate and both timestamps already present.
+pub(crate) fn dag_unchanged(
+    old: &Value,
+    spec: &opencoder_dag::DagSpec,
+    estimate: Option<u64>,
+) -> bool {
+    old["created_at"].is_i64()
+        && old["updated_at"].is_i64()
+        && old["spec"] == json!(spec)
+        && old
+            .get("memory_estimate_bytes")
+            .and_then(|value| value.as_u64())
+            == estimate
+}
+
 pub(crate) fn dag_definition(
     spec: &opencoder_dag::DagSpec,
     previous: Option<&Value>,
     now: i64,
+    estimate: Option<u64>,
 ) -> Value {
     // Legacy definitions have no timestamps; their first save starts tracking
     // them. Client-supplied timestamps never override server-owned metadata.
@@ -179,10 +208,15 @@ pub(crate) fn dag_definition(
     let updated_at = previous
         .and_then(|value| value["updated_at"].as_i64())
         .map_or(now, |last| now.max(last.saturating_add(1)));
-    json!({
+    let mut definition = json!({
         "id": spec.name, "name": spec.name, "spec": spec,
         "created_at": created_at, "updated_at": updated_at,
-    })
+    });
+    // Omitted when undeclared so legacy envelopes keep their exact shape.
+    if let Some(estimate) = estimate {
+        definition["memory_estimate_bytes"] = json!(estimate);
+    }
+    definition
 }
 
 /// Resolve immutable global definitions before placement. Node-side validation
@@ -316,4 +350,37 @@ pub async fn resolve(
         }
     }
     Ok(definition)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec() -> opencoder_dag::DagSpec {
+        opencoder_dag::decode_spec(&json!({"name": "d", "steps": [
+            {"name": "s", "kind": {"type": "binary", "resource": "tool"}}]}))
+        .unwrap()
+    }
+
+    #[test]
+    fn dag_envelope_carries_the_estimate_only_when_declared() {
+        let spec = spec();
+        let gib = 1u64 << 30;
+        let bare = dag_definition(&spec, None, 1_000, None);
+        assert!(bare.get("memory_estimate_bytes").is_none());
+        let declared = dag_definition(&spec, None, 1_000, Some(2 * gib));
+        assert_eq!(declared["spec"], json!(spec));
+        assert_eq!(declared["memory_estimate_bytes"], json!(2 * gib));
+        // Only a save that changes nothing is a no-op: a new or cleared
+        // estimate counts as an edit even with an identical spec.
+        assert!(dag_unchanged(&declared, &spec, Some(2 * gib)));
+        assert!(dag_unchanged(&bare, &spec, None));
+        assert!(!dag_unchanged(&declared, &spec, Some(3 * gib)));
+        assert!(!dag_unchanged(&declared, &spec, None));
+        // Editing just the estimate keeps creation time and moves update time.
+        let edited = dag_definition(&spec, Some(&declared), 1_005, Some(3 * gib));
+        assert_eq!(edited["created_at"], declared["created_at"]);
+        assert_eq!(edited["updated_at"], json!(1_005));
+        assert_eq!(edited["memory_estimate_bytes"], json!(3 * gib));
+    }
 }

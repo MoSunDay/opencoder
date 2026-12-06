@@ -196,3 +196,49 @@ async fn dag_definition_spec_validation_table() {
     assert_eq!(status, 404, "{body}");
     assert_eq!(body, json!({"error": "DAG not found"}));
 }
+
+/// The memory estimate is envelope metadata next to `spec`: it persists on the
+/// definition, an identical save is a no-op, editing only the estimate moves
+/// the update time, and a malformed value is refused before storage.
+#[tokio::test]
+async fn dag_save_persists_the_memory_estimate_as_envelope_metadata() {
+    let h = Harness::new().await;
+    let spec: serde_json::Value = serde_json::from_str(SPEC).unwrap();
+    let gib = 1u64 << 30;
+    let save =
+        |estimate: serde_json::Value| json!({"spec": spec, "memory_estimate_bytes": estimate});
+
+    let (status, created) = h
+        .req(Method::POST, "/api/dag/defs", Some(save(json!(2 * gib))))
+        .await;
+    assert_eq!(status, 200, "{created}");
+    assert_eq!(created["memory_estimate_bytes"], json!(2 * gib));
+
+    let (status, same) = h
+        .req(Method::POST, "/api/dag/defs", Some(save(json!(2 * gib))))
+        .await;
+    assert_eq!(status, 200, "{same}");
+    assert_eq!(
+        same, created,
+        "an identical save returns the stored definition untouched"
+    );
+
+    let (status, edited) = h
+        .req(Method::POST, "/api/dag/defs", Some(save(json!(gib))))
+        .await;
+    assert_eq!(status, 200, "{edited}");
+    assert_eq!(edited["created_at"], created["created_at"]);
+    assert!(edited["updated_at"].as_i64().unwrap() > created["updated_at"].as_i64().unwrap());
+    assert_eq!(edited["memory_estimate_bytes"], json!(gib));
+
+    let (status, rejected) = h
+        .req(Method::POST, "/api/dag/defs", Some(save(json!("2GiB"))))
+        .await;
+    assert_eq!(status, 400, "{rejected}");
+    let (status, fetched) = h.req(Method::GET, "/api/dag/defs/etl-demo", None).await;
+    assert_eq!(status, 200, "{fetched}");
+    assert_eq!(
+        fetched, edited,
+        "a rejected save leaves the stored envelope unchanged"
+    );
+}

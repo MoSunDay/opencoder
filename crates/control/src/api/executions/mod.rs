@@ -14,7 +14,7 @@ mod private_context;
 pub(crate) mod results;
 mod submit;
 pub use submit::submit;
-pub(crate) use submit::{dispatch_queued, submit_private};
+pub(crate) use submit::{dispatch_queued, memory_estimate_bytes, submit_private};
 
 pub async fn create(
     State(state): State<Arc<AppState>>,

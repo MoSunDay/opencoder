@@ -165,3 +165,29 @@ queued 契约。全部定向测试与验收通过，同步/转发/SSE 的既有�
 - 测试范围：本次修改及其直接影响的链路（协议字面量、调度、心跳、提交入口、hub 测试夹具）；未运行全量测试。
   `cargo check --workspace --exclude opencoder-web --all-targets` 通过；`opencoder-web` 当时因并行会话未完成的
   `crates/web/tests/prompt_image_validation.rs` 编译失败，不在本次范围。
+
+### 收尾：定义预估在 Team / 已保存 DAG 定义上的传递（评审 P2/P4）
+
+一句话：评审发现 `memory_estimate_bytes` 只在内联 DAG 信封 `{spec, …}` 下生效——Team 定义在 `catalog::resolve` 重序列化时丢键、
+`save_team` 存储时同样丢键，已保存 DAG 定义由 `save_dag` 重建信封永远存不进该键。本节补齐传递链，硬约束对所有定义形态一致。
+
+- Team：`TeamDefinition` 新增类型化 `#[serde(default, skip_serializing_if = "Option::is_none")] memory_estimate_bytes: Option<u64>`
+  （`crates/core/src/fleet/protocol.rs`），`POST /api/teams` 存储与解析重序列化天然保留；非整数由类型化提取器拒绝（422）。
+- DAG：预估是信封元数据而非 `DagSpec` 字段（spec 仍 `deny_unknown_fields`，裸 spec 携带该键仍 400）：`save_dag` 从请求体顶层读取
+  并由 `dag_definition` 写入信封（未声明则不写，旧信封形状不变）；新增纯函数 `dag_unchanged` 判定「无变化保存」——spec、预估与两个
+  时间戳都相同才直接返回已存定义，仅改预估（含清空）视为编辑，`created_at` 保留、`updated_at` 前移。
+- 复用 `executions::memory_estimate_bytes` 提取器（`executions/mod.rs` 以 `pub(crate) use` 重导出），保存与受理两处的 400 语义一致。
+- 文档：`agents/platform/control/index.md` 补两种定义形态、503 受理结果；`repo-memory.md` 控制面条目记录选点契约。
+
+| 功能 | 测试名 | 文件 |
+| --- | --- | --- |
+| DAG 信封仅在声明时携带预估；无变化判定含预估（新设 / 清空均为编辑）；仅改预估保留创建时间 | `api::catalog::tests::dag_envelope_carries_the_estimate_only_when_declared` | `crates/control/src/api/catalog.rs` |
+| e2e DAG 预估持久化、相同保存为无操作、仅改预估前移更新时间、非法值 400 且存储不变 | `teams_dag_defs::dag::dag_save_persists_the_memory_estimate_as_envelope_metadata` | `crates/control/tests/e2e/teams_dag_defs/dag.rs` |
+| e2e Team 预估经存储与解析重序列化到达节点 pinned 定义；非整数 422 | `teams_dag_defs::teams::team_memory_estimate_survives_save_and_reaches_the_pinned_definition` | `crates/control/tests/e2e/teams_dag_defs/teams.rs` |
+
+- 定向回归（实跑，fmt 后最终树）：`cargo test -p opencoder-core --lib fleet::` → 26 passed；`cargo test -p opencoder-control --lib api::catalog` → 1 passed、
+  `--lib api::executions` → 16 passed；`cargo test -p opencoder-control --test e2e teams_dag_defs` → 12 passed（2 新 + 10 既有）；
+  评审 P4 补跑的四个仅字面量改动的夹具二进制 `--test admission` 4 / `--test node_keepalive` 12 / `--test node_tls` 1 / `--test release_handoff` 5 全部通过。
+- Clippy：`cargo clippy -p opencoder-core -p opencoder-control --all-targets -- -D warnings` → 零警告；两 crate `cargo fmt --check` → 无漂移。
+- 测试范围：定义保存 / 解析 / 受理链路与上述夹具二进制；未运行全量测试。评审 P3（内存约束无预留记账、父级 cgroup 更紧限额时可用量可能高估）
+  仍为待办，不随本节关闭。

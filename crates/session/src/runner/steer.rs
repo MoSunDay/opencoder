@@ -316,9 +316,7 @@ pub(crate) fn reset_turn_cancel(session: &mut SessionState) {
 #[cfg(test)]
 mod tests {
     use super::super::test_fixtures::session_with_pending;
-    use super::{
-        claim_steers, claim_steers_after_background, has_pending_steers, match_promoted,
-    };
+    use super::{claim_steers, claim_steers_after_background, has_pending_steers, match_promoted};
     use opencoder_store::{Delivery, SessionInput};
     use tokio_util::sync::CancellationToken;
 

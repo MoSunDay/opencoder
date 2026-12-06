@@ -1,0 +1,220 @@
+// @vitest-environment jsdom
+// Narrow-screen chat IA (chat/chatMobileNav.jsx + chatToolbar.jsx on
+// ui/useMediaQuery.js; the viewport is the fake window.matchMedia):
+//   ≤767px  the inline session list is gone and a「会话 N」trigger opens a
+//            left Drawer holding the same node picker + list; picking a
+//            session closes the drawer and still opens the session; the
+//            Agent-mode run-mode Tag + description collapse into one tooltip
+//            button;
+//   ≥768px  the inline sidebar renders exactly as before — no trigger, no
+//            drawer, Tag + description visible — and a live width change
+//            swaps between the two shells.
+import '../test/setup-dom.js';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChatPanel } from '../chat.jsx';
+import { ChatSidebar } from './chatMobileNav.jsx';
+import { RUN_MODE_TEXT } from './chatToolbar.jsx';
+import { setState } from '../store.js';
+import { apiGet, apiPost } from '../api.js';
+import { NARROW_SCREEN_QUERY } from '../ui/useMediaQuery.js';
+
+vi.mock('../api.js', () => ({ apiGet: vi.fn(), apiPost: vi.fn(), apiDel: vi.fn(), authFetch: vi.fn() }));
+vi.mock('../sse.js', () => ({ openStream: vi.fn(() => ({ abort: vi.fn() })) }));
+
+const nodes = [{ id: 'n1', name: 'n1', online: true, kinds: ['agent', 'operator'], snapshot: { ready: true } }];
+const dialogs = [{ session_id: 's1', title: '已有会话', first_created_at: 1, last_created_at: 2 }];
+const snapshot = { meta: { agent: 'act' }, messages: [] };
+const agents = [{ name: 'writer', description: 'Writer soul: small diffs.', primary: true }];
+
+/// Fake matchMedia whose narrow query can flip while mounted (the real hook
+/// re-renders on the `change` event — see ui/useMediaQuery.test.js).
+function installMatchMedia(narrow) {
+  const state = { listeners: new Set(), narrow };
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    media: String(query),
+    get matches() { return query === NARROW_SCREEN_QUERY && state.narrow; },
+    addEventListener: (type, fn) => { if (type === 'change') state.listeners.add(fn); },
+    removeEventListener: (type, fn) => { if (type === 'change') state.listeners.delete(fn); },
+  }));
+  state.setNarrow = (value) => act(() => {
+    state.narrow = value;
+    for (const fn of state.listeners) fn({ matches: value });
+  });
+  return state;
+}
+
+const trigger = () => screen.getByRole('button', { name: /^会话 \d+$/ });
+const inlineSidebar = () => document.querySelector('.oc-chat-layout > .oc-chat-sidebar');
+const pickNodeIn = async (scope) => {
+  fireEvent.mouseDown(within(scope).getByLabelText('执行节点').closest('.ant-select'));
+  fireEvent.click(await screen.findByText('n1', { selector: '.ant-select-item-option-content' }));
+};
+
+let media;
+beforeEach(() => {
+  vi.resetAllMocks();
+  localStorage.clear(); // 模式 Segmented 持久化在 oc_chat_mode，不能跨用例串味
+  media = installMatchMedia(true);
+  setState({ nodes: [] });
+  apiGet.mockImplementation(async (path) => {
+    if (path === '/api/nodes') return { nodes };
+    if (path.startsWith('/api/nodes/n1/dialogs')) return { dialogs };
+    if (path === '/api/sessions/s1') return snapshot;
+    if (path === '/api/agents') return { agents };
+    if (path.endsWith('/seq')) return { seq: 0 };
+    return {};
+  });
+  apiPost.mockImplementation(async (path) => (path === '/api/sessions' ? { id: 'created' } : { ok: true }));
+});
+afterEach(() => { vi.restoreAllMocks(); });
+
+describe('narrow-screen chat sidebar shell', () => {
+  it('mobile: renders the 会话 trigger and no inline sidebar', () => {
+    const { container } = render(<ChatPanel />);
+    expect(trigger().textContent).toBe('会话 0');
+    expect(trigger().className).toContain('oc-chat-sidebar-trigger');
+    expect(inlineSidebar()).toBeNull();
+    expect(container.querySelector('.oc-chat-sidebar-mobile')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('mobile: the trigger opens a left drawer with the node picker and session list', async () => {
+    render(<ChatPanel />);
+    fireEvent.click(trigger());
+    const drawer = await screen.findByRole('dialog');
+    expect(drawer.closest('.ant-drawer-left')).toBeTruthy();
+    expect(drawer.closest('.ant-drawer').className).toContain('oc-chat-drawer');
+    expect(within(drawer).getByLabelText('执行节点')).toBeTruthy();
+    expect(within(drawer).getByRole('button', { name: /删除全部会话/ })).toBeTruthy();
+    await pickNodeIn(drawer);
+    await within(drawer).findByText('已有会话');
+    expect(apiGet).toHaveBeenCalledWith('/api/nodes/n1/dialogs?kind=operator');
+    expect(trigger().textContent).toBe('会话 1');
+    expect(inlineSidebar()).toBeNull();
+  });
+
+  it('mobile: selecting a session closes the drawer and opens that session', async () => {
+    const { container } = render(<ChatPanel />);
+    fireEvent.click(trigger());
+    const drawer = await screen.findByRole('dialog');
+    await pickNodeIn(drawer);
+    fireEvent.click(await within(drawer).findByText('已有会话'));
+    await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/api/sessions/s1'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(inlineSidebar()).toBeNull();
+    expect(container.querySelector('textarea.ant-sender-input').disabled).toBe(false);
+  });
+
+  it('mobile: the drawer selection callback fires with the session id', async () => {
+    const onActiveChange = vi.fn();
+    render(
+      <ChatSidebar nodes={nodes} nodeSel="n1" dialogs={dialogs} activeKey={null} onActiveChange={onActiveChange} />,
+    );
+    fireEvent.click(trigger());
+    const drawer = await screen.findByRole('dialog');
+    fireEvent.click(await within(drawer).findByText('已有会话'));
+    expect(onActiveChange).toHaveBeenCalledWith('s1');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('mobile: closing the drawer keeps the chat mounted', async () => {
+    render(<ChatPanel />);
+    fireEvent.click(trigger());
+    const drawer = await screen.findByRole('dialog');
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(trigger()).toBeTruthy();
+    expect(document.querySelector('textarea.ant-sender-input')).toBeTruthy();
+  });
+
+  it('desktop: renders the inline sidebar as before — no trigger, no drawer', async () => {
+    media = installMatchMedia(false);
+    render(<ChatPanel />);
+    const sidebar = inlineSidebar();
+    expect(sidebar).toBeTruthy();
+    expect(sidebar.style.width).toBe('264px');
+    expect(sidebar.style.paddingRight).toBe('16px');
+    expect(sidebar.style.borderRight).toContain('1px solid');
+    expect(screen.queryByRole('button', { name: /^会话 \d+$/ })).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.querySelector('.oc-chat-sidebar-mobile')).toBeNull();
+    expect(screen.getByLabelText('执行节点')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '运行说明' })).toBeNull();
+    await pickNodeIn(document.body);
+    // antd 6 inserts a space between two CJK button chars ("模 型").
+    expect(await screen.findByRole('button', { name: '模 型' })).toBeTruthy();
+    expect(await screen.findByText('已有会话')).toBeTruthy();
+  });
+
+  it('a live width change swaps the shells and closes an open drawer', async () => {
+    render(<ChatPanel />);
+    expect(trigger()).toBeTruthy();
+    fireEvent.click(trigger());
+    await screen.findByRole('dialog');
+    media.setNarrow(false);
+    await waitFor(() => expect(inlineSidebar()).toBeTruthy());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByRole('button', { name: /^会话 \d+$/ })).toBeNull();
+    media.setNarrow(true);
+    await waitFor(() => expect(inlineSidebar()).toBeNull());
+    expect(trigger().textContent).toBe('会话 0');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('narrow-screen chat toolbar', () => {
+  // On a phone the node picker only lives inside the drawer: open it, pick,
+  // close it, then drive the toolbar.
+  const pickInDrawer = async () => {
+    fireEvent.click(trigger());
+    const drawer = await screen.findByRole('dialog');
+    await pickNodeIn(drawer);
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  };
+  const switchToAgent = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByText('Agent 模式'));
+    });
+    expect(await screen.findByLabelText('执行 Agent')).toBeTruthy();
+  };
+  const pickAndGoAgent = async () => {
+    await pickInDrawer();
+    await switchToAgent();
+  };
+
+  it('desktop: Agent mode shows the run-mode Tag and the description text', async () => {
+    media = installMatchMedia(false);
+    render(<ChatPanel />);
+    await pickNodeIn(document.body);
+    await switchToAgent();
+    expect((await screen.findByLabelText('selected-agent-run-mode')).textContent).toBe('远端宿主机');
+    expect(screen.getByText('Writer soul: small diffs.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '运行说明' })).toBeNull();
+    expect(screen.getByRole('button', { name: '模 型' })).toBeTruthy();
+  });
+
+  it('mobile: the Tag and description collapse into one tooltip button', async () => {
+    render(<ChatPanel />);
+    await pickAndGoAgent();
+    const info = await screen.findByRole('button', { name: '运行说明' });
+    expect(info.className).toContain('oc-chat-toolbar-info');
+    expect(screen.queryByLabelText('selected-agent-run-mode')).toBeNull();
+    expect(screen.queryByText(RUN_MODE_TEXT)).toBeNull();
+    expect(screen.queryByText('Writer soul: small diffs.')).toBeNull();
+    expect(screen.getByRole('button', { name: '模 型' })).toBeTruthy();
+    // Touch-friendly: the tooltip opens on click, not on hover.
+    fireEvent.click(info);
+    const tip = await screen.findByRole('tooltip');
+    expect(tip.textContent).toBe(RUN_MODE_TEXT + '\nWriter soul: small diffs.');
+  });
+
+  it('mobile: Operator mode keeps the act/plan switch and the launch entry', async () => {
+    render(<ChatPanel />);
+    await pickInDrawer();
+    await waitFor(() => expect(document.querySelector('.ant-segmented[aria-label="agent 切换"]')).toBeTruthy());
+    expect(screen.getByRole('button', { name: '启动配置' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '运行说明' })).toBeNull();
+  });
+});

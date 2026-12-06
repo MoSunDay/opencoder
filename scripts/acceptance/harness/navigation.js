@@ -69,7 +69,9 @@ async function openCategory(page, label) {
 async function pageSurface(page) {
   const width = page.viewportSize()?.width ?? await page.evaluate(() => window.innerWidth);
   const narrow = width < NARROW_BELOW;
-  await page.locator(narrow ? CATEGORY_TAB : SIDER).waitFor({ state: 'visible' });
+  // `.first()`: the narrow surface is a tablist, one tab per category — a
+  // bare locator violates strict mode as soon as two categories exist.
+  await page.locator(narrow ? CATEGORY_TAB : SIDER).first().waitFor({ state: 'visible' });
   return narrow;
 }
 

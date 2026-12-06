@@ -107,7 +107,13 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。细节以代码为准；历史
   [chat/ClearConfirmBar.jsx](../../../crates/web/spa/src/chat/ClearConfirmBar.jsx) 倒计时横幅、
   [chat/useSessionCommands.js](../../../crates/web/spa/src/chat/useSessionCommands.js) 命令车道（直接切换门控、
   `@` 菜单、`/compact` 忙拒）、[chat/ChatDialogs.jsx](../../../crates/web/spa/src/chat/ChatDialogs.jsx) 弹窗层（见
-  [changelog](../../../features/changelog/2026-12-06/web-session-gates-and-queue-parity.md)）
+  [changelog](../../../features/changelog/2026-12-06/web-session-gates-and-queue-parity.md)）。
+  响应式外壳：[ui/useMediaQuery.js](../../../crates/web/spa/src/ui/useMediaQuery.js) 的 `NARROW_SCREEN_QUERY`
+  （≤767px，与 `app.css` 断点同源）驱动 [chat/chatMobileNav.jsx](../../../crates/web/spa/src/chat/chatMobileNav.jsx)
+  （窄屏以「会话 N」触发按钮 + 左侧 Drawer 承载同一份 `DialogSidebar`，桌面原样内联）与
+  [chat/chatToolbar.jsx](../../../crates/web/spa/src/chat/chatToolbar.jsx)（页头工具条纯展示组件；窄屏把 Agent
+  模式的运行说明 Tag + 描述收进点击式 Tooltip）；触屏最小点击高度由 `app.css` 的 `(pointer: coarse)` 规则负责
+  （见 [changelog](../../../features/changelog/2026-12-06/chat-mobile-adaptation.md)）
 - [nav.js](../../../crates/web/spa/src/nav.js)、
   [shell/brandNav.jsx](../../../crates/web/spa/src/shell/brandNav.jsx)、
   [shell/categoryTabs.jsx](../../../crates/web/spa/src/shell/categoryTabs.jsx) — 平台导航分类；头部品牌菜单
@@ -137,8 +143,9 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。细节以代码为准；历史
   [brain/ui/](../../../scripts/acceptance/brain/ui/history.js)、
   [conversations](../../../scripts/acceptance/conversations/README.md)（会话 e2e：`browser.js` 身份 / 工具 /
   续聊；`transcript.js` 转录渲染对齐 TUI——阶梯、模型切换、Compaction；`gates.js` 会话门控对齐——忙时裸切换
-  拒绝、空闲清空拒绝、武装 5s 自动折叠；真实浏览器 + 脚本化回环 LLM，页面范围 `ui/scope.js` 的
-  `chat-transcript` 与 `chat-gates`）
+  拒绝、空闲清空拒绝、武装 5s 自动折叠；`mobile.js` 会话页 390×844 触屏外壳——抽屉选节点、无横向溢出、
+  40px 点击高度、端到端发送与重开、768/767 实时换壳；真实浏览器 + 脚本化回环 LLM，页面范围 `ui/scope.js` 的
+  `chat-transcript`、`chat-gates` 与 `chat-mobile`）
 
 ## 相关
 

@@ -1,4 +1,3 @@
-import { EditButton } from './ui/permissions.jsx';
 // Node-owned conversations. Two creation lanes share this console:
 //   - Operator 模式（缺省）: operator-kind executions — newId('operator'), body
 //       without `kind`, first prompt admitted with creation;
@@ -24,7 +23,7 @@ import {
 } from './chat/sessionGates.js';
 import { useSessionCommands } from './chat/useSessionCommands.js';
 import { useCanEdit } from './ui/permissions.jsx';
-import { Alert, Button, Segmented, Select, Spin, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Spin, Typography } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalStorage } from 'usehooks-ts';
 import { apiGet, apiPost } from './api.js';
@@ -34,7 +33,8 @@ import { subagentTasksOf, useTranscriptStream } from './chat/useTranscriptStream
 import { consumedEchoText, emptyStream, foldedMessages, turnsFromMessages, usageFromMessages } from './reduce.js';
 import { TranscriptView } from './transcript.jsx';
 import { StreamingSay, TurnLiveRegion } from './stepsBlock.jsx';
-import { DialogSidebar } from './chatSidebar.jsx';
+import { ChatSidebar } from './chat/chatMobileNav.jsx';
+import { ChatToolbar } from './chat/chatToolbar.jsx';
 import { postSessionInput } from './chat/inputAttempt.js';
 import { QueuePanel } from './queuePanel.jsx';
 import { commandsForInput } from './commandMenu.js';
@@ -49,11 +49,6 @@ const { Text } = Typography;
 /// 约定）：'operator' | 'agent'，缺省 'operator'。陌生/损坏值在读取处收敛为
 /// operator（modeKind），不写回覆盖。
 export const CHAT_MODE_STORAGE_KEY = 'oc_chat_mode';
-
-const MODE_OPTIONS = [
-  { label: 'Operator 模式', value: 'operator' },
-  { label: 'Agent 模式', value: 'agent' },
-];
 
 export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind }) {
   const canEdit = useCanEdit();
@@ -551,7 +546,9 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
 
   return (
     <div className="oc-chat-layout" style={{ display: 'flex', flexDirection: 'row', height: '100%', minHeight: 0, gap: 16 }}>
-      <DialogSidebar
+      {/* Sidebar shell: inline list on desktop, a trigger + Drawer below
+          768px (chat/chatMobileNav.jsx) — same DialogSidebar content. */}
+      <ChatSidebar
         nodes={nodes}
         nodeSel={nodeSel}
         nodeKind={modeKind}
@@ -566,67 +563,27 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       />
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-        {/* 页头操作区：模式与执行目标分开。Agent 模式必须明确选择一个
-            concrete Agent，候选只来自 Agent 配置（GET /api/agents）的
-            primary 注册卡——内置 act/plan/command 是 operator 宿主循环的
-            角色，不进入该下拉；配置为空时发送被拦截并提示先去配置。
-            首条需求会自动进入该 Agent 的 how，并沿用同一 transcript/Say
-            渲染，便于在网页中定位具体能力。 */}
-        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-          {!onCreated && <Segmented
-            aria-label="会话模式"
-            size="small"
-            value={modeKind}
-            options={MODE_OPTIONS}
-            onChange={setMode}
-          />}
-          {modeKind === 'agent' ? (
-            <Select
-              aria-label="执行 Agent"
-              size="small"
-              value={sessionAgent || undefined}
-              placeholder={registeredAgents.length ? '选择执行 Agent' : '暂无可用 Agent'}
-              options={registeredAgents.map((agent) => ({
-                value: agent.name,
-                label: agent.name,
-                title: agent.description || agent.name,
-              }))}
-              optionRender={({ data }) => (
-                <div>
-                  <div>{data.label}</div>
-                  {data.title && <Text type="secondary" style={{ fontSize: 12 }}>{data.title}</Text>}
-                </div>
-              )}
-              disabled={!canEdit} onChange={switchAgent}
-              style={{ minWidth: 150 }}
-            />
-          ) : null}
-          {hasNode ? (
-            <>
-              {modeKind !== 'agent' ? <Segmented
-                  aria-label="agent 切换"
-                  size="small"
-                  value={sessionAgent}
-                  options={[{ label: 'act', value: 'act' }, { label: 'plan', value: 'plan' }]}
-                  disabled={!canEdit} onChange={switchAgent}
-                /> : null}
-              {modeKind === 'agent' && selectedAgent ? (
-                <Tooltip title="在远端节点上加载所选 Agent 的描述、技能和工具执行">
-                  <Tag aria-label="selected-agent-run-mode" style={{ marginInlineEnd: 0 }}>
-                    远端宿主机
-                  </Tag>
-                </Tooltip>
-              ) : null}
-              {modeKind === 'agent' && selectedAgent?.description ? (
-                <Text type="secondary" ellipsis={{ tooltip: selectedAgent.description }} style={{ maxWidth: 360 }}>
-                  {selectedAgent.description}
-                </Text>
-              ) : null}
-              <Button size="small" disabled={!canEdit || !dialogSel} onClick={() => setModelOpen(true)}>模型</Button>
-              {modeKind === 'operator' && <EditButton size="small" disabled={!!dialogSel || busy} onClick={() => setLaunchOpen(true)}>启动配置</EditButton>}
-            </>
-          ) : null}
-        </div>
+        {/* 页头操作区：模式与执行目标分开（chat/chatToolbar.jsx）。Agent 模式
+            必须明确选择一个 concrete Agent，候选只来自 Agent 配置
+            （GET /api/agents）的 primary 注册卡——内置 act/plan/command 是
+            operator 宿主循环的角色，不进入该下拉；配置为空时发送被拦截并提示
+            先去配置。首条需求会自动进入该 Agent 的 how，并沿用同一
+            transcript/Say 渲染。 */}
+        <ChatToolbar
+          showMode={!onCreated}
+          modeKind={modeKind}
+          onModeChange={setMode}
+          sessionAgent={sessionAgent}
+          agents={registeredAgents}
+          selectedAgent={selectedAgent}
+          canEdit={canEdit}
+          onAgentChange={switchAgent}
+          hasNode={hasNode}
+          onOpenModel={() => setModelOpen(true)}
+          sessionId={dialogSel}
+          busy={busy}
+          onOpenLaunch={() => setLaunchOpen(true)}
+        />
 
         {!nodeReady && <Alert type="info" showIcon style={{ marginBottom: 12 }} title={nodesError || (nodeSel ? '所选节点当前不可执行，请选择可用节点' : '请先选择执行节点')} />}
         {/* Transcript scroll container: the STREAMING Say (raw text, no marker)
@@ -634,6 +591,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
             in this same flow — they scroll WITH the messages (TUI parity). */}
         <div
           ref={transcriptScrollRef}
+          className="oc-chat-transcript"
           style={{ flex: 1, minHeight: 0, overflow: 'auto', border: '1px solid var(--oc-border)', borderRadius: 10, padding: '12px 16px' }}
         >
           <Spin spinning={connecting} description="等待首个事件…">
@@ -669,6 +627,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         <div style={{ marginTop: 12, position: 'relative' }}>
           {menuEntries.length > 0 ? (
             <div
+              className="oc-chat-command-menu"
               style={{
                 position: 'absolute', bottom: '100%', left: 0, right: 0, marginBottom: 4,
                 background: 'var(--oc-panel-bg)', border: '1px solid var(--oc-border)', borderRadius: 8,
@@ -679,6 +638,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
               {menuEntries.map((entry) => (
                 <div
                   key={entry.cmd}
+                  className="oc-chat-command-row"
                   data-cmd={entry.cmd}
                   style={{ padding: '6px 12px', cursor: 'pointer', display: 'flex', gap: 8, alignItems: 'baseline' }}
                   onClick={() => pickCommand(entry)}

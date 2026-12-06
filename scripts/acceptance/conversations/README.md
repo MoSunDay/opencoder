@@ -1,6 +1,6 @@
 # 远端会话验收
 
-`browser.js` 验证真实 Web 的 Agent 与 Operator 会话：节点选择、身份核对、只读工具调用、续聊和重开；`transcript.js` 验证会话转录渲染对齐 TUI（阶梯 / 模型切换 / Compaction，见下文）；`gates.js` 验证会话门控对齐 TUI（见下文）。
+`browser.js` 验证真实 Web 的 Agent 与 Operator 会话：节点选择、身份核对、只读工具调用、续聊和重开；`transcript.js` 验证会话转录渲染对齐 TUI（阶梯 / 模型切换 / Compaction，见下文）；`gates.js` 验证会话门控对齐 TUI（见下文）；`mobile.js` 验证会话页的触屏外壳（见下文）。
 
 ```sh
 node scripts/acceptance/conversations/browser.js \
@@ -25,6 +25,20 @@ node scripts/acceptance/conversations/gates.js --output /absolute/new-directory
 - 构建要求与 `transcript.js` 相同（`--build-info` × `dist/` 摘要核对、闸门目录为输出目录的 0o755 同级）。
 - 输出目录须不存在；`result.json`（构建信息、每场景结论、受理 POST 记录、LLM 请求）与逐步证据 `.txt/.png` 保存在其中。
 - 由 `scripts/acceptance/ui/scope.js` 的 `chat-gates` 用例统一调度（同一 chat 页，紧跟 `chat-transcript`）。
+
+## 移动端外壳 e2e（`mobile.js`）
+
+同一套真实浏览器 × 真实 server/agent × 脚本化回环 LLM 的骨架，视口 390×844 并开启触屏模拟（`isMobile` + `hasTouch`，与 `spa_responsive.js` 同参，`(pointer: coarse)` 生效）。逐项核对：页首只留「会话 N」触发按钮、无内联会话列表、文档与会话布局均无横向溢出、composer 完整落在视口内且位于转录之下、工具条按钮 / 触发按钮 / 发送按钮 ≥ 40 CSS px；触发按钮打开左侧 Drawer（`min(86vw, 340px)` × `100dvh`、body 零内边距）承载同一份 `.oc-chat-sidebar`（节点选择 + 会话列表），关闭后 DOM 移除；抽屉选节点 → 关闭 → 发送一条提示 → 转录出现脚本回复；触发按钮变为「会话 1」，在抽屉里选中该会话即关抽屉、快照重载且回复仍在；视口实时改为 768px 换回内联侧栏（无触发按钮、无抽屉），767px 回到触屏外壳。
+
+```sh
+PLATFORM_BIN_DIR=<含 opencoder-server 与 opencoder-agent 的目录> \
+CHROME_PATH=/usr/bin/google-chrome \
+node scripts/acceptance/conversations/mobile.js --output /absolute/new-directory
+```
+
+- 构建要求与 `transcript.js` 相同（`--build-info` × `dist/` 摘要核对）。
+- 输出目录须不存在；`result.json`（构建信息、`shell` / `drawer` / `send` / `reopen` / `desktop` 每场景的实测尺寸与结论、LLM 请求）与逐步证据 `mobile-*.txt/.png` 保存在其中。
+- 由 `scripts/acceptance/ui/scope.js` 的 `chat-mobile` 用例统一调度（同一 chat 页，紧跟 `chat-gates`）。
 
 ## 转录渲染 e2e（`transcript.js`）
 

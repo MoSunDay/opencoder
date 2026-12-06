@@ -5,6 +5,9 @@ import { Select, Spin } from 'antd';
 import { dialogsToItems } from './conversationItems.js';
 import { explicitNodeOptions } from './fleet/model.js';
 
+// `embedded`: the same content filling a host surface (the narrow-screen
+// Drawer in chat/chatMobileNav.jsx) — no fixed width, border or inset of its
+// own. Without it the desktop inline shell renders exactly as before.
 export function DialogSidebar({
   nodes,
   nodeSel,
@@ -17,24 +20,25 @@ export function DialogSidebar({
   onDeleteAll,
   loading,
   disabled,
+  embedded = false,
 }) {
   // 节点下拉按创建模式过滤可执行节点（Operator 模式 'operator'，Agent 模式
   // 'agent'）；未传 kind 时保持旧缺省，兼容既有调用。
   const nodeOptions = explicitNodeOptions(nodes, nodeKind || 'operator');
+  const shellStyle = embedded
+    ? { width: '100%', flex: '1 1 auto', display: 'flex', flexDirection: 'column', minHeight: 0 }
+    : {
+      width: 264,
+      flexShrink: 0,
+      display: 'flex',
+      flexDirection: 'column',
+      minHeight: 0,
+      borderRight: '1px solid var(--oc-border)',
+      paddingRight: 16,
+    };
 
   return (
-    <div
-      className="oc-chat-sidebar"
-      style={{
-        width: 264,
-        flexShrink: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        minHeight: 0,
-        borderRight: '1px solid var(--oc-border)',
-        paddingRight: 16,
-      }}
-    >
+    <div className="oc-chat-sidebar" style={shellStyle}>
       <Select
         aria-label="执行节点"
         placeholder="请选择执行节点"

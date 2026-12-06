@@ -95,6 +95,10 @@ body {
    has no header/sider border token. ===== */
 .fleet-root {
   height: 100vh;
+  /* Dynamic viewport: on mobile browsers 100vh covers the viewport behind
+     the URL / tool bars, so the bottom row (chat composer) sat under them.
+     Older engines ignore the dvh line and keep 100vh. */
+  height: 100dvh;
   display: flex;
   flex-direction: column;
 }
@@ -264,6 +268,11 @@ body {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
+
+/* Chat transcript: once the list hits its scroll end, the gesture must not
+   chain to the page (mobile rubber-banding / pull-to-refresh would otherwise
+   drag the whole sheet). */
+.oc-chat-transcript { overscroll-behavior: contain; }
 
 /* Transcript long-line handling inside collapsible tool blocks. */
 .ant-collapse-content-box pre {
@@ -523,15 +532,25 @@ body {
 @media (max-width: 767px) {
   .fleet-sidebar { display: none; }
   .fleet-content > .fleet-mobile-nav { display: inline-flex; width: 100%; margin-bottom: 8px; }
-  .oc-chat-layout { flex-direction: column !important; }
-  .oc-chat-sidebar {
-    width: 100% !important;
-    flex: 0 0 130px;
-    border-right: 0 !important;
-    border-bottom: 1px solid var(--oc-border);
-    padding-right: 0 !important;
-    padding-bottom: 10px;
-  }
+  /* Chat IA: the inline session list (264px column) has no room here — a
+     trigger row + left Drawer replace it (chat/chatMobileNav.jsx). The
+     layout stacks, the trigger row keeps its height and the console column
+     takes the rest. */
+  .oc-chat-layout { flex-direction: column !important; gap: 8px !important; }
+  .oc-chat-sidebar-mobile { flex: 0 0 auto; }
+  .oc-chat-drawer .ant-drawer-content-wrapper { height: 100dvh; }
+  .oc-chat-drawer .ant-drawer-body { padding: 0; padding-bottom: env(safe-area-inset-bottom); }
+  .oc-chat-drawer-body { height: 100%; display: flex; flex-direction: column; padding: 0 12px; }
+  /* Bottom-docked surfaces keep their lowest controls clear of the home
+     indicator / gesture bar: the chat sheet (composer at its bottom) and
+     the session drawer (delete-all button at its bottom). */
+  .fleet-content--flush .fleet-sheet { padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+  /* Sheet pages (chat): the category tabs + page Select sit above the sheet
+     here, so the sheet's `height: 100%` overflowed the pane by exactly their
+     height and pushed the composer below the fold. Stack the pane and let
+     the sheet take whatever height is left instead. */
+  .fleet-content--flush { display: flex; flex-direction: column; }
+  .fleet-content--flush .fleet-sheet { flex: 1 1 auto; height: auto; }
   /* Brand button (nowrap, ~190px with its caret) + the five
      status/identity/action chips need ~450px
      at their min-content width, so a single row overflows 390px -- and Chromium
@@ -564,6 +583,23 @@ body {
   .dag-edit-inspector { width: auto; }
   .dag-edit-pal { width: auto; flex-direction: row; }
   .ant-drawer-content-wrapper { max-width: 100vw; }
+}
+
+/* Touch targets on coarse pointers: the chat toolbar / session trigger /
+   composer buttons and the `@` command rows grow to 40px. antd fixes a
+   button `height`, which loses to min-height, so the same markup keeps the
+   desktop (fine pointer) size untouched. */
+@media (pointer: coarse) {
+  .oc-chat-toolbar .ant-btn,
+  .oc-chat-sidebar-trigger,
+  .oc-chat-queue-btn,
+  .oc-chat-send-btn { min-height: 40px; }
+  /* antd pins an icon-only circle button's width / min-width to the control
+     height at specificity 0,3,0 (`:where().ant-btn.ant-btn-icon-only`); the
+     same specificity + app.css loading after the cssinjs sheet lets the
+     square 40px target win. */
+  .ant-btn.ant-btn-icon-only.oc-chat-send-btn { min-width: 40px; }
+  .oc-chat-command-row { min-height: 40px; align-items: center; }
 }
 
 /* Execution identifiers and messages remain readable in the mobile drawer. */

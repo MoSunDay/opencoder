@@ -40,13 +40,16 @@ Server 侧执行索引只保存五字段 `ExecutionIndex`（id / created_at / ki
 - `src/api/settings/` — Harness 与节点调度配置（Maintenance RPC 转发）
 - `src/api/admission.rs` — `/api/ready` 准入与就绪快照
 - `src/scheduler.rs`、`src/scheduler/`、`api/schedules/` — cron 调度与定义 CRUD；
-  `api/scheduler_metrics.rs` 调度总览；`src/seed_schedules.rs` 遗留 `schedules.json` 导入（仅 `schedules` 表为空时作种子，不合并）
+  `api/scheduler_metrics.rs` 调度总览（`/metrics` 另含 `api/process_metrics.rs` 的进程 CPU/RSS 序列，
+  `/proc/self` 解析为纯函数、仅 Linux 生效、缺失即省略系列）；`src/seed_schedules.rs` 遗留 `schedules.json` 导入（仅 `schedules` 表为空时作种子，不合并）
 - `src/catalog_guard/` — DAG / 二进制 / 能力 / Agent 目录写入与删除保护
 - `src/ontology.rs`、`src/ontology_catalog/` — `/api/ontology` 挂载与 Brain 目录→Ontology 同步
 - `src/project_files/` — TODO 文件 HTTP 操作
 - [release/resources.rs](../../../crates/control/src/release/resources.rs)、`src/resource_scope.rs`、
   [release/todo_resources.rs](../../../crates/control/src/release/todo_resources.rs) — 资源服务配置与只读 NFS 导出（含独立 TODO 资源服务）
 - [release/outbox.rs](../../../crates/control/src/release/outbox.rs)、`outbox/` — 派发外发箱、退避恢复与资源任务
+- [release/http.rs](../../../crates/control/src/release/http.rs) — 进程级共享 loopback HTTP 客户端
+  （`AppState.http` 注入 proxy / 退役中继；连接与请求超时、池参数集中声明，不再按请求构建）
 - `src/release/ontology_schema/` — 共享 Ontology 结构启动核验
 - `tests/e2e/` — 集成测试（`layered_api`、`schedule_api` 家族）
 

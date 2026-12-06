@@ -298,14 +298,23 @@ fn render_prometheus(snapshot: &SchedulerSnapshot) -> String {
     output
 }
 
+/// Scheduler series plus this process's own resource usage. The process
+/// sample is best effort: off Linux, or on an unreadable `/proc`, the scrape
+/// still succeeds and only omits the `process_*` series.
 pub async fn prometheus(State(state): State<Arc<AppState>>) -> Response {
     match collect(&state).await {
-        Ok(snapshot) => (
-            StatusCode::OK,
-            [(CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
-            render_prometheus(&snapshot),
-        )
-            .into_response(),
+        Ok(snapshot) => {
+            let mut body = render_prometheus(&snapshot);
+            if let Some(sample) = super::process_metrics::sample().await {
+                body.push_str(&super::process_metrics::render(&sample));
+            }
+            (
+                StatusCode::OK,
+                [(CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
+                body,
+            )
+                .into_response()
+        }
         Err(error) => super::error_500(format!("scheduler metrics: {error:#}")),
     }
 }

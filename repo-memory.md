@@ -51,7 +51,7 @@ Rust 原生编码代理 workspace：`opencoder`（本地 CLI/TUI）、`opencoder
 **platform**
 
 - [agents/control](agents/platform/control/index.md) — 平台控制面：节点调度、五字段执行索引。
-- [agents/server](agents/platform/server/index.md) — 版本 Server 与独立只读资源服务入口。
+- [agents/server](agents/platform/server/index.md) — 版本 Server 与独立只读资源服务入口；常驻资源实测、负载热点与容量建议见 [resource-profile.md](agents/platform/server/resource-profile.md)（共享 loopback HTTP 客户端、`/metrics` 进程 CPU/RSS 序列）。
 - [agents/node](agents/platform/node/index.md) — 出站 WebSocket：注册、心跳、RPC。
 - [agents/agent](agents/platform/agent/index.md) — 稳定 Host、独立版本 Runtime 与兼容节点入口。
 - [agents/agents](agents/platform/agents/index.md) — 版本化自定义 Agent：共享池 `v{n}` + meta.json 引用卡 + NFS 只读导出。

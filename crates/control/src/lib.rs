@@ -67,6 +67,8 @@ use std::{path::PathBuf, sync::Arc};
 
 pub struct AppState {
     pub lifecycle: Arc<release::Lifecycle>,
+    /// Process-wide loopback HTTP clients, built once at bootstrap.
+    pub http: release::http::Clients,
     pub ontology: Option<opencoder_ontology::AppState>,
     pub workdir: PathBuf,
     pub(crate) data_dir: PathBuf,

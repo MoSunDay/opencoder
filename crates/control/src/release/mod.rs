@@ -1,3 +1,4 @@
+pub mod http;
 pub mod ingress;
 pub(crate) mod ontology_schema;
 pub(crate) mod outbox;
@@ -146,7 +147,7 @@ pub async fn track(
         successor
     };
     if let Some(port) = successor {
-        return match relay::forward(port, request).await {
+        return match relay::forward(&state.http.relay, port, request).await {
             Ok(response) => response,
             Err(error) => crate::api::error_500(format!("retired ingress relay: {error:#}")),
         };

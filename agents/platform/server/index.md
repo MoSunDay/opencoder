@@ -13,6 +13,9 @@ Commit: 4a6a4181c3cce8359e1668735b4e69695a0daf2a
   资源导出（release/resources.rs）实现在 control 模块，见
   [control 索引](../control/index.md)；TODO 导出见
   [release/todo_resources.rs](../../../crates/control/src/release/todo_resources.rs)
+- 资源画像：[resource-profile.md](resource-profile.md)（常驻资源实测、负载路径热点、风险分级、
+  容量与监控建议；共享 HTTP 客户端与进程资源序列见 `crates/control/src/release/http.rs`、
+  `crates/control/src/api/process_metrics.rs`）
 - 发布部署：[rolling/config.py](../../../scripts/platform/rolling/config.py)（部署声明：持久根与服务设置）、
   [rolling/storage](../../../scripts/platform/rolling/storage/__init__.py)（持久部署根，外部源工作区只读）、
   [rolling/maintenance](../../../scripts/platform/rolling/maintenance/__init__.py)（停机升级与回滚，重开写入前允许恢复）

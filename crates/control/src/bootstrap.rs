@@ -131,6 +131,7 @@ async fn state_with_projects(
     let lifecycle = Arc::new(crate::release::Lifecycle::default());
     let state = Arc::new(AppState {
         lifecycle,
+        http: crate::release::http::shared()?,
         ontology,
         workdir,
         data_dir: data,

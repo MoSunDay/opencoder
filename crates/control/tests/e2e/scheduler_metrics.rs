@@ -104,3 +104,29 @@ async fn reports_cluster_capacity_and_schedule_outcomes_without_task_labels() {
         401
     );
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn scrape_reports_this_process_memory_and_cpu() {
+    let h = Harness::with_metrics_token("metrics-only-test").await;
+    let response = h.req_raw(Method::GET, "/metrics", None, Some(TOKEN)).await;
+    assert_eq!(response.status(), 200);
+    let metrics = response.text().await.unwrap();
+    assert!(metrics.contains("# TYPE process_resident_memory_bytes gauge\n"));
+    assert!(metrics.contains("# TYPE process_cpu_seconds_total counter\n"));
+    let resident = metrics
+        .lines()
+        .find_map(|line| line.strip_prefix("process_resident_memory_bytes "))
+        .and_then(|value| value.parse::<u64>().ok())
+        .expect("resident memory series is present and numeric");
+    assert!(resident > 0, "this process has a resident set: {resident}");
+    let cpu = metrics
+        .lines()
+        .find_map(|line| line.strip_prefix("process_cpu_seconds_total "))
+        .and_then(|value| value.parse::<f64>().ok())
+        .expect("cpu series is present and numeric");
+    assert!(cpu >= 0.0);
+    // Both series stay low-cardinality: no labels on a process collector.
+    assert!(!metrics.contains("process_resident_memory_bytes{"));
+    assert!(!metrics.contains("process_cpu_seconds_total{"));
+}

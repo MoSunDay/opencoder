@@ -25,20 +25,19 @@ async fn forward(
         .credential
         .get()
         .ok_or_else(|| anyhow::anyhow!("service credential unavailable"))?;
-    let mut client = reqwest::Client::builder().no_proxy();
-    if bounded {
-        client = client
-            .connect_timeout(std::time::Duration::from_secs(2))
-            .timeout(std::time::Duration::from_secs(10));
-    }
-    let mut response = client
-        .build()?
+    // The client is shared process-wide (pool + policy live on the state);
+    // only the bounded-call deadline is applied per request.
+    let mut request = state
+        .http
+        .internal
         .request(method, format!("{}{path}", base.trim_end_matches('/')))
         .bearer_auth(token)
         .header("content-type", "application/json")
-        .body(body)
-        .send()
-        .await?;
+        .body(body);
+    if bounded {
+        request = request.timeout(super::http::BOUNDED_REQUEST_TIMEOUT);
+    }
+    let mut response = request.send().await?;
     let limit = 48 * 1024 * 1024;
     anyhow::ensure!(
         response

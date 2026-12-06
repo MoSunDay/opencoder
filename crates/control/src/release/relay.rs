@@ -56,7 +56,11 @@ pub fn local(path: &str) -> bool {
     )
 }
 
-pub async fn forward(port: u16, request: Request) -> anyhow::Result<Response> {
+pub async fn forward(
+    client: &reqwest::Client,
+    port: u16,
+    request: Request,
+) -> anyhow::Result<Response> {
     let path = request
         .uri()
         .path_and_query()
@@ -66,15 +70,7 @@ pub async fn forward(port: u16, request: Request) -> anyhow::Result<Response> {
     strip_connection_headers(&mut parts.headers);
     // A successor rechecks the original caller's identity. Never substitute
     // the service/admin credential or follow a redirect carrying credentials.
-    let response = reqwest::Client::builder()
-        .no_proxy()
-        .no_gzip()
-        .no_brotli()
-        .no_deflate()
-        .no_zstd()
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
-        .build()?
+    let response = client
         .request(parts.method, url)
         .headers(parts.headers)
         .header("te", "trailers")
@@ -92,6 +88,15 @@ mod tests {
     use super::*;
     use http_body::Body as _;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// The relay client the router injects, built from its own profile.
+    fn relay_client() -> reqwest::Client {
+        super::super::http::client(
+            super::super::http::loopback_limits(),
+            super::super::http::Policy::Relay,
+        )
+        .unwrap()
+    }
 
     struct Frames(std::collections::VecDeque<http_body::Frame<axum::body::Bytes>>);
     impl http_body::Body for Frames {
@@ -150,7 +155,7 @@ mod tests {
             ]))))
             .unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            let response = forward(port, request).await.unwrap();
+            let response = forward(&relay_client(), port, request).await.unwrap();
             assert_eq!(response.status(), 206);
             assert_eq!(response.headers()["content-range"], "bytes 1-5/10");
             assert_eq!(response.headers().get_all("set-cookie").iter().count(), 2);
@@ -195,7 +200,7 @@ mod tests {
             .uri("/download")
             .body(Body::empty())
             .unwrap();
-        let response = forward(port, request).await.unwrap();
+        let response = forward(&relay_client(), port, request).await.unwrap();
         assert_eq!(response.status(), 307);
         assert_eq!(response.headers()["content-encoding"], "gzip");
         assert_eq!(response.headers()["location"], "http://127.0.0.1:1/private");

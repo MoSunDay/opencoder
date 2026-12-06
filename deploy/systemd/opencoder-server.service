@@ -25,6 +25,9 @@ ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths=/var/lib/opencoder-server
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# One listener plus one socket per node channel and per request; the default
+# 1024 soft limit is reachable under a large fleet. Aligned with the node unit.
+LimitNOFILE=1048576
 
 [Install]
 WantedBy=multi-user.target

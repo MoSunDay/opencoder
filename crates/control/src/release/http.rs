@@ -97,14 +97,15 @@ pub fn shared() -> reqwest::Result<Clients> {
     })
 }
 
+/// Shared with sibling modules that also drive a raw loopback peer.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::future::Future;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     /// Accept one request, drain its headers, then run `respond`.
-    async fn spawn_peer<R, F, Fut>(respond: F) -> (u16, tokio::task::JoinHandle<R>)
+    pub(crate) async fn spawn_peer<R, F, Fut>(respond: F) -> (u16, tokio::task::JoinHandle<R>)
     where
         R: Send + 'static,
         F: FnOnce(tokio::net::TcpStream) -> Fut + Send + 'static,

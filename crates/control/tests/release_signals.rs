@@ -17,7 +17,7 @@ async fn signals_forward_authenticated_actions_and_propagate_rejection_without_r
         opencoder_control::new_state(dir.path().join("work"), dir.path().join("control"), None)
             .await
             .unwrap();
-    assert!(signals::request(&state, "deploy")
+    assert!(signals::request(&state.http.internal, &state, "deploy")
         .await
         .unwrap_err()
         .to_string()
@@ -58,16 +58,23 @@ async fn signals_forward_authenticated_actions_and_propagate_rejection_without_r
             resource_service: "http://127.0.0.1:1".into(),
         })
         .unwrap();
+    assert!(signals::request(&state.http.internal, &state, "deploy")
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("credential unavailable"));
     state
         .lifecycle
         .credential
         .set("signal-fixture".into())
         .unwrap();
     assert_eq!(
-        signals::request(&state, "deploy").await.unwrap(),
+        signals::request(&state.http.internal, &state, "deploy")
+            .await
+            .unwrap(),
         json!({"accepted":true})
     );
-    assert!(signals::request(&state, "rollback")
+    assert!(signals::request(&state.http.internal, &state, "rollback")
         .await
         .unwrap_err()
         .to_string()
@@ -76,13 +83,45 @@ async fn signals_forward_authenticated_actions_and_propagate_rejection_without_r
         .lifecycle
         .retiring
         .load(std::sync::atomic::Ordering::SeqCst));
-    assert!(signals::request(&state, "stop").await.is_err());
+    assert!(signals::request(&state.http.internal, &state, "stop")
+        .await
+        .is_err());
     state.lifecycle.retire();
-    assert!(signals::request(&state, "deploy")
+    assert!(signals::request(&state.http.internal, &state, "deploy")
         .await
         .unwrap_err()
         .to_string()
         .contains("retiring"));
     assert_eq!(requests.lock().unwrap().len(), 2);
     task.abort();
+}
+
+#[tokio::test]
+async fn signals_reject_a_non_loopback_host_before_any_delivery() {
+    let dir = tempfile::tempdir().unwrap();
+    let _scope = opencoder_core::config::scoped_config_home(dir.path().join("home"));
+    let state =
+        opencoder_control::new_state(dir.path().join("work"), dir.path().join("control"), None)
+            .await
+            .unwrap();
+    state
+        .lifecycle
+        .platform
+        .set(PlatformConfig {
+            release_id: "r1".into(),
+            state_dir: dir.path().into(),
+            host_service: "https://127.0.0.1:1".into(),
+            resource_service: "http://127.0.0.1:1".into(),
+        })
+        .unwrap();
+    state
+        .lifecycle
+        .credential
+        .set("signal-fixture".into())
+        .unwrap();
+    let error = signals::request(&state.http.internal, &state, "deploy")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("loopback"), "{error}");
 }

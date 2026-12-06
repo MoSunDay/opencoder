@@ -118,8 +118,9 @@ P3 = 需要协议、数据模型或转发路径改造，随大版本规划。已
 5. **systemd 资源上限**（H7）：建议 `MemoryMax=1G`、`MemoryHigh=768M`（先回收再限流，避免直接 OOM kill）、
    `CPUQuota=200%`（允许抓取与扫描突发，不长期挤占同机代理）。`LimitNOFILE=1048576` 已写入单元，
    其余三项按机型评估后再落。
-6. **其余按请求构建的 loopback 客户端**：发布信号投递（`release/signals.rs`，目标固定为 loopback host 服务）
-   仍在调用点建客户端，可复用 `release/http.rs` 并保留请求级 15s 超时。资源提供方调用允许非 loopback 的
-   https 端点，代理与重定向策略不同，需单独评估后再考虑合并。
+6. **其余按请求构建的 loopback 客户端**：发布信号投递（`release/signals.rs`，目标固定为 loopback host 服务，
+   **已修复**）改为复用 `release/http.rs` 的共享 `internal` 客户端（`AppState.http.internal` 经参数注入，
+   不再在调用点构建），15s 总超时改由 `RequestBuilder::timeout` 按请求施加、语义不变。资源提供方调用允许
+   非 loopback 的 https 端点，代理与重定向策略不同，仍需单独评估后再考虑合并（未改）。
 
 [server 模块](index.md) · [control 模块](../control/index.md) · [节点模块](../node/index.md)

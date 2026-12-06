@@ -49,7 +49,7 @@ Server 侧执行索引只保存五字段 `ExecutionIndex`（id / created_at / ki
   [release/todo_resources.rs](../../../crates/control/src/release/todo_resources.rs) — 资源服务配置与只读 NFS 导出（含独立 TODO 资源服务）
 - [release/outbox.rs](../../../crates/control/src/release/outbox.rs)、`outbox/` — 派发外发箱、退避恢复与资源任务
 - [release/http.rs](../../../crates/control/src/release/http.rs) — 进程级共享 loopback HTTP 客户端
-  （`AppState.http` 注入 proxy / 退役中继；连接与请求超时、池参数集中声明，不再按请求构建）
+  （`AppState.http` 注入 proxy / 退役中继 / 发布信号投递；连接与请求超时、池参数集中声明，不再按请求构建）
 - `src/release/ontology_schema/` — 共享 Ontology 结构启动核验
 - `tests/e2e/` — 集成测试（`layered_api`、`schedule_api` 家族）
 

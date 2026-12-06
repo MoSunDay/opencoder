@@ -86,8 +86,9 @@ pub(crate) struct SubagentBtn {
 /// A clickable `> subagents` / `▸ subagents` GROUP header row (the one row
 /// every maximal contiguous run of Subagent blocks opens with). Clicking
 /// toggles every run of the focused view between its rows and the collapsed
-/// header-only shape (`ChatView::toggle_subagents`) without entering a
-/// subagent.
+/// header-only shape (`ChatView::toggle_subagents`) — clearing the
+/// compaction auto-fold, so the runs above the newest `Compaction` block
+/// follow the explicit choice from then on — without entering a subagent.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SubagentGroupBtn {
     pub rect: Rect,

@@ -113,11 +113,13 @@ pub enum ChatBlock {
     /// disclosure lives ONE level up: every maximal contiguous run of
     /// `Subagent` blocks opens with a `> subagents` / `▸ subagents` group
     /// header row (`SUBAGENT_GROUP_LABEL`, styled like the TURN LIVE REGION
-    /// header); while the view's `subagents_collapsed` is set the run's rows
-    /// are NOT rendered at all (header only), otherwise every row renders
-    /// with full detail — status, duration, ` [→ view]` and the summary.
-    /// Clicking the group header toggles all runs of the focused view at
-    /// once; clicking a visible row enters that subagent.
+    /// header); while the view's disclosure is collapsed (the user's
+    /// `subagents_collapsed`, or the compaction auto-fold holding for the
+    /// runs above the newest `Compaction` block) the run's rows are NOT
+    /// rendered at all (header only), otherwise every row renders with full
+    /// detail — status, duration, ` [→ view]` and the summary. Clicking the
+    /// group header toggles all runs of the focused view at once; clicking a
+    /// visible row enters that subagent.
     Subagent {
         id: String,
         child_session_id: String,
@@ -314,6 +316,17 @@ pub struct ChatView {
     /// (`collapse_all_collapsible`, which never re-expands) and NEVER
     /// re-armed by `begin_turn` — it persists across turns.
     pub subagents_collapsed: bool,
+    /// Whether the COMPACTION AUTO-FOLD holds: every subagent run ABOVE the
+    /// newest `Compaction` block defaults to its collapsed `▸ subagents`
+    /// header row (the folded history's cards should not clutter the
+    /// post-compaction transcript), while runs after the summary — including
+    /// every subagent started later — stay expanded. Armed by compaction
+    /// only (`finalize_compaction` and the compacting transcript rebuilds);
+    /// the first group-header click (`toggle_subagents`) clears it, so the
+    /// user's explicit disclosure choice always wins over the auto-fold.
+    /// The runs it covers are resolved at render time
+    /// (`subagent_auto_fold_boundary`), never stored per block.
+    pub subagents_auto_folded: bool,
     /// Whether the queued/steer list (the `queue_panel` between the body and
     /// the composer) is folded away. `false` (the `Default`) is the expanded
     /// state. The fold glyph on the body block's bottom-left `[tok cost]`
@@ -352,7 +365,9 @@ pub struct ThinkingHeader {
 }
 
 /// Locates a `Subagent` block's header line for mouse hit-testing. Only
-/// reported while the view's subagent groups are expanded (`subagents_collapsed
+/// reported while the block's group is expanded (the view's
+/// `subagents_collapsed`, or the compaction auto-fold holding for the runs
+/// above the newest `Compaction` block
 /// == false`) — collapsed, the row is not rendered, so no target exists.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SubagentHeader {

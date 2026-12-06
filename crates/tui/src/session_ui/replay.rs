@@ -522,6 +522,14 @@ async fn replay_into_chat_inner(
     // accumulation (passed by the caller) so `[tok cost]` never regresses.
     // Both sides include subagent spend, so the floor cannot double-count.
     chat.tokens_total = chat.tokens_total.max(preserve_tokens_total);
+    // A compacted transcript (summary head, detached records pushed above it)
+    // arms the compaction auto-fold: the runs above the summary default to
+    // their collapsed `▸ subagents` header rows, exactly like the live
+    // finalize shows. Resume, `/task` switch and the mid-run rebuild
+    // (`rebuild_after_reset` wraps this function) share one rule.
+    if compacting {
+        chat.collapse_subagents_above_compaction();
+    }
     chat
 }
 
@@ -574,6 +582,10 @@ pub async fn rebuild_after_reset(
     // the boundary so the ladder is never merged into the pre-reset turn.
     // Reliable completion repair must never target pre-reset blocks.
     chat.turn_block_start = chat.blocks.len();
+    // The compaction auto-fold is armed inside `replay_into_chat_inner` —
+    // one rule shared with resume and `/task` switch — and survives the
+    // `carry_view_state` swap above (it copies only the user's disclosure
+    // choices).
 }
 
 /// Reconstruct a `ChatBlock::Subagent` from a persisted `SubagentTaskRecord`,

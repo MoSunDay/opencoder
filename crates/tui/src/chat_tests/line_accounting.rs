@@ -91,10 +91,14 @@ pub(super) fn assert_line_accounting_matches(view: &ChatView) {
     // Say renders above the pair) and counts the blank that separates a
     // subagent section from the Say below it.
     let mut prev_was_sub = false;
+    // Compaction auto-fold state for the CURRENT run (the flatten walk and
+    // `collect_headers` mirror this read-at-run-start, hold-for-the-run).
+    let mut run_auto_fold = false;
     for bi in super::super::steps::render_order(&view.blocks) {
         let block = &view.blocks[bi];
         let is_sub = matches!(block, ChatBlock::Subagent { .. });
         if is_sub && !prev_was_sub {
+            run_auto_fold = view.subagent_run_auto_collapsed(bi);
             expected += 1; // `> subagents` / `▸ subagents` group header
         }
         if prev_was_sub && !is_sub && super::super::steps::opens_with_say(&view.blocks, bi) {
@@ -229,9 +233,11 @@ pub(super) fn assert_line_accounting_matches(view: &ChatView) {
                     } + 1;
             }
             ChatBlock::Subagent { .. } => {
-                // The row renders only while EXPANDED — collapsed, the group
-                // header (counted above) is the run's only line.
-                if !view.subagents_collapsed {
+                // The row renders only while EXPANDED (the view-wide user
+                // fold, or the compaction auto-fold for the runs above the
+                // newest `Compaction` block) — collapsed, the group header
+                // (counted above) is the run's only line.
+                if !(view.subagents_collapsed || run_auto_fold) {
                     expected += 1;
                 }
             }

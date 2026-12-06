@@ -24,9 +24,11 @@ impl ChatView {
     }
 
     /// Return each Subagent block's `(block_idx, header_line_idx)` — only
-    /// while the view's subagent groups are expanded (collapsed, the rows
-    /// are not rendered and carry no target). Mirrors `thinking_headers`;
-    /// used to build click hit-rects for the subagent rows.
+    /// while its run is expanded (the view-wide `subagents_collapsed` fold
+    /// or the compaction auto-fold for the runs above the newest
+    /// `Compaction` block hide the rows and their targets). Mirrors
+    /// `thinking_headers`; used to build click hit-rects for the subagent
+    /// rows.
     pub fn subagent_headers(&self) -> Vec<SubagentHeader> {
         self.collect_headers().1
     }
@@ -34,7 +36,8 @@ impl ChatView {
     /// Return each subagent GROUP header line (the `> subagents` /
     /// `▸ subagents` row opening every maximal contiguous run of Subagent
     /// blocks) in render order — one per run in both disclosure states.
-    /// Clicking one toggles every run of the view (`toggle_subagents`).
+    /// Clicking one toggles every run of the view (`toggle_subagents`) and
+    /// clears the compaction auto-fold.
     pub fn subagent_group_headers(&self) -> Vec<SubagentGroupHeader> {
         self.collect_headers().5
     }
@@ -85,6 +88,10 @@ impl ChatView {
         // maximal contiguous run of Subagent blocks. Tracked BEFORE the match
         // so arms that `continue` (the streaming Say) cannot desync it.
         let mut prev_was_sub = false;
+        // Compaction auto-fold state for the CURRENT run (`flatten_with`
+        // mirrors this walk line for line): read at the run's first block,
+        // then held for the whole run.
+        let mut run_auto_fold = false;
         let merged_say = |i: usize| -> bool {
             // Only a SEALED follower merges (`done == true`) — the same
             // pairing lookup `flatten_with` uses (`steps::say_after_group`;
@@ -100,6 +107,7 @@ impl ChatView {
             let block = &self.blocks[block_idx];
             let is_sub = matches!(block, ChatBlock::Subagent { .. });
             if is_sub && !prev_was_sub {
+                run_auto_fold = self.subagent_run_auto_collapsed(block_idx);
                 sub_groups.push(SubagentGroupHeader {
                     header_line_idx: line_idx,
                 });
@@ -316,10 +324,12 @@ impl ChatView {
                         } + 1;
                 }
                 ChatBlock::Subagent { .. } => {
-                    // Row lines only while EXPANDED — collapsed, the group
-                    // header (counted above) is the run's only line and the
-                    // row carries no click target.
-                    if !self.subagents_collapsed {
+                    // Row lines only while EXPANDED (the view-wide user fold
+                    // or the compaction auto-fold for runs above the newest
+                    // `Compaction` block) — collapsed, the group header
+                    // (counted above) is the run's only line and the row
+                    // carries no click target.
+                    if !(self.subagents_collapsed || run_auto_fold) {
                         sub.push(SubagentHeader {
                             block_idx,
                             header_line_idx: line_idx,

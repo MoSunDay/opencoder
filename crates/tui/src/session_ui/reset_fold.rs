@@ -135,4 +135,10 @@ pub fn rebuild_view_from_messages(chat: &mut ChatView, msgs: &[Message]) {
     // A compaction rebuild owns the whole transcript: reliable completion
     // repair must never target pre-reset blocks.
     chat.turn_block_start = chat.blocks.len();
+    // Mirror of the store replay: carried cards spliced in ABOVE the summary
+    // default to their collapsed `▸ subagents` header rows; cards under the
+    // retained tail (and every later run) stay expanded.
+    if compacting {
+        chat.collapse_subagents_above_compaction();
+    }
 }

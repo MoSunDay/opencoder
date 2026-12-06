@@ -282,3 +282,184 @@ async fn store_aware_rebuild_keeps_sticky_disclosure_choices() {
         "the live region stays collapsed across the parent rebuild"
     );
 }
+
+/// The compaction auto-fold mirrors the store replay in the nested fold:
+/// cards spliced in ABOVE the summary (their spawning message was folded
+/// away) default to the collapsed `▸ subagents` header row — rows
+/// hidden, no row click targets — while the user's sticky choices are
+/// untouched.
+#[test]
+fn compacting_nested_reset_auto_folds_the_cards_above_the_summary() {
+    let mut parent = parent_with_running_grandchild();
+    let folded = vec![
+        summary_message("s1", "folded history"),
+        Message::user("u2", "tail prompt"),
+    ];
+    parent.apply(&child_event("s1", SessionEvent::TranscriptReset(folded)));
+
+    let view = child_view(&parent.blocks[0]);
+    assert!(
+        view.subagents_auto_folded,
+        "the compacting rebuild arms the auto-fold"
+    );
+    assert!(
+        !view.subagents_collapsed,
+        "the user's disclosure choice stays untouched"
+    );
+    let text = flattened(view);
+    assert!(
+        text.contains("\u{25b8} subagents"),
+        "the above-summary card renders as its collapsed header: {text:?}"
+    );
+    assert!(
+        !text.contains("running"),
+        "the card's row is hidden while auto-folded: {text:?}"
+    );
+    assert!(
+        view.subagent_headers().is_empty(),
+        "hidden rows carry no click target"
+    );
+}
+
+/// Cards under the retained tail (their spawning message survived the fold)
+/// keep the expanded shape: the auto-fold covers only the runs ABOVE the
+/// newest `Compaction` block, so live work below the summary stays visible.
+#[test]
+fn compacting_nested_reset_keeps_cards_under_the_retained_tail_expanded() {
+    let mut parent = parent_with_running_grandchild();
+    let folded = vec![
+        summary_message("s1", "folded history"),
+        spawning_message("a1", "g1"),
+        Message::user("u2", "tail prompt"),
+    ];
+    parent.apply(&child_event("s1", SessionEvent::TranscriptReset(folded)));
+
+    let view = child_view(&parent.blocks[0]);
+    assert!(
+        view.subagents_auto_folded,
+        "armed — but scoped to the runs above the summary"
+    );
+    let text = flattened(view);
+    assert!(
+        text.contains("> subagents"),
+        "the below-summary run renders expanded: {text:?}"
+    );
+    assert!(
+        text.contains("running"),
+        "its running row renders with full detail: {text:?}"
+    );
+    assert_eq!(
+        view.subagent_headers().len(),
+        1,
+        "the below-summary row keeps its click target"
+    );
+}
+
+/// The parent's store-aware rebuild auto-folds the same way: a task record
+/// whose spawning message the fold removed stays as a detached block ABOVE
+/// the summary and defaults to its collapsed header row.
+#[tokio::test]
+async fn compacting_store_rebuild_auto_folds_detached_records_above_the_summary() {
+    let store: Arc<dyn opencoder_store::Store> =
+        Arc::new(opencoder_store::TursoStore::open_memory().await.unwrap());
+    for id in ["sess-auto-fold", "child-1"] {
+        store
+            .create_session(&opencoder_store::SessionMeta {
+                id: id.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+    // The record hangs off a persisted message; the folded list below omits
+    // it, which is what makes the record detached (re-pushed ABOVE the
+    // summary) in the rebuild.
+    store
+        .append_message("sess-auto-fold", &spawning_message("a1", "task-1"))
+        .await
+        .unwrap();
+    let mut record = task_record(SubagentStatus::Completed, Some("done"), Some(true));
+    record.parent_session_id = "sess-auto-fold".into();
+    store.create_subagent_task(&record).await.unwrap();
+
+    let mut chat = ChatView::default();
+    super::rebuild_after_reset(
+        &mut chat,
+        &[
+            summary_message("s1", "folded history"),
+            Message::user("u1", "tail"),
+        ],
+        &store,
+        "sess-auto-fold",
+    )
+    .await;
+
+    assert!(chat.subagents_auto_folded);
+    assert!(!chat.subagents_collapsed);
+    assert_eq!(
+        subagent_card_positions(&chat),
+        vec![0],
+        "the detached record sits above the summary"
+    );
+    let text = flattened(&chat);
+    assert!(
+        text.contains("\u{25b8} subagents"),
+        "the detached record renders collapsed: {text:?}"
+    );
+    assert!(
+        chat.subagent_headers().is_empty(),
+        "the hidden record row carries no click target"
+    );
+}
+
+/// Resume / `/task` switch go through `replay_into_chat` — the same
+/// compacted transcript a mid-run rebuild renders must arm the auto-fold the
+/// same way: the detached record above the summary defaults to its collapsed
+/// header row.
+#[tokio::test]
+async fn resume_replay_auto_folds_detached_records_above_the_summary() {
+    let store: Arc<dyn opencoder_store::Store> =
+        Arc::new(opencoder_store::TursoStore::open_memory().await.unwrap());
+    for id in ["sess-resume-fold", "child-1"] {
+        store
+            .create_session(&opencoder_store::SessionMeta {
+                id: id.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+    store
+        .append_message("sess-resume-fold", &spawning_message("a1", "task-1"))
+        .await
+        .unwrap();
+    let mut record = task_record(SubagentStatus::Completed, Some("done"), Some(true));
+    record.parent_session_id = "sess-resume-fold".into();
+    store.create_subagent_task(&record).await.unwrap();
+
+    let chat = super::replay_into_chat(
+        "act",
+        &[
+            summary_message("s1", "folded history"),
+            Message::user("u1", "tail"),
+        ],
+        &store,
+        "sess-resume-fold",
+        0,
+    )
+    .await;
+
+    assert!(chat.subagents_auto_folded);
+    assert!(!chat.subagents_collapsed);
+    assert_eq!(
+        subagent_card_positions(&chat),
+        vec![0],
+        "the detached record sits above the summary"
+    );
+    let text = flattened(&chat);
+    assert!(
+        text.contains("\u{25b8} subagents"),
+        "the record renders collapsed on resume: {text:?}"
+    );
+    assert!(chat.subagent_headers().is_empty());
+}

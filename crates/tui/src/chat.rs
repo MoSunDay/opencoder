@@ -654,12 +654,17 @@ impl ChatView {
     /// follows the same flag. Bound to the group header click
     /// (`SubagentGroupBtn`, `app_mouse.rs`; subagent-aware: toggles the
     /// focused child view) — one click folds the whole view at once and
-    /// never enters a subagent. Unlike the live region this is sticky
-    /// transcript disclosure, NOT per-turn state: `begin_turn` never re-arms
-    /// it, so the choice persists across turns (Ctrl+L only sets the
-    /// collapsed side via `collapse_all_collapsible`).
+    /// never enters a subagent. The click also clears the compaction
+    /// auto-fold (`subagents_auto_folded`): an explicit disclosure choice
+    /// always overrides the default collapse of the runs above the newest
+    /// `Compaction` block, so the next click expands them like any other
+    /// run. Unlike the live region this is sticky transcript disclosure,
+    /// NOT per-turn state: `begin_turn` never re-arms it, so the choice
+    /// persists across turns (Ctrl+L only sets the collapsed side via
+    /// `collapse_all_collapsible`).
     pub fn toggle_subagents(&mut self) {
         self.subagents_collapsed = !self.subagents_collapsed;
+        self.subagents_auto_folded = false;
     }
 
     /// Toggle the queued/steer list (`queue_panel`) between expanded and

@@ -302,3 +302,84 @@ fn each_contiguous_run_opens_with_its_own_group_header() {
     assert!(v.subagent_headers().is_empty());
     assert_line_accounting_matches(&v);
 }
+
+/// Compaction auto-folds the runs recorded ABOVE the new summary — the
+/// folded history's cards should not clutter the post-compaction transcript
+/// — while a run started AFTER the summary (a fresh contiguous run below
+/// the `Compaction` block) stays fully expanded. The user's
+/// `subagents_collapsed` choice is never touched by the auto-fold.
+#[test]
+fn compaction_auto_folds_the_run_above_the_summary_but_not_later_runs() {
+    let mut v = ChatView::default();
+    start(&mut v, "s1", "p1");
+    end(&mut v, "s1", "child done");
+    v.apply(&SessionEvent::Compaction("folded".into()));
+
+    assert!(v.subagents_auto_folded, "the auto-fold arms on compaction");
+    assert!(!v.subagents_collapsed, "the user's choice stays untouched");
+    assert_eq!(
+        lines(&v)[0],
+        GROUP_CLOSED,
+        "the run above the summary renders its header row only"
+    );
+    assert!(
+        v.subagent_headers().is_empty(),
+        "hidden rows carry no click target"
+    );
+    assert_line_accounting_matches(&v);
+
+    start(&mut v, "s2", "p2");
+    let flat = lines(&v);
+    let groups: Vec<&str> = flat
+        .iter()
+        .map(|l| l.as_str())
+        .filter(|l| l.ends_with(crate::chat::SUBAGENT_GROUP_LABEL))
+        .collect();
+    assert_eq!(
+        groups,
+        [GROUP_CLOSED, GROUP_OPEN],
+        "above the summary: folded; after it: expanded"
+    );
+    assert!(
+        flat.iter().any(|l| l.contains("p2")),
+        "the later run's rows render in full detail"
+    );
+    assert_eq!(
+        v.subagent_headers().len(),
+        1,
+        "only the later run exposes its row"
+    );
+    assert_line_accounting_matches(&v);
+}
+
+/// The group-header click clears the compaction auto-fold: the first click
+/// folds every run (the user's choice), the second re-expands ALL of them —
+/// including the runs above the newest `Compaction` block, which the
+/// auto-fold alone would have kept collapsed forever.
+#[test]
+fn group_header_click_clears_the_compaction_auto_fold() {
+    let mut v = ChatView::default();
+    start(&mut v, "s1", "p1");
+    end(&mut v, "s1", "child done");
+    v.apply(&SessionEvent::Compaction("folded".into()));
+    assert_eq!(lines(&v)[0], GROUP_CLOSED);
+
+    v.toggle_subagents();
+    assert!(v.subagents_collapsed && !v.subagents_auto_folded);
+    let flat = lines(&v);
+    assert_eq!(flat[0], GROUP_CLOSED);
+    assert_eq!(flat.len(), 2, "the collapsed run plus the summary header");
+
+    v.toggle_subagents();
+    assert!(!v.subagents_collapsed && !v.subagents_auto_folded);
+    let flat = lines(&v);
+    assert_eq!(
+        flat[0], GROUP_OPEN,
+        "the explicit choice overrides the auto-fold"
+    );
+    assert!(
+        flat.iter().any(|l| l.contains("child done")),
+        "the run's rows render again"
+    );
+    assert_line_accounting_matches(&v);
+}

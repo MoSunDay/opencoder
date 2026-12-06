@@ -89,6 +89,7 @@ impl ChatView {
     /// destroyed, e.g. by a `TranscriptReset` replay).
     pub(crate) fn finalize_compaction(&mut self, summary: &str) {
         self.finalize_assistant();
+        let mut finalized = false;
         if let Some(ChatBlock::Compaction {
             text, streaming, ..
         }) = self.blocks.last_mut()
@@ -96,27 +97,63 @@ impl ChatView {
             if *streaming {
                 *text = summary.to_string();
                 *streaming = false;
-                return;
+                finalized = true;
             }
         }
-        let twin_already_rendered = self.blocks.iter().any(|b| {
-            matches!(
-                b,
-                ChatBlock::Compaction {
-                    text,
+        if !finalized {
+            let twin_already_rendered = self.blocks.iter().any(|b| {
+                matches!(
+                    b,
+                    ChatBlock::Compaction {
+                        text,
+                        streaming: false,
+                        ..
+                    } if text == summary
+                )
+            });
+            if !twin_already_rendered {
+                self.blocks.push(ChatBlock::Compaction {
+                    text: summary.to_string(),
+                    collapsed: true,
                     streaming: false,
-                    ..
-                } if text == summary
-            )
-        });
-        if twin_already_rendered {
-            return;
+                });
+            }
         }
-        self.blocks.push(ChatBlock::Compaction {
-            text: summary.to_string(),
-            collapsed: true,
-            streaming: false,
-        });
+        // The summary folds the pre-compaction history away: the subagent
+        // runs recorded above it default to their collapsed `▸ subagents`
+        // header rows from now on (runs started after the summary are
+        // unaffected). A group-header click clears the fold.
+        self.collapse_subagents_above_compaction();
+    }
+
+    /// Arm the compaction auto-fold: every subagent run ABOVE the newest
+    /// `Compaction` block (`subagent_auto_fold_boundary`) renders its
+    /// collapsed `▸ subagents` header row only. Pure flag flip — the runs it
+    /// covers are resolved at render time, so the same flag stays correct
+    /// when a transcript rebuild reorders records around the summary.
+    pub(crate) fn collapse_subagents_above_compaction(&mut self) {
+        self.subagents_auto_folded = true;
+    }
+
+    /// Index of the newest `Compaction` block, if any. The auto-fold
+    /// (`subagents_auto_folded`) collapses subagent runs rendered BEFORE
+    /// this boundary only; with no `Compaction` block in the view the fold
+    /// covers nothing.
+    pub(crate) fn subagent_auto_fold_boundary(&self) -> Option<usize> {
+        self.blocks
+            .iter()
+            .rposition(|b| matches!(b, ChatBlock::Compaction { .. }))
+    }
+
+    /// Whether the auto-fold collapses the subagent run whose first block
+    /// sits at `block_idx` — the flag armed AND a `Compaction` block exists
+    /// below it. The view-wide `subagents_collapsed` (user choice) folds
+    /// every run regardless and is checked separately by the render paths.
+    pub(crate) fn subagent_run_auto_collapsed(&self, block_idx: usize) -> bool {
+        self.subagents_auto_folded
+            && self
+                .subagent_auto_fold_boundary()
+                .is_some_and(|at| block_idx < at)
     }
 
     /// True if the last block is a collapsed Compaction block — per-delta

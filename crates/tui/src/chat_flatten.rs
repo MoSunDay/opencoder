@@ -63,11 +63,19 @@ impl ChatView {
         // streaming Say) cannot desync it. `collect_headers`
         // (`chat_headers.rs`) mirrors this line for line.
         let mut in_subagent_run = false;
+        // Compaction auto-fold state for the CURRENT run: armed by
+        // `subagents_auto_folded`, scoped to the runs above the newest
+        // `Compaction` block — read at the run's first block, then held for
+        // the whole run (mirrored line for line by `collect_headers`).
+        let mut run_auto_fold = false;
         for bi in steps::render_order(&self.blocks) {
             let block = &self.blocks[bi];
             let is_subagent = matches!(block, ChatBlock::Subagent { .. });
             if is_subagent && !in_subagent_run {
-                out.push(subagent_group_header_line(self.subagents_collapsed));
+                run_auto_fold = self.subagent_run_auto_collapsed(bi);
+                out.push(subagent_group_header_line(
+                    self.subagents_collapsed || run_auto_fold,
+                ));
             }
             // BLANK between a subagent section and the Say below it: the
             // Say never shares the section's visual group —
@@ -284,12 +292,13 @@ impl ChatView {
                     elapsed_ms,
                     ..
                 } => {
-                    // View-wide disclosure (`subagents_collapsed`) lives on
-                    // the run's group header above: collapsed, that `▸ subagents`
-                    // row is the run's ONLY line — nothing renders per block;
-                    // expanded, the row is the full-detail shape below (the
-                    // header carries the marker, the row carries none).
-                    if self.subagents_collapsed {
+                    // View-wide disclosure (`subagents_collapsed`) or the
+                    // compaction auto-fold lives on the run's group header
+                    // above: collapsed, that `▸ subagents` row is the run's
+                    // ONLY line — nothing renders per block; expanded, the
+                    // row is the full-detail shape below (the header carries
+                    // the marker, the row carries none).
+                    if self.subagents_collapsed || run_auto_fold {
                         continue;
                     }
                     let step_count = view

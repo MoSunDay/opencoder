@@ -70,9 +70,13 @@ ratatui + crossterm 终端交互界面。细节以代码为准；历史只在条
 - `src/chat.rs` toggle_subagents / `chat_flatten.rs` 分组头 / `chat_headers.rs::subagent_group_headers`
   — Subagent 分组折叠：每段连续 Subagent 块前置 dim warn 分组头，`> subagents` 展开态（其下每行
   `⤷ subagent [kind] prompt …` 保留完整明细）、`▸ subagents` 收起态（只留分组头）。视图级
-  `ChatView::subagents_collapsed`（默认展开、跨 turn 持久）；点击分组头（`app_mouse.rs`，经 `collapse_view`
-  作用于聚焦子视图）一次折叠 / 展开该视图全部分组，点击可见 subagent 行进入子代理视角；copy 保留分组头，
-  Ctrl+L 同样收起（见 [changelog](../../../features/changelog/2026-11-27/subagent-fold-toggle.md)）
+  `ChatView::subagents_collapsed`（默认展开、跨 turn 持久）；压缩默认折叠 `ChatView::subagents_auto_folded`
+  （`compaction_block.rs` 武装，仅覆盖最新 `Compaction` 块上方的分组，摘要后新 run 不受影响，
+  `flatten_with` / `collect_headers` / line_accounting 三镜像按 run 首块解析）；点击分组头
+  （`app_mouse.rs`，经 `collapse_view` 作用于聚焦子视图）一次折叠 / 展开该视图全部分组并清除压缩默认折叠，
+  点击可见 subagent 行进入子代理视角；copy 保留分组头，Ctrl+L 同样收起
+  （见 [changelog](../../../features/changelog/2026-11-27/subagent-fold-toggle.md)、
+  [changelog](../../../features/changelog/2026-12-06/compaction-auto-folds-subagents-above-summary.md)）
 - `src/chat.rs` toggle_queue_panel / `theme.rs` tok_label_fits / `render_hits.rs` queue_toggle_btn —
   queued/steer 面板折叠：body 底边左下 `[tok cost N]` 角标前置 `> ` / `▸ ` 标记，仅 pending（steer +
   queue）> 0 且非 plan 时绘制。顶层 `ChatView::queue_collapsed`（默认展开）：点击标记
@@ -95,7 +99,11 @@ ratatui + crossterm 终端交互界面。细节以代码为准；历史只在条
   `session_ui/reset_fold.rs::rebuild_view_from_messages` 就地折叠（一个摘要块恒在头部，连续压缩只留最新），
   孙代理卡片随折叠重挂——压缩折叠后无法挂回 spawning 消息的卡片/记录置于 `Compaction` 块上方
   （store-aware 与 store-free 及 remote 内联重建同一顺序契约，clear-context 保持末尾/丢弃旧语义；见
-  [changelog](../../../features/changelog/2026-12-05/background-subagent-gates-queued-input-and-mode-switch.md)）；[session_ui/carry.rs](../../../crates/tui/src/session_ui/carry.rs) `carry_view_state`
+  [changelog](../../../features/changelog/2026-12-05/background-subagent-gates-queued-input-and-mode-switch.md)）；
+  compacting 回放/重建后武装压缩默认折叠（resume、`/task` 切换、store-aware 重建共用
+  `replay_into_chat_inner` 尾部武装点；store-free 折叠自武装），摘要上方失联记录 / 携带卡片默认收起为
+  `▸ subagents` 头行（见
+  [changelog](../../../features/changelog/2026-12-06/compaction-auto-folds-subagents-above-summary.md)）；[session_ui/carry.rs](../../../crates/tui/src/session_ui/carry.rs) `carry_view_state`
   是重建唯一携带集合（`subagents_collapsed` / `live_collapsed`，三条重建路径同用；见
   [changelog](../../../features/changelog/2026-11-27/subagent-compaction-fold.md)）
 - [src/model_menu/](../../../crates/tui/src/model_menu/mod.rs) — `/model` 与 `/config` 只选 Act/Plan

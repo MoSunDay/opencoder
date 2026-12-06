@@ -24,6 +24,7 @@ async fn metadata(state: Arc<AppState>, query: NodeQuery, action: &str) -> Respo
             ExecutionKind::Operator,
             None,
             opencoder_core::message::now_ms(),
+            None,
         )
         .map(|n| n.registration.id.clone())
     });

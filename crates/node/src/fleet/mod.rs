@@ -1,6 +1,7 @@
 //! Outbound multiplexed node transport, independent of the execution adapters.
 mod client;
 pub mod cpu;
+pub mod memory;
 pub use client::run;
 
 use opencoder_core::fleet::*;

@@ -7,6 +7,8 @@ fn snapshot(sequence: u64) -> NodeFrame {
             generation: "queue-generation".into(),
             sequence,
             cpu_capacity: 1.0,
+            memory_capacity_bytes: None,
+            memory_available_bytes: None,
             active_agent_loops: 0,
             active_runs: 0,
             pending_runs: 0,

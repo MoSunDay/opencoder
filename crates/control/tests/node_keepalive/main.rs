@@ -56,6 +56,8 @@ impl NodeService for SlowInventory {
             generation: "keepalive-generation".into(),
             sequence: 1,
             cpu_capacity: 2.0,
+            memory_capacity_bytes: None,
+            memory_available_bytes: None,
             active_agent_loops: 0,
             active_runs: 0,
             max_runs: 2,

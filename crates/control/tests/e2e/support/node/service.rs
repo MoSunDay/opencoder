@@ -42,6 +42,8 @@ impl NodeService for MockNode {
             generation: format!("{}-g1", self.id),
             sequence: self.snapshot_seq.fetch_add(1, Ordering::SeqCst),
             cpu_capacity: 4.0,
+            memory_capacity_bytes: None,
+            memory_available_bytes: None,
             active_agent_loops: t.snapshot_loops.unwrap_or(0),
             active_runs: 0,
             max_runs: 4,

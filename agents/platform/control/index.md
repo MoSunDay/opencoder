@@ -27,7 +27,9 @@ Server 侧执行索引只保存五字段 `ExecutionIndex`（id / created_at / ki
 - `src/transport/layered_tests.rs`、`layered_tests/` — 分层 wake 的 generation 栅栏测试
 - [api/session.rs](../../../crates/control/src/api/session.rs) — 会话执行面
   （`?kind=operator|agent` 泳道）
-- `src/api/executions/` — 首轮提交、结果读取、能力要求与私有文件合同
+- `src/api/executions/` — 首轮提交、结果读取、能力要求与私有文件合同；执行定义可声明可选
+  `memory_estimate_bytes`（非负整数字节，缺省/null 不约束，非法值 400），受理选点时作为硬性内存约束
+  （节点未上报内存则不约束；见 [规则 06](../../../rules/06-brain-scheduling-contract.md)）
   （submit / results / capabilities / private_context）
 - [api/resource_admission/](../../../crates/control/src/api/resource_admission/mod.rs) — 外部资源提供方准入、查询与释放
 - `src/api/users.rs`、`api/users/tokens.rs` — 用户与独立 Token 管理

@@ -7,6 +7,8 @@ use std::time::Duration;
 
 #[path = "tests/forwarding.rs"]
 mod forwarding;
+#[path = "tests/heartbeat.rs"]
+mod heartbeat;
 #[path = "tests/hibernation.rs"]
 mod hibernation;
 #[path = "tests/http_backstop.rs"]

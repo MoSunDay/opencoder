@@ -1,4 +1,4 @@
-[feature] control Phase 3 资源优化：目录同步退避 + SSE 单飞扇出 + 代理流式转发（附 transcript 验收契约对齐）
+[feature] control Phase 3 资源优化：目录同步退避 + SSE 单飞扇出 + 代理流式转发（附 transcript 验收契约对齐；T7 追加 H6 节点内存上报 + 内存感知调度）
 
 一句话：落实 server 资源评审（55c86807d，`agents/platform/server/resource-profile.md`）Phase 3 建议
 中的三项负载路径优化——能力目录同步空闲退避（H4）、SSE 同游标观看者共享单次轮询（H5）、发布代理
@@ -8,7 +8,7 @@ queued 契约。全部定向测试与验收通过，同步/转发/SSE 的既有�
 ## 背景
 
 - 资源评审把 H2/H4/H5 列为 P3 热点并给出建议值；本次按建议值实施，H6（节点内存上报 +
-  内存感知调度）与 H7（systemd 资源上限）仍为建议项。
+  内存感知调度）由同日 T7 追加落地（见下文「T7 追加」一节），H7（systemd 资源上限）仍为建议项。
 - `transcript.js` switch 场景自 2e1a6c7e1 起漂移：`modelModal.jsx` 对运行中切换按
   `queued:true` 受理（200 + 「模型将在下一次请求生效」notice），脚本仍断言 409 拒绝。
 
@@ -89,5 +89,79 @@ queued 契约。全部定向测试与验收通过，同步/转发/SSE 的既有�
 ## 遗留与后续
 
 - `release/proxy.rs` 796/800 行，贴近迭代文件上限；后续按 `proxy/{mod,tests}.rs` 拆分。
-- H6/H7 维持建议项（`resource-profile.md` 对应条目）；`api/stream/fanout.rs` 的共享以
+- H7 维持建议项（`resource-profile.md` 对应条目；H6 已由 T7 追加落地，见下节）；`api/stream/fanout.rs` 的共享以
   「首屏状态透传 + 精确游标挂载」为前提，观看者首屏仍各取一页（设计使然）。
+
+## T7 追加：H6 节点内存上报 + 内存感知调度（2026-12-06）
+
+一句话：节点心跳新增 `memory_capacity_bytes` / `memory_available_bytes`（cgroup 优先、host 兜底，未知为
+`None`），调度改为 CPU 0.7 / 内存 0.3 加权负载选点，并以执行定义声明的 `memory_estimate_bytes` 作为硬约束；
+协议版本 10 → 11。**加权策略与硬性内存约束是用户于 2026-12-06 批准的资源评审 H6 建议（`agents/platform/server/resource-profile.md`）**，
+`rules/06-brain-scheduling-contract.md` 选点条文据此更新，其余不变量（准入 / 在线 / 就绪 / pin 不改派 / 预留计数）未动。
+
+### 行为与实现
+
+- 协议（`crates/core/src/fleet/protocol.rs`）：`PROTOCOL_VERSION` 10 → 11；`NodeSnapshot` 新增
+  `#[serde(default)] memory_capacity_bytes: Option<u64>` 与 `memory_available_bytes: Option<u64>`。`None` 表示未知
+  （旧协议节点 / 探测失败），绝不表示 0；旧节点心跳缺省反序列化为 `None`，仍被接受。
+- 探测（新增 `crates/node/src/fleet/memory.rs`，纯函数 + 一次 `probe()`）：`/proc/meminfo` 的 `MemTotal` / `MemAvailable`
+  与 cgroup v2（叶及祖先中最紧的有限 `memory.max` + 最近可读 `memory.current`）或 v1（`memory.limit_in_bytes` /
+  `memory.usage_in_bytes`，PAGE_COUNTER_MAX 量级视为无限）合成：容量取有限 cgroup 上限，否则 host 总量；可用取
+  cgroup 余量与 host 可用的较小值并封顶于容量；两侧都无可用来源则整体 `None`。
+- 上报：`crates/agent/src/host/service.rs` 与 `crates/worker/src/service.rs` 的 `snapshot()` 每条心跳探测一次并原样写入，
+  探测失败两字段保持 `None`；hub 原样保存到 `NodeView`（真实 WS 注册 + 心跳 e2e 覆盖）。
+- 调度（`crates/core/src/fleet/scheduling.rs`）：`memory_load`（未上报双字段或容量 0 → `None`）、
+  `score = 0.7 × CPU 负载 + 0.3 × 内存负载`（内存未知时退化为纯 CPU 负载，不把未知当 0 压力）、
+  `memory_fits`（定义声明预估且节点上报可用内存低于预估 → 排除；任一侧缺省则不约束）。`eligible` / `select_node` /
+  `select_queue_node`（含满载排队阶段）全部接入；排序仍为 分数 → CPU 容量 → 节点 ID，pin 节点内存不足时返回 `None`。
+- 入口（`crates/control/src/api/executions/submit.rs`）：`memory_estimate_bytes(definition)` 读取执行定义同名字段——
+  缺省或 `null` → 无约束；非负整数按字节原样转发；其他值 400（`definition memory_estimate_bytes must be a non-negative integer`），
+  在任何选点之前拒绝。compat sessions 入口不声明预估（`None`）。
+- 兼容：`NodeLoad`（`crates/node/src/fleet/client/skip.rs`，只决定清单是否再发布）不新增字段——完整 `NodeSnapshot`
+  随每帧 `NodeFrame::Snapshot` 传输。Ontology 目录只登记 API 路径、不登记执行定义输入，故无同步改动。
+
+### 与设计稿的差异（按实际语义落地）
+
+- 设计稿测试 (2)「未知内存与 0 压力并列」与其自身公式（`None => cpu`）矛盾；实现严格按公式，测试写成
+  `unknown_memory_is_compared_on_cpu_alone_not_as_zero_pressure`（与「内存负载 == CPU 负载」的节点并列）。
+- `memory.rs` 额外暴露纯函数 `combine(cgroup, host)` 以便单测合成规则；agent / worker 另加「逐条心跳携带探测对」测试。
+- 宿主机可用内存随活动波动，心跳相关测试只断言字段存在性与上下界，不对两次探测做相等比较。
+
+### 同步的规则与文档
+
+- `rules/06-brain-scheduling-contract.md`：选点策略条文、代码入口 `[节点内存探测]`、测试表新行
+- `agents/platform/server/resource-profile.md`（H6 / P3 / 建议 2 标记已修复）、`agents/platform/node/index.md`（memory.rs 入口）、
+  `agents/platform/control/index.md`（`memory_estimate_bytes`）、`repo-memory.md`（node 条目）
+
+## 测试覆盖（T7）
+
+| 功能 | 测试名 | 文件 |
+|------|--------|------|
+| meminfo 解析为 `(容量, 可用)` 字节对 | `meminfo_pairs_total_with_available_in_bytes` | `crates/node/src/fleet/memory.rs` |
+| cgroup 上限丢弃 `max` / `0` / v1 无限量级 | `cgroup_limits_drop_unlimited_and_empty_values` | 同上 |
+| 余量饱和 + cgroup 优先、host 兜底的合成规则 | `remaining_saturates_and_combine_prefers_the_cgroup_limit` | 同上 |
+| procfs 主机探测得到可用对且不越过 host 可用 | `probe_reports_a_usable_pair_on_procfs_hosts` | 同上 |
+| 内存负载需双字段且容量为正 | `memory_load_requires_both_fields_and_a_positive_capacity` | `crates/core/src/fleet/scheduling.rs` |
+| CPU 负载相同时低内存压力胜出 | `lower_memory_pressure_wins_at_equal_cpu_load` | 同上 |
+| 未知内存仅按 CPU 比较、不当作 0 压力 | `unknown_memory_is_compared_on_cpu_alone_not_as_zero_pressure` | 同上 |
+| 内存预估为硬约束（pin 不改派、缺省不约束） | `memory_estimate_is_a_hard_constraint` | 同上 |
+| 满载排队阶段排除内存不足节点 | `queue_fallback_excludes_insufficient_memory` | 同上 |
+| agent 心跳逐条携带探测对、存储基线保持未知 | `host::tests::heartbeat::heartbeat_snapshot_carries_the_probed_memory_pair_per_report` | `crates/agent/src/host/tests/heartbeat.rs` |
+| worker 心跳携带探测对 | `service::tests::heartbeat_snapshot_carries_the_probed_memory_pair` | `crates/worker/src/service.rs` |
+| 缺省 / `null` 预估 = 无约束 | `absent_or_null_estimate_declares_no_memory_constraint` | `crates/control/src/api/executions/submit.rs` |
+| 整数预估按字节转发到选点 | `integer_estimate_is_forwarded_in_bytes` | 同上 |
+| 非法预估在任何选点之前 400 | `malformed_estimate_is_a_400_before_any_selection` | 同上 |
+| e2e 心跳内存字段原样抵达 hub 并驱动选点 | `heartbeat_memory_fields_reach_the_hub_unchanged` | `crates/control/tests/node_memory_snapshot.rs` |
+| e2e 无内存读数的快照仍被接受且不约束选点 | `snapshots_without_memory_readings_are_still_accepted` | 同上 |
+
+- 定向回归（实跑，fmt 后最终树）：
+  - `cargo test -p opencoder-core --lib fleet::scheduling` → 8 passed / 0 failed（5 新 + 3 既有不变量）
+  - `cargo test -p opencoder-node --lib fleet::memory` → 4 passed；`--lib fleet::client` → 20 passed / 1 ignored（既有）
+  - `cargo test -p opencoder-agent heartbeat` → 1 passed；`cargo test -p opencoder-worker --lib heartbeat_snapshot` → 1 passed
+  - `cargo test -p opencoder-control --lib api::executions` → 16 passed；`--lib transport::hub::tests` → 11 passed（既有）
+  - `cargo test -p opencoder-control --test node_memory_snapshot` → 2 passed
+- Clippy：`cargo clippy -p opencoder-core -p opencoder-node -p opencoder-control -p opencoder-agent -p opencoder-worker --all-targets -- -D warnings` → 零警告；
+  同五 crate `cargo fmt --check -p <crate>` → 无漂移
+- 测试范围：本次修改及其直接影响的链路（协议字面量、调度、心跳、提交入口、hub 测试夹具）；未运行全量测试。
+  `cargo check --workspace --exclude opencoder-web --all-targets` 通过；`opencoder-web` 当时因并行会话未完成的
+  `crates/web/tests/prompt_image_validation.rs` 编译失败，不在本次范围。

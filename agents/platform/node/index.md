@@ -15,6 +15,8 @@ Commit: 6c3491fd94ec48f28aa51058feb4dd7c9e3daf83
 - [fleet/client.rs](../../../crates/node/src/fleet/client.rs) — Bearer WS 注册、心跳及
   连接内 RPC/报告调度
 - [fleet/client/report.rs](../../../crates/node/src/fleet/client/report.rs) — 有界报告游标与逐批发送
+- [fleet/cpu.rs](../../../crates/node/src/fleet/cpu.rs)、[fleet/memory.rs](../../../crates/node/src/fleet/memory.rs) — 心跳用的 CPU 配额与内存容量/可用探测（cgroup 限额优先，否则宿主 procfs；
+  纯解析函数带单测，探测失败上报 `None` = 未知，不按 0 处理）
 - [fleet/client/skip.rs](../../../crates/node/src/fleet/client/skip.rs) — 快照对比纯函数
 - [fleet/client/delta.rs](../../../crates/node/src/fleet/client/delta.rs) — 连接内增量基准
 - `src/fleet/client/tests/` — 客户端测试（heartbeat / incremental / publication / report_failure / skip）

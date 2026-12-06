@@ -37,6 +37,8 @@ impl NodeService for Inventory {
             generation: "host-00000000000000000001-flow".into(),
             sequence: self.sequence.fetch_add(1, Ordering::SeqCst) as u64 + 1,
             cpu_capacity: 2.0,
+            memory_capacity_bytes: None,
+            memory_available_bytes: None,
             active_agent_loops: 0,
             active_runs: 1,
             pending_runs: 0,

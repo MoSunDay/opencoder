@@ -27,6 +27,8 @@ async fn node(
                 generation: id.into(),
                 sequence: 1,
                 cpu_capacity: 4.0,
+                memory_capacity_bytes: None,
+                memory_available_bytes: None,
                 pending_runs: 0,
                 active_agent_loops: loops,
                 active_runs: loops,

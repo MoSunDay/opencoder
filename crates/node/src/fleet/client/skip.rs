@@ -95,6 +95,8 @@ mod tests {
             generation: "generation-a".into(),
             sequence,
             cpu_capacity: 2.0,
+            memory_capacity_bytes: None,
+            memory_available_bytes: None,
             active_agent_loops: 1,
             active_runs: 1,
             max_runs: 2,

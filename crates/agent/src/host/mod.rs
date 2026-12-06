@@ -93,6 +93,9 @@ impl Host {
                 generation: String::new(),
                 sequence: 0,
                 cpu_capacity: opencoder_node::fleet::cpu::capacity(),
+                // Probed per report in `service::snapshot`; unknown until then.
+                memory_capacity_bytes: None,
+                memory_available_bytes: None,
                 active_agent_loops: 0,
                 active_runs: capacity.running,
                 pending_runs: capacity.queued,

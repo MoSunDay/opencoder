@@ -56,6 +56,8 @@ async fn boot(
                 generation: CONNECTION.into(),
                 sequence: 1,
                 cpu_capacity: 1.0,
+                memory_capacity_bytes: None,
+                memory_available_bytes: None,
                 pending_runs: 0,
                 active_agent_loops: 0,
                 active_runs: 0,

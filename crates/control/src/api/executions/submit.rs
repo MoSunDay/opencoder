@@ -91,6 +91,23 @@ async fn submit_mode(
     }
 }
 
+/// Optional placement hint on the resolved execution definition: the bytes the
+/// run is expected to need. Absent or `null` means "no memory constraint";
+/// a malformed value is refused before any node is selected.
+pub(crate) fn memory_estimate_bytes(definition: Option<&Value>) -> Result<Option<u64>, RpcReply> {
+    let Some(value) = definition.and_then(|d| d.get("memory_estimate_bytes")) else {
+        return Ok(None);
+    };
+    match value.as_u64() {
+        Some(bytes) => Ok(Some(bytes)),
+        None if value.is_null() => Ok(None),
+        None => Err(RpcReply::error(
+            400,
+            "definition memory_estimate_bytes must be a non-negative integer",
+        )),
+    }
+}
+
 async fn submit_inner(
     state: &Arc<AppState>,
     request: CreateExecution,
@@ -207,6 +224,12 @@ async fn submit_inner(
                 Ok(definition) => definition,
                 Err(reply) => return Ok(reply),
             };
+            // Validated before the selection loop: the estimate is a hard
+            // placement constraint for every candidate considered below.
+            let estimate_bytes = match memory_estimate_bytes(definition.as_ref()) {
+                Ok(estimate) => estimate,
+                Err(reply) => return Ok(reply),
+            };
             let mut nodes = Vec::new();
             for node in state.hub.views().await {
                 if state.admission.node_allowed(&node).await {
@@ -216,10 +239,14 @@ async fn submit_inner(
             let mut incompatibilities = Vec::new();
             let mut capacity_rejected = false;
             let node = loop {
-                let Some(node) =
-                    select_queue_node(&nodes, request.kind, request.node_id.as_deref(), now_ms())
-                        .cloned()
-                else {
+                let Some(node) = select_queue_node(
+                    &nodes,
+                    request.kind,
+                    request.node_id.as_deref(),
+                    now_ms(),
+                    estimate_bytes,
+                )
+                .cloned() else {
                     return Ok(RpcReply::error(
                         if capacity_rejected { 413 } else { 503 },
                         if incompatibilities.is_empty() {
@@ -423,4 +450,54 @@ async fn submit_inner(
             .await?;
     }
     Ok(reply)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::memory_estimate_bytes;
+    use serde_json::json;
+
+    #[test]
+    fn absent_or_null_estimate_declares_no_memory_constraint() {
+        assert!(matches!(memory_estimate_bytes(None), Ok(None)));
+        assert!(matches!(
+            memory_estimate_bytes(Some(&json!({"id": "definition"}))),
+            Ok(None)
+        ));
+        assert!(matches!(
+            memory_estimate_bytes(Some(&json!({"memory_estimate_bytes": null}))),
+            Ok(None)
+        ));
+    }
+
+    #[test]
+    fn integer_estimate_is_forwarded_in_bytes() {
+        for bytes in [0u64, 1, 1 << 30, u64::MAX] {
+            let definition = json!({"memory_estimate_bytes": bytes});
+            assert_eq!(
+                memory_estimate_bytes(Some(&definition)).unwrap(),
+                Some(bytes)
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_estimate_is_a_400_before_any_selection() {
+        for bad in [
+            json!(-1),
+            json!(1.5),
+            json!("1024"),
+            json!(true),
+            json!([1]),
+            json!({}),
+        ] {
+            let definition = json!({"memory_estimate_bytes": bad});
+            let reply = memory_estimate_bytes(Some(&definition)).unwrap_err();
+            assert_eq!(reply.status, 400, "{bad}");
+            assert_eq!(
+                reply.body["error"],
+                json!("definition memory_estimate_bytes must be a non-negative integer")
+            );
+        }
+    }
 }

@@ -20,6 +20,8 @@ fn snapshot(generation: &str, sequence: u64) -> NodeSnapshot {
         generation: generation.into(),
         sequence,
         cpu_capacity: 2.0,
+        memory_capacity_bytes: None,
+        memory_available_bytes: None,
         active_agent_loops: 0,
         active_runs: 0,
         max_runs: 2,
@@ -121,7 +123,7 @@ async fn initial_report_gates_calls_and_scheduling_until_complete() {
         .unwrap();
     let views = hub.views().await;
     assert!(!views[0].snapshot.as_ref().unwrap().ready);
-    assert!(select_node(&views, ExecutionKind::Agent, None, now_ms()).is_none());
+    assert!(select_node(&views, ExecutionKind::Agent, None, now_ms(), None).is_none());
     let reply = hub
         .call(
             "node-a",
@@ -138,7 +140,7 @@ async fn initial_report_gates_calls_and_scheduling_until_complete() {
     assert!(hub.mark_index_synced("node-a", "g1").await);
     let views = hub.views().await;
     assert!(views[0].snapshot.as_ref().unwrap().ready);
-    assert!(select_node(&views, ExecutionKind::Agent, None, now_ms()).is_some());
+    assert!(select_node(&views, ExecutionKind::Agent, None, now_ms(), None).is_some());
 }
 
 #[tokio::test]

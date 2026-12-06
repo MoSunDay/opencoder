@@ -380,6 +380,11 @@ impl NodeService for Host {
             .sequence
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
+        // A failed probe leaves the previous (possibly `None`) values in place.
+        if let Some((capacity, available)) = opencoder_node::fleet::memory::probe() {
+            snapshot.memory_capacity_bytes = Some(capacity);
+            snapshot.memory_available_bytes = Some(available);
+        }
         snapshot
     }
     fn changes(&self) -> tokio::sync::watch::Receiver<u64> {

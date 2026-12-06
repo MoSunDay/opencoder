@@ -47,7 +47,7 @@ Commit: 252dbae7765eff92e864d0ab05fe85cb572e7d14
 | H3 | `api/scheduler_metrics.rs:132-170` | `/metrics` 与 `/api/metrics/scheduler` 每次抓取重算全量快照：`list_schedules` + **每条定义**一次 `last_schedule_run`（N+1）+ `fleet.index` + `hub.views` + 准入快照 + 活跃执行计数 | 抓取频率 × 定义数线性放大；抓取间隔接近调度扫描周期（15s）时两者会叠加 |
 | H4 | `ontology_catalog/sync.rs:26`、`31-65`；`scheduler.rs:40`、`42-92`；`transport/reconcile.rs:17`、`22`、`38` | 空闲 CPU 三个来源：能力目录同步 30s（连续 memo 命中 120s→240s→300s 封顶，变更通知立即回 30s，10 分钟强制 heal）；调度扫描 15s 且逐定义查询；预留对账 60s、单页最多 10000 行 | 实测空闲 0%，即当前在噪声以下；定义数或 Pending 行数上千后才可见 |
 | H5 | `api/stream.rs:66-157`（原每观看者轮询，**已修复**；共享轮询见 `api/stream/fanout.rs:138`、`180`） | 原实现每个观看者独立向节点发 RPC 轮询，本地队列排空后 300ms 起、连续空页退到 1s；现按「流 + 轮询游标」分组，组内一个轮询器取页后广播，观看者各自保留首页、游标与帧/关闭语义 | 修复前观看者数 × 轮询频率 = 节点侧 RPC 速率，同实例多观看者重复拉同一页；修复后同组每轮 1 次，节奏（300ms 首轮 / 1s 空闲上限）不变 |
-| H6 | `api/process_metrics.rs`（**已补**）；`crates/core/src/fleet/protocol.rs:176-191`；`crates/core/src/fleet/scheduling.rs:4-74` | 可观测性缺口：此前无进程 CPU/RSS 序列；心跳快照只有 `cpu_capacity`，无内存字段；调度负载只按 CPU 容量归一 | 内存受限的节点在调度眼里与内存空闲的节点等价；Server 自身只有外部 `ps` 可看，抓取方拿不到 |
+| H6 | `api/process_metrics.rs`（**已补**）；`crates/core/src/fleet/protocol.rs`、`crates/node/src/fleet/memory.rs`（**已补**内存字段与探测）；`crates/core/src/fleet/scheduling.rs`（**已改为**内存感知选点） | 可观测性缺口：此前无进程 CPU/RSS 序列；心跳快照只有 `cpu_capacity`，无内存字段；调度负载只按 CPU 容量归一 | 内存受限的节点此前在调度眼里与内存空闲的节点等价（现按 CPU 0.7 / 内存 0.3 加权负载选点，并以「可用内存 < 定义预估」硬性排除）；Server 自身此前只有外部 `ps` 可看（`/metrics` 已补进程序列） |
 | H7 | `deploy/systemd/opencoder-server.service` | 部署缺口：此前无 `LimitNOFILE`（**已补** `1048576`，与节点单元对齐）；`MemoryMax` / `CPUQuota` 未设 | 默认 1024 软限在大舰队 + 每请求一条连接下可触及；无 cgroup 上限意味着异常缓冲会与同机其他单元抢内存 |
 
 ## 风险分级
@@ -63,7 +63,7 @@ P3 = 需要协议、数据模型或转发路径改造，随大版本规划。已
 | P2 | H3 抓取重算全量快照 | 未修：定义数 ≤ 数百时开销可忽略；定义上千或抓取间隔 <15s 时需要缓存/合并 |
 | P3 | H2 代理整体缓冲 | 已修复（本次）：请求/响应体改为 64 KiB 分块流式转发并逐块计数；48 MiB `Content-Length` 预检保留，未声明长度的传输越过上限即中止；`status()` 需整体解析 JSON，仍在 16 MiB 内收集 |
 | P3 | H5 SSE 每观看者轮询 | 已修复（本次）：按「流 + 轮询游标」分组共享单轮询并广播（`api/stream/fanout.rs`），末位观看者离开即停轮询；每观看者仍自取首页，落后观看者按有界队列脱离并以 `reconnect` 续接 |
-| P3 | H6 心跳无内存字段 / 调度不看内存 | 未修：需协议版本递增与兼容降级 |
+| P3 | H6 心跳无内存字段 / 调度不看内存 | 已修复（本次）：`PROTOCOL_VERSION` 10→11，心跳快照新增可选 `memory_capacity_bytes` / `memory_available_bytes`（节点按 cgroup 限额、否则宿主 procfs 探测，失败保持 `None`），旧节点缺省 `None` 不参与内存约束；选点改为 CPU 0.7 / 内存 0.3 加权负载，定义可声明 `memory_estimate_bytes` 作为硬性约束 |
 | P3 | H4 空闲周期任务 | 已修复（本次）：能力目录同步在连续 memo 命中后按 120s→240s→300s 退避，任何变更通知立即恢复 30s，600s 强制 heal 窗口不变；调度扫描与预留对账节奏未改 |
 
 ## 容量与监控建议
@@ -108,9 +108,11 @@ P3 = 需要协议、数据模型或转发路径改造，随大版本规划。已
 1. **代理流式转发**（H2，**已修复**）：请求/响应体改为 64 KiB 分块转发并逐块累计计数（纯函数 `counted` + 流适配器 `capped_chunks`），保留 48 MiB 作为
    `Content-Length` 预检上限（声明长度超限在转发前拒绝，保护后端不被无限响应拖死）；未声明长度的传输在越过上限的那一块中止（请求侧映射为 400、响应侧关闭连接而非静默截断）。
    单个并发下载的瞬时占用从 48 MiB 降为传输窗口：hyper 自适应读缓冲（策略上限 417 KiB）+ 最多 16 个 64 KiB 待写块，约 1–2 MiB 量级；`status()` 因需整体解析 JSON 仍按 16 MiB 收集。
-2. **节点内存上报 + 内存感知调度**（H6）：`NodeSnapshot` 增加 `memory_capacity_bytes` / `memory_available_bytes`，
-   协议版本递增；旧节点缺省 `None` → 不参与内存约束而不是判为 0（否则会被当成最空闲）。
-   建议负载权重 CPU 0.7 / 内存 0.3，并把「可用内存 < 定义预估」作为硬性 `eligible` 条件。
+2. **节点内存上报 + 内存感知调度**（H6，**已修复**）：`NodeSnapshot` 增加 `memory_capacity_bytes` / `memory_available_bytes`
+   （协议版本 10→11）；节点每次上报前按 cgroup v2/v1 限额、否则宿主 `/proc/meminfo` 探测（纯解析 + 探测见
+   `crates/node/src/fleet/memory.rs`），失败保持 `None`。旧节点缺省 `None` → 不参与内存约束而不是判为 0；负载权重
+   CPU 0.7 / 内存 0.3，未上报内存的节点仅按 CPU 负载比较；定义声明 `memory_estimate_bytes` 时「可用内存 < 定义预估」
+   为硬性 `eligible` 条件（指定节点不足同样不受理、不改派）。
 3. **SSE 扇出批处理**（H5，**已修复**）：同一实例 + 游标的多个观看者共享一次轮询页（单飞 + 广播），轮询次数从
    观看者数降到 1；分组键是 `(StreamKey, 游标)`——流标识加轮询器当前游标，页推进即改键，落到别组游标即合并，
    观看者只在游标完全一致时入组，因此不丢不重；300ms 首轮与 1s 空闲上限的节奏不变量保持不变。

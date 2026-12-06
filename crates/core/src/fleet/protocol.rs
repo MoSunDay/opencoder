@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 // Versioned fleet transport with immutable execution configuration.
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;
 pub const HEARTBEAT_MS: u64 = 5_000;
 pub const STALE_MS: i64 = 20_000;
 pub const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
@@ -182,6 +182,11 @@ pub struct NodeSnapshot {
     pub generation: String,
     pub sequence: u64,
     pub cpu_capacity: f64,
+    /// `None` = unknown (older node, failed probe): it never means zero.
+    #[serde(default)]
+    pub memory_capacity_bytes: Option<u64>,
+    #[serde(default)]
+    pub memory_available_bytes: Option<u64>,
     pub active_agent_loops: u64,
     pub active_runs: u64,
     pub max_runs: u64,

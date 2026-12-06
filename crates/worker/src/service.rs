@@ -19,7 +19,7 @@ impl NodeService for Worker {
                     .map(|e| format!("{e:#}"))
             })
             .or_else(|| self.admission_error());
-        NodeSnapshot {
+        let mut snapshot = NodeSnapshot {
             pending_runs: self
                 .inner
                 .pending_runs
@@ -28,12 +28,20 @@ impl NodeService for Worker {
             generation: self.inner.generation.clone(),
             sequence: self.next_sequence(),
             cpu_capacity: self.inner.cpu,
+            memory_capacity_bytes: None,
+            memory_available_bytes: None,
             active_agent_loops: opencoder_session::loop_registry::active_ids().len() as u64,
             active_runs: self.active_runs() as u64,
             max_runs: self.inner.scheduling.get().max_runs as u64,
             ready: error.is_none(),
             resource_error: error,
+        };
+        // A failed probe keeps both fields `None`: unknown, never zero.
+        if let Some((capacity, available)) = opencoder_node::fleet::memory::probe() {
+            snapshot.memory_capacity_bytes = Some(capacity);
+            snapshot.memory_available_bytes = Some(available);
         }
+        snapshot
     }
     fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
         opencoder_session::loop_registry::subscribe()
@@ -60,6 +68,43 @@ mod tests {
     use opencoder_store::SessionMeta;
     use std::collections::HashSet;
     use std::sync::Arc;
+
+    #[tokio::test]
+    async fn heartbeat_snapshot_carries_the_probed_memory_pair() {
+        let root = tempfile::tempdir().unwrap();
+        let _scope = opencoder_core::config::scoped_config_home(root.path().join("home"));
+        let workdir = root.path().join("work");
+        std::fs::create_dir_all(&workdir).unwrap();
+        let worker = Worker::open(
+            WorkerOptions {
+                name: "memory-heartbeat".into(),
+                workdir,
+                data_dir: root.path().join("node"),
+                workflow_root: None,
+                max_runs: Some(1),
+                dag: false,
+            },
+            Some(Arc::new(MockChatClient::new())),
+        )
+        .await
+        .unwrap();
+        // Whatever the host probe yields reaches the heartbeat: capacity is
+        // reported verbatim, availability only checked for presence and
+        // bounds (it moves with host activity). Without a usable source both
+        // fields stay unknown, never zero.
+        let probed = opencoder_node::fleet::memory::probe();
+        let snapshot = worker.snapshot();
+        assert_eq!(
+            snapshot.memory_capacity_bytes,
+            probed.map(|(capacity, _)| capacity)
+        );
+        assert_eq!(snapshot.memory_available_bytes.is_some(), probed.is_some());
+        assert!(snapshot
+            .memory_available_bytes
+            .zip(snapshot.memory_capacity_bytes)
+            .is_none_or(|(available, capacity)| capacity > 0 && available <= capacity));
+        worker.shutdown().await.unwrap();
+    }
 
     #[tokio::test]
     async fn node_inventory_reads_more_than_500_sessions_with_activity_cursors() {

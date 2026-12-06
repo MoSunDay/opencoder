@@ -61,7 +61,7 @@ Commit: 37ee51ce6274e0ade8eb9fc8a34da1a1b7e7aa57
 - 根 Brain 和托管子执行的节点必须支持 `brain_scheduler_v7`、`brain_contracts_v1`；采用 `execution_io_version: 1` 的新运行另须支持 `execution_io_v1`，DAG 另须满足容器与动态能力要求。IO 版本在根请求受理时固定，普通子执行与嵌套 Brain 继承该版本；缺少标记的历史运行沿用原协议和节点要求，不发送 `execution_artifacts` 等新字段，也不生成 `source: artifacts` 绑定。
 - 启用 IO writer 前，先发布兼容 reader 的过渡版本作为回滚基线。发布包与全部二进制声明相同的 IO reader/writer 版本；writer 发布检查当前 Server 的读取能力，回滚检查所有保留 Runtime 可能生成的协议。旧 Runtime 继续保留原执行归属；不能把新产物引用删改为普通输出来迁就旧 Server。
 - 根 Brain 还要求 `brain_context_budget_v1`，探测必须携带实际请求，由候选节点按有效模型配置检查容量，受理时再次校验。先升级具备该能力的执行节点，再启用要求该能力的 Server；不向旧节点发送无法检查容量的根计划。
-- 先筛选准入允许、在线、心跳有效、已就绪且支持执行类型的节点，能力探测不通过时排除该节点；显式指定节点时，不能改派其他节点。有空闲名额时，优先选择 `(active_agent_loops + reserved_loops) / cpu_capacity` 最小的节点；相同负载优先 CPU 容量较大的节点，再按节点 ID 排序。预留数量参与选点，防止并发受理重复占用名额。
+- 先筛选准入允许、在线、心跳有效、已就绪且支持执行类型的节点，能力探测不通过时排除该节点；定义声明 `memory_estimate_bytes` 且节点上报 `memory_available_bytes` 低于该值时排除（节点或定义缺省则不参与内存约束，不按 0 处理）。显式指定节点时，不能改派其他节点，内存不足同样不受理。有空闲名额时，优先选择加权负载最小的节点：CPU 负载 `(active_agent_loops + reserved_loops) / cpu_capacity` 权重 0.7，内存负载 `1 - memory_available_bytes / memory_capacity_bytes` 权重 0.3，节点未上报内存时仅按 CPU 负载比较；相同负载优先 CPU 容量较大的节点，再按节点 ID 排序。预留数量参与选点，防止并发受理重复占用名额。加权策略与硬性内存约束为用户于 2026-12-06 批准的资源评审建议（[H6](../agents/platform/server/resource-profile.md)），节点侧探测见 [memory.rs](../crates/node/src/fleet/memory.rs)。
 - 无空闲名额时，可以选择 `pending_runs + reserved_loops` 最小的就绪节点持久化排队，同值按节点 ID 排序；没有兼容就绪节点则返回不可用。已受理不代表已开始执行。
 - 根请求显式指定物理 `node_id` 时，普通子执行沿用冻结请求的该约束；未指定时由统一调度器分别选点，可位于不同节点。共享 workspace 计划则由 Server 将根节点作为子执行的固定归属；其他计划不能把选中的根节点或逻辑 `node_id` 当作显式约束。嵌套 Brain 必须跟随父 Brain 所属节点；一次 DAG 的全部步骤始终由同一个执行节点负责。
 - 派发一经固定，重试和恢复复用原执行 ID、定义与节点归属，不能因回执超时另选机器重复创建执行。重放子执行时先读取原 Assignment，直接复用完整 Create 请求，不重新解析绑定或补写新版本字段；只有 claim 尚无 Assignment 的根请求，按原指纹核对已有协议版本的完整请求，不修改 claim，也不按当前 Server 的默认值覆盖原协议。
@@ -87,7 +87,7 @@ Commit: 37ee51ce6274e0ade8eb9fc8a34da1a1b7e7aa57
 
 ## 实现依据与变更验收
 
-代码入口：[决策校验](../crates/brain/src/layered/decide.rs)、[终态与控制](../crates/brain/src/layered/terminal.rs)、[输入与输出约定](../crates/brain/src/contracts.rs)、[派发适配](../crates/control/src/api/brain_runs/v4/gateway.rs)、[节点选择](../crates/core/src/fleet/scheduling.rs)、[决策持久化](../crates/worker/src/brain/v4/run.rs)、[纠错预算](../crates/worker/src/brain/v4/correction.rs)。
+代码入口：[决策校验](../crates/brain/src/layered/decide.rs)、[终态与控制](../crates/brain/src/layered/terminal.rs)、[输入与输出约定](../crates/brain/src/contracts.rs)、[派发适配](../crates/control/src/api/brain_runs/v4/gateway.rs)、[节点选择](../crates/core/src/fleet/scheduling.rs)、[节点内存探测](../crates/node/src/fleet/memory.rs)、[决策持久化](../crates/worker/src/brain/v4/run.rs)、[纠错预算](../crates/worker/src/brain/v4/correction.rs)。
 
 修改相关实现时，测试必须覆盖受影响的规则；现有行为用例入口：
 
@@ -100,5 +100,6 @@ Commit: 37ee51ce6274e0ade8eb9fc8a34da1a1b7e7aa57
 | 开发、测试、整改与版本传递 | [brain_closed_loop.rs](../crates/worker/tests/brain_closed_loop.rs) |
 | 嵌套计划及父子终态 | [brain_nested.rs](../crates/worker/tests/brain_nested.rs) |
 | Server 重启与离线决策恢复 | [brain_server_restart.rs](../crates/worker/tests/brain_server_restart.rs) |
+| 节点选点：加权负载、未知内存与硬性内存约束 | [scheduling.rs](../crates/core/src/fleet/scheduling.rs)、[memory.rs](../crates/node/src/fleet/memory.rs)、[node_memory_snapshot.rs](../crates/control/tests/node_memory_snapshot.rs) |
 
 调度策略变更须明确记录用户决定，并同步修改本规则、实现、测试、运行协议和相关仓库记忆。实现验收遵守 [规则 01](01-mandatory-tests.md)、[规则 02](02-regression-gate.md)；涉及 DAG 或界面时同时遵守 [规则 04](04-dag-execution-contract.md)、[规则 05](05-ui-acceptance.md)。

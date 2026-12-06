@@ -99,7 +99,15 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。细节以代码为准；历史
   [login.jsx](../../../crates/web/spa/src/login.jsx)、`main.jsx` — 登录与身份确认挂载
 - [chat.jsx](../../../crates/web/spa/src/chat.jsx)、`chat/`、
   [chat/conversationInput.jsx](../../../crates/web/spa/src/chat/conversationInput.jsx) — 会话页（`ChatPanel`）
-  与共享输入组件
+  与共享输入组件；会话门控对齐 TUI：运行中裸模式切换拒绝（草稿保留、含 live 子代理）、运行中 Enter 直走
+  steer、忙时 `/compact` 拒绝、清空上下文 5s 武装确认（Esc 回撤原样退草稿，到期点火携带裸命令），队列入口
+  「排队」按钮 + Tab 热键。模块拆分：[chat/sessionGates.js](../../../crates/web/spa/src/chat/sessionGates.js)
+  纯函数门控（`control_cmd.rs`/`key_handler.rs`/`clear_confirm.rs`/`worker.rs` 对位）、
+  [chat/useClearConfirm.js](../../../crates/web/spa/src/chat/useClearConfirm.js) 武装窗口 hook、
+  [chat/ClearConfirmBar.jsx](../../../crates/web/spa/src/chat/ClearConfirmBar.jsx) 倒计时横幅、
+  [chat/useSessionCommands.js](../../../crates/web/spa/src/chat/useSessionCommands.js) 命令车道（直接切换门控、
+  `@` 菜单、`/compact` 忙拒）、[chat/ChatDialogs.jsx](../../../crates/web/spa/src/chat/ChatDialogs.jsx) 弹窗层（见
+  [changelog](../../../features/changelog/2026-12-06/web-session-gates-and-queue-parity.md)）
 - [nav.js](../../../crates/web/spa/src/nav.js)、
   [shell/brandNav.jsx](../../../crates/web/spa/src/shell/brandNav.jsx)、
   [shell/categoryTabs.jsx](../../../crates/web/spa/src/shell/categoryTabs.jsx) — 平台导航分类；头部品牌菜单
@@ -128,8 +136,9 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。细节以代码为准；历史
   [project/](../../../scripts/acceptance/project/README.md)、
   [brain/ui/](../../../scripts/acceptance/brain/ui/history.js)、
   [conversations](../../../scripts/acceptance/conversations/README.md)（会话 e2e：`browser.js` 身份 / 工具 /
-  续聊；`transcript.js` 转录渲染对齐 TUI——阶梯、模型切换、Compaction，真实浏览器 + 脚本化回环 LLM，
-  页面范围 `ui/scope.js` 的 `chat-transcript`）
+  续聊；`transcript.js` 转录渲染对齐 TUI——阶梯、模型切换、Compaction；`gates.js` 会话门控对齐——忙时裸切换
+  拒绝、空闲清空拒绝、武装 5s 自动折叠；真实浏览器 + 脚本化回环 LLM，页面范围 `ui/scope.js` 的
+  `chat-transcript` 与 `chat-gates`）
 
 ## 相关
 

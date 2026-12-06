@@ -4,7 +4,9 @@
 //   GET /api/agents cards, non-primary cards never listed);
 //   picking an agent with an idle session POSTs /api/sessions/:id/agent,
 //   with no session it stages onto creation (`agent` field), and while a
-//   drain runs it travels as the `/agent <name>` TEXT head via /prompt steer;
+//   drain runs the DIRECT pick is refused (worker.rs::gate_switch parity —
+//   never queued, the typed @token stays for an idle retry; the textual
+//   `/agent <name>` path shares the same bare-switch refusal via send);
 //   the `/agent` command entry only completes the token (manual name mode).
 import '../test/setup-dom.js';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -119,7 +121,7 @@ describe('agent pick', () => {
     expect(apiPost.mock.calls.filter(([p]) => p.endsWith('/agent'))).toHaveLength(0);
   });
 
-  it('steers a running drain with the /agent <name> text head', async () => {
+  it('refuses the pick while a drain runs and keeps the typed @token', async () => {
     const { container } = render(<ChatPanel />);
     await pick('n1');
     fireEvent.click(await screen.findByText('已有会话'));
@@ -134,9 +136,12 @@ describe('agent pick', () => {
 
     await type(container, '@wr');
     clickRow(container, '@writer');
+    // Direct switch gate (switchGate: busy → skip): no POST at all, and the
+    // @token is stripped nowhere — the idle retry needs no retyping.
     await waitFor(() => expect(apiPost).toHaveBeenLastCalledWith('/api/sessions/s1/prompt',
-      { prompt: '/agent writer', delivery: 'steer', input_id: expect.stringMatching(/^input-/) }));
-    expect(container.querySelector('textarea.ant-sender-input').value).toBe('');
+      { prompt: '第一条', delivery: 'steer', input_id: expect.stringMatching(/^input-/) }));
+    expect(container.querySelector('textarea.ant-sender-input').value).toBe('@wr');
+    expect(apiPost.mock.calls.filter(([p]) => p.endsWith('/agent'))).toHaveLength(0);
   });
 });
 

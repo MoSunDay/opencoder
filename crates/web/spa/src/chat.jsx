@@ -10,11 +10,24 @@ import { EditButton } from './ui/permissions.jsx';
 // is required before creating or sending.
 // This panel is the console's chat entry (nav label「Agent」, page key `chat`).
 import { ConversationInput } from './chat/conversationInput.jsx';
+import { ChatDialogs } from './chat/ChatDialogs.jsx';
+import { ClearConfirmBar } from './chat/ClearConfirmBar.jsx';
+import { useClearConfirm } from './chat/useClearConfirm.js';
+import {
+  CLEAR_MODE_FLASH,
+  MODE_BUSY_FLASH,
+  clearGate,
+  clearRefusalText,
+  enterDecision,
+  headRest,
+  liveSubagentCount,
+} from './chat/sessionGates.js';
+import { useSessionCommands } from './chat/useSessionCommands.js';
 import { useCanEdit } from './ui/permissions.jsx';
-import { Alert, Button, Input, Modal, Segmented, Select, Space, Spin, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Segmented, Select, Spin, Tag, Tooltip, Typography } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalStorage } from 'usehooks-ts';
-import { apiDel, apiGet, apiPost } from './api.js';
+import { apiGet, apiPost } from './api.js';
 import { canUseNode, newId } from './fleet/model.js';
 import { useNodes } from './fleet/useNodes.js';
 import { subagentTasksOf, useTranscriptStream } from './chat/useTranscriptStream.js';
@@ -24,10 +37,8 @@ import { StreamingSay, TurnLiveRegion } from './stepsBlock.jsx';
 import { DialogSidebar } from './chatSidebar.jsx';
 import { postSessionInput } from './chat/inputAttempt.js';
 import { QueuePanel } from './queuePanel.jsx';
-import { QuestionModal } from './questionModal.jsx';
-import { ModelModal } from './modelModal.jsx';
-import { commandsForInput, replaceToken, stripLastToken } from './commandMenu.js';
-import { BUILTIN_AGENT_HEADS, mergeBuiltinPrimaryAgentCards } from './agents/builtins.js';
+import { commandsForInput } from './commandMenu.js';
+import { mergeBuiltinPrimaryAgentCards } from './agents/builtins.js';
 import { parseEnvs } from './harness/fields.jsx';
 import { err, ok, warn } from './notice.js';
 import { MONO_VAR } from './ui/mono.js';
@@ -99,6 +110,12 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
 
   const selectionRef = useRef({ node: nodeSel, kind: modeKind, dialog: dialogSel });
   selectionRef.current = { node: nodeSel, kind: modeKind, dialog: dialogSel };
+
+  // Fire-time gate snapshot (busy + agent) — the armed clear-confirm can
+  // outlive the render that armed it, and its expiry callback must re-check
+  // the admission gate against the CURRENT session state, not the armed one.
+  const gateStateRef = useRef({ busy: false, agent: 'act' });
+  gateStateRef.current = { busy, agent: sessionAgent };
 
   useEffect(() => {
     aliveRef.current = true;
@@ -259,30 +276,23 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       : [])]);
   };
 
-  const send = async (rawPrompt, delivery) => {
-    const prompt = (typeof rawPrompt === 'string' && rawPrompt.trim()) || input.trim();
-    if (!prompt || sendingRef.current) {
-      return;
-    }
-    if (!nodeReady) {
-      onNotice?.(warn(nodeSel ? '所选节点当前不可执行，请选择可用节点' : '请先选择执行节点'));
-      return;
-    }
-    // Agent 模式的执行目标必须落在一张配置的注册卡上：内置角色不是该泳道
-    // 的可选目标，配置为空时给出去配置的指引，而不是静默回落到内置 act。
-    if (modeKind === 'agent' && !registeredAgents.some((agent) => agent.name === sessionAgent)) {
-      onNotice?.(warn(registeredAgents.length ? '请先选择执行 Agent' : 'Agent 配置中还没有可用的 Agent，请先在「Agent 配置」页创建'));
-      return;
-    }
+  /// The one dispatch lane: busy POSTs onto the live session (steer/queue
+  /// ride the OPEN stream — never restart it), idle opens a fresh run via
+  /// sendSession. The clear-confirm fire path calls this DIRECTLY so a fire
+  /// can never re-arm.
+  const dispatchSubmit = async (prompt, delivery, keepDraft) => {
     if (busy && dialogSel) {
       // A drain is already streaming: admit the prompt on the live session —
       // the runner takes it at the next boundary and the OPEN stream carries
       // the queue/steer echo. Never restart the stream here (startStream
-      // resets the transcript, wiping the run in progress).
+      // resets the transcript, wiping the run in progress). The queue fold
+      // re-reads its endpoints right after a successful POST so the new row
+      // shows up without waiting for its own poll.
       setInput('');
       try {
         await postSessionInput(apiPost, inputAttempt, dialogSel,
           { prompt, delivery: delivery === 'queue' ? 'queue' : 'steer' });
+        setQueueVersion((v) => v + 1);
       } catch (e) {
         if (onNotice) {
           onNotice(err('发送失败: ' + ((e && e.message) || '')));
@@ -298,7 +308,10 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       return;
     }
     sendingRef.current = true;
-    setInput('');
+    // keepDraft: the clear-confirm expiry fires WITHOUT merging composer
+    // text (TUI app_loop_confirm.rs fires command_text of the armed rest
+    // only) — whatever was typed during the window stays in the composer.
+    setInput(keepDraft || '');
     setBusy(true);
     setConnecting(true);
     try {
@@ -310,6 +323,124 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       setInput(prompt);
       setStream((s) => ({ ...s, status: 'error', error: (e && e.message) || '发送失败' }));
     } finally { sendingRef.current = false; }
+  };
+
+  /// Fire of the armed clear-context confirm (manual Enter / 确认 button /
+  /// window expiry). The admission gate is RE-CHECKED here: a guard armed
+  /// while idle can meet a later turn or a mode change (TUI
+  /// fire_clear_confirm / fire_clear_confirm_now parity). A refusal flashes
+  /// and puts the merged command text back into the composer (the TUI pushes
+  /// it to history for ↑ recall — nothing is lost either way). `keepDraft`
+  /// carries composer text typed during the window on the expiry path, where
+  /// the TUI fires the armed rest WITHOUT merging and keeps the draft.
+  // Deliberately NOT memoized: the hook stores onFire in a ref refreshed on
+  // every render, so each fire must capture the CURRENT dispatchSubmit — a
+  // memoized closure would drive the lane of the render that armed (a
+  // dialog opened afterwards would ride the creation lane instead of /prompt).
+  const fireClearCommand = (text, keepDraft) => {
+    const gate = clearGate(gateStateRef.current);
+    if (gate !== 'arm') {
+      onNotice?.(warn(clearRefusalText(gate)));
+      setInput(text);
+      return;
+    }
+    dispatchSubmit(text, 'steer', keepDraft);
+  };
+
+  /// Live subagent 🤖 blocks — the web `subagents_running` feeding
+  /// switchGate (a direct switch refuses while a child drains, TUI
+  /// worker.rs::gate_switch parity) and the Tab queue hotkey.
+  const liveSubagents = liveSubagentCount(stream.turns);
+
+  const {
+    armed: armedClear, remaining: clearRemaining, arm: armClear, cancel: cancelClear, fireEarly: fireClearEarly,
+  } = useClearConfirm({
+    // Expiry path: the TUI fires the armed rest WITHOUT merging composer
+    // text (app_loop_confirm.rs::confirm_tick → fire_clear_confirm), so the
+    // typed draft travels along as keepDraft and stays in the composer.
+    onFire: (text) => fireClearCommand(text, input),
+  });
+
+  /// Esc during the armed window: 回撤 — drop the arm and restore the
+  /// swallowed draft verbatim (clear_confirm.rs intercept Cancel).
+  const cancelArmClear = () => {
+    const draft = cancelClear();
+    setInput(draft == null ? '' : draft);
+  };
+
+  /// Composer key routes (ConversationInput calls this BEFORE its own
+  /// handling; preventDefault marks the key handled and skips everything
+  /// else):
+  ///   Esc  cancels an armed clear-confirm (no armed guard → inert);
+  ///   Tab  queues the draft while a run or a live subagent holds the
+  ///        session (TUI Tab parity), else keeps browser focus movement;
+  ///   Enter steers while a drain runs (key_handler.rs running path —
+  ///        every non-blocked text admits verbatim; the block/arm/refuse
+  ///        decisions live in send()'s enterDecision table). Sender's own
+  ///        triggerSend refuses submit while `loading`, so the busy lane
+  ///        must be routed here — Shift+Enter keeps its newline, IME
+  ///        composition never dispatches.
+  const composerKeyDown = (event) => {
+    if (event.key === 'Escape' && armedClear) {
+      event.preventDefault();
+      cancelArmClear();
+      return;
+    }
+    if (event.key === 'Tab' && (busy || liveSubagents > 0) && input.trim()) {
+      event.preventDefault();
+      send(input, 'queue');
+      return;
+    }
+    if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
+        && !event.nativeEvent.isComposing && busy && input.trim()) {
+      event.preventDefault();
+      send(input, 'steer');
+    }
+  };
+
+  const send = async (rawPrompt, delivery) => {
+    const prompt = (typeof rawPrompt === 'string' && rawPrompt.trim()) || input.trim();
+    // Armed countdown: Enter fires early — the composer text merges into the
+    // compound rest first (a re-typed clear command supersedes), exactly the
+    // TUI armed-guard intercept. A blank composer fires what was armed, bare.
+    if (armedClear && !sendingRef.current) {
+      fireClearEarly(prompt);
+      return;
+    }
+    if (!prompt || sendingRef.current) {
+      return;
+    }
+    if (!nodeReady) {
+      onNotice?.(warn(nodeSel ? '所选节点当前不可执行，请选择可用节点' : '请先选择执行节点'));
+      return;
+    }
+    // Agent 模式的执行目标必须落在一张配置的注册卡上：内置角色不是该泳道
+    // 的可选目标，配置为空时给出去配置的指引，而不是静默回落到内置 act。
+    if (modeKind === 'agent' && !registeredAgents.some((agent) => agent.name === sessionAgent)) {
+      onNotice?.(warn(registeredAgents.length ? '请先选择执行 Agent' : 'Agent 配置中还没有可用的 Agent，请先在「Agent 配置」页创建'));
+      return;
+    }
+    // Session gates (key_handler.rs running path + clear_confirm.rs gate):
+    // a bare mode switch while busy is refused with the draft preserved; the
+    // clear-context text arms only for an idle plan session and refuses for
+    // an idle non-plan one; while BUSY it steers verbatim (the runner applies
+    // the fold at its consumption point — submission and effect are separate).
+    const decision = enterDecision({ text: prompt, busy, agent: sessionAgent });
+    if (decision === 'block') {
+      onNotice?.(warn(MODE_BUSY_FLASH));
+      return;
+    }
+    if (decision === 'clear-refuse') {
+      onNotice?.(warn(CLEAR_MODE_FLASH));
+      return;
+    }
+    if (decision === 'clear-arm') {
+      const head = headRest(prompt);
+      armClear(head ? head.rest : null, prompt);
+      setInput('');
+      return;
+    }
+    dispatchSubmit(prompt, delivery);
   };
 
   // done/error → a terminal frame always stops the stream: release the
@@ -337,12 +468,6 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     const el = transcriptScrollRef.current;
     if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 80) el.scrollTop = el.scrollHeight;
   }, [stream.pendingSay, stream.turns]);
-
-  const interrupt = async () => {
-    if (!dialogSel) return;
-    try { await apiPost('/api/sessions/' + encodeURIComponent(dialogSel) + '/interrupt'); }
-    catch (e) { onNotice?.(err('中断失败: ' + e.message)); }
-  };
 
   const openDialog = async (sid) => {
     if (busy) return;
@@ -395,202 +520,21 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     }
   };
 
-  /// Session commands are relayed to the selected conversation owner. agent/
-  /// agentpick (@name)/compact open a drain-facing POST; the picker kinds
-  /// just open their modal; 'text' kinds ride the normal prompt path.
-  const execCommand = async (entry) => {
-    const kind = entry && entry.kind;
-    const sid = dialogSel;
-    const current = () => aliveRef.current && selectionRef.current.node === nodeSel
-      && selectionRef.current.kind === modeKind && selectionRef.current.dialog === sid;
-    if (kind === 'agent' || kind === 'agentpick') {
-      const next = String((entry && entry.value) || '');
-      if (!next) {
-        return;
-      }
-      // Busy control heads are TEXT prompts for the runner: applied at the
-      // next turn boundary while a drain runs (control_cmd.rs parity). Only
-      // act/plan own their heads (`/act`, `/plan`); every other target —
-      // configured cards and the builtin command role — rides the generic
-      // `/agent <name>` head. Posted directly — send() would wipe the
-      // composer draft (setInput('')).
-      const headText = BUILTIN_AGENT_HEADS.includes(next) ? '/' + next : '/agent ' + next;
-      if (busy && sid) {
-        try {
-          await postSessionInput(apiPost, inputAttempt, sid, { prompt: headText, delivery: 'steer' });
-        } catch (e) {
-          notice(err('切换 agent 失败: ' + ((e && e.message) || '')));
-        }
-        return;
-      }
-      if (!sid) {
-        // No session yet: stage the agent locally — it rides creation
-        // (POST /api/sessions `agent`) with the next prompt.
-        setSessionAgent(next);
-        return;
-      }
-      try {
-        await apiPost('/api/sessions/' + encodeURIComponent(sid) + '/agent', { value: next });
-        if (current()) setSessionAgent(next);
-      } catch (e) {
-        notice(err('切换 agent 失败: ' + ((e && e.message) || '')));
-      }
-      return;
-    }
-    if (kind === 'compact') {
-      if (!sid) {
-        notice(warn('先发送一条提示词新建对话'));
-        return;
-      }
-      try {
-        // Same pre-POST snapshot as sendSession: Compaction/TranscriptReset
-        // frames emitted between the POST ack and a late /seq fetch would be
-        // skipped forever.
-        const q = await apiGet('/api/sessions/' + encodeURIComponent(sid) + '/seq');
-        const after = q?.seq || 0;
-        await apiPost('/api/sessions/' + encodeURIComponent(sid) + '/compact');
-        if (!current()) return;
-        setBusy(true);
-        setConnecting(true);
-        await openSessionStream(sid, after); // compaction deltas arrive on the stream
-      } catch (e) {
-        if (!current()) return;
-        setConnecting(false);
-        setBusy(false);
-        notice(err('压缩失败: ' + ((e && e.message) || '')));
-      }
-      return;
-    }
-    if (kind === 'model') {
-      setModelOpen(true);
-      return;
-    }
-    if (kind === 'annotation') {
-      setAnnoOpen(true);
-      return;
-    }
-    if (kind === 'fork') {
-      if (!sid) {
-        notice(warn('先发送一条提示词新建对话'));
-        return;
-      }
-      try {
-        const j = await apiPost('/api/sessions/' + encodeURIComponent(sid) + '/fork');
-        if (j && j.id && current()) {
-          setDialogs((d) => [{
-            session_id: j.id, title: 'fork · ' + sid.slice(0, 12),
-            first_created_at: Date.now(), last_created_at: Date.now(), task_count: null,
-          }].concat(d.filter((x) => x.session_id !== j.id)));
-          await openDialog(j.id);
-        }
-      } catch (e) {
-        notice(err('fork 失败: ' + ((e && e.message) || '')));
-      }
-      return;
-    }
-    // 'text' (and anything unknown): the runner consumes it as a prompt.
-    send(entry.cmd, 'steer');
-  };
+  // The command lane (execCommand / switchAgent / pickCommand / annotation /
+  // delete / interrupt) lives in chat/useSessionCommands.js and reaches the
+  // gates through busy + liveSubagents. execText is the gated send below —
+  // 'text' catalog entries therefore obey the same enterDecision table as a
+  // typed submission.
+  const {
+    interrupt, execCommand, switchAgent, pickCommand, setAnnotation, deleteDialog, deleteAllDialogs,
+  } = useSessionCommands({
+    dialogSel, nodeSel, modeKind, busy, liveSubagents,
+    selectionRef, aliveRef, dialogs, notice,
+    setInput, setSessionAgent, setModelOpen, setAnnoOpen, setDialogSel, setDialogs,
+    setBusy, setConnecting, resetTranscript, loadDialogs, openDialog: (...a) => openDialog(...a), openSessionStream,
+    execText: (...args) => send(...args),
+  });
 
-  const switchAgent = (value) => {
-    execCommand({ kind: 'agent', cmd: '/' + value, value });
-  };
-
-  /// Sidebar hover 删除 → confirm → DELETE /api/sessions/:id. The server
-  /// cascades messages/events/inputs and cancels any running drain, so no
-  /// client-side interrupt is needed before the call.
-  const deleteDialog = (sid) => {
-    if (!sid) {
-      return;
-    }
-    Modal.confirm({
-      title: '删除会话',
-      content: '删除后该会话的消息、事件与队列输入将一并清除。',
-      okText: '删除',
-      okButtonProps: { danger: true },
-      cancelText: '取消',
-      onOk: async () => {
-        try {
-          await apiDel('/api/sessions/' + encodeURIComponent(sid));
-          if (selectionRef.current.kind !== modeKind || selectionRef.current.node !== nodeSel) return;
-          if (sid === selectionRef.current.dialog) {
-            resetTranscript();
-            setDialogSel(null);
-          }
-          setDialogs((d) => d.filter((x) => x.session_id !== sid));
-          notice(ok('会话已删除'));
-        } catch (e) {
-          notice(err('删除会话失败: ' + ((e && e.message) || '')));
-        }
-      },
-    });
-  };
-
-  /// Bulk clear-all: DELETE /api/nodes/:id/dialogs removes every TERMINAL
-  /// (done | error | cancelled) dialog of the selected node in one call; the
-  /// server SKIPS sessions whose node task is still pending/running/cancelling
-  /// so running work survives the sweep. Secondary confirm mirrors the
-  /// per-dialog deleteDialog gate.
-  const deleteAllDialogs = () => {
-    if (!nodeSel || !dialogs.length) {
-      return;
-    }
-    Modal.confirm({
-      title: '删除全部会话',
-      content: `将删除当前节点 ${modeKind === 'agent' ? 'Agent' : 'Operator'} 模式的所有已完成会话（消息、事件与队列输入一并清除）；正在运行中的会话会保留。`,
-      okText: '全部删除',
-      okButtonProps: { danger: true },
-      cancelText: '取消',
-      onOk: async () => {
-        try {
-          const j = await apiDel('/api/nodes/' + encodeURIComponent(nodeSel) + '/dialogs?kind=' + encodeURIComponent(modeKind));
-          const skipped = (j && j.skipped) || [];
-          if (selectionRef.current.node !== nodeSel || selectionRef.current.kind !== modeKind) return;
-          if (dialogSel && !skipped.includes(dialogSel)) {
-            resetTranscript();
-            setDialogSel(null);
-          }
-          loadDialogs(nodeSel);
-          const removed = (j && j.removed) || 0;
-          notice(ok(skipped.length
-            ? `已删除 ${removed} 个会话，${skipped.length} 个运行中的会话已保留`
-            : `已删除 ${removed} 个会话`));
-        } catch (e) {
-          notice(err('批量删除会话失败: ' + ((e && e.message) || '')));
-        }
-      },
-    });
-  };
-
-  const setAnnotation = async (text) => {
-    setAnnoOpen(false);
-    if (!dialogSel) {
-      notice(warn('先发送一条提示词新建对话'));
-      return;
-    }
-    try {
-      // AnnotationBody { text: Option<String> } — blank means CLEAR.
-      await apiPost('/api/sessions/' + encodeURIComponent(dialogSel) + '/annotation', { text });
-      notice(ok(text ? '批注已保存' : '批注已清除'));
-    } catch (e) {
-      notice(err('批注保存失败: ' + ((e && e.message) || '')));
-    }
-  };
-
-  /// Menu click: skills and the `/agent` command entry complete the token in
-  /// place; agent picks (`@name`) and everything else wipe the token from the
-  /// composer and execute immediately.
-  const pickCommand = (entry) => {
-    if (!entry) {
-      return;
-    }
-    if (entry.kind === 'skill' || entry.kind === 'agentcmd') {
-      setInput((t) => replaceToken(t, entry));
-      return;
-    }
-    setInput((t) => stripLastToken(t));
-    execCommand(entry);
-  };
 
   // Command completion uses the selected node’s catalog. `@` agent entries
   // follow the mode's selectable set — Agent 模式只列 Agent 配置的注册卡
@@ -711,6 +655,17 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
 
         <QueuePanel sessionId={hasNode ? dialogSel : null} refreshSignal={queueVersion} planActive={sessionAgent === 'plan'} onNotice={notice} />
 
+        {/* Armed clear-context countdown (TUI clear_confirm.rs banner): the
+            composer stays live — Enter / 确认 fire early with the typed text
+            merged, Esc / 取消 restore the swallowed draft. */}
+        {armedClear ? (
+          <ClearConfirmBar
+            remaining={clearRemaining}
+            onConfirm={() => fireClearEarly(input)}
+            onCancel={cancelArmClear}
+          />
+        ) : null}
+
         <div style={{ marginTop: 12, position: 'relative' }}>
           {menuEntries.length > 0 ? (
             <div
@@ -741,6 +696,9 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
                 onChange={setInput}
                 onSubmit={send}
                 onCancel={interrupt}
+                onKeyDown={composerKeyDown}
+                onQueue={(draft) => send((typeof draft === 'string' && draft.trim()) || input, 'queue')}
+                queueHotkey={busy || liveSubagents > 0}
                 loading={busy}
                 disabled={!nodeReady}
                 placeholder="输入提示词，Enter 发送，Shift+Enter 换行"
@@ -750,34 +708,28 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         </div>
       </div>
 
-      <ModelModal open={modelOpen} sessionId={dialogSel} nodeId={nodeSel} onClose={() => setModelOpen(false)} onNotice={notice} />
+      <ChatDialogs
+        modelOpen={modelOpen}
+        sessionId={dialogSel}
+        nodeId={nodeSel}
+        onCloseModel={() => setModelOpen(false)}
+        notice={notice}
+        launchOpen={launchOpen}
+        onCloseLaunch={() => setLaunchOpen(false)}
+        onOkLaunch={() => { try { parseEnvs(operatorEnvs); setLaunchOpen(false); } catch (e) { notice(err(e.message)); } }}
+        operatorHarness={operatorHarness}
+        setOperatorHarness={setOperatorHarness}
+        operatorEnvs={operatorEnvs}
+        setOperatorEnvs={setOperatorEnvs}
+        annoOpen={annoOpen}
+        onCloseAnno={() => setAnnoOpen(false)}
+        annoText={annoText}
+        setAnnoText={setAnnoText}
+        onSaveAnnotation={setAnnotation}
+        questionSessionId={canEdit && hasNode ? dialogSel : null}
+        questionActive={busy}
+      />
 
-      <Modal title="Operator 启动配置" open={launchOpen} onCancel={() => setLaunchOpen(false)} onOk={() => { try { parseEnvs(operatorEnvs); setLaunchOpen(false); } catch (e) { notice(err(e.message)); } }}>
-        <Space orientation="vertical" style={{ width: '100%' }}>
-          <Select aria-label="Operator Harness" value={operatorHarness} options={[{ value: 'opencoder', label: 'OpenCoder' }, { value: 'codex', label: 'Codex' }]} onChange={setOperatorHarness} popupMatchSelectWidth={180} style={{ width: '100%' }} />
-          <Input.TextArea aria-label="Operator 环境变量" value={operatorEnvs} onChange={(e) => setOperatorEnvs(e.target.value)} rows={5} placeholder="每行一个 KEY=VALUE；仅在创建会话时注入" autoComplete="off" spellCheck={false} />
-        </Space>
-      </Modal>
-
-      <Modal
-        title="设置批注"
-        open={annoOpen}
-        footer={null}
-        onCancel={() => setAnnoOpen(false)}
-      >
-        <Input
-          value={annoText}
-          placeholder="批注内容（留空保存即清除）"
-          onChange={(e) => setAnnoText(e.target.value)}
-          onPressEnter={() => setAnnotation(annoText.trim())}
-        />
-        <Space style={{ marginTop: 12 }}>
-          <EditButton type="primary" onClick={() => setAnnotation(annoText.trim())}>保存</EditButton>
-          <Button onClick={() => setAnnotation('')}>清除</Button>
-        </Space>
-      </Modal>
-
-      <QuestionModal sessionId={canEdit && hasNode ? dialogSel : null} active={busy} />
     </div>
   );
 }

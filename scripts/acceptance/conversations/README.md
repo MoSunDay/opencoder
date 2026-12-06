@@ -1,6 +1,6 @@
 # 远端会话验收
 
-`browser.js` 验证真实 Web 的 Agent 与 Operator 会话：节点选择、身份核对、只读工具调用、续聊和重开；`transcript.js` 验证会话转录渲染对齐 TUI（阶梯 / 模型切换 / Compaction，见下文）。
+`browser.js` 验证真实 Web 的 Agent 与 Operator 会话：节点选择、身份核对、只读工具调用、续聊和重开；`transcript.js` 验证会话转录渲染对齐 TUI（阶梯 / 模型切换 / Compaction，见下文）；`gates.js` 验证会话门控对齐 TUI（见下文）。
 
 ```sh
 node scripts/acceptance/conversations/browser.js \
@@ -11,6 +11,20 @@ node scripts/acceptance/conversations/browser.js \
 ```
 
 执行节点需已就绪并具备所选身份的模型配置。脚本通过页面提交请求，核对持久化工具结果、受理耗时、浏览器错误及 HTTP 响应。输出目录须不存在；`result.json` 与截图保存验收结果。
+
+## 会话门控 e2e（`gates.js`）
+
+同一套真实浏览器 × 真实 server/agent × 脚本化回环 LLM 的骨架，逐项核对聊天台的 TUI 门控对齐：运行中被持住的回合里裸 `/plan` 切换被拒（忙提示、草稿保留、零受理 POST）、空闲 act 会话拒绝清空上下文（仅 plan 空闲可武装）、plan 空闲武装 5 秒倒计时（Esc 回撤原样退还草稿）→ 重新武装等到到期自动点火（POST 携带裸命令、横幅退场、工具栏芯片收敛回 act）。
+
+```sh
+PLATFORM_BIN_DIR=<含 opencoder-server 与 opencoder-agent 的目录> \
+CHROME_PATH=/usr/bin/google-chrome \
+node scripts/acceptance/conversations/gates.js --output /absolute/new-directory
+```
+
+- 构建要求与 `transcript.js` 相同（`--build-info` × `dist/` 摘要核对、闸门目录为输出目录的 0o755 同级）。
+- 输出目录须不存在；`result.json`（构建信息、每场景结论、受理 POST 记录、LLM 请求）与逐步证据 `.txt/.png` 保存在其中。
+- 由 `scripts/acceptance/ui/scope.js` 的 `chat-gates` 用例统一调度（同一 chat 页，紧跟 `chat-transcript`）。
 
 ## 转录渲染 e2e（`transcript.js`）
 

@@ -1,0 +1,49 @@
+import { Button, Input, Modal, Select, Space } from 'antd';
+import { EditButton } from '../ui/permissions.jsx';
+import { ModelModal } from '../modelModal.jsx';
+import { QuestionModal } from '../questionModal.jsx';
+
+// The chat console's modal layer, moved out of chat.jsx verbatim: the model
+// picker, the Operator launch configuration, the annotation input and the
+// question modal. Presentational only — every piece of state stays owned by
+// ChatPanel, passed through props.
+export function ChatDialogs({
+  modelOpen, sessionId, nodeId, onCloseModel, notice,
+  launchOpen, onCloseLaunch, onOkLaunch,
+  operatorHarness, setOperatorHarness, operatorEnvs, setOperatorEnvs,
+  annoOpen, onCloseAnno, annoText, setAnnoText, onSaveAnnotation,
+  questionSessionId, questionActive,
+}) {
+  return (
+    <>
+      <ModelModal open={modelOpen} sessionId={sessionId} nodeId={nodeId} onClose={onCloseModel} onNotice={notice} />
+
+      <Modal title="Operator 启动配置" open={launchOpen} onCancel={onCloseLaunch} onOk={onOkLaunch}>
+        <Space orientation="vertical" style={{ width: '100%' }}>
+          <Select aria-label="Operator Harness" value={operatorHarness} options={[{ value: 'opencoder', label: 'OpenCoder' }, { value: 'codex', label: 'Codex' }]} onChange={setOperatorHarness} popupMatchSelectWidth={180} style={{ width: '100%' }} />
+          <Input.TextArea aria-label="Operator 环境变量" value={operatorEnvs} onChange={(e) => setOperatorEnvs(e.target.value)} rows={5} placeholder="每行一个 KEY=VALUE；仅在创建会话时注入" autoComplete="off" spellCheck={false} />
+        </Space>
+      </Modal>
+
+      <Modal
+        title="设置批注"
+        open={annoOpen}
+        footer={null}
+        onCancel={onCloseAnno}
+      >
+        <Input
+          value={annoText}
+          placeholder="批注内容（留空保存即清除）"
+          onChange={(e) => setAnnoText(e.target.value)}
+          onPressEnter={() => onSaveAnnotation(annoText.trim())}
+        />
+        <Space style={{ marginTop: 12 }}>
+          <EditButton type="primary" onClick={() => onSaveAnnotation(annoText.trim())}>保存</EditButton>
+          <Button onClick={() => setAnnoText('')}>清除</Button>
+        </Space>
+      </Modal>
+
+      <QuestionModal sessionId={questionSessionId} active={questionActive} />
+    </>
+  );
+}

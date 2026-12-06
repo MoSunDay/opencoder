@@ -160,7 +160,11 @@ describe('ChatPanel full chain (Sender → signed POST → SSE)', () => {
     });
   });
 
-  it('keeps the typed input when a remote run is already busy', async () => {
+  it('admits a second input as a steer while a remote run is busy (no re-dispatch)', async () => {
+    // TUI running-path parity (key_handler.rs): Enter while a drain streams
+    // STEERS onto the live session instead of being silently swallowed —
+    // but it must never re-run the CREATION lane (the F3 regression this
+    // test originally pinned: the busy guard must precede setInput('')).
     setState({ page: 'chat', nodes: [], conn: 'init' });
     const { container, textarea } = await mountChat();
     await act(async () => {
@@ -181,8 +185,11 @@ describe('ChatPanel full chain (Sender → signed POST → SSE)', () => {
       fireEvent.keyDown(container.querySelector('textarea.ant-sender-input'), { key: 'Enter', keyCode: 13 });
     });
     await waitFor(() => {
-      expect(container.querySelector('textarea.ant-sender-input').value).toBe('第二个输入不能丢');
+      const steer = chatTestState.hits.find((h) => h.method === 'POST' && h.url === '/api/sessions/s1/prompt');
+      expect(steer).toBeTruthy();
+      expect(JSON.parse(steer.body)).toMatchObject({ prompt: '第二个输入不能丢', delivery: 'steer' });
     });
+    expect(container.querySelector('textarea.ant-sender-input').value).toBe('');
     expect(chatTestState.hits.filter((h) => h.url === '/api/sessions' && h.method === 'POST')).toHaveLength(1);
   });
 
@@ -263,7 +270,7 @@ describe('ChatPanel optimistic echo & transcript_reset rebuild', () => {
     };
     const { container, textarea } = await mountChat();
     await act(async () => {
-      fireEvent.change(textarea, { target: { value: '/act_clear_context 收尾总结' } });
+      fireEvent.change(textarea, { target: { value: '收尾总结' } });
     });
     await act(async () => {
       fireEvent.keyDown(container.querySelector('textarea.ant-sender-input'), { key: 'Enter', keyCode: 13 });

@@ -4,6 +4,9 @@
 // annotation/fork/clear_context) and the runner's TEXT control heads
 // (crates/session/src/control_cmd.rs): while a drain runs, /act //plan
 // travel as ordinary prompts and the runner applies them at the boundary.
+// The clear-context heads (`/act_clear_context`, legacy `/clear_context`)
+// arm the 5s countdown only for an IDLE plan session (sessionGates.clearGate
+// — clear_confirm.rs parity); on a busy session the text steers verbatim.
 // Agent entries (`@name`) mirror the TUI `/agent` picker: picking switches
 // the session's primary agent (POST /api/sessions/:id/agent) or, with no
 // session yet, stages it onto creation. No React, no fetch — vitest
@@ -27,8 +30,8 @@ export const COMMAND_CATALOG = [
     desc: '切换 primary agent：@ 选择，或输入 /agent <name>',
     kind: 'agentcmd',
   },
-  { cmd: '/act_clear_context', desc: '清空上下文并切换 act（保留 plan）', kind: 'text' },
-  { cmd: '/clear_context', desc: '清空上下文', kind: 'text' },
+  { cmd: '/act_clear_context', desc: '清空上下文：保留计划并执行，切回 act（仅 plan 空闲可武装，5s 可撤回）', kind: 'text' },
+  { cmd: '/clear_context', desc: '清空上下文（旧写法，门控同上）', kind: 'text' },
   { cmd: '/compact', desc: '压缩上下文', kind: 'compact' },
   { cmd: '/model', desc: '切换模型', kind: 'model' },
   { cmd: '/annotation', desc: '设置批注', kind: 'annotation' },

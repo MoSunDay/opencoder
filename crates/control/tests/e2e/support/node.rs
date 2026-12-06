@@ -37,6 +37,8 @@ struct Tables {
     step_events_status: HashMap<(String, String), RpcReply>,
     /// id -> raw reply that overrides the events table (SSE error-frame tests).
     events_status: HashMap<String, RpcReply>,
+    /// Every `Events` poll served so far as (id, after), in arrival order.
+    event_polls: Vec<(String, i64)>,
     /// (id, seq) -> reply (EventPayloadChunk json).
     payloads: HashMap<(String, i64), RpcReply>,
     /// (id, field) -> reply (DetailFieldChunk json).
@@ -119,6 +121,18 @@ impl MockNode {
 
     pub fn seen_commands(&self) -> Vec<(String, String, Value)> {
         self.seen.lock().unwrap().clone()
+    }
+
+    /// Cursors of every `Events` poll served for `id`, in arrival order.
+    pub fn event_polls(&self, id: &str) -> Vec<i64> {
+        self.tables
+            .lock()
+            .unwrap()
+            .event_polls
+            .iter()
+            .filter(|(polled, _)| polled == id)
+            .map(|(_, after)| *after)
+            .collect()
     }
 
     pub fn set_capability_reply(&self, reply: RpcReply) {

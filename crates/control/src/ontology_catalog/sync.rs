@@ -25,16 +25,44 @@ impl Drop for Active {
 /// re-runs to reaffirm and heal out-of-band catalog edits.
 const MEMO_TTL: Duration = Duration::from_secs(10 * 60);
 
-/// Timer cadence: 30s normally; a memo hit proved the source snapshot matches
-/// the last Apply, so the next full snapshot build (Config load, capability
-/// walks, fs scans — the dominant idle cost) can wait 120s. Any other outcome
-/// (changed entries, a MEMO_TTL expiry forcing the heal cycle, or an error)
-/// keeps 30s, so the 600s heal guarantee is unaffected by the cap.
-fn timer_delay(memo_hit: bool) -> Duration {
-    if memo_hit {
-        Duration::from_secs(120)
+/// Normal timer cadence: a change notification, fresh entries, a MEMO_TTL
+/// expiry forcing the heal cycle, or an error all schedule the next cycle this
+/// soon.
+const CYCLE_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Idle cadence after the first consecutive memo hit: the hit proved the source
+/// snapshot matches the last Apply, so the next full snapshot build (Config
+/// load, capability walks, fs scans — the dominant idle cost) can wait.
+const MEMO_IDLE_INTERVAL: Duration = Duration::from_secs(120);
+
+/// Upper bound of the idle backoff. It stays far inside MEMO_TTL, so the 600s
+/// forced heal guarantee is unaffected by the backoff.
+const MEMO_IDLE_CAP: Duration = Duration::from_secs(300);
+
+/// Advance the streak of consecutive memo hits after a finished cycle. A change
+/// notification (`changed`) or a cycle that did real work (changed entries, a
+/// TTL-expiry heal, an error) clears the streak, so idle backoff never delays a
+/// fresh change.
+fn advance_hits(hits: u32, changed: bool, memo_hit: bool) -> u32 {
+    if changed || !memo_hit {
+        0
     } else {
-        Duration::from_secs(30)
+        hits.saturating_add(1)
+    }
+}
+
+/// Wait before the next timer cycle, given the consecutive memo-hit streak and
+/// whether the previous wait was cut short by a change notification. Schedule:
+/// change notification or no hit yet (fresh work, heal, error) → 30s; first
+/// consecutive hit → 120s; second → 240s; third and later → 300s cap.
+fn next_interval(hits: u32, changed: bool) -> Duration {
+    if changed || hits == 0 {
+        return CYCLE_INTERVAL;
+    }
+    match hits {
+        1 => MEMO_IDLE_INTERVAL,
+        2 => MEMO_IDLE_INTERVAL * 2,
+        _ => MEMO_IDLE_CAP,
     }
 }
 
@@ -198,6 +226,10 @@ pub(crate) fn start(state: &Arc<AppState>) {
         // Only this timer path consults the memo; explicit API synchronizations
         // always run the full cycle.
         let mut memo: Option<Memo> = None;
+        // Cadence state: consecutive memo-hit streak and whether the previous
+        // wait was cut short by a change notification.
+        let mut hits = 0u32;
+        let mut changed = false;
         loop {
             let Some(state) = weak.upgrade() else {
                 return;
@@ -210,19 +242,21 @@ pub(crate) fn start(state: &Arc<AppState>) {
             if let Err(error) = outcome.result {
                 tracing::warn!(%error, "Ontology capability synchronization failed");
             }
-            let memo_hit = outcome.memo_hit;
+            hits = advance_hits(hits, changed, outcome.memo_hit);
             // Keep only Lifecycle while waiting, so dropping AppState stops the task.
             let lifecycle = state.lifecycle.clone();
             drop(state);
             // A memo hit means the freshly built snapshot matched the last
-            // Apply, so the next expensive snapshot build can wait longer;
-            // changed entries, a TTL expiry forcing a full heal cycle, or an
-            // error all keep the normal cadence. The notify arm stays ahead of
-            // the sleep, so explicit synchronizations remain immediate.
+            // Apply, so the next expensive snapshot build can wait longer; each
+            // further consecutive hit backs off towards MEMO_IDLE_CAP, while
+            // changed entries, a TTL expiry forcing a full heal cycle, an error,
+            // or any change notification restores the normal cadence. The notify
+            // arm stays ahead of the sleep, so explicit synchronizations remain
+            // immediate.
             tokio::select! {
                 _ = lifecycle.retired() => return,
-                _ = lifecycle.catalog_changed.notified() => {},
-                _ = tokio::time::sleep(timer_delay(memo_hit)) => {},
+                _ = lifecycle.catalog_changed.notified() => changed = true,
+                _ = tokio::time::sleep(next_interval(hits, changed)) => changed = false,
             }
         }
     });
@@ -282,12 +316,81 @@ mod tests {
     }
 
     #[test]
-    fn timer_delay_extends_only_after_a_memo_hit() {
-        // Normal cadence: changed entries, TTL-expiry heal cycles, errors.
-        assert_eq!(timer_delay(false), Duration::from_secs(30));
-        // A memo hit skips the writer lease and Apply, so the next snapshot
-        // build can wait longer; the 120s cap stays far inside MEMO_TTL.
-        assert_eq!(timer_delay(true), Duration::from_secs(120));
-        assert!(timer_delay(true) < MEMO_TTL);
+    fn next_interval_keeps_normal_cadence_for_fresh_work_and_changes() {
+        // No memo hit yet: startup, changed entries, TTL-expiry heal, errors.
+        assert_eq!(next_interval(0, false), Duration::from_secs(30));
+        // Any change notification restores the normal cadence immediately,
+        // even in the middle of an idle backoff.
+        assert_eq!(next_interval(0, true), Duration::from_secs(30));
+        assert_eq!(next_interval(1, true), Duration::from_secs(30));
+        assert_eq!(next_interval(3, true), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn next_interval_backs_off_across_consecutive_memo_hits() {
+        // 120s → 240s → 300s cap, then the cap is honored.
+        assert_eq!(next_interval(1, false), Duration::from_secs(120));
+        assert_eq!(next_interval(2, false), Duration::from_secs(240));
+        assert_eq!(next_interval(3, false), Duration::from_secs(300));
+        assert_eq!(next_interval(4, false), Duration::from_secs(300));
+        assert_eq!(next_interval(u32::MAX, false), Duration::from_secs(300));
+        assert_eq!(MEMO_IDLE_CAP, Duration::from_secs(300));
+    }
+
+    #[test]
+    fn next_interval_stays_inside_the_heal_window() {
+        // The forced heal cycle still runs within MEMO_TTL (600s).
+        for hits in 0..=8 {
+            assert!(next_interval(hits, false) < MEMO_TTL);
+        }
+    }
+
+    #[test]
+    fn advance_hits_counts_only_uninterrupted_memo_hits() {
+        let mut hits = 0;
+        for expected in [1, 2, 3, 4] {
+            hits = advance_hits(hits, false, true);
+            assert_eq!(hits, expected);
+        }
+        // A change notification clears the streak even if that cycle hit.
+        assert_eq!(advance_hits(hits, true, true), 0);
+        // Changed entries, a TTL-expiry heal cycle and errors all clear it too.
+        assert_eq!(advance_hits(hits, false, false), 0);
+        assert_eq!(advance_hits(0, true, false), 0);
+        // The streak saturates instead of overflowing.
+        assert_eq!(advance_hits(u32::MAX, false, true), u32::MAX);
+    }
+
+    #[test]
+    fn cadence_rounds_follow_the_documented_schedule() {
+        // Fresh Apply, then four idle hits, then a change notification and the
+        // following idle hit.
+        let rounds = [
+            (false, false),
+            (false, true),
+            (false, true),
+            (false, true),
+            (false, true),
+            (true, true),
+            (false, true),
+        ];
+        let mut hits = 0;
+        let mut delays = Vec::new();
+        for (changed, memo_hit) in rounds {
+            hits = advance_hits(hits, changed, memo_hit);
+            delays.push(next_interval(hits, changed));
+        }
+        assert_eq!(
+            delays,
+            vec![
+                Duration::from_secs(30),
+                Duration::from_secs(120),
+                Duration::from_secs(240),
+                Duration::from_secs(300),
+                Duration::from_secs(300),
+                Duration::from_secs(30),
+                Duration::from_secs(120),
+            ]
+        );
     }
 }

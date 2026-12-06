@@ -35,7 +35,8 @@ Server 侧执行索引只保存五字段 `ExecutionIndex`（id / created_at / ki
 - `src/api/compat/` — 兼容路由（workflows / dag_instances / sessions / todo_review）
 - `src/api/brain_runs/` — Brain 计划与运行（`v4/` 语义锚点：agents/brain）；`tui.rs` TUI 能力目录投影；
   `attachments/` 通用图片附件上传与读取
-- [api/stream.rs](../../../crates/control/src/api/stream.rs)、`api/streaming/` — SSE 与实例中继
+- [api/stream.rs](../../../crates/control/src/api/stream.rs)、`api/streaming/` — SSE 与实例中继；
+  [api/stream/fanout.rs](../../../crates/control/src/api/stream/fanout.rs) — 同流同游标观看者共享单轮询（`(StreamKey, 游标)` 分组、广播、末位离开即停）
 - `src/api/catalog.rs` — 节点/定义目录
 - `src/api/settings/` — Harness 与节点调度配置（Maintenance RPC 转发）
 - `src/api/admission.rs` — `/api/ready` 准入与就绪快照

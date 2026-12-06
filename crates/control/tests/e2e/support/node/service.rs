@@ -158,6 +158,7 @@ impl NodeService for MockNode {
                 reply
             }
             NodeOperation::Events { execution, after } => {
+                t.event_polls.push((execution.id.clone(), after));
                 if let Some(reply) = t.events_status.get(&execution.id) {
                     return reply.clone();
                 }

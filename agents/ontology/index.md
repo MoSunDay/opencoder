@@ -41,7 +41,7 @@ Commit: 4a6a4181c3cce8359e1668735b4e69695a0daf2a
 - [control](../platform/control/index.md) 初始化与角色门禁、就绪和退休生命周期；
   [core](../foundation/core/index.md) 提供配置与平台身份
 - `crates/control/src/ontology.rs` — 正文根校验与 `ontology` 只读 NFS 导出
-- `crates/control/src/ontology_catalog/` — 能力目录同步（`sync.rs` 启动/变更触发与 30 秒检查、`api.rs` 查询与同步路由）；
+- `crates/control/src/ontology_catalog/` — 能力目录同步（`sync.rs` 启动/变更触发与 30 秒检查、空闲连续命中退避到 300s、`api.rs` 查询与同步路由）；
   `crates/control/src/api/brain_runs/tui.rs` — `/api/tui/agent-capabilities`，TUI 复用此查询、不新增 HTTP 入口
 - [Web 页面](../frontend/web/index.md) — 类型与表单位于 `crates/web/spa/src/ontology/`，图谱用 `@ant-design/graphs` + `@antv/g6`
   的二维有向图；实体类型/关系类型模块级缓存 `cache/resourceCache.ts`，实体分页 `api.ts::entityPage` 与

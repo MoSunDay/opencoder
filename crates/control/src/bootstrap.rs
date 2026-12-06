@@ -143,6 +143,7 @@ async fn state_with_projects(
         brain_gate: Default::default(),
         admission,
         placement: tokio::sync::Mutex::new(()),
+        sse_groups: Default::default(),
     });
     // Orphan reservations (execution left Pending without a release path)
     // would otherwise inflate reserved_loops and skew node selection forever.

@@ -7,12 +7,15 @@ use axum::{
         IntoResponse, Response,
     },
 };
+use fanout::{Batch, Notice, StreamKey};
 use opencoder_core::fleet::RpcReply;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::VecDeque, convert::Infallible, future::Future, pin::Pin, sync::Arc, time::Duration,
 };
+
+pub mod fanout;
 
 /// Poll interval for the first re-fetch once the local queue drains.
 const POLL_FLOOR: Duration = Duration::from_millis(300);
@@ -51,64 +54,54 @@ fn cursor_after(query: &Cursor, headers: &HeaderMap) -> i64 {
     )
 }
 
-/// Turn a paged node query into an SSE stream: emit queued frames, refetch
-/// after [`poll_delay`] when the queue drains (the interval ramps to its cap
-/// across consecutive empty pages and resets on any delivered frame), and
-/// end once the node reports `finished` with no further page. A non-200
-/// poll becomes one `error` frame.
+/// Turn a paged node query into an SSE stream. The caller already fetched
+/// the first page; a non-200 page is returned as-is. The viewer replays
+/// that page, then reads the shared poller of its `(stream, cursor)` group
+/// (see [`fanout`]): frames flow in page order, a page reporting `finished`
+/// without `more` ends the stream once the queue drains, a non-200 poll
+/// becomes one `error` frame, and retirement ends with `reconnect` at the
+/// viewer's cursor. The poller keeps the solo cadence: a re-fetch follows
+/// [`poll_delay`] after each page is handed out, 300ms after rows and 1s
+/// after an empty page.
 fn sse(
     first: RpcReply,
     fetch: PageFetch,
     after: i64,
-    lifecycle: Arc<crate::release::Lifecycle>,
+    stream: StreamKey,
+    state: &AppState,
 ) -> Response {
     if first.status != 200 {
         return super::response(first);
     }
+    let page = Batch::from_page(&first.body, after);
+    // Join the group at the cursor the first page ends on; an empty first
+    // page counts as one empty poll for a group this viewer creates.
+    let empty_polls = u32::from(page.rows.is_empty());
+    let lifecycle = state.lifecycle.clone();
+    let pages = state.sse_groups.subscribe(
+        lifecycle.clone(),
+        stream,
+        page.cursor(after),
+        empty_polls,
+        fetch,
+    );
     let stream = futures::stream::unfold(
         (
             lifecycle,
-            fetch,
             after,
-            VecDeque::<Value>::new(),
-            Some(first.body),
-            false,
-            0u32,
+            page.rows.into_iter().collect::<VecDeque<_>>(),
+            page.ended,
+            pages,
             false,
         ),
-        |(
-            lifecycle,
-            fetch,
-            mut cursor,
-            mut queue,
-            mut page,
-            mut ended,
-            mut empty_polls,
-            end_sent,
-        )| async move {
+        |(lifecycle, mut cursor, mut queue, mut ended, mut pages, end_sent)| async move {
             if end_sent {
                 return None;
             }
             loop {
                 if lifecycle.retiring.load(std::sync::atomic::Ordering::SeqCst) {
-                    let event = Event::default()
-                        .event("reconnect")
-                        .id(cursor.to_string())
-                        .retry(Duration::from_millis(100))
-                        .data("release switch");
-                    return Some((
-                        Ok(event),
-                        (
-                            lifecycle,
-                            fetch,
-                            cursor,
-                            queue,
-                            None,
-                            false,
-                            empty_polls,
-                            true,
-                        ),
-                    ));
+                    let event = reconnect(cursor, Duration::from_millis(100), "release switch");
+                    return Some((Ok(event), (lifecycle, cursor, queue, ended, pages, true)));
                 }
                 if let Some(frame) = queue.pop_front() {
                     let frame = normalize_frame(frame);
@@ -119,21 +112,9 @@ fn sse(
                         .event(frame["kind"].as_str().unwrap_or("status"))
                         .json_data(&frame["data"])
                         .expect("JSON event");
-                    // Frames flowing means an active stream: reset the
-                    // empty-poll ladder so the next re-fetch stays fast.
-                    empty_polls = 0;
                     return Some((
                         Ok::<_, Infallible>(event),
-                        (
-                            lifecycle,
-                            fetch,
-                            cursor,
-                            queue,
-                            page,
-                            ended,
-                            empty_polls,
-                            false,
-                        ),
+                        (lifecycle, cursor, queue, ended, pages, false),
                     ));
                 }
                 if ended {
@@ -141,59 +122,31 @@ fn sse(
                         .event("stream_end")
                         .json_data(serde_json::json!({"finished":true}))
                         .expect("JSON stream end");
-                    return Some((
-                        Ok(event),
-                        (
-                            lifecycle,
-                            fetch,
-                            cursor,
-                            queue,
-                            None,
-                            true,
-                            empty_polls,
-                            true,
-                        ),
-                    ));
+                    return Some((Ok(event), (lifecycle, cursor, queue, ended, pages, true)));
                 }
-                let body = match page.take() {
-                    Some(body) => body,
-                    None => {
-                        let reply = tokio::select! {
-                            reply = async { tokio::time::sleep(poll_delay(empty_polls)).await; fetch(cursor).await } => reply,
-                            _ = lifecycle.retired() => continue,
-                        };
-                        if reply.status != 200 {
-                            let event = Event::default()
-                                .event("error")
-                                .json_data(reply.body)
-                                .expect("JSON error");
-                            return Some((
-                                Ok(event),
-                                (
-                                    lifecycle,
-                                    fetch,
-                                    cursor,
-                                    queue,
-                                    None,
-                                    true,
-                                    empty_polls,
-                                    true,
-                                ),
-                            ));
-                        }
-                        reply.body
+                match pages.recv().await {
+                    Some(Notice::Page(page)) => {
+                        ended = page.ended;
+                        queue.extend(
+                            page.rows
+                                .into_iter()
+                                .filter(|row| row["seq"].as_i64().is_some_and(|seq| seq > cursor)),
+                        );
                     }
-                };
-                let rows = body["events"].as_array().cloned().unwrap_or_default();
-                ended = body["finished"].as_bool().unwrap_or(false)
-                    && !body["more"].as_bool().unwrap_or(false);
-                let delivered = queue.len();
-                queue.extend(
-                    rows.into_iter()
-                        .filter(|row| row["seq"].as_i64().is_some_and(|seq| seq > cursor)),
-                );
-                if queue.len() == delivered {
-                    empty_polls = empty_polls.saturating_add(1);
+                    Some(Notice::Error(body)) => {
+                        let event = Event::default()
+                            .event("error")
+                            .json_data(body)
+                            .expect("JSON error");
+                        return Some((Ok(event), (lifecycle, cursor, queue, ended, pages, true)));
+                    }
+                    None => {
+                        // The poller stopped without a verdict: either the
+                        // release retired it (seen above) or this viewer was
+                        // detached for falling behind; resume from the cursor.
+                        let event = reconnect(cursor, Duration::from_secs(1), "stream lag");
+                        return Some((Ok(event), (lifecycle, cursor, queue, ended, pages, true)));
+                    }
                 }
             }
         },
@@ -201,6 +154,16 @@ fn sse(
     Sse::new(stream)
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(5)))
         .into_response()
+}
+
+/// `reconnect` frame: the client resumes from `cursor` (EventSource sends
+/// it back as `Last-Event-ID`) after `retry`.
+fn reconnect(cursor: i64, retry: Duration, reason: &'static str) -> Event {
+    Event::default()
+        .event("reconnect")
+        .id(cursor.to_string())
+        .retry(retry)
+        .data(reason)
 }
 
 /// The generic execution stream uses `{seq, kind, data}` rows. V3 scheduler
@@ -224,13 +187,16 @@ pub async fn events(
 ) -> Response {
     let after = cursor_after(&query, &headers);
     let first = super::executions::events_id(&state, &id, after).await;
-    let lifecycle = state.lifecycle.clone();
-    let fetch: PageFetch = Arc::new(move |cursor| {
+    let key = StreamKey::Events(id.clone());
+    let fetch: PageFetch = {
         let state = state.clone();
-        let id = id.clone();
-        Box::pin(async move { super::executions::events_id(&state, &id, cursor).await })
-    });
-    sse(first, fetch, after, lifecycle)
+        Arc::new(move |cursor| {
+            let state = state.clone();
+            let id = id.clone();
+            Box::pin(async move { super::executions::events_id(&state, &id, cursor).await })
+        })
+    };
+    sse(first, fetch, after, key, &state)
 }
 
 /// One DAG step's event stream (`/api/dag/runs/:id/steps/:step/events`).
@@ -244,16 +210,19 @@ pub async fn dag_step_events(
 ) -> Response {
     let after = cursor_after(&query, &headers);
     let first = super::executions::dag_step_events_id(&state, &id, &step, after).await;
-    let lifecycle = state.lifecycle.clone();
-    let fetch: PageFetch = Arc::new(move |cursor| {
+    let key = StreamKey::DagStep(id.clone(), step.clone());
+    let fetch: PageFetch = {
         let state = state.clone();
-        let id = id.clone();
-        let step = step.clone();
-        Box::pin(
-            async move { super::executions::dag_step_events_id(&state, &id, &step, cursor).await },
-        )
-    });
-    sse(first, fetch, after, lifecycle)
+        Arc::new(move |cursor| {
+            let state = state.clone();
+            let id = id.clone();
+            let step = step.clone();
+            Box::pin(async move {
+                super::executions::dag_step_events_id(&state, &id, &step, cursor).await
+            })
+        })
+    };
+    sse(first, fetch, after, key, &state)
 }
 
 /// One selected dynamic instance uses the same bounded, replayable SSE transport.
@@ -264,6 +233,7 @@ pub async fn dag_instance_events(
     headers: HeaderMap,
 ) -> Response {
     let after = cursor_after(&query, &headers);
+    let key = StreamKey::DagInstance(id.clone(), step.clone(), index);
     let fetch: PageFetch = {
         let state = state.clone();
         Arc::new(move |cursor| {
@@ -284,7 +254,7 @@ pub async fn dag_instance_events(
         })
     };
     let first = fetch(after).await;
-    sse(first, fetch, after, state.lifecycle.clone())
+    sse(first, fetch, after, key, &state)
 }
 
 #[cfg(test)]

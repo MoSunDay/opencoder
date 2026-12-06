@@ -1,6 +1,7 @@
 //! SSE event streaming on `/api/executions/:id`: last-event-id header resume,
-//! incremental tail polling, `more` paging, mid-stream error frames, and the
-//! chunk-offset paging endpoints (event payload, detail field, messages).
+//! incremental tail polling, viewers at one cursor sharing the poller, `more`
+//! paging, mid-stream error frames, and the chunk-offset paging endpoints
+//! (event payload, detail field, messages).
 
 use std::time::Duration;
 
@@ -124,6 +125,64 @@ async fn incremental_tail_emits_late_rows_and_closes_on_finished() {
     assert!(
         text.ends_with("event: stream_end\ndata: {\"finished\":true}\n\n"),
         "{text}"
+    );
+}
+
+/// Frames of a stream without keep-alive comment lines.
+fn frames(text: &str) -> Vec<&str> {
+    text.lines().filter(|line| !line.starts_with(':')).collect()
+}
+
+#[tokio::test]
+async fn viewers_at_one_cursor_share_a_single_poller_and_the_same_tail() {
+    let h = Harness::new().await;
+    h.put_index(
+        "agent-shared-1",
+        ExecutionKind::Agent,
+        ExecutionStatus::Running,
+    )
+    .await;
+    h.node
+        .set_events("agent-shared-1", vec![row(1, "llm_round_start")], false);
+    let path = "/api/executions/agent-shared-1/events";
+    // Each viewer replays its own first page, then joins the shared poller
+    // at the cursor that page ends on.
+    let (first, first_prefix) = first_page(&h, path, &[1]).await;
+    let (second, second_prefix) = first_page(&h, path, &[1]).await;
+    assert_eq!(frames(&first_prefix), frames(&second_prefix));
+    // Idle rounds poll once for both viewers: the first round follows the
+    // 300ms floor and later ones the 1s cap, so 3.3s hold four shared polls
+    // (six even if the second viewer joins over a second late; two unshared
+    // viewers would need eight) and, short of heavy load, at least two.
+    tokio::time::sleep(Duration::from_millis(3300)).await;
+    let rounds = h
+        .node
+        .event_polls("agent-shared-1")
+        .into_iter()
+        .filter(|after| *after == 1)
+        .count();
+    assert!(
+        (2..=6).contains(&rounds),
+        "two viewers, one poll per round: {rounds}"
+    );
+    // The tail page fans out to both viewers, which close on `finished`.
+    let mut all = vec![row(1, "llm_round_start")];
+    all.push(row(2, "text_delta"));
+    all.push(row(3, "done"));
+    h.node.set_events("agent-shared-1", all, true);
+    let first_text = finish_stream(first, first_prefix).await;
+    let second_text = finish_stream(second, second_prefix).await;
+    for text in [&first_text, &second_text] {
+        assert_eq!(sse_ids(text), vec![1, 2, 3], "{text}");
+        assert!(
+            text.ends_with("event: stream_end\ndata: {\"finished\":true}\n\n"),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        frames(&first_text),
+        frames(&second_text),
+        "both viewers see the same frames"
     );
 }
 

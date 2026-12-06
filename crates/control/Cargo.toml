@@ -40,6 +40,8 @@ axum = { version = "0.7", features = ["ws"] }
 reqwest.workspace = true
 
 [dev-dependencies]
+# Paused-clock tests (`#[tokio::test(start_paused)]`) for the shared SSE poller.
+tokio = { workspace = true, features = ["test-util"] }
 tokio-stream.workspace = true
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 tower = { version = "0.5", features = ["util"] }

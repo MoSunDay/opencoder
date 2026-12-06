@@ -81,6 +81,9 @@ pub struct AppState {
     pub admission: Arc<admission::AdmissionGate>,
     /// Serializes placement plus reservation; never held waiting for a node.
     pub placement: tokio::sync::Mutex<()>,
+    /// SSE viewers of one `(stream, cursor)` share a single node poller
+    /// (`api::stream::fanout`); groups vanish with their last viewer.
+    pub sse_groups: api::stream::fanout::Registry,
 }
 
 impl AppState {

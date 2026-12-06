@@ -17,12 +17,13 @@ fn display_overrides(chat: &ChatView, config: &Config, mode: ConfigMode) -> Sess
     chat.model_overrides
         .clone()
         .unwrap_or_else(|| SessionModelOverrides {
-            // Mirror SessionState::update_mode_model: converting a legacy row
-            // pins the base (Shared slot) to the legacy model, while an
-            // unselected Act/Plan mode retains that same base rather than a
-            // config mode overlay. `/model` never writes the Shared slot
-            // itself; this is only the display copy of the session's own
-            // legacy conversion.
+            // Mirror SessionState::update_mode_model's legacy conversion: an
+            // unselected Act/Plan mode keeps the session base rather than a
+            // config mode overlay, and the Shared slot records that base. The
+            // session side pins the row's DURABLE legacy model; the display
+            // only has the runtime base, which equals it unless a runtime
+            // override (explicit process model) is active. `/model` never
+            // writes the Shared slot itself; this is only the display copy.
             shared: Some(config.model.clone()),
             act: (mode != ConfigMode::Act).then(|| config.model.clone()),
             plan: (mode != ConfigMode::Plan).then(|| config.model.clone()),

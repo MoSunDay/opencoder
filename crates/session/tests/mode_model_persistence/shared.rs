@@ -212,3 +212,63 @@ async fn selecting_shared_on_legacy_row_pins_other_primary_modes() {
     assert_eq!(stored.act.as_deref(), Some("provider/legacy"));
     assert_eq!(stored.plan.as_deref(), Some("provider/legacy"));
 }
+
+/// A legacy row converts with its DURABLE base, not the runtime-overridden
+/// in-memory model: an explicit process model may have replaced
+/// `config.model` without persisting, and that override must not fossilize
+/// into the unselected modes' session-only slots.
+#[tokio::test]
+async fn legacy_conversion_pins_row_model_not_runtime_override() {
+    let store = Arc::new(TursoStore::open_memory().await.unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    store
+        .create_session(&meta("legacy-pin", "provider/legacy"))
+        .await
+        .unwrap();
+    let mut session = resume(
+        store.clone(),
+        "legacy-pin",
+        config(
+            "provider/config-base",
+            "provider/config-act",
+            "provider/config-plan",
+        ),
+        client(),
+        dir.path().into(),
+    )
+    .await
+    .unwrap();
+    // `resume` prefers the stored model, so the in-memory base starts equal
+    // to the row's legacy model.
+    assert_eq!(session.config.model, "provider/legacy");
+    // Runtime-only pollution: the store-free explicit form replaces the
+    // in-memory base while the row still holds the legacy model.
+    assert!(session.apply_explicit_model("provider/override"));
+    assert_eq!(session.config.model, "provider/override");
+
+    session
+        .set_mode_model_override(ConfigMode::Act, "provider/session-act")
+        .await
+        .unwrap();
+    let stored = session.model_overrides().unwrap();
+    assert_eq!(stored.act.as_deref(), Some("provider/session-act"));
+    assert_eq!(
+        stored.shared.as_deref(),
+        Some("provider/legacy"),
+        "the Shared slot must pin the row's legacy model, not the runtime override"
+    );
+    assert_eq!(
+        stored.plan.as_deref(),
+        Some("provider/legacy"),
+        "the Plan slot must pin the row's legacy model, not the runtime override"
+    );
+    // The durable row mirrors the same metadata.
+    let row = store
+        .get_session_model_overrides("legacy-pin")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.shared.as_deref(), Some("provider/legacy"));
+    assert_eq!(row.act.as_deref(), Some("provider/session-act"));
+    assert_eq!(row.plan.as_deref(), Some("provider/legacy"));
+}

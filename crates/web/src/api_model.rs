@@ -6,8 +6,10 @@
 //! `ModelSwitchQueue` (TUI `/model` parity): the runner applies it at its
 //! next round boundary — persisting the mode override itself and emitting
 //! `ModelSwitch` (durable) plus `ModelOverrideApplied` (live-only) — and
-//! `handle/drain.rs` writes the applied model back into
-//! `handle.overrides.model` so the next drain builds the same config.
+//! `handle/drain.rs` writes the applied SHARED model back into
+//! `handle.overrides.model` so the next drain builds the same base; Act/Plan
+//! picks persist in their own metadata slots and every resume re-derives
+//! them.
 //! The web side never writes the store at enqueue time: the runner's
 //! `apply_model_pick` owns that persistence. `persist_default` stays
 //! idle-only: a global default flip mid-run would race the runner's own
@@ -76,9 +78,17 @@ pub async fn post_model(
         if body.persist_default {
             return error_409("persist_default applies when idle");
         }
-        // Same source the running drain resolved its agent from: the runtime
-        // override, falling back to the session meta.
-        let agent = match handle.overrides.lock().await.agent.clone() {
+        // The agent the RUNNING drain resolved (`resume` prefers the stored
+        // session agent), falling back to the session meta while the drain is
+        // still spinning up. A stale runtime override must not choose the
+        // slot: it outlives the agent that set it, so a pick derived from it
+        // landed in the wrong mode view.
+        let agent = match handle
+            .active_agent
+            .lock()
+            .ok()
+            .and_then(|active| active.clone())
+        {
             Some(a) => Some(a),
             None => state
                 .store

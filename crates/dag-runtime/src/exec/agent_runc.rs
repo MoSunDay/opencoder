@@ -137,16 +137,12 @@ async fn execute_session(
     if config.agent.agents_dir.is_some() {
         env.push(("OPENCODER_AGENTS_DIR".into(), io::AGENTS_MOUNT.into()));
     }
-    env.extend([
-        ("OPENCODER_MODEL".into(), config.model_id().to_string()),
-        ("OPENCODER_STEP_SESSION_ID".into(), session_id.to_string()),
-        ("OPENCODER_STEP_AGENT".into(), step_agent_name(&ctx.step)),
-        (
-            "OPENCODER_STEP_PROMPT".into(),
-            format!("{}/prompt.txt", io::guest_meta(ctx)),
-        ),
-        ("GIT_OPTIONAL_LOCKS".into(), "0".into()),
-    ]);
+    append_agent_session_env(
+        &mut env,
+        session_id,
+        &step_agent_name(&ctx.step),
+        format!("{}/prompt.txt", io::guest_meta(ctx)),
+    );
     if let StepKind::Agent { how_append, .. } = &ctx.step.kind {
         env.extend(super::how_append::env_pairs(how_append.as_deref()));
     }
@@ -275,4 +271,25 @@ async fn execute_session(
         &ctx.dir().map_err(anyhow::Error::msg)?,
         String::from_utf8(transcript)?,
     ))
+}
+
+/// Session-level environment appended for every Agent step.
+///
+/// The frozen `OPENCODER_STEP_CONFIG` snapshot already resolves the step's
+/// model and every `modes.*` overlay, so NO process-level `OPENCODER_MODEL`
+/// is injected: inside the container any later `Config::load` (tools,
+/// sub-processes) would fold all mode models onto that bare base and destroy
+/// the per-mode selections.
+pub(crate) fn append_agent_session_env(
+    env: &mut Vec<(String, String)>,
+    session_id: &str,
+    agent: &str,
+    prompt_path: String,
+) {
+    env.extend([
+        ("OPENCODER_STEP_SESSION_ID".into(), session_id.to_string()),
+        ("OPENCODER_STEP_AGENT".into(), agent.to_string()),
+        ("OPENCODER_STEP_PROMPT".into(), prompt_path),
+        ("GIT_OPTIONAL_LOCKS".into(), "0".into()),
+    ]);
 }

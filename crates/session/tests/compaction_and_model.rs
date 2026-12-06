@@ -4,9 +4,15 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use opencoder_core::{resolve_agent, Config, ContentBlock, Message, MessageUsage, Role};
+use opencoder_core::{
+    resolve_agent, Config, ConfigMode, ContentBlock, Message, MessageUsage, ModeConfig, Role,
+};
 use opencoder_llm::{ChatStream, CompletedToolCall, LlmEvent, MockChatClient, Usage};
-use opencoder_session::{compaction::should_compact, run, SessionState};
+use opencoder_session::{
+    compaction::{compact, should_compact},
+    run, SessionState,
+};
+use opencoder_store::{SessionModelOverrides, Store, TursoStore};
 
 fn client_with_default_done(text: &str) -> Arc<MockChatClient> {
     Arc::new(MockChatClient::new().with_default(vec![done_event(text)]))
@@ -498,6 +504,71 @@ async fn compaction_fires_when_over_budget_but_few_turns() {
 }
 
 /// Serialize HOME-sensitive tests within this binary.
+/// Compaction is a transcript-only operation: the Act session slot, the
+/// config-file `modes.act` overlay and the durable row metadata must all
+/// survive it. This pins the "act fell back to the base model right after
+/// compaction" incident class to the in-session path — if this test holds,
+/// the flip lives outside compaction (resume, explicit-model, env reload).
+#[tokio::test]
+async fn compaction_preserves_act_slot_config_overlay_and_row_metadata() {
+    let _home = ScopedHome::new();
+    let store = Arc::new(TursoStore::open_memory().await.unwrap());
+    let mut config = base_config();
+    config.modes.act = Some(ModeConfig {
+        model: Some("cfg/glm-5.3-flash".into()),
+        ..Default::default()
+    });
+    let (_dir, mut s) = session_with(config, client_with_default_done("ok")).await;
+    s.store = Some(store.clone());
+    s.set_mode_model_override(ConfigMode::Act, "slot/act-flash")
+        .await
+        .unwrap();
+    assert_eq!(s.effective_model(), "slot/act-flash");
+
+    s.messages.push(big_user_message("u1", 8_000));
+    s.messages.push(Message::user("u2", "keep me tail"));
+
+    let registry = opencoder_session::tools::registry();
+    let outcome = compact(&mut s, &registry, &mut |_| {}).await.unwrap();
+    assert!(outcome.is_some(), "transcript must actually compact");
+
+    assert_eq!(
+        s.model_override(ConfigMode::Act),
+        Some("slot/act-flash"),
+        "the Act session slot must survive compaction"
+    );
+    assert_eq!(
+        s.effective_model(),
+        "slot/act-flash",
+        "the effective Act model must survive compaction"
+    );
+    assert_eq!(
+        s.config.modes.act.as_ref().unwrap().model.as_deref(),
+        Some("cfg/glm-5.3-flash"),
+        "the config-file mode overlay must survive compaction"
+    );
+    assert_eq!(
+        store.get_session_model_overrides(&s.id).await.unwrap(),
+        Some(SessionModelOverrides {
+            act: Some("slot/act-flash".into()),
+            shared: None,
+            plan: None,
+        }),
+        "durable row metadata must survive compaction"
+    );
+    assert_eq!(
+        store
+            .get_session(&s.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .model
+            .as_deref(),
+        Some("main/glm-5.2"),
+        "the row base model must survive compaction"
+    );
+}
+
 static COMPACT_HOME_MUTEX: Mutex<()> = Mutex::new(());
 
 fn with_home<R>(home: &Path, f: impl FnOnce() -> R) -> R {

@@ -160,6 +160,49 @@ mod tests {
         );
     }
 
+    /// Contract: the Agent-step container env carries the step pointers but
+    /// NEVER a process-level `OPENCODER_MODEL`. The frozen
+    /// `OPENCODER_STEP_CONFIG` snapshot already resolves the step model and
+    /// every `modes.*` overlay; an env model would make any in-container
+    /// `Config::load` fold them onto the bare base.
+    #[test]
+    fn agent_step_env_carries_no_process_model() {
+        let mut env: Vec<(String, String)> = Vec::new();
+        super::super::agent_runc::append_agent_session_env(
+            &mut env,
+            "run-session",
+            "act",
+            "/meta/prompt.txt".into(),
+        );
+        let value = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+        assert_eq!(
+            value("OPENCODER_STEP_SESSION_ID").as_deref(),
+            Some("run-session")
+        );
+        assert_eq!(value("OPENCODER_STEP_AGENT").as_deref(), Some("act"));
+        assert_eq!(
+            value("OPENCODER_STEP_PROMPT").as_deref(),
+            Some("/meta/prompt.txt")
+        );
+        assert_eq!(value("GIT_OPTIONAL_LOCKS").as_deref(), Some("0"));
+        assert!(
+            !env.iter().any(|(k, _)| k == "OPENCODER_MODEL"),
+            "process model must not reach agent-step containers: {env:?}"
+        );
+        // Wiring guard: `execute_session` must assemble its session env ONLY
+        // through `append_agent_session_env` — no inline `OPENCODER_MODEL`
+        // injection may return to this file.
+        let src = include_str!("agent_runc.rs");
+        assert!(
+            src.contains("append_agent_session_env("),
+            "the env assembly seam must stay wired into execute_session"
+        );
+        assert!(
+            !src.contains(r#"OPENCODER_MODEL".into()"#),
+            "inline OPENCODER_MODEL injection must not return to agent_runc.rs"
+        );
+    }
+
     /// The json-fence scanner: last fence wins, prose around it is ignored,
     /// a bare JSON text still parses, garbage stays `None`.
     #[test]

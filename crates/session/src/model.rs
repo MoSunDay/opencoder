@@ -141,6 +141,38 @@ async fn model_row_exists(session: &SessionState, store: &Arc<dyn Store>) -> Res
     Ok(store.get_session(&session.id).await?.is_some())
 }
 
+/// Durable base of a legacy (NULL metadata) row: the stored `sessions.model`,
+/// not the possibly runtime-overridden in-memory `config.model`. `None` when
+/// the row is absent (lazy) or unreadable; the caller then keeps the
+/// in-memory base.
+async fn legacy_row_base_model(session: &SessionState) -> Option<String> {
+    let store = session.store.clone()?;
+    match model_row_exists(session, &store).await {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(error) => {
+            tracing::warn!(
+                session_id = %session.id,
+                error = %format!("{error:#}"),
+                "legacy row lookup failed before conversion; falling back to the in-memory base"
+            );
+            return None;
+        }
+    }
+    match store.get_session(&session.id).await {
+        Ok(Some(meta)) => meta.model,
+        Ok(None) => None,
+        Err(error) => {
+            tracing::warn!(
+                session_id = %session.id,
+                error = %format!("{error:#}"),
+                "legacy row model read failed before conversion; falling back to the in-memory base"
+            );
+            None
+        }
+    }
+}
+
 impl SessionState {
     /// Effective config for the current agent, including session-only models.
     pub fn effective_config(&self) -> Config {
@@ -178,11 +210,25 @@ impl SessionState {
     pub fn apply_explicit_model(&mut self, model: &str) -> bool {
         let previous_model = self.model.clone();
         let previous_active = self.active_model.clone();
+        let had_slots = self.model_overrides.as_ref().is_some_and(|items| {
+            items.shared.is_some() || items.act.is_some() || items.plan.is_some()
+        });
         let mut changed = self.config.apply_explicit_model(model);
         if let Some(overrides) = &mut self.model_overrides {
             changed |= overrides.shared.take().is_some();
             changed |= overrides.act.take().is_some();
             changed |= overrides.plan.take().is_some();
+        }
+        if had_slots {
+            // Forensics: this clear is the M6 suspect — every TUI startup
+            // (deferred) and /task switch (persist) with `--model` /
+            // `OPENCODER_MODEL` lands here and destroys the user's per-mode
+            // selections durably.
+            tracing::warn!(
+                session_id = %self.id,
+                model = %model,
+                "explicit process model applied; per-mode session selections cleared (explicit wins in every mode)"
+            );
         }
         self.reset_effective_model_label();
         self.active_model = self.effective_model();
@@ -271,12 +317,33 @@ impl SessionState {
 
     async fn update_mode_model(&mut self, mode: ConfigMode, model: Option<String>) -> Result<()> {
         let previous = self.model_overrides.clone();
+        // Only a legacy (NULL metadata) row needs pinning; an already
+        // mode-aware row keeps its stored selections untouched.
+        let legacy_base = if previous.is_none() {
+            legacy_row_base_model(self).await
+        } else {
+            None
+        };
+        if previous.is_none() {
+            tracing::warn!(
+                session_id = %self.id,
+                mode = crate::model_switch::mode_key(mode),
+                pinned_base = %legacy_base.as_deref().unwrap_or(self.config.model.as_str()),
+                base_source = if legacy_base.is_some() { "row" } else { "memory" },
+                in_memory_base = %self.config.model,
+                "legacy session row converted to mode-aware metadata"
+            );
+        }
+        let base = legacy_base.unwrap_or_else(|| self.config.model.clone());
         let mut next = previous.clone().unwrap_or_else(|| SessionModelOverrides {
             // Converting a legacy row must not change any unselected mode
-            // merely because the user edited this one.
-            shared: Some(self.config.model.clone()),
-            act: (mode != ConfigMode::Act).then(|| self.config.model.clone()),
-            plan: (mode != ConfigMode::Plan).then(|| self.config.model.clone()),
+            // merely because the user edited this one. The pin is the row's
+            // DURABLE legacy model: the in-memory base can carry runtime
+            // overrides (explicit process model) that must not fossilize
+            // into the unselected modes' session-only slots.
+            shared: Some(base.clone()),
+            act: (mode != ConfigMode::Act).then(|| base.clone()),
+            plan: (mode != ConfigMode::Plan).then(|| base.clone()),
         });
         if !next.set(mode, model) {
             bail!("unsupported session model mode");
@@ -396,6 +463,38 @@ impl SessionState {
         &mut self,
         on_event: &mut (impl FnMut(SessionEvent) + Send + ?Sized),
     ) {
+        // Forensics: pin the exact derivation inputs of the request model so
+        // a "every mode runs the base model" incident can be attributed to
+        // config overlays, row metadata, or a runtime override.
+        let mode = config_mode_for_agent(&self.agent);
+        let overrides_json = match self.model_overrides.as_ref() {
+            Some(items) => serde_json::to_string(items).unwrap_or_else(|_| "unserializable".into()),
+            None => "null".into(),
+        };
+        tracing::info!(
+            session_id = %self.id,
+            agent = %self.agent.name,
+            mode = crate::model_switch::mode_key(mode),
+            base_model = %self.config.model,
+            act_model = self
+                .config
+                .modes
+                .act
+                .as_ref()
+                .and_then(|m| m.model.as_deref())
+                .unwrap_or("-"),
+            plan_model = self
+                .config
+                .modes
+                .plan
+                .as_ref()
+                .and_then(|m| m.model.as_deref())
+                .unwrap_or("-"),
+            overrides_json = %overrides_json,
+            resolved_model = %self.effective_config().model,
+            session_created = self.session_created,
+            "request model derivation"
+        );
         if let Some(event) = self.take_model_switch() {
             on_event(event);
         }

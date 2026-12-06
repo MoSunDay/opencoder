@@ -84,6 +84,12 @@ pub struct SessionHandle {
     /// rebinds this instance into the session before `run()`, so a pick can
     /// never land in a queue the current runner will not observe.
     pub model_switch_queue: opencoder_session::ModelSwitchQueue,
+    /// Agent the CURRENT drain actually runs. The drain task sets it from the
+    /// resumed session (`resume` prefers the stored session agent over the
+    /// runtime override) and clears it at teardown; `post_model` derives a
+    /// queued pick's mode from it instead of the sticky `overrides.agent`,
+    /// which outlives the agent that set it.
+    pub active_agent: std::sync::Mutex<Option<String>>,
     pub child_turn_cancels: Arc<std::sync::Mutex<HashMap<String, opencoder_session::SharedCancel>>>,
     pub child_steer_gates:
         Arc<std::sync::Mutex<HashMap<String, Arc<opencoder_session::SubagentSteerGate>>>>,
@@ -150,6 +156,7 @@ impl SessionHandle {
             cmd_tx,
             cmd_rx: std::sync::Mutex::new(Some(cmd_rx)),
             model_switch_queue: opencoder_session::ModelSwitchQueue::default(),
+            active_agent: std::sync::Mutex::new(None),
             child_turn_cancels: Arc::new(std::sync::Mutex::new(HashMap::new())),
             child_steer_gates: Arc::new(std::sync::Mutex::new(HashMap::new())),
             child_cancels: Arc::new(std::sync::Mutex::new(HashMap::new())),

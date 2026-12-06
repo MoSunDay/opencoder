@@ -197,3 +197,94 @@ async fn compact_failure_emits_error_without_done() {
         "failure must NOT emit Done (no auto-restart error loops)"
     );
 }
+
+/// Compaction (a drain command) is followed in the worker queue by the
+/// ack-free turn-boundary `ReloadConfig { Full }` reconcile that a mid-turn
+/// `/model`/`/config` Save queued. That sequence must leave the durable Act
+/// session slot, the effective Act model and the row metadata untouched:
+/// compaction only rewrites the transcript and the reconcile only swaps
+/// config/client — neither may fold Act back onto the base model.
+#[tokio::test]
+async fn compact_then_queued_full_reload_keeps_act_slot() {
+    let sid = "compact-act-slot";
+    let store = memory_store(sid).await;
+    let mock: Arc<dyn opencoder_llm::ChatStream> =
+        Arc::new(opencoder_llm::MockChatClient::new().with_default(vec![
+            opencoder_llm::LlmEvent::Completed {
+                text: "summary".into(),
+                tool_calls: Vec::<opencoder_llm::CompletedToolCall>::new(),
+                usage: None,
+            },
+        ]));
+    let mut sess = SessionState::new(
+        sid,
+        opencoder_core::resolve_agent("act").unwrap(),
+        opencoder_core::Config::default(),
+        mock,
+        std::env::temp_dir(),
+    );
+    sess.store = Some(store.clone());
+    sess.set_mode_model_override(opencoder_core::ConfigMode::Act, "slot/act-flash")
+        .await
+        .unwrap();
+    assert_eq!(sess.effective_model(), "slot/act-flash");
+
+    // Two messages: with the default tail_turns=0 any >=2-message transcript
+    // folds into a summary.
+    sess.messages
+        .push(opencoder_core::Message::user("u1", "first turn"));
+    sess.messages
+        .push(opencoder_core::Message::user("u2", "second turn"));
+
+    let (evt_tx, _evt_rx) = mpsc::channel::<UiEvent>(64);
+    assert!(
+        !process_cmd(UiCmd::Compact, &mut sess, &evt_tx, 0).await,
+        "Compact must not break the worker loop"
+    );
+    assert_eq!(
+        sess.effective_model(),
+        "slot/act-flash",
+        "compaction must not touch the Act slot"
+    );
+
+    // Same base model as the session, so the reconcile performs no Shared
+    // rewrite — the exact shape of a model-save reconcile mid-session.
+    let candidate = opencoder_core::Config {
+        model: sess.config.model.clone(),
+        provider: opencoder_core::ProviderConfig {
+            api_key: Some("k".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert!(
+        !process_cmd(
+            UiCmd::ReloadConfig {
+                config: Box::new(candidate),
+                scope: ConfigReloadScope::Full,
+                ack: None,
+            },
+            &mut sess,
+            &evt_tx,
+            0,
+        )
+        .await,
+        "ReloadConfig must not break the worker loop"
+    );
+
+    assert_eq!(
+        sess.model_override(opencoder_core::ConfigMode::Act),
+        Some("slot/act-flash"),
+        "the Act session slot must survive the compaction + reconcile sequence"
+    );
+    assert_eq!(sess.effective_model(), "slot/act-flash");
+    assert_eq!(
+        store.get_session_model_overrides(sid).await.unwrap(),
+        Some(opencoder_store::SessionModelOverrides {
+            act: Some("slot/act-flash".into()),
+            shared: None,
+            plan: None,
+        }),
+        "durable row metadata must survive the compaction + reconcile sequence"
+    );
+}

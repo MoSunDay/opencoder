@@ -1,6 +1,7 @@
 //! Session drain lifecycle and its execution configuration.
 use super::*;
-use opencoder_session::{resume_and_replay as resume_session, run};
+use opencoder_core::ConfigMode;
+use opencoder_session::{mode_from_key, resume_and_replay as resume_session, run};
 
 pub(super) struct DrainContext {
     pub workdir: std::path::PathBuf,
@@ -101,6 +102,12 @@ pub(super) async fn drain_to_completion(
     // queue the runner observes at its round boundaries; a pick queued after
     // the last boundary survives here for the next drain's first boundary.
     session.model_switch_queue = handle.model_switch_queue.clone();
+    // Record the agent this drain ACTUALLY runs: `resume` prefers the stored
+    // session agent over the runtime override, so a mid-run `/model` pick
+    // must derive its slot from here, not from a stale override.
+    if let Ok(mut active) = handle.active_agent.lock() {
+        *active = Some(session.agent.name.clone());
+    }
     session.turn_cancel = Some(handle.turn_cancel.clone());
     // Rebind the question hub to the handle's stable instance and mark a web
     // listener as attached: `resume_session` builds a fresh (unattached) hub,
@@ -128,16 +135,23 @@ pub(super) async fn drain_to_completion(
     // Last successful mid-run `/model` pick the runner applied at a round
     // boundary (ModelOverrideApplied{error:None} is live-only; the durable
     // session model metadata was written by the same runner step).
-    let mut applied_model: Option<String> = None;
+    let mut applied_shared_model: Option<String> = None;
     let result = run(&mut session, String::new(), |ev| {
         if matches!(ev, SessionEvent::Error(_)) {
             run_emitted_error = true;
         }
         if let SessionEvent::ModelOverrideApplied {
-            error: None, model, ..
+            error: None,
+            mode,
+            model,
         } = &ev
         {
-            applied_model = Some(model.clone());
+            // Only the Shared slot owns the runtime base mirror (see the
+            // teardown write-back below); Act/Plan picks land in their own
+            // session-only metadata slots.
+            if mode_from_key(mode) == Some(ConfigMode::Shared) {
+                applied_shared_model = Some(model.clone());
+            }
         }
         let (sse, _kind) = sse_from_session_event(&sid, &ev);
         bcast.broadcast_evt(sse);
@@ -186,12 +200,20 @@ pub(super) async fn drain_to_completion(
     if let Err(e) = result {
         warn!(session_id, error = %e, "drain ended with error");
     }
-    // Mirror the last applied mid-run pick into the runtime override (TUI
-    // worker parity): the next drain's `config.model` must start from what
-    // the user saw applied, not from the stale pre-pick base. Held until
-    // after the flusher drained so no concurrent drain can read a torn pair.
-    if let Some(model) = applied_model {
+    // Mirror the last applied mid-run SHARED pick into the runtime override
+    // (TUI worker parity): the next drain's `config.model` must start from
+    // what the user saw applied to the base. Act/Plan picks live in their
+    // own session-only metadata slots and every resume re-derives them;
+    // mirroring those here fossilized a mode model into the next drain's
+    // base config. Held until after the flusher drained so no concurrent
+    // drain can read a torn pair.
+    if let Some(model) = applied_shared_model {
         handle.overrides.lock().await.model = Some(model);
+    }
+    // The drain is over: a queued pick must never derive its slot from a
+    // finished drain's agent.
+    if let Ok(mut active) = handle.active_agent.lock() {
+        *active = None;
     }
     // Keep `draining` true through every teardown step. Clearing it before
     // the event flusher finished and `cmd_rx` was restored opened a tail race:

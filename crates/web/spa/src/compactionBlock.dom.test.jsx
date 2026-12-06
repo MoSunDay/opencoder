@@ -152,9 +152,18 @@ describe('ChatPanel — compacting transcript_reset rebuild', () => {
       ],
     };
     const { container, textarea } = await mountChat();
-    await submit(container, textarea, '/act_clear_context 收尾总结');
+    // A plain prompt drives the admitted turn. The clear-context TEXT no
+    // longer submits directly on the real ChatPanel: it is a gated
+    // submission (TUI clear_confirm.rs parity — idle act → refused, idle
+    // plan → armed confirm, busy → verbatim steer; sessionGates.clear.dom
+    // .test.jsx pins that wiring), and which prompt made the server compact
+    // is invisible to the SPA — the transcript_reset + store snapshot alone
+    // decide the rebuild below. The optimistic echo is the verbatim prompt.
+    await submit(container, textarea, '收尾总结');
     await waitFor(() => {
-      expect(container.querySelector('.ant-bubble-end').textContent).toContain('收尾总结');
+      const echo = container.querySelector('.ant-bubble-end');
+      expect(echo).toBeTruthy();
+      expect(echo.textContent).toContain('收尾总结');
     });
     await send('event: transcript_reset\ndata: {}\n\n');
     await waitFor(() => {
@@ -169,7 +178,10 @@ describe('ChatPanel — compacting transcript_reset rebuild', () => {
     expect(container.querySelectorAll('.ant-bubble-end')).toHaveLength(0);
     expect(screen.queryByText('old prompt')).toBeNull();
     expect(screen.queryByText('old answer')).toBeNull();
-    expect(screen.queryByText('收尾总结')).toBeNull();
+    // The echo is asserted on the TRANSCRIPT bubbles, not the whole screen:
+    // the sidebar conversation label legitimately carries the first prompt
+    // as the session title (chat.jsx setDialogs) — that is not a re-push.
+    expect([...container.querySelectorAll('.ant-bubble')].some((b) => b.textContent.includes('收尾总结'))).toBe(false);
     expect(screen.getByText('continuing the work')).toBeTruthy();
     await send('event: compaction\ndata: ' + JSON.stringify({ summary: SUMMARY }) + '\n\n');
     await send('event: done\ndata: {}\n\n');

@@ -171,9 +171,12 @@ async fn builtins_show_real_definitions_and_resource_writes_are_forbidden() {
     );
     assert_eq!(view["read_only"], true);
     let tools = server.view("act", "tools").await;
+    // The real builtin allow-list: `task_result` is the readback companion
+    // of `task` (a truncated child result points at it), pinned on the core
+    // side by `task_capable_agents_also_allow_the_result_readback`.
     assert_eq!(
         tools["tool_filter"]["Allow"],
-        json!(["bash", "task", "question"])
+        json!(["bash", "task", "task_result", "question"])
     );
     let result = server
         .call(

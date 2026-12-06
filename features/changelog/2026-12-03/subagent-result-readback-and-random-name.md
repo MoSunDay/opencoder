@@ -96,6 +96,7 @@
 | 截断通知指针：行中截断重读该行 / 行界截断无重叠 / 单行 CJK offset=1 / 无上限不漏指针 / 已截断体幂等（含纯通知形态） | `truncate_result_pointer_offsets_are_line_aligned` / `truncate_result_pointer_never_appears_without_a_cap` / `truncate_result_is_idempotent_on_an_already_truncated_body` | `crates/session/src/runner/bg_tests.rs` |
 | 通知头带别名（空别名退裸 id）；persisted 结果指针 + 同限重截断幂等 | `notification_header_names_the_stored_alias_when_present` / `notification_of_a_persisted_result_carries_the_task_result_pointer` | `crates/session/src/runner/bg_notification_tests.rs` |
 | plan 准入集镜像 agent ToolFilter；sidecar 镜像 + 负断言钉死无 `task_result` | `admitted_set_matches_plan_agent_tool_filter` / `admitted_set_matches_sidecar_agent_tool_filter` / `sidecar_observer_is_read_only` | `crates/session/src/bash_guard.rs` / `crates/core/src/agent/tests/mod.rs` |
+| Web 资源视图 builtin 白名单与 core 内建清单一致（含 `task_result`） | `builtins_show_real_definitions_and_resource_writes_are_forbidden` | `crates/web/tests/agent_resources/isolation.rs` |
 | SPA：别名优先、kind / 通用标签退化 | `reduce.test.js`（maps record statuses…用例内 3 断言） | `crates/web/spa/src/reduce.test.js` |
 
 ## 定向回归
@@ -108,3 +109,5 @@
 - `cargo test -p opencoder-core --lib -- agent` → 58 passed / 0 failed；
 - SPA `vitest run src/reduce.test.js src/chat/subagentRestore.dom.test.jsx src/subagentFold.dom.test.jsx`
   → 59 passed / 0 failed。
+- 补录（2026-12-06）：`cargo test -p opencoder-web --test agent_resources` → 10 passed / 0 failed
+  （`isolation` 的 builtin 白名单断言对齐 core 自 v43 起的 `task_result`，此前漂移）。

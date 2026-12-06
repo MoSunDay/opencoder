@@ -78,6 +78,10 @@ Tooltip；桌面（≥768px）的 DOM、样式与行为不变，宽度实时变�
   compactionBlock、questionModal、subagentFold、modelNotice.test）→ 108 passed / 1 failed：
   `compactionBlock.dom.test.jsx`「the summary heads the rebuilt transcript…」在干净的 `HEAD` worktree
   上同样失败（`.ant-bubble-end` 为 null），与本次改动无关。
+- 补录（同日）：上述 `compactionBlock.dom.test.jsx` 失败用例已修复——改以普通 prompt 驱动受理轮
+  （`/act_clear_context` 文本在真实 ChatPanel 上是门控提交，不直接发送），并把「回显未被重新推送」
+  的断言收窄到转录气泡（侧栏会话标题合法携带首条 prompt，不是重推）；修复后
+  `npx vitest run src/compactionBlock.dom.test.jsx` → 8 passed / 0 failed。
 - `node --test scripts/acceptance/ui/scope.test.js` → 5 passed。
 - `scripts/build-spa.sh` + `scripts/check-spa-drift.sh` → `spa dist: no drift`；debug 二进制以
   `OPENCODER_BUILD_COMMIT=<HEAD> OPENCODER_SPA_SHA256=<dist 摘要>` 重建（`--build-info` 核对一致）。

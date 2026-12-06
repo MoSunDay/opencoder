@@ -7,9 +7,18 @@
 //               one settled step → `1 Step` + live region; first non-blank Say
 //               chunk → ladder + region retire, raw Say streams; done →
 //               `2 Steps` + Say, drill-down to Step(1)/Step(2).
-//   switch      model switch mid-run → refused (409) with a notice, no marker
-//               in the transcript; idle switch → next turn on the new model
-//               with a `model_switched` frame.
+//   switch      model switch mid-run → QUEUED for the next request (200
+//               {ok, model, queued:true}): the modal closes by itself, the
+//               notice says 模型将在下一次请求生效, the turn and the typed draft
+//               carry on and nothing is announced yet. Once the in-flight
+//               request completes, the runner's boundary applies the pick
+//               BEFORE `done`: durable `model_switched` (bare id, no marker);
+//               the next turn's request runs on the new model. The live-only
+//               `model_override_applied` receipt (toast 模型已生效) is NOT on
+//               this feed: a node-owned session's stream is the platform's
+//               poll of persisted pages, with no live channel. An idle pick
+//               applies at once (200, notice 模型已切换). No `model → X` marker
+//               ever lands.
 //   compaction  summary streams as ONE expanded 📝 Compaction block, then the
 //               store-snapshot rebuild folds it to a collapsed `📝 Compaction
 //               (N lines)` above the continued run (summarized head gone).
@@ -144,8 +153,23 @@ const lastSeq = (rec) => rec.events.reduce((max, row) => Math.max(max, row.seq |
 async function wireTurn(id, after = 0) {
   return wire = await recordEvents({ base, token, sessionId: id, after });
 }
-// API failures a scenario provokes on purpose (the refused mid-run pick).
-const expectedApi = [];
+// A follow-up turn cannot be recorded that way: opened while the execution is
+// idle, the page poll behind the stream reports `finished` at once and the
+// recorder only ever sees `stream_end`. Read the turn's rows back instead
+// through the same paged read (`/api/executions/:id/events-page`, the
+// source of that stream) after the cursor, until a page reports no more.
+async function rowsAfter(id, after) {
+  const rows = [];
+  for (;;) {
+    const reply = await ui.api(page, `/api/executions/${id}/events-page?after=${after}`);
+    assert.equal(reply.status, 200, `events-page after ${after}: ${reply.status} ${JSON.stringify(reply.body)}`);
+    rows.push(...reply.body.events);
+    if (!reply.body.more) return rows;
+    after = rows[rows.length - 1].seq;
+  }
+}
+// Every failed /api/ response is an acceptance failure: no scenario provokes
+// a refused request any more (a mid-run model pick is queued, not refused).
 // Every `GET /api/sessions/:id` snapshot the SPA rebuilds from (transcript_reset,
 // done), kept as evidence: shape only (seq / role / synthetic / text head) plus
 // the compaction metadata the server keeps on the session row.
@@ -211,13 +235,26 @@ async function openModelModal() {
   await modal.getByText('alt/alt-model', { exact: true }).waitFor();
   return modal;
 }
-async function pickModel(modal, id) {
-  await modal.getByText('alt/alt-model', { exact: true }).click();
+// Confirm a pick inside the toolbar modal; resolves to the POST /model response.
+async function pickModel(modal, id, value = 'alt/alt-model') {
+  await modal.getByText(value, { exact: true }).click();
   const [response] = await Promise.all([
     page.waitForResponse((r) => r.url().endsWith(`/api/sessions/${id}/model`) && r.request().method() === 'POST'),
     modal.getByRole('button', { name: /^确\s*定$/ }).click(),
   ]);
   return response;
+}
+const frameData = (row) => JSON.parse(row.data || '{}');
+const lastOf = (kinds, kind) => kinds.lastIndexOf(kind);
+// The run must look untouched right after the pick: execution still running,
+// one user echo (no transcript reset), stop button in the composer, draft intact.
+async function assertRunUndisturbed(id, draft) {
+  const status = (await ui.api(page, `/api/executions/${id}`)).body.execution.status;
+  assert(!['idle', 'done'].includes(status), `the turn keeps running: ${status}`);
+  assert.equal(await list().locator('.ant-bubble-end').count(), 1, 'the user echo is still one bubble (no transcript reset)');
+  await page.locator('.ant-sender-actions-btn-loading-button').waitFor();
+  assert.equal(await sender().inputValue(), draft, 'the typed draft survives the pick');
+  return status;
 }
 
 async function switchModel() {
@@ -225,35 +262,96 @@ async function switchModel() {
   const id = await send('e2e-switch-first');
   const first = await wireTurn(id);
   await llm.reached('switch:round');
-  // 1. a pick while the turn runs is refused (409) and surfaces as a notice
-  expectedApi.push({ status: 409, suffix: `/api/sessions/${id}/model` });
+  // 1. a pick while the turn runs is QUEUED for the next request (TUI /model
+  //    parity, api_model.rs): 200 {ok, queued:true}, the modal closes by
+  //    itself, the notice announces the deferral and the run is untouched —
+  //    nothing announced on the wire, no marker in the transcript.
+  const draft = 'e2e-switch-draft';
+  await sender().fill(draft);
   const modal = await openModelModal();
   fs.writeFileSync(path.join(root, 'switch-0-modal.html'), await modal.innerHTML());
-  assert.equal((await pickModel(modal, id)).status(), 409, 'switch while running is refused');
-  await page.getByText(/切换模型失败/).waitFor();
-  await evidence('switch-1-refused-while-running');
-  await page.keyboard.press('Escape');
+  const queued = await pickModel(modal, id);
+  const queuedBody = await queued.json();
+  assert.equal(queued.status(), 200, `switch while running is queued, not refused: ${queued.status()} ${JSON.stringify(queuedBody)}`);
+  assert.deepEqual(queuedBody, { ok: true, model: 'alt/alt-model', queued: true }, 'queued pick receipt');
   await modal.waitFor({ state: 'hidden' });
+  const notice = page.locator('.fleet-notice');
+  await notice.getByText('模型将在下一次请求生效: alt/alt-model').waitFor();
+  assert(!(await notice.innerText()).includes('模型已切换'), 'a queued pick is not announced as applied');
+  const held = await assertRunUndisturbed(id, draft);
+  assert(!first.kinds().includes('model_switched'), 'nothing announced while the request is in flight');
+  const queuedText = await evidence('switch-1-queued-while-running');
+  assert(!/(model|agent) →/.test(queuedText), 'no model/agent switch marker in the transcript');
+  // 2. the held request completes: the runner's first drain point applies the
+  //    pick (runner/mod.rs) BEFORE `done` and announces it through the one
+  //    durable frame, `model_switched` (bare id). The receipt
+  //    `model_override_applied` is live-only (is_ephemeral_frame, never
+  //    persisted) and this topology carries NO live channel to the browser:
+  //    a node-owned session's /api/sessions/:id/events is the platform's
+  //    poll of persisted event pages (control/src/api/stream.rs →
+  //    worker query::events → store.events_page), so the receipt — and the
+  //    模型已生效 toast it drives (chat/modelNotice.js) — is observable only
+  //    on a server-local drain feed, never here. The transcript just carries
+  //    the answer: reduce.js folds `model_switched` without a marker, and the
+  //    queued notice is neither replaced nor turned into a failure.
   llm.release('switch:round');
   await settled(id);
   await first.pump;
-  // 2. idle pick through the toolbar modal
-  const response = await pickModel(await openModelModal(), id);
-  assert(response.ok(), `model switch: ${response.status()} ${await response.text()}`);
-  await page.getByText('模型已切换: alt/alt-model').waitFor();
-  // 3. the next turn runs on the new model; the transcript shows no marker
-  const second = await wireTurn(id, lastSeq(first));
+  const kinds = first.kinds();
+  const at = lastOf(kinds, 'model_switched');
+  assert(at >= 0, `the boundary announces the applied pick: ${kinds}`);
+  assert.equal(kinds.filter((k) => k === 'model_switched').length, 1, 'announced exactly once');
+  assert(at > lastOf(kinds, 'text_delta'), 'announced after the in-flight request completed');
+  assert(kinds.includes('done') && at < lastOf(kinds, 'done'), 'announced before the terminal done frame');
+  const announced = frameData(first.events[at]);
+  assert.deepEqual(announced, { model: 'alt-model' }, 'the durable announcement carries the bare id');
+  const receipts = first.events.filter((row) => row.event === 'model_override_applied');
+  assert.deepEqual(receipts, [], 'the live-only receipt never lands on the persisted-page feed of a node-owned session');
+  assert.equal(await notice.innerText(), '模型将在下一次请求生效: alt/alt-model', 'no applied / failed notice replaces the queued one');
+  // The page's own feed is the same page poll: give it time to render the
+  // sealed turn before the transcript is read.
+  await until(async () => (await transcriptBox().innerText()).includes('e2e-switch-first-answer'), 'the held turn lands in the transcript');
+  await page.locator('.ant-sender-actions-btn-loading-button').waitFor({ state: 'hidden' });
+  const appliedText = await evidence('switch-2-applied-after-release');
+  assert(appliedText.includes('e2e-switch-first-answer'), 'the held turn landed whole');
+  assert(!appliedText.includes(draft), 'the draft was never sent');
+  assert(!/(model|agent) →/.test(appliedText), 'no marker when the pick applies');
+  // 3. the next turn runs on the new model; both answers, still no marker,
+  //    and the pick is announced exactly once (not again at the next turn).
   await send('e2e-switch-second', id);
   await settled(id);
-  const text = await evidence('switch-2-sealed');
+  await until(async () => (await transcriptBox().innerText()).includes('e2e-switch-second-answer'), 'the follow-up turn lands in the transcript');
+  await page.locator('.ant-sender-actions-btn-loading-button').waitFor({ state: 'hidden' });
+  const text = await evidence('switch-3-next-turn-sealed');
   assert(text.includes('e2e-switch-first-answer') && text.includes('e2e-switch-second-answer'), 'both turns landed');
   assert(!/(model|agent) →/.test(text), 'no model/agent switch marker in the transcript');
-  await second.pump;
-  // the wire carries the bare model id (provider prefix stripped)
-  const models = llm.requests.filter((r) => r.kind === 'switch').map((r) => r.model);
-  assert.equal(models[0], 'model');
-  assert.equal(models.at(-1), 'alt-model', `turn after the switch uses the new model: ${models}`);
-  report.scenarios.switch = { session: id, models, events: tally(second.kinds()) };
+  const rows = await rowsAfter(id, lastSeq(first));
+  const second = tally(rows.map((row) => row.kind));
+  const secondText = rows.filter((row) => row.kind === 'text_delta').map((row) => row.data.text || '').join('');
+  assert(secondText.includes('e2e-switch-second-answer'), `the follow-up turn's rows follow the cursor: ${JSON.stringify(rows)}`);
+  assert.equal(second.done, 1, 'the follow-up turn sealed exactly once');
+  assert(!rows.some((row) => row.kind === 'model_switched'), 'the queued pick is announced once, at its boundary');
+  // the wire carries the bare model id (provider prefix stripped): each turn
+  // ran on the model its own request was built with
+  const requests = llm.requests.filter((r) => r.kind === 'switch');
+  const modelOf = (turn) => { const r = requests.find((x) => x.turn === turn); return r && r.model; };
+  assert.equal(modelOf('first'), 'model', `the held turn kept the model it started with: ${JSON.stringify(requests)}`);
+  assert.equal(modelOf('second'), 'alt-model', `the turn after the switch uses the new model: ${JSON.stringify(requests)}`);
+  // 4. an idle pick applies at once: 200 {ok, model} without `queued`, and the
+  //    session row already carries it (api_model.rs idle path).
+  const idleModal = await openModelModal();
+  const idle = await pickModel(idleModal, id, 'fixture/model');
+  assert(idle.ok(), `idle switch: ${idle.status()} ${await idle.text()}`);
+  assert.deepEqual(await idle.json(), { ok: true, model: 'fixture/model' }, 'idle pick receipt (no queued flag)');
+  await idleModal.waitFor({ state: 'hidden' });
+  await page.getByText('模型已切换: fixture/model').waitFor();
+  const snapshot = await ui.api(page, `/api/sessions/${id}`);
+  assert.equal(snapshot.body.draining, false, 'the session is idle at the pick');
+  assert.equal(snapshot.body.meta.model, 'fixture/model', 'the idle pick is persisted on the session row');
+  report.scenarios.switch = {
+    session: id, status_while_held: held, queued: queuedBody, announced, applied_receipts: receipts.length,
+    models: requests.map((r) => r.model), events: { first: tally(kinds), second },
+  };
 }
 
 async function compaction() {
@@ -275,10 +373,14 @@ async function compaction() {
   await evidence('compaction-2-streaming');
   llm.release('compaction:summary');
   await settled(id);
-  // snapshot rebuild (transcript_reset) folds it: collapsed, summarized head dropped
+  // snapshot rebuild (transcript_reset) folds it: collapsed, summarized head dropped.
+  // The collapsed header can surface from the live fold (the `compaction` frame
+  // seals the streaming block in place) BEFORE the snapshot rebuild lands, and
+  // the transcript converges on the rebuilt turns only once that rebuild is
+  // applied — so wait for it to settle (a twin that survives it still fails,
+  // after the timeout).
   await block().getByText(/^📝 Compaction \(\d+ lines\)$/).waitFor();
-  assert.equal(await block().count(), 1, 'no replay twin after the rebuild');
-  assert.equal(await blockBody().count(), 0, 'folded block is collapsed');
+  await until(async () => (await block().count()) === 1 && (await blockBody().count()) === 0, 'no replay twin after the rebuild');
   const folded = await evidence('compaction-3-folded');
   assert(!folded.includes('e2e-before-compaction'), 'summarized head dropped');
   assert(folded.includes('e2e-after-compaction'), 'continued run below the block');
@@ -324,7 +426,6 @@ async function main() {
   page.on('console', (message) => { if (message.type() === 'error') console.error('browser:', message.text()); });
   page.on('response', async (response) => {
     if (!response.url().includes('/api/') || response.status() < 400) return;
-    if (expectedApi.some((e) => e.status === response.status() && response.url().endsWith(e.suffix))) return;
     errors.push(`${response.status()} ${response.url()} ${await response.text()}`);
   });
   await page.addInitScript((value) => localStorage.setItem('oc_token', value), token);

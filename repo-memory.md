@@ -64,7 +64,7 @@ Rust 原生编码代理 workspace：`opencoder`（本地 CLI/TUI）、`opencoder
 
 **发布与部署**
 
-- [scripts/platform/release](scripts/platform/release/) — 可复现发布与换装链路：`build.sh` 从干净提交构建 7 个二进制并写 manifest / SHA256SUMS；`deploy-local.sh`（`deploy-local.lib/`）校验后带时间戳备份换装、`--data-dir` 在停单元后快照数据目录、重启与探测，`rollback` 恢复 `.bak` + 快照，`rollback_drill.py` 隔离演练。约束：schema 升级使旧二进制拒绝打开已迁移数据目录，仅换回二进制不能回滚；`--data-dir` 拒绝挂载点与 `systemd-run` 瞬态单元（stop 即卸载，须按原属性重建）；发布 worktree 路径固定才能复用 cargo fingerprint。发布记录：[9e70ce71d](features/changelog/2026-11-29/fleet-local-release-9e70ce71d.md)、[5acdbc6d0](features/changelog/2026-11-29/fleet-local-release-5acdbc6d0.md)、[b5385a8a9](features/changelog/2026-12-01/fleet-local-release-b5385a8a9.md)、[89a823ec0](features/changelog/2026-12-01/fleet-local-release-89a823ec0.md)。
+- [scripts/platform/release](scripts/platform/release/) — 可复现发布与换装链路：`build.sh` 从干净提交构建 7 个二进制并写 manifest / SHA256SUMS；`deploy-local.sh`（`deploy-local.lib/`）校验后带时间戳备份换装、`--data-dir` 在停单元后快照数据目录、重启与探测，`rollback` 恢复 `.bak` + 快照，`rollback_drill.py` 隔离演练。约束：schema 升级使旧二进制拒绝打开已迁移数据目录，仅换回二进制不能回滚；`--data-dir` 拒绝挂载点与 `systemd-run` 瞬态单元（stop 即卸载，须按原属性重建）；发布 worktree 路径固定才能复用 cargo fingerprint。发布记录：[9e70ce71d](features/changelog/2026-11-29/fleet-local-release-9e70ce71d.md)、[5acdbc6d0](features/changelog/2026-11-29/fleet-local-release-5acdbc6d0.md)、[b5385a8a9](features/changelog/2026-12-01/fleet-local-release-b5385a8a9.md)、[89a823ec0](features/changelog/2026-12-01/fleet-local-release-89a823ec0.md)、[bf64838bf](features/changelog/2026-12-06/fleet-release-bf64838bf.md)。
 
 OpenCoder 能力入口见 [features/index.md](features/index.md)。
 

@@ -20,17 +20,23 @@
 //! compaction and resume need no marker-scan bookkeeping: a resume of a
 //! crash-mid-run skill re-delivers once on its first round. That context
 //! carries (a) the ACTIVE skills' paths + merged body so the model no
-//! longer burns a tool call reading the SKILL.md, (b) a catalog of
-//! config-enabled skills on the tail reminder (lazy-load hint for
-//! `~/.opencoder/skills`) and (c) — only in the degenerate empty-body
+//! longer burns a tool call reading the SKILL.md, (b) a catalog of the
+//! injectable skills on the tail reminder (lazy-load hint; see
+//! [`catalog`]: project-local `<workdir>/.agents/skills` skills are listed
+//! by default, global `~/.opencoder/skills` skills only when config enables
+//! them) and (c) — only in the degenerate empty-body
 //! case — the active skill's source path (from the `> Source:` prefix
 //! `body_with_source` writes). Bodies over ~20K tokens ship as a
 //! whole-line prefix plus an `[INCOMPLETE SKILL]` continuation notice
 //! (same style as the read tool's `[INCOMPLETE READ]`).
 
-use std::path::Path;
+use opencoder_core::{AgentMode, Message};
 
-use opencoder_core::{discover_in, skills_dir, AgentMode, Config, Message};
+pub mod catalog;
+
+pub use catalog::{
+    catalog_entries, catalog_entries_in, merge_catalog, reminder_text, workdir_entries,
+};
 
 use crate::SessionState;
 
@@ -67,66 +73,6 @@ pub fn source_paths_from_body(body: &str) -> Vec<&str> {
 /// [`source_paths_from_body`].
 pub fn source_path_from_body(body: &str) -> Option<&str> {
     source_paths_from_body(body).into_iter().next()
-}
-
-/// Enabled-skill catalog for an explicit discovery root: the intersection of
-/// `config.enabled_skill_names()` with `discover_in(root)`, sorted by name.
-pub fn catalog_entries_in(root: &Path, config: &Config) -> Vec<(String, String)> {
-    let enabled = config.enabled_skill_names();
-    if enabled.is_empty() {
-        return Vec::new();
-    }
-    discover_in(root)
-        .into_iter()
-        .filter(|s| enabled.iter().any(|n| n == &s.name))
-        .map(|s| (s.name, s.description))
-        .collect()
-}
-
-/// Enabled-skill catalog for the default skills directory. An unresolvable
-/// home directory yields an empty catalog (skills cannot be listed — and were
-/// never seeded — without one).
-pub fn catalog_entries(config: &Config) -> Vec<(String, String)> {
-    skills_dir()
-        .map(|root| catalog_entries_in(&root, config))
-        .unwrap_or_default()
-}
-
-/// Pure builder for the reminder text. Empty string when both inputs are
-/// empty; otherwise the `[skills]` and/or `[active skill]` sections joined
-/// by a blank line.
-pub fn reminder_text(catalog: &[(String, String)], active_path: Option<&str>) -> String {
-    let mut sections: Vec<String> = Vec::new();
-    if !catalog.is_empty() {
-        // Display path for the reminder: the real skills dir when resolvable,
-        // else the canonical `~/.opencoder/skills` location (still actionable
-        // even when the home directory could not be resolved).
-        let root = skills_dir()
-            .map(|d| d.display().to_string())
-            .unwrap_or_else(|| "~/.opencoder/skills".to_string());
-        let mut lines = vec![format!("[skills]\nEnabled skills live under {root}:")];
-        for (name, description) in catalog {
-            lines.push(match description.as_str() {
-                "" => format!("- {name}"),
-                d => format!("- {name}: {d}"),
-            });
-        }
-        lines.push(
-            "When a task matches an enabled skill, read its SKILL.md file \
-             under that directory first, then follow it."
-                .into(),
-        );
-        sections.push(lines.join("\n"));
-    }
-    if let Some(path) = active_path {
-        sections.push(format!(
-            "[active skill]\nAn active skill is in effect: {path}\n\
-             Its full body (or a truncated version) is loaded into the conversation above \
-             as a `[skill loaded]` message; if you cannot find it there (e.g. after \
-             compaction), read that file, then follow it."
-        ));
-    }
-    sections.join("\n\n")
 }
 
 /// One-read derivation of the transient skill payload for an armed skill:
@@ -197,7 +143,8 @@ pub fn tail_reminder(session: &SessionState) -> Option<Message> {
         return None;
     }
     let (_body, pointer) = body_and_pointer(session);
-    let text = reminder_text(&catalog_entries(&session.config), pointer.as_deref());
+    let (catalog, workdir_root) = catalog_entries(&session.config, Some(&session.working_dir));
+    let text = reminder_text(&catalog, pointer.as_deref(), workdir_root.as_deref());
     if text.is_empty() {
         return None;
     }
@@ -306,9 +253,9 @@ pub fn deliver_body_once(session: &SessionState) -> Option<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opencoder_core::config::SkillConfig;
-    use opencoder_core::{resolve_agent, Role};
+    use opencoder_core::{resolve_agent, Config, Role};
     use opencoder_llm::{ChatStream, LlmEvent, MockChatClient};
+    use std::path::Path;
     use std::sync::Arc;
 
     fn client() -> Arc<dyn ChatStream> {
@@ -327,66 +274,6 @@ mod tests {
         assert_eq!(source_path_from_body(body), Some("/skills/review/SKILL.md"));
         assert_eq!(source_path_from_body("no prefix"), None);
         assert_eq!(source_path_from_body("> Source: \n\nb"), None);
-    }
-
-    #[test]
-    fn catalog_entries_in_intersects_and_sorts() {
-        let dir = tempfile::tempdir().unwrap();
-        for (f, front) in [
-            ("beta.md", "---\nname: beta\ndescription: B\n---\nb"),
-            ("alpha.md", "---\nname: alpha\ndescription: A\n---\na"),
-        ] {
-            std::fs::write(dir.path().join(f), front).unwrap();
-        }
-        let mut cfg = Config::default();
-        assert!(
-            catalog_entries_in(dir.path(), &cfg).is_empty(),
-            "nothing enabled"
-        );
-        let sc = SkillConfig { enabled: true };
-        cfg.skills.insert("beta".into(), sc);
-        let got = catalog_entries_in(dir.path(), &cfg);
-        assert_eq!(
-            got,
-            vec![("beta".into(), "B".into())],
-            "enabled only, by name"
-        );
-    }
-
-    #[test]
-    fn reminder_text_sections() {
-        assert_eq!(reminder_text(&[], None), "", "neither section -> empty");
-        let catalog = vec![
-            ("alpha".into(), "A skill".into()),
-            ("plain".into(), String::new()),
-        ];
-        let both = reminder_text(&catalog, Some("/skills/x/SKILL.md"));
-        let head = "[skills]\nEnabled skills live under";
-        assert!(
-            both.starts_with(head) && both.contains("- alpha: A skill\n- plain\n"),
-            "{both}"
-        );
-        assert!(
-            both.contains("read its SKILL.md file"),
-            "guidance line: {both}"
-        );
-        let active = "\n\n[active skill]\nAn active skill is in effect: /skills/x/SKILL.md";
-        assert!(
-            both.contains(active),
-            "sections joined by a blank line: {both}"
-        );
-        assert!(
-            both.contains("as a `[skill loaded]` message"),
-            "activation section points at the loaded message: {both}"
-        );
-        assert!(
-            both.contains("read that file, then follow it"),
-            "read fallback retained: {both}"
-        );
-        let catalog_only = reminder_text(&catalog, None);
-        assert!(catalog_only.contains("[skills]") && !catalog_only.contains("[active skill]"));
-        let active_only = reminder_text(&[], Some("/p"));
-        assert!(active_only.starts_with("[active skill]\n"), "{active_only}");
     }
 
     fn act_session() -> SessionState {

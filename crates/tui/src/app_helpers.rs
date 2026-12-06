@@ -435,7 +435,7 @@ pub(crate) fn sys_tokens_for(agent_name: &str, workdir: &Path, skill: Option<&st
         opencoder_session::tools::estimate_tool_schema_tokens(&agent, skill, &registry);
     let tail = skill
         .and_then(opencoder_session::skill_context::source_path_from_body)
-        .map(|path| opencoder_session::skill_context::reminder_text(&[], Some(path)))
+        .map(|path| opencoder_session::skill_context::reminder_text(&[], Some(path), None))
         .map(|t| estimate(&t))
         .unwrap_or(0);
     estimate(&text) as u64 + tool_tokens as u64 + tail as u64

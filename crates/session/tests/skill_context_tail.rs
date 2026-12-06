@@ -21,13 +21,18 @@
 //! 3. active-skill body ships as the trailing `[skill loaded]` message and
 //!    keeps the system prompt clean (and the legacy no-`> Source:` body
 //!    parse contract);
-//! 4. subagent/workflow exclusion.
+//! 4. subagent/workflow exclusion;
+//! 5. project-local `<workdir>/.agents/skills` skills join the catalog:
+//!    listed by default (explicit config disable silences one), placed
+//!    before the config-enabled global skills, same-name workdir entry
+//!    shadows the global one, header names both roots only when at least
+//!    one workdir entry survives.
 //!
 //! Every test flips `$HOME` (`PreparedHome` under a shared `HOME_LOCK`) so
 //! `skills_dir()` resolves to a prepared tempdir with real skill files;
 //! HOME is restored on drop (best-effort guard struct).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use opencoder_core::config::SkillConfig;
@@ -409,4 +414,137 @@ async fn subagent_and_workflow_payloads_carry_no_skill_context() {
             opencoder_llm::lower_messages(&req.messages)
         );
     }
+}
+
+/// Write one workdir skill as `<workdir>/.agents/skills/<name>.md` and
+/// return the `.agents/skills` root the reminder header must name.
+fn write_workdir_skill(workdir: &Path, name: &str, description: &str) -> PathBuf {
+    let root = workdir.join(".agents").join("skills");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join(format!("{name}.md")),
+        format!("---\nname: {name}\ndescription: {description}\n---\n{name}-BODY-CONTENT\n"),
+    )
+    .unwrap();
+    root
+}
+
+/// 5. Workdir catalog precedence: `<workdir>/.agents/skills` skills are
+/// injected by default and listed BEFORE the config-enabled global skills —
+/// the same precedence `agent_pools::session_skill_roots` gives `$name`
+/// resolution. `zeta` sorts after `alpha`, so entry order — not alphabetical
+/// luck — must put the workdir skill first, and the header names both roots.
+#[tokio::test]
+async fn workdir_agents_skills_listed_before_global_enabled_skills() {
+    let home = PreparedHome::new();
+    let mock = Arc::new(MockChatClient::new().push_script(vec![done_turn("ok")]));
+    let (mut s, workdir) = session_on(
+        "workdir-catalog",
+        "act",
+        config_with_skills(&["alpha"]),
+        mock.clone(),
+    );
+    let wd_root = write_workdir_skill(workdir.path(), "zeta", "Zeta workdir summary");
+
+    run(&mut s, "inventory".into(), |_| {}).await.unwrap();
+
+    let req = &mock.requests()[0];
+    let tail = last_user_content(req);
+    let zeta = tail
+        .find("- zeta: Zeta workdir summary")
+        .expect("workdir skill listed: {tail}");
+    let alpha = tail
+        .find("- alpha: Alpha pack summary")
+        .expect("global enabled skill listed: {tail}");
+    assert!(
+        zeta < alpha,
+        "workdir entry precedes the global one despite sort order: {tail}"
+    );
+    assert!(
+        tail.contains(&wd_root.display().to_string()),
+        "workdir root named in the header: {tail}"
+    );
+    assert!(
+        tail.contains(&home.skills_root().display().to_string()),
+        "global root named too: {tail}"
+    );
+    assert!(
+        tail.contains("under those directories first"),
+        "plural guidance with two roots: {tail}"
+    );
+}
+
+/// 6. Same-name shadowing: a workdir skill replaces the config-enabled
+/// global skill of the same name in the injected list (first-wins), while
+/// unrelated global skills keep their entries.
+#[tokio::test]
+async fn workdir_skill_shadows_same_name_global_skill() {
+    let _home = PreparedHome::new();
+    let mock = Arc::new(MockChatClient::new().push_script(vec![done_turn("ok")]));
+    let (mut s, workdir) = session_on(
+        "workdir-shadow",
+        "act",
+        config_with_skills(&["alpha", "beta"]),
+        mock.clone(),
+    );
+    write_workdir_skill(workdir.path(), "beta", "Workdir beta overrides");
+
+    run(&mut s, "inventory".into(), |_| {}).await.unwrap();
+
+    let tail = last_user_content(&mock.requests()[0]);
+    assert_eq!(
+        tail.matches("- beta:").count(),
+        1,
+        "exactly one beta entry: {tail}"
+    );
+    assert!(
+        tail.contains("- beta: Workdir beta overrides"),
+        "the workdir description wins: {tail}"
+    );
+    assert!(
+        !tail.contains("Beta pack summary"),
+        "the shadowed global description is gone: {tail}"
+    );
+    assert!(
+        tail.contains("- alpha: Alpha pack summary"),
+        "unrelated global skill still listed: {tail}"
+    );
+}
+
+/// 7. A workdir whose only `.agents/skills` entry is explicitly disabled
+/// contributes nothing: no entry, no second root in the header — the
+/// catalog stays byte-identical to the legacy global-only rendering.
+#[tokio::test]
+async fn fully_disabled_workdir_skills_keep_legacy_catalog_header() {
+    let _home = PreparedHome::new();
+    let mock = Arc::new(MockChatClient::new().push_script(vec![done_turn("ok")]));
+    let (mut s, workdir) = session_on(
+        "workdir-muted",
+        "act",
+        config_with_skills(&["alpha"]),
+        mock.clone(),
+    );
+    write_workdir_skill(workdir.path(), "muted", "silenced by config");
+    s.config.skills.insert(
+        "muted".into(),
+        opencoder_core::config::SkillConfig { enabled: false },
+    );
+
+    run(&mut s, "inventory".into(), |_| {}).await.unwrap();
+
+    let tail = last_user_content(&mock.requests()[0]);
+    assert!(tail.contains("- alpha: Alpha pack summary"), "{tail}");
+    assert!(
+        !tail.contains("muted"),
+        "disabled workdir skill hidden: {tail}"
+    );
+    let wd_root = workdir.path().join(".agents").join("skills");
+    assert!(
+        !tail.contains(&wd_root.display().to_string()),
+        "zero surviving workdir entries -> no second root named: {tail}"
+    );
+    assert!(
+        tail.contains("under that directory first"),
+        "legacy singular guidance retained: {tail}"
+    );
 }

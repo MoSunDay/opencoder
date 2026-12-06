@@ -11,7 +11,7 @@
 //! (first-wins, `discover_all`). TUI/store/cli callers of the plain marker-
 //! based `skill::discover()` are untouched by design.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use opencoder_core::config::Config;
 use opencoder_core::skill::{discover_cached, skills_dir, Skill};
@@ -31,10 +31,20 @@ pub fn skill_roots_for(agent_name: &str) -> Vec<PathBuf> {
     opencoder_core::agent::meta::agent_skill_roots(agent_name)
 }
 
+/// Project-local skill root: `<workdir>/.agents/skills`. Skills dropped
+/// there travel with the repository/worktree, so they resolve ahead of the
+/// global dir (same precedence the tail-reminder catalog uses) and need no
+/// config entry to be usable.
+pub fn workdir_skills_root(workdir: &Path) -> PathBuf {
+    workdir.join(".agents").join("skills")
+}
+
 /// Ordered skill-discovery roots for `session`: the agent's private pools
-/// FIRST, then the global skills dir. Earlier roots shadow later ones.
+/// FIRST, then the workdir's `.agents/skills`, then the global skills dir.
+/// Earlier roots shadow later ones.
 pub fn session_skill_roots(session: &SessionState) -> Vec<PathBuf> {
     let mut roots = session.skill_roots.clone();
+    roots.push(workdir_skills_root(&session.working_dir));
     if let Some(dir) = skills_dir() {
         roots.push(dir);
     }
@@ -194,6 +204,76 @@ mod tests {
         assert_eq!(skills.len(), 1);
         assert_eq!(skills[0].name, "alpha");
         assert_eq!(skills[0].body, "agent alpha body");
+    }
+
+    #[test]
+    fn workdir_skills_root_sits_between_agent_pool_and_global() {
+        let (agents, _g) = scoped_roots();
+        write_agent(agents.path(), "worker", Some("alpha-set"), Some("t"));
+
+        // Global skill under the scoped HOME's skills dir.
+        let global = skills_dir().expect("scoped HOME resolves a skills dir");
+        std::fs::create_dir_all(global.join("gdup")).unwrap();
+        std::fs::write(
+            global.join("gdup").join("SKILL.md"),
+            "---\nname: gdup\ndescription: global\n---\nglobal-body\n",
+        )
+        .unwrap();
+
+        // Workdir skill plus a same-name shadow of the global one.
+        let workdir = tempfile::tempdir().unwrap();
+        let wd_root = workdir_skills_root(workdir.path());
+        std::fs::create_dir_all(wd_root.join("wdup")).unwrap();
+        std::fs::write(
+            wd_root.join("wdup").join("SKILL.md"),
+            "---\nname: wdup\ndescription: workdir\n---\nworkdir-body\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(wd_root.join("gdup")).unwrap();
+        std::fs::write(
+            wd_root.join("gdup").join("SKILL.md"),
+            "---\nname: gdup\ndescription: workdir shadow\n---\nshadow-body\n",
+        )
+        .unwrap();
+
+        let s = SessionState::new(
+            "pools-workdir",
+            resolve_agent("worker").unwrap(),
+            Config::default(),
+            Arc::new(MockChatClient::new()) as Arc<dyn ChatStream>,
+            workdir.path().to_path_buf(),
+        );
+
+        // Root order: agent pool -> workdir -> global.
+        assert_eq!(
+            session_skill_roots(&s),
+            vec![
+                agents.path().join("skills").join("alpha-set").join("v1"),
+                wd_root,
+                global,
+            ],
+            "workdir root lands between the agent pool and the global dir"
+        );
+
+        // `$name` resolution flows through the same ordered roots.
+        let skills = discover_session_skills(&s);
+        let body_of = |name: &str| {
+            skills
+                .iter()
+                .find(|sk| sk.name == name)
+                .map(|sk| sk.body.trim().to_string())
+        };
+        assert_eq!(
+            body_of("alpha").as_deref(),
+            Some("agent alpha body"),
+            "the agent's private pool still leads"
+        );
+        assert_eq!(body_of("wdup").as_deref(), Some("workdir-body"));
+        assert_eq!(
+            body_of("gdup").as_deref(),
+            Some("shadow-body"),
+            "a same-name workdir skill shadows the global one"
+        );
     }
 
     #[test]

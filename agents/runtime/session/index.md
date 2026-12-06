@@ -108,8 +108,12 @@ Commit: 0abfe0c77
 - [src/bash_guard.rs](../../../crates/session/src/bash_guard.rs) — plan/sidecar 只读执行门，Bash 判定走 [shellguard](../shellguard/index.md)
 - [src/prompt.rs](../../../crates/session/src/prompt.rs)、[prompt/operator.rs](../../../crates/session/src/prompt/operator.rs) — 系统提示构建与 Operator 规则
 - [skill_resolve.rs](../../../crates/session/src/skill_resolve.rs)（复合控制命令的 `$skill` 令牌解析）、[skill_context.rs](../../../crates/session/src/skill_context.rs)（Skill body 一次性投递）、
+  [skill_context/catalog.rs](../../../crates/session/src/skill_context/catalog.rs)（`[skills]` 尾部提醒的注入清单：workdir `.agents/skills` 默认注入、全局根按
+  config 启用，workdir 优先且同名遮蔽全局，表头仅在确有 workdir 条目时标注双根。见
+  [changelog](../../../features/changelog/2026-12-05/workdir-agents-skills-catalog.md)）、
   [skill_lifecycle.rs](../../../crates/session/src/skill_lifecycle.rs)（`$skill` 一次性生命周期）、[mention_resolve.rs](../../../crates/session/src/mention_resolve.rs)（`@path` 提及展开）、
-  [agent_pools.rs](../../../crates/session/src/agent_pools.rs)（随当前 agent 切换的 tools PATH / skill roots）
+  [agent_pools.rs](../../../crates/session/src/agent_pools.rs)（随当前 agent 切换的 tools PATH / skill roots；`session_skill_roots` 顺序为
+  agent 私有池 → workdir `.agents/skills` → 全局）
 - [src/handoff.rs](../../../crates/session/src/handoff.rs)（转录折叠为单条 synthetic 指令消息，store 不动）、[tool_guard.rs](../../../crates/session/src/tool_guard.rs)（工具失败阈值守卫）、
   [dangling_tools.rs](../../../crates/session/src/dangling_tools.rs)（悬空 tool_use 修补）、[streamline.rs](../../../crates/session/src/streamline.rs)（assistant 文本保义精简）、
   [event_sink.rs](../../../crates/session/src/event_sink.rs)（`EventSink` 批量落盘事件）、[loop_registry](../../../crates/session/src/loop_registry/mod.rs)（活跃 drain 计数）、

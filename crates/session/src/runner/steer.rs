@@ -473,7 +473,7 @@ mod tests {
     #[tokio::test]
     async fn claim_steers_after_background_defers_while_background_pending() {
         let (mut session, store, _token) = session_with_pending().await;
-        session.background.spawn_started();
+        session.background.spawn_started("call-1");
 
         let steers = claim_steers_after_background(&mut session).await;
         assert!(
@@ -497,7 +497,7 @@ mod tests {
     #[tokio::test]
     async fn claim_steers_after_background_claims_once_background_clears() {
         let (mut session, _store, _token) = session_with_pending().await;
-        session.background.spawn_started();
+        session.background.spawn_started("call-1");
         assert!(
             claim_steers_after_background(&mut session).await.is_empty(),
             "held while pending"
@@ -505,7 +505,7 @@ mod tests {
 
         // The result was injected: the pending set drains and the very same
         // claim absorbs the steer.
-        session.background.mark_delivered();
+        session.background.mark_delivered("call-1");
         let steers = claim_steers_after_background(&mut session).await;
         assert_eq!(steers.len(), 1);
         assert_eq!(steers[0].1, "interrupt!");

@@ -106,7 +106,7 @@ async fn deliver_pending_injects_one_result_and_parks_the_rest() {
     let mut rx = hub.begin_run();
     let tx = hub.sender();
     for id in ["call-1", "call-2", "call-3"] {
-        hub.spawn_started();
+        hub.spawn_started(id);
         tx.send(Incoming::Event(SessionEvent::TextDelta(format!(
             "{id} frame"
         ))))
@@ -167,6 +167,46 @@ async fn deliver_pending_injects_one_result_and_parks_the_rest() {
     );
 }
 
+/// A `Done` whose id is not pending (a duplicate of an already-injected
+/// result, or one recovered from the task row) is dropped: it is neither
+/// injected nor parked, and the pending set stays untouched.
+#[tokio::test]
+async fn deliver_pending_drops_a_done_for_an_unknown_or_retired_id() {
+    let mut session = plain_session();
+    let hub = session.background.clone();
+    let mut rx = hub.begin_run();
+    let tx = hub.sender();
+    tx.send(Incoming::Done(done("call-x", "never spawned", false)))
+        .await
+        .unwrap();
+    hub.spawn_started("call-1");
+    hub.mark_delivered("call-1");
+    tx.send(Incoming::Done(done("call-1", "already injected", false)))
+        .await
+        .unwrap();
+    let (mut doom, mut failures, mut bash_first) = guards();
+    let mut events = Vec::new();
+    assert_eq!(
+        deliver_pending(
+            &mut session,
+            &HashMap::new(),
+            &mut |ev| events.push(ev),
+            &mut rx,
+            &mut TurnGuards::new(&mut doom, &mut failures, &mut bash_first),
+        )
+        .await
+        .unwrap(),
+        0,
+        "nothing is injected for an unknown or retired id"
+    );
+    assert!(session.messages.is_empty(), "no notification recorded");
+    assert!(!hub.has_pending(), "the pending set is untouched");
+    assert!(
+        hub.pop_stashed().is_none(),
+        "a dropped duplicate is not parked either"
+    );
+}
+
 /// Follow-up calls drain the park in FIFO order, ahead of anything that
 /// reported later (a parked result is older than a result still queued), and
 /// the pending count only drops as results are really injected.
@@ -177,7 +217,7 @@ async fn deliver_pending_drains_parked_results_in_order_before_newer_ones() {
     let mut rx = hub.begin_run();
     let tx = hub.sender();
     for id in ["call-1", "call-2", "call-3"] {
-        hub.spawn_started();
+        hub.spawn_started(id);
         tx.send(Incoming::Done(done(id, &format!("{id} result"), false)))
             .await
             .unwrap();
@@ -198,7 +238,7 @@ async fn deliver_pending_drains_parked_results_in_order_before_newer_ones() {
         1
     );
     // A result reported after the parked ones lands on the channel.
-    hub.spawn_started();
+    hub.spawn_started("call-4");
     tx.send(Incoming::Done(done("call-4", "call-4 result", false)))
         .await
         .unwrap();
@@ -255,8 +295,8 @@ async fn deliver_pending_compacts_between_injections_not_after_the_burst() {
     let hub = session.background.clone();
     let mut rx = hub.begin_run();
     let tx = hub.sender();
-    hub.spawn_started();
-    hub.spawn_started();
+    hub.spawn_started("call-1");
+    hub.spawn_started("call-2");
     tx.send(Incoming::Done(done("call-1", "first result alpha", false)))
         .await
         .unwrap();

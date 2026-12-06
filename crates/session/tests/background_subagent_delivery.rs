@@ -58,6 +58,7 @@ async fn background_subagent_result_is_delivered_before_the_run_ends() {
         parent_calls: AtomicUsize::new(0),
         child_calls: AtomicUsize::new(0),
         child_blocks_again: false,
+        child_fails: false,
     });
     let release = Arc::new(Notify::new());
     let mut registry: HashMap<String, ToolArc> = opencoder_session::tools::registry();
@@ -237,6 +238,7 @@ async fn queued_mode_switch_is_held_until_background_results_delivered() {
         parent_calls: AtomicUsize::new(0),
         child_calls: AtomicUsize::new(0),
         child_blocks_again: false,
+        child_fails: false,
     });
     let release = Arc::new(Notify::new());
     let mut registry: HashMap<String, ToolArc> = opencoder_session::tools::registry();

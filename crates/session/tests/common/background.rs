@@ -64,6 +64,10 @@ pub struct Scripted {
     /// findings and finishes; `true` goes back to the gate, i.e. a child
     /// that absorbs an interrupt and keeps working (stays wedged).
     pub child_blocks_again: bool,
+    /// `true` fails every child request at the provider boundary: the child
+    /// run ends in a hard error and its task row goes `Failed`, so a suite
+    /// can pin that a failed detached child is still delivered to the parent.
+    pub child_fails: bool,
 }
 
 pub fn usage() -> Usage {
@@ -117,6 +121,9 @@ impl ChatStream for Scripted {
         };
         let n = calls.fetch_add(1, Ordering::SeqCst);
         self.requests.lock().unwrap().push(req);
+        if is_child && self.child_fails {
+            return Err(anyhow::anyhow!("child model unavailable"));
+        }
         let events: Vec<LlmEvent> = match (is_child, n) {
             (true, 0) => vec![tool_turn("gate-1", "gate", json!({}))],
             (true, _) if self.child_blocks_again => vec![tool_turn("gate-2", "gate", json!({}))],
@@ -215,6 +222,7 @@ pub async fn run_interrupted_background(
         parent_calls: AtomicUsize::new(0),
         child_calls: AtomicUsize::new(0),
         child_blocks_again,
+        child_fails: false,
     });
     let mut registry: HashMap<String, ToolArc> = opencoder_session::tools::registry();
     registry.insert(

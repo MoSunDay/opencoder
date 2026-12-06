@@ -408,7 +408,7 @@ async fn idle_drain_parks_on_pending_background_instead_of_done() {
         matches!(action, IdleAction::Done),
         "nothing pending: the run ends as before"
     );
-    session.background.spawn_started();
+    session.background.spawn_started("call-1");
     let action = idle_drain(&mut session, &mut |_| {}, None).await.unwrap();
     assert!(
         matches!(action, IdleAction::WaitBackground),
@@ -423,7 +423,7 @@ async fn idle_drain_parks_on_pending_background_instead_of_done() {
 #[tokio::test]
 async fn drain_mode_answers_an_injected_result_before_waiting_again() {
     let (mut session, _store) = make_session("drain-bg-answered").await;
-    session.background.spawn_started();
+    session.background.spawn_started("call-1");
     // An injected background result ends the transcript with a User
     // message (the child's result text as the body): the model must answer
     // it before the run parks on the remaining work.

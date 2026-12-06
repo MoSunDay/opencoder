@@ -15,7 +15,7 @@
 //! time instead of a merged pile.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use opencoder_core::{Message, ToolArc};
@@ -24,6 +24,7 @@ use tokio::sync::mpsc::error::TryRecvError;
 use tokio_util::sync::CancellationToken;
 
 use super::bg::{BackgroundDone, Incoming, TaskRef, truncate_result};
+use super::bg_recover::{RECOVER_GRACE, recover_due};
 use super::compact_step::{TurnGuards, maybe_compact};
 use super::drain::has_pending_queues;
 use super::new_id;
@@ -135,19 +136,35 @@ pub(super) async fn deliver_pending(
 ) -> Result<usize> {
     let mut injected = 0usize;
     if let Some(parked) = session.background.pop_stashed() {
-        session.background.mark_delivered();
-        inject(session, registry, on_event, &parked, guards).await?;
-        injected = 1;
+        // Same duplicate guard as the channel path below: a parked result is
+        // pending by construction, so a non-pending id was already injected
+        // elsewhere and is dropped instead of delivered twice.
+        if session.background.is_pending(&parked.call_id) {
+            session.background.mark_delivered(&parked.call_id);
+            inject(session, registry, on_event, &parked, guards).await?;
+            injected = 1;
+        }
     }
     loop {
         match rx.try_recv() {
             Ok(Incoming::Event(ev)) => on_event(ev),
             Ok(Incoming::Done(d)) => {
+                // A result whose id is no longer pending was already
+                // injected (or recovered from the task row): a duplicate
+                // marker must not be delivered -- and especially not parked
+                // -- a second time.
+                if !session.background.is_pending(&d.call_id) {
+                    tracing::debug!(
+                        call_id = %d.call_id,
+                        "background: duplicate result dropped"
+                    );
+                    continue;
+                }
                 if injected == 1 {
                     session.background.stash_done(d);
                     continue;
                 }
-                session.background.mark_delivered();
+                session.background.mark_delivered(&d.call_id);
                 inject(session, registry, on_event, &d, guards).await?;
                 injected = 1;
             }
@@ -200,7 +217,24 @@ pub(super) async fn wait(
     rx: &mut mpsc::Receiver<Incoming>,
     guards: &mut TurnGuards<'_>,
 ) -> Result<WaitOutcome> {
+    wait_with_grace(session, registry, on_event, rx, guards, RECOVER_GRACE).await
+}
+
+/// [`wait`] with an explicit recovery grace window: a pending id whose task
+/// row has been terminal for at least `grace` without its `Done` is rebuilt
+/// from the row and injected (defense in depth against a lost marker; see
+/// `bg_recover`). Tests drive it with a tiny window to avoid sleeping.
+pub(super) async fn wait_with_grace(
+    session: &mut SessionState,
+    registry: &HashMap<String, ToolArc>,
+    on_event: &mut (dyn FnMut(SessionEvent) + Send),
+    rx: &mut mpsc::Receiver<Incoming>,
+    guards: &mut TurnGuards<'_>,
+    grace: Duration,
+) -> Result<WaitOutcome> {
     let mut announced = false;
+    // Per-id clock for store-backed recovery (see `bg_recover::recover_due`).
+    let mut terminal_seen: HashMap<String, Instant> = HashMap::new();
     loop {
         // A result picked up here counts exactly like one received below:
         // either way the transcript now ends with a notification to answer.
@@ -232,7 +266,16 @@ pub(super) async fn wait(
             frame = rx.recv() => match frame {
                 Some(Incoming::Event(ev)) => on_event(ev),
                 Some(Incoming::Done(d)) => {
-                    session.background.mark_delivered();
+                    // Duplicate guard: the id may already have been injected
+                    // by store recovery while this marker was in flight.
+                    if !session.background.is_pending(&d.call_id) {
+                        tracing::debug!(
+                            call_id = %d.call_id,
+                            "background: duplicate result dropped"
+                        );
+                        continue;
+                    }
+                    session.background.mark_delivered(&d.call_id);
                     inject(session, registry, on_event, &d, guards).await?;
                     // Exactly one result per round: hand it to the model now.
                     // A result that lands right behind it is picked up by the
@@ -256,6 +299,16 @@ pub(super) async fn wait(
                 None => return Ok(WaitOutcome::Redrain),
             },
             _ = tokio::time::sleep(POLL_TICK) => {
+                // Defense in depth: reconcile the outstanding ids against the
+                // store and inject a terminal result whose `Done` never came,
+                // through the same path as a live result. The id is retired
+                // first, so the late duplicate (if it ever arrives) is
+                // dropped above instead of being injected twice.
+                if let Some(done) = recover_due(session, &mut terminal_seen, grace).await {
+                    session.background.mark_delivered(&done.call_id);
+                    inject(session, registry, on_event, &done, guards).await?;
+                    return Ok(WaitOutcome::Proceed);
+                }
                 if has_pending_steers(session).await || has_pending_queues(session).await {
                     return Ok(WaitOutcome::Redrain);
                 }
@@ -299,3 +352,7 @@ mod bg_wait_tests;
 #[cfg(test)]
 #[path = "bg_wait_cancel_tests.rs"]
 mod bg_wait_cancel_tests;
+
+#[cfg(test)]
+#[path = "bg_wait_recover_tests.rs"]
+mod bg_wait_recover_tests;

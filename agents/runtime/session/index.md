@@ -27,18 +27,29 @@ Commit: 0abfe0c77
     最多 3 次尝试）与 `TurnGuards`（doom 签名 / 工具失败计数 / bash 超时去重）；前台 turn 与后台结果注入共用
   - [bg.rs](../../../crates/session/src/runner/bg.rs) — 后台子代理枢纽 `BackgroundHub`：单一有界 mpsc 通道（`CHANNEL_CAPACITY`
     = 512）承载 `Incoming::{Event, Done}`，子帧先于结果入队故保序；`SubagentSink` + `ChannelSink`（`try_send`，满时先丢
-    可丢帧 `is_droppable`，终态帧未入队则由结果合成补发）让子代理体可在 `tokio::spawn` 中运行；`spawned`/`delivered`
-    之差即待投递数（`has_pending`）；`begin_run()` 每 run 换新通道；`BackgroundGuard` Drop 取消仍存活的后台任务；`truncate_result` 共享截断
+    可丢帧 `is_droppable`，终态帧未入队则由结果合成补发）让子代理体可在 `tokio::spawn` 中运行；待投递集合按
+    `call_id` 记账（`spawn_started(id)` / `mark_delivered(id)` / `pending_ids()` / `is_pending(id)`，未知 id 的投递
+    是 no-op），`has_pending` = 集合非空；`parked_ids()` 暴露 stash 中的 id 供回收排除；`begin_run()` 每 run 换新
+    通道并清空集合；`BackgroundGuard` Drop 取消仍存活的后台任务；`truncate_result` 共享截断
+  - [bg_recover.rs](../../../crates/session/src/runner/bg_recover.rs) — 后台结果回收（纵深防御）：`recover_due(session,
+    seen, grace)` 把仍在待投递集合、未 stash、库行已终态且持续 ≥ `RECOVER_GRACE`(1s) 的 id 从 `subagent_tasks` 行
+    重建（`done_from_row`：`status != Completed` ⇒ 错误，`result` 缺失 ⇒ `(cancelled)`，`persisted` = 父工具集放行
+    `task_result` 且行有文本），每次 poll 至多一条、按 `started_at`/id 升序；元数据轮询 `list_subagent_task_meta`
+    （`NULL result`）后再 `get_subagent_task_in_parent` 取全文并二次校验终态；`seen` 是 per-id 宽限时钟，离开 pending
+    或不再终态即剪除。见 [changelog](../../../features/changelog/2026-12-06/background-subagent-done-recovery.md)
   - [bg_wait.rs](../../../crates/session/src/runner/bg_wait.rs) — 后台结果投递与空闲等待：`notification` 合成 user 消息
     （`synthetic`，模型可见 body **仅为结果文本**，空结果以 `(no output)` 占位），按 `subagent_result_max_chars`（默认
     32_000 字符、0＝不截断）经 `truncate_result(text, limit, pointer)` 截断——已落库结果带续读指针
     `[truncated: first N of M chars; full result is stored — continue with task_result(task_id="…", offset=K)]`（K＝头部换行数
     + 1，行中截断重读该行），未落库 / 写库失败退纯通知；截断幂等：末行已是自家通知且 `N ≤ 当前 limit` 即原样返回。
     `deliver_pending` 按通道顺序转发子帧并**每轮至多注入一条结果**（其余暂存 stash、仍计为待投递），注入后立即跑
-    `maybe_compact`；`wait` 有偏 `select!`（父 cancel → turn cancel 重置 token → 通道帧 → 250ms 轮询 steer/队列）返回
+    `maybe_compact`；两个 `Done` 接收点先查 `is_pending(id)`，重复/未知 id 丢弃（不注入、不入 stash）；`wait` 委托
+    `wait_with_grace`（默认 `RECOVER_GRACE`），250ms 轮询先 `bg_recover::recover_due`（命中则走同一 `inject`），
+    再查 steer/队列；有偏 `select!`（父 cancel → turn cancel 重置 token → 通道帧 → 250ms 轮询）返回
     `WaitOutcome::{Cancelled, Proceed, Redrain}`（通道关闭且仍有待注入 ⇒ `Cancelled`；`Redrain` 不触发 LLM）；
     `settle_wait`：全部投递后才发 `Done`，取消时补 `apply_queued_model_switches` + `Status("interrupted")` + `Done`。见
-    [changelog](../../../features/changelog/2026-12-01/background-subagent-delivery.md)
+    [changelog](../../../features/changelog/2026-12-01/background-subagent-delivery.md)、
+    [changelog](../../../features/changelog/2026-12-06/background-subagent-done-recovery.md)
   - [drain.rs](../../../crates/session/src/runner/drain.rs) — 队列消费与空闲出口 `IdleAction` / `DrainModeAction`
     （`WaitBackground`：仍有未投递后台结果时停驻而非 `Done`；drain 模式下「转录以 User 结尾即刚注入的结果」先作答再等待）。
     后台门最先：`has_pending()` 为真时 `idle_drain` / `drain_mode_step` 与循环顶 `claim_steers_after_background`（steer.rs）一律不消费输入、原地停驻（drain 模式按纯函数 `needs_llm` 先作答刚注入的结果）。见

@@ -19,6 +19,7 @@ use crate::skill_lifecycle::run_loop_one_shot;
 use registry::build_full_registry;
 
 pub(crate) mod bg;
+mod bg_recover;
 mod bg_wait;
 mod compact_step;
 mod dedup;

@@ -80,7 +80,7 @@ async fn wait_returns_proceed_once_a_result_arrives_and_is_injected() {
     let mut session = plain_session();
     let hub = session.background.clone();
     let mut rx = hub.begin_run();
-    hub.spawn_started();
+    hub.spawn_started("call-1");
     let tx = hub.sender();
     tokio::spawn(async move {
         tx.send(Incoming::Done(done("call-1", "late result", false)))
@@ -122,7 +122,7 @@ async fn wait_reports_proceed_for_a_result_already_queued() {
     let mut session = plain_session();
     let hub = session.background.clone();
     let mut rx = hub.begin_run();
-    hub.spawn_started();
+    hub.spawn_started("call-1");
     hub.sender()
         .send(Incoming::Done(done("call-1", "queued result", false)))
         .await
@@ -170,7 +170,7 @@ async fn wait_returns_after_the_first_of_several_queued_results() {
         ("call-2", "second"),
         ("call-3", "third"),
     ] {
-        hub.spawn_started();
+        hub.spawn_started(id);
         tx.send(Incoming::Done(done(id, text, false)))
             .await
             .unwrap();
@@ -234,8 +234,8 @@ async fn wait_answers_the_result_it_was_parked_on_and_leaves_the_next_for_later(
     let hub = session.background.clone();
     let mut rx = hub.begin_run();
     let tx = hub.sender();
-    hub.spawn_started();
-    hub.spawn_started();
+    hub.spawn_started("call-1");
+    hub.spawn_started("call-2");
     // Nothing queued yet: the wait parks, then both results land back to back.
     let sender = tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(30)).await;
@@ -307,7 +307,7 @@ async fn closed_channel_with_pending_results_ends_the_run_instead_of_spinning() 
     // other clone exists); the pending result belongs to the counters, not
     // the channel, so it is still counted after the swap.
     drop(hub.begin_run());
-    hub.spawn_started();
+    hub.spawn_started("call-1");
     let (mut doom, mut failures, mut bash_first) = guards();
     let mut events = Vec::new();
     let out = tokio::time::timeout(
@@ -377,7 +377,7 @@ async fn bare_command_steer_is_held_until_background_result_injected() {
     let (events_e, armed_e, hub_e) = (events.clone(), armed.clone(), hub.clone());
     let mut on_event = move |ev: SessionEvent| {
         if !armed_e.swap(true, Ordering::SeqCst) {
-            hub_e.spawn_started();
+            hub_e.spawn_started("call-bg");
         }
         events_e.lock().unwrap().push(ev);
     };

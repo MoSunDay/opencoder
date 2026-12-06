@@ -13,7 +13,7 @@ use opencoder_store::Delivery;
 #[tokio::test]
 async fn idle_drain_with_pending_background_leaves_queued_row_pending() {
     let (mut session, store, _token) = session_with_queue(&["/plan"]).await;
-    session.background.spawn_started();
+    session.background.spawn_started("call-1");
 
     let action = idle_drain(&mut session, &mut |_| {}, None).await.unwrap();
     assert!(
@@ -36,7 +36,7 @@ async fn idle_drain_with_pending_background_leaves_queued_row_pending() {
     );
 
     // Once the result was delivered the gate opens and the row is consumed.
-    session.background.mark_delivered();
+    session.background.mark_delivered("call-1");
     let action = idle_drain(&mut session, &mut |_| {}, None).await.unwrap();
     assert!(matches!(action, IdleAction::SkipLlm), "bare command applied");
     assert_eq!(session.agent.name, "plan");
@@ -45,7 +45,7 @@ async fn idle_drain_with_pending_background_leaves_queued_row_pending() {
 #[tokio::test]
 async fn drain_mode_step_with_pending_background_leaves_queued_row_pending() {
     let (mut session, store, _token) = session_with_queue(&["/plan"]).await;
-    session.background.spawn_started();
+    session.background.spawn_started("call-1");
 
     let action = drain_mode_step(&mut session, &mut |_| {}, None)
         .await
@@ -63,7 +63,7 @@ async fn drain_mode_step_with_pending_background_leaves_queued_row_pending() {
     assert!(session.messages.is_empty(), "nothing recorded");
     assert_eq!(session.agent.name, "act", "mode switch still pending");
 
-    session.background.mark_delivered();
+    session.background.mark_delivered("call-1");
     let action = drain_mode_step(&mut session, &mut |_| {}, None)
         .await
         .unwrap();
@@ -77,7 +77,7 @@ async fn drain_mode_step_with_pending_background_leaves_queued_row_pending() {
 #[tokio::test]
 async fn drain_mode_step_answers_injected_result_even_with_background_pending() {
     let (mut session, _store) = make_session("drain-bg-gate-answered").await;
-    session.background.spawn_started();
+    session.background.spawn_started("call-1");
     // The injected result ends the transcript with a User message: the model
     // answers it before the run waits on the next result.
     session
@@ -99,7 +99,7 @@ async fn drain_mode_step_answers_injected_result_even_with_background_pending() 
 #[tokio::test]
 async fn idle_drain_parks_instead_of_claiming_pending_steer() {
     let (mut session, store, _token) = session_with_pending().await;
-    session.background.spawn_started();
+    session.background.spawn_started("call-1");
 
     let action = idle_drain(&mut session, &mut |_| {}, None).await.unwrap();
     assert!(
@@ -121,7 +121,7 @@ async fn idle_drain_parks_instead_of_claiming_pending_steer() {
 
     // Gate open again: the steer is handled first (claimed at the loop top),
     // so the boundary continues without touching the queued row.
-    session.background.mark_delivered();
+    session.background.mark_delivered("call-1");
     let action = idle_drain(&mut session, &mut |_| {}, None).await.unwrap();
     assert!(matches!(action, IdleAction::Continue));
     let queued = store

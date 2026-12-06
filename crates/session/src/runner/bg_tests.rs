@@ -107,19 +107,19 @@ fn pending_count_tracks_spawned_minus_delivered() {
     let hub = BackgroundHub::new();
     assert_eq!(hub.pending_count(), 0);
     assert!(!hub.has_pending());
-    hub.spawn_started();
-    hub.spawn_started();
+    hub.spawn_started("call-1");
+    hub.spawn_started("call-2");
     assert_eq!(hub.pending_count(), 2);
     assert!(hub.has_pending());
-    hub.mark_delivered();
+    hub.mark_delivered("call-1");
     assert_eq!(hub.pending_count(), 1);
     assert!(hub.has_pending());
-    hub.mark_delivered();
+    hub.mark_delivered("call-2");
     assert_eq!(hub.pending_count(), 0);
     assert!(!hub.has_pending());
     // A delivery without a matching spawn never underflows into a huge
     // pending count.
-    hub.mark_delivered();
+    hub.mark_delivered("call-3");
     assert_eq!(hub.pending_count(), 0);
     assert!(!hub.has_pending());
 }
@@ -127,11 +127,43 @@ fn pending_count_tracks_spawned_minus_delivered() {
 #[test]
 fn begin_run_restarts_the_pending_accounting() {
     let hub = BackgroundHub::new();
-    hub.spawn_started();
+    hub.spawn_started("call-1");
     assert!(hub.has_pending());
     let _rx = hub.begin_run();
     assert_eq!(hub.pending_count(), 0);
     assert!(!hub.has_pending());
+}
+
+// ---- Id-keyed pending set ----
+
+/// The pending set is keyed: ids survive until their own delivery, unknown
+/// ids are ignored, and the id list is sorted for deterministic callers.
+#[test]
+fn pending_ids_and_is_pending_follow_the_set() {
+    let hub = BackgroundHub::new();
+    assert!(hub.pending_ids().is_empty());
+    assert!(!hub.is_pending("call-1"));
+    hub.spawn_started("call-2");
+    hub.spawn_started("call-1");
+    assert_eq!(hub.pending_ids(), ["call-1", "call-2"], "sorted output");
+    assert!(hub.is_pending("call-1"));
+    hub.mark_delivered("call-1");
+    assert_eq!(hub.pending_ids(), ["call-2"]);
+    assert!(!hub.is_pending("call-1"), "delivery retires the id");
+    assert!(hub.is_pending("call-2"), "other ids stay pending");
+}
+
+/// Parked results are excluded from recovery by id: the stash exposes the
+/// ids it holds.
+#[test]
+fn parked_ids_expose_the_stash() {
+    let hub = BackgroundHub::new();
+    assert!(hub.parked_ids().is_empty());
+    hub.spawn_started("call-1");
+    hub.stash_done(done_struct("call-1"));
+    assert!(hub.parked_ids().contains("call-1"));
+    assert!(hub.pop_stashed().is_some());
+    assert!(hub.parked_ids().is_empty(), "popping removes it from the park");
 }
 
 // ---- Stash (serial delivery) ----
@@ -141,8 +173,8 @@ fn begin_run_restarts_the_pending_accounting() {
 fn stash_is_fifo_and_keeps_its_results_pending() {
     let hub = BackgroundHub::new();
     assert!(hub.pop_stashed().is_none(), "empty stash pops nothing");
-    hub.spawn_started();
-    hub.spawn_started();
+    hub.spawn_started("call-1");
+    hub.spawn_started("call-2");
     hub.stash_done(done_struct("call-1"));
     hub.stash_done(done_struct("call-2"));
     assert_eq!(hub.pending_count(), 2, "parking is not delivering");
@@ -459,7 +491,7 @@ async fn session_state_owns_a_functional_background_hub() {
         std::env::temp_dir(),
     );
     let mut rx = session.background.begin_run();
-    session.background.spawn_started();
+    session.background.spawn_started("call-1");
     session
         .background
         .sender()
@@ -471,7 +503,7 @@ async fn session_state_owns_a_functional_background_hub() {
         Incoming::Done(d) => assert_eq!(d.call_id, "call-1"),
         other => panic!("unexpected frame: {other:?}"),
     }
-    session.background.mark_delivered();
+    session.background.mark_delivered("call-1");
     assert!(!session.background.has_pending());
 }
 

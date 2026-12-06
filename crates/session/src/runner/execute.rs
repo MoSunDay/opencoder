@@ -368,7 +368,7 @@ fn background_dispatch(
     act_rx: mpsc::Receiver<()>,
     timed_out: Arc<AtomicBool>,
 ) -> ToolOutput {
-    hub.spawn_started();
+    hub.spawn_started(&call_id);
     hub.register_cancel(&call_id, launch.child_cancel.clone());
     // Snapshots for the panic fallback: the child's own cleanup never ran,
     // so the same side-effects `supervise` applies on grace expiry are

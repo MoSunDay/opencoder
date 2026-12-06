@@ -19,10 +19,17 @@
 //! LLM round. When several children report in the same tick, the first result
 //! is injected and the rest are PARKED in the hub's stash
 //! ([`BackgroundHub::stash_done`] / [`BackgroundHub::pop_stashed`]) without
-//! being counted as delivered, so the pending count keeps them alive and the
+//! being counted as delivered, so the pending set keeps them alive and the
 //! run loop stays up until each has really been injected in a round of its
 //! own (`bg_wait::deliver_pending`). The stash belongs to the run: a fresh
 //! run and a hard cancel both drop it.
+//!
+//! Pending accounting is KEYED by `call_id` ([`BackgroundHub::pending_ids`]),
+//! not counted: delivery names the id it answers, so a `Done` for an unknown
+//! id (a duplicate of an already-injected result, or one already recovered
+//! from the task row) is dropped instead of injected twice, and a parked wait
+//! can reconcile the outstanding ids against the store (`bg_recover`) when a
+//! `Done` never arrives.
 //!
 //! Terminal-frame guarantee: `try_send` may shed the child's own
 //! `SubagentEnd` when the channel is saturated, which would leave the UI row
@@ -31,8 +38,8 @@
 //! consults it before sending `Done` and awaited-sends a synthesized
 //! `SubagentEnd` first when none did ([`ChannelSink::missing_terminal_frame`]).
 
-use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use opencoder_core::ToolOutput;
@@ -278,8 +285,13 @@ pub(crate) struct BackgroundHub {
     /// Sender of the current run. Swapped by every [`begin_run`], so a stale
     /// task from an earlier run hits a closed channel.
     tx: Mutex<mpsc::Sender<Incoming>>,
-    spawned: AtomicUsize,
-    delivered: AtomicUsize,
+    /// `call_id`s of the background subagents spawned by the current run
+    /// whose result has not been injected into the parent transcript yet.
+    /// Keyed, not counted: a result is only ever delivered for a known id,
+    /// so a duplicate `Done` (or one for an id already recovered from the
+    /// task row) is dropped, and the parked wait can reconcile these ids
+    /// against the store (`bg_recover::recover_due`).
+    pending: Mutex<HashSet<String>>,
     /// Live background subagents keyed by `call_id`.
     cancels: Mutex<HashMap<String, CancellationToken>>,
     /// Results received but not yet injected into the parent transcript:
@@ -294,8 +306,7 @@ impl BackgroundHub {
         let (tx, _) = mpsc::channel(CHANNEL_CAPACITY);
         Self {
             tx: Mutex::new(tx),
-            spawned: AtomicUsize::new(0),
-            delivered: AtomicUsize::new(0),
+            pending: Mutex::new(HashSet::new()),
             cancels: Mutex::new(HashMap::new()),
             stash: Mutex::new(VecDeque::new()),
         }
@@ -308,8 +319,10 @@ impl BackgroundHub {
     pub(crate) fn begin_run(&self) -> mpsc::Receiver<Incoming> {
         let (tx, rx) = mpsc::channel(CHANNEL_CAPACITY);
         *self.tx.lock().unwrap_or_else(|e| e.into_inner()) = tx;
-        self.spawned.store(0, Ordering::SeqCst);
-        self.delivered.store(0, Ordering::SeqCst);
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.stash.lock().unwrap_or_else(|e| e.into_inner()).clear();
         rx
     }
@@ -336,24 +349,68 @@ impl BackgroundHub {
         self.tx.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    pub(crate) fn spawn_started(&self) {
-        self.spawned.fetch_add(1, Ordering::SeqCst);
+    /// Register a detached subagent by the `call_id` its result will name.
+    pub(crate) fn spawn_started(&self, call_id: &str) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(call_id.to_string());
     }
 
-    pub(crate) fn mark_delivered(&self) {
-        self.delivered.fetch_add(1, Ordering::SeqCst);
+    /// Retire one pending id: its result was injected into the transcript.
+    /// An unknown id is a no-op (a duplicate delivery can never drive the
+    /// accounting below zero).
+    pub(crate) fn mark_delivered(&self, call_id: &str) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(call_id);
     }
 
     /// Background subagents spawned by the current run whose result has not
     /// been consumed yet.
     pub(crate) fn pending_count(&self) -> usize {
-        self.spawned
-            .load(Ordering::SeqCst)
-            .saturating_sub(self.delivered.load(Ordering::SeqCst))
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     pub(crate) fn has_pending(&self) -> bool {
         self.pending_count() > 0
+    }
+
+    /// The pending ids, sorted so a caller reconciling them against the
+    /// store works in a deterministic order.
+    pub(crate) fn pending_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    /// Whether `call_id` is still awaiting delivery. The delivery paths use
+    /// this to drop a `Done` that names an already-delivered (or never
+    /// spawned) id instead of injecting it twice.
+    pub(crate) fn is_pending(&self, call_id: &str) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(call_id)
+    }
+
+    /// Ids of the results parked in the stash. Recovery must skip them:
+    /// their task row is terminal too, but they are already in hand and are
+    /// injected in a round of their own (`bg_wait::deliver_pending`).
+    pub(crate) fn parked_ids(&self) -> HashSet<String> {
+        self.stash
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|d| d.call_id.clone())
+            .collect()
     }
 
     pub(crate) fn register_cancel(&self, call_id: &str, token: CancellationToken) {

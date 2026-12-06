@@ -23,7 +23,7 @@ async fn wait_on_parent_cancel_forwards_frames_but_never_injects_results() {
     let mut session = plain_session();
     let hub = session.background.clone();
     let mut rx = hub.begin_run();
-    hub.spawn_started();
+    hub.spawn_started("call-1");
     let tx = hub.sender();
     let cancel = CancellationToken::new();
     session.cancel = Some(cancel.clone());
@@ -84,7 +84,7 @@ async fn wait_on_turn_cancel_resets_the_token_and_redrains() {
     let mut session = plain_session();
     let hub = session.background.clone();
     let rx = hub.begin_run();
-    hub.spawn_started();
+    hub.spawn_started("call-1");
     let shared: SharedCancel = Arc::new(Mutex::new(CancellationToken::new()));
     session.turn_cancel = Some(shared.clone());
     let parked = Arc::new(tokio::sync::Notify::new());
@@ -117,7 +117,7 @@ async fn settle_wait_emits_terminal_frames_on_cancel() {
     let mut session = plain_session();
     let hub = session.background.clone();
     let mut rx = hub.begin_run();
-    hub.spawn_started();
+    hub.spawn_started("call-1");
     let cancel = CancellationToken::new();
     cancel.cancel();
     session.cancel = Some(cancel);
@@ -152,8 +152,8 @@ async fn forward_buffered_skips_done_keeps_events() {
     let mut session = plain_session();
     let hub = session.background.clone();
     let mut rx = hub.begin_run();
-    hub.spawn_started();
-    hub.spawn_started();
+    hub.spawn_started("call-1");
+    hub.spawn_started("call-2");
     let tx = hub.sender();
     let cancel = CancellationToken::new();
     session.cancel = Some(cancel.clone());

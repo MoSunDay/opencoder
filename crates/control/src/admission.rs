@@ -225,7 +225,10 @@ fn session_http_requires_admission(method: &str, tail: &str) -> bool {
         return false;
     }
     let path = tail.split_once('?').map_or(tail, |(path, _)| path);
-    matches!(path, "fork" | "prompt" | "compact" | "handoff")
+    // `steer` is the queue panel's promote-now endpoint (api_inputs.rs): the
+    // payload becomes a NEW execution input on the drain, so it admits under
+    // the same gate as `prompt` (and the subagent child steers below).
+    matches!(path, "fork" | "prompt" | "steer" | "compact" | "handoff")
         || path
             .strip_prefix("subagents/")
             .is_some_and(|rest| rest.ends_with("/steer"))
@@ -327,6 +330,10 @@ mod tests {
         assert!(command_requires_admission(&command(
             "http",
             serde_json::json!({"method":"POST","tail":"prompt?delivery=steer"}),
+        )));
+        assert!(command_requires_admission(&command(
+            "http",
+            serde_json::json!({"method":"POST","tail":"steer"}),
         )));
         assert!(command_requires_admission(&command(
             "http",

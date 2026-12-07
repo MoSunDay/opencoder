@@ -11,6 +11,7 @@ import {
   backfillBufferedCall,
   backfillStepsCall,
 } from '../steps/reducer.js';
+import { imageUrlOf } from '../ui/imageSrc.js';
 
 export function emptyStream() {
   // pendingSay: the STREAMING Say buffer while text_delta chunks arrive.
@@ -169,8 +170,11 @@ export function blockToTurns(role, b) {
   }
   if (kind === 'image' || kind === 'image_url') {
     // Presentation marker, never a Say: `image:true` keeps it from closing
-    // the sub-turn (TUI parity: Image blocks never close a turn).
-    return [{ kind: 'text', role, text: '[image]', image: true }];
+    // the sub-turn (TUI parity: Image blocks never close a turn). `url`
+    // carries the safe image source for the renderer (transcript.jsx);
+    // an unsafe/missing URL keeps the `[image]` text fallback.
+    const url = imageUrlOf(b);
+    return [{ kind: 'text', role, text: '[image]', image: true, ...(url ? { url } : {}) }];
   }
   return [];
 }

@@ -188,7 +188,7 @@ pub async fn relay(State(state): State<Arc<AppState>>, request: Request) -> Resp
         Some(query) => format!("{tail}?{query}"),
         None => tail.into(),
     };
-    let bytes = match axum::body::to_bytes(request.into_body(), MAX_FRAME_BYTES).await {
+    let bytes = match axum::body::to_bytes(request.into_body(), MAX_IMAGE_BODY_BYTES).await {
         Ok(bytes) => bytes,
         Err(error) => return error_400(error.to_string()),
     };

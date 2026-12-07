@@ -357,3 +357,55 @@ async fn steer_nonexistent_task_returns_404() {
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["ok"], false);
 }
+
+/// A steer body carrying a local path (or any non data-URI/http(s) image) is
+/// a 400 BEFORE admission: the child queue stays untouched.
+#[tokio::test]
+async fn steer_rejects_path_images() {
+    let (app, state) = app().await;
+    let parent_sid = Uuid::new_v4().to_string();
+    let child_sid = Uuid::new_v4().to_string();
+    let task_id = Uuid::new_v4().to_string();
+    seed_subagent(
+        &state,
+        &parent_sid,
+        &child_sid,
+        &task_id,
+        SubagentStatus::Running,
+    )
+    .await;
+    seed_live_gate(&state, &parent_sid, &task_id).await;
+
+    let body = serde_json::json!({"prompt": "look at this", "images": ["/tmp/a.png"]});
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/sessions/{parent_sid}/subagents/{task_id}/steer"
+                ))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(v["error"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("local paths"));
+    let pending = state
+        .store
+        .pending_inputs(&child_sid, Delivery::Steer)
+        .await
+        .unwrap();
+    assert!(
+        pending.is_empty(),
+        "rejected steer must not admit: {pending:?}"
+    );
+}

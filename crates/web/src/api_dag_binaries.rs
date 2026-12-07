@@ -14,20 +14,20 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use base64::Engine;
+use axum::Json;
 use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use opencoder_dag_binary::{
-    BinaryVersionMeta, MAX_BINARY_BYTES, binary_bin, binary_root, create_binary, delete_binary,
-    list_pools, read_pool_meta, read_version_meta, rollback_binary, save_binary_version,
-    validate_binary_bytes, validate_name,
+    binary_bin, binary_root, create_binary, delete_binary, list_pools, read_pool_meta,
+    read_version_meta, rollback_binary, save_binary_version, validate_binary_bytes, validate_name,
+    BinaryVersionMeta, MAX_BINARY_BYTES,
 };
 
 use crate::AppState;

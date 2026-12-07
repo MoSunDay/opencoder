@@ -11,18 +11,18 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
-use serde_json::{Map, Value, json};
+use axum::Json;
+use serde_json::{json, Map, Value};
 
 use opencoder_core::share_fs::{
     list_child_dirs, read_json_opt, todo_dir, todo_env_binding_path, todo_meta_path,
     validate_share_name,
 };
 
-use crate::AppState;
 use crate::api_todo_util::{error_400, error_404, error_409, error_500, share_root};
+use crate::AppState;
 
 /// Validated `(name)` from the path, or a 400/500 response.
 #[allow(clippy::result_large_err)] // Response is the natural error currency here

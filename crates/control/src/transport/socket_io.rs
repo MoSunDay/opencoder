@@ -3,7 +3,7 @@ use super::SocketCommand;
 use crate::AppState;
 use axum::extract::ws::Message;
 use futures::{Sink, SinkExt, Stream, StreamExt};
-use opencoder_core::fleet::{NodeFrame, MAX_FRAME_BYTES, STALE_MS};
+use opencoder_core::fleet::{NodeFrame, MAX_COMMAND_BYTES, STALE_MS};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{mpsc, oneshot};
 
@@ -99,7 +99,7 @@ where
                         return Ok(());
                     };
                     let text = serde_json::to_string(frame.as_ref())?;
-                    anyhow::ensure!(text.len() <= MAX_FRAME_BYTES, "server frame exceeds limit");
+                    anyhow::ensure!(text.len() <= MAX_COMMAND_BYTES, "server frame exceeds limit");
                     send(&mut self.writer, Message::Text(text)).await?;
                 }
                 permit = self.incoming.reserve(), if pending.is_some() => {

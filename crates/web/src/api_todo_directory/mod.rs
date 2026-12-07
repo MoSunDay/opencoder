@@ -1,14 +1,14 @@
 //! Immutable TODO directory versions, shared by Web and Control.
-use crate::{AppState, api_todo_util::*};
+use crate::{api_todo_util::*, AppState};
 use axum::{
-    Json,
     extract::{Path, Query, State},
     response::{IntoResponse, Response},
+    Json,
 };
 use opencoder_core::share_fs::{self, read_json_opt, todo_dir, todo_meta_path, todo_version_dir};
 use opencoder_todos::directory::{self, Diagnostic, Files};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{fs::File, path::Path as FsPath, sync::Arc};
 
 pub fn revision(meta: &Value) -> String {

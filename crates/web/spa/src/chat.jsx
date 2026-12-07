@@ -18,6 +18,7 @@ import {
   clearGate,
   clearRefusalText,
   enterDecision,
+  isClearContext,
   headRest,
   liveSubagentCount,
 } from './chat/sessionGates.js';
@@ -36,6 +37,9 @@ import { StreamingSay, TurnLiveRegion } from './stepsBlock.jsx';
 import { ChatSidebar } from './chat/chatMobileNav.jsx';
 import { ChatToolbar } from './chat/chatToolbar.jsx';
 import { postSessionInput } from './chat/inputAttempt.js';
+import { attachmentDataUrls, describeSendError } from './chat/attachments.js';
+import { useChatAttachments } from './chat/useChatAttachments.js';
+import { imageFingerprint } from './ui/imageSrc.js';
 import { QueuePanel } from './queuePanel.jsx';
 import { commandsForInput } from './commandMenu.js';
 import { mergeBuiltinPrimaryAgentCards } from './agents/builtins.js';
@@ -74,6 +78,9 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   // 创建链路模式（Operator / Agent）。mode 经 useLocalStorage 持久化；
   // Agent 首条 prompt 由 worker 自动写入选中的 Agent how。
   const [mode, setMode] = useLocalStorage(CHAT_MODE_STORAGE_KEY, 'operator');
+  // Pending image attachments (picker / clipboard / drag&drop). Kept
+  // across a failed send so nothing is lost; cleared only on success.
+  const attachments = useChatAttachments();
 
   const streamRef = useRef(null);
   // Transcript scroll container (streaming Say + live region ride below the list).
@@ -208,19 +215,24 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   // onAgentSwitched: a steer-admitted /agent switch echoed mid-run keeps the toolbar agent current.
   const { reloadAfterDone, openSessionStream } = useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, onNotice, selectionRef, onAgentSwitched: (name) => setSessionAgent(name) });
 
-  const sendSession = async (prompt, delivery) => {
+  const sendSession = async (prompt, delivery, images = []) => {
     let sid = dialogSel;
     if (!sid) {
       // Creation lanes: Agent 模式 → newId('agent') + body.kind + concrete
       // agent；Operator 模式维持现状（newId('operator')，body 不带 kind）。
       // A changed launch configuration needs a fresh ID; identical retries
       // retain their ID for the server's idempotent create path.
-      const attemptKey = JSON.stringify([nodeSel, modeKind, sessionAgent, operatorHarness, operatorEnvs, prompt]);
+      // imageFingerprint keeps multi-MiB base64 payloads out of the key.
+      const attemptKey = JSON.stringify([nodeSel, modeKind, sessionAgent, operatorHarness, operatorEnvs, prompt, imageFingerprint(images)]);
       if (createAttempt.current?.key !== attemptKey) createAttempt.current = { key: attemptKey, id: newId(modeKind) };
       // Admit the first instruction with creation for both conversation kinds.
       // A launcher can leave this panel as soon as onCreated runs; a later
       // prompt request would otherwise race that navigation and initialization.
       const body = { id: createAttempt.current.id, node_id: nodeSel, agent: sessionAgent, prompt };
+      // The server admits the first prompt + images with the session, so
+      // a launcher that navigates away on `onCreated` never races a
+      // second POST. Image-only sends keep `prompt: ''`.
+      if (images.length) body.images = images;
       if (modeKind === 'operator') {
         if (operatorHarness === 'codex') body.harness = 'codex';
         const envs = parseEnvs(operatorEnvs);
@@ -238,7 +250,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       selectionRef.current = { node: nodeSel, kind: modeKind, dialog: sid };
       setDialogSel(sid);
       setDialogs((d) => [{
-        session_id: sid, title: prompt.slice(0, 40),
+        session_id: sid, title: (prompt || (images.length ? '[图片]' : '')).slice(0, 40),
         first_created_at: Date.now(), last_created_at: Date.now(), task_count: null,
       }].concat(d));
     }
@@ -254,7 +266,9 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       // are never replayed — this turn's first frames would be lost forever.
       const q = await apiGet('/api/sessions/' + encodeURIComponent(sid) + '/seq');
       after = q?.seq || 0;
-      await postSessionInput(apiPost, inputAttempt, sid, { prompt, delivery: delivery === 'queue' ? 'queue' : 'steer' });
+      await postSessionInput(apiPost, inputAttempt, sid, {
+        prompt, delivery: delivery === 'queue' ? 'queue' : 'steer', images,
+      });
     }
     // Optimistic echo, injected THROUGH the stream reset (TUI push_user
     // parity): a fresh run carries no steer/queue echo frame, so this echo is
@@ -275,7 +289,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   /// ride the OPEN stream — never restart it), idle opens a fresh run via
   /// sendSession. The clear-confirm fire path calls this DIRECTLY so a fire
   /// can never re-arm.
-  const dispatchSubmit = async (prompt, delivery, keepDraft) => {
+  const dispatchSubmit = async (prompt, delivery, keepDraft, images = []) => {
     if (busy && dialogSel) {
       // A drain is already streaming: admit the prompt on the live session —
       // the runner takes it at the next boundary and the OPEN stream carries
@@ -286,11 +300,15 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       setInput('');
       try {
         await postSessionInput(apiPost, inputAttempt, dialogSel,
-          { prompt, delivery: delivery === 'queue' ? 'queue' : 'steer' });
+          { prompt, delivery: delivery === 'queue' ? 'queue' : 'steer', images });
         setQueueVersion((v) => v + 1);
+        attachments.clear();
       } catch (e) {
         if (onNotice) {
-          onNotice(err('发送失败: ' + ((e && e.message) || '')));
+          // Plain-text sends keep the historical error copy; only an
+          // image-carrying send can hit the body limit, so it gets the
+          // attachment-specific explanation.
+          onNotice(err(images.length ? describeSendError(e) : '发送失败: ' + ((e && e.message) || '')));
         }
         setInput(prompt);
       }
@@ -310,13 +328,14 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     setBusy(true);
     setConnecting(true);
     try {
-      await sendSession(prompt, delivery);
+      await sendSession(prompt, delivery, images);
+      attachments.clear();
     } catch (e) {
       if (!isCurrentLane()) return;
       setConnecting(false);
       setBusy(false);
       setInput(prompt);
-      setStream((s) => ({ ...s, status: 'error', error: (e && e.message) || '发送失败' }));
+      setStream((s) => ({ ...s, status: 'error', error: images.length ? describeSendError(e) : ((e && e.message) || '发送失败') }));
     } finally { sendingRef.current = false; }
   };
 
@@ -381,13 +400,14 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       cancelArmClear();
       return;
     }
-    if (event.key === 'Tab' && (busy || liveSubagents > 0) && input.trim()) {
+    const draftOrImages = input.trim() || attachments.list.length > 0;
+    if (event.key === 'Tab' && (busy || liveSubagents > 0) && draftOrImages) {
       event.preventDefault();
       send(input, 'queue');
       return;
     }
     if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
-        && !event.nativeEvent.isComposing && busy && input.trim()) {
+        && !event.nativeEvent.isComposing && busy && draftOrImages) {
       event.preventDefault();
       send(input, 'steer');
     }
@@ -395,6 +415,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
 
   const send = async (rawPrompt, delivery) => {
     const prompt = (typeof rawPrompt === 'string' && rawPrompt.trim()) || input.trim();
+    const images = attachmentDataUrls(attachments.list);
     // Armed countdown: Enter fires early — the composer text merges into the
     // compound rest first (a re-typed clear command supersedes), exactly the
     // TUI armed-guard intercept. A blank composer fires what was armed, bare.
@@ -402,7 +423,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       fireClearEarly(prompt);
       return;
     }
-    if (!prompt || sendingRef.current) {
+    if ((!prompt && images.length === 0) || sendingRef.current) {
       return;
     }
     if (!nodeReady) {
@@ -420,6 +441,12 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     // clear-context text arms only for an idle plan session and refuses for
     // an idle non-plan one; while BUSY it steers verbatim (the runner applies
     // the fold at its consumption point — submission and effect are separate).
+    // The clear-context fold is a command, not a prompt: images cannot ride
+    // it (the fold would drop them), so refuse and keep both draft + images.
+    if (images.length && isClearContext(prompt)) {
+      onNotice?.(warn('清除上下文时不能附带图片'));
+      return;
+    }
     const decision = enterDecision({ text: prompt, busy, agent: sessionAgent });
     if (decision === 'block') {
       onNotice?.(warn(MODE_BUSY_FLASH));
@@ -435,7 +462,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       setInput('');
       return;
     }
-    dispatchSubmit(prompt, delivery);
+    dispatchSubmit(prompt, delivery, '', images);
   };
 
   // done/error → a terminal frame always stops the stream: release the
@@ -662,6 +689,11 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
                 loading={busy}
                 disabled={!nodeReady}
                 placeholder="输入提示词，Enter 发送，Shift+Enter 换行"
+                attachments={attachments.list}
+                attachError={attachments.error}
+                onAttachFiles={attachments.addFiles}
+                onAttachText={attachments.addText}
+                onRemoveAttachment={attachments.remove}
               />
             </div>
           </div>

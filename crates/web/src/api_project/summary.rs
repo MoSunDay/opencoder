@@ -1,14 +1,14 @@
 //! Summary history and restoration share project read/write permissions.
 use crate::{
-    AppState,
     api_project_util::{error_400, error_404, error_500, require_deps},
+    AppState,
 };
 use axum::{
-    Json,
     extract::{Path, State},
     response::{IntoResponse, Response},
+    Json,
 };
-use opencoder_store::project::summary::{SUMMARY_HISTORY_LIMIT, SummaryScope};
+use opencoder_store::project::summary::{SummaryScope, SUMMARY_HISTORY_LIMIT};
 use serde_json::json;
 use std::sync::Arc;
 

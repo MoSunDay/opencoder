@@ -274,6 +274,63 @@ body {
    drag the whole sheet). */
 .oc-chat-transcript { overscroll-behavior: contain; }
 
+/* Chat image attachments: pending thumbnails in the Sender header, the
+   paperclip trigger and the persisted transcript image. The remove button
+   stays a compact overlay; the coarse-pointer block below grows the
+   trigger itself to a 40px target. */
+.oc-chat-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0 2px;
+}
+.oc-chat-attachment {
+  position: relative;
+  display: inline-flex;
+  width: 56px;
+  height: 56px;
+  border: 1px solid var(--oc-border-strong);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--oc-fill-subtle);
+}
+.oc-chat-attachment img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.oc-chat-attachment-remove {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 0 0 0 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 10px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.oc-chat-attachment-error { color: var(--oc-error); font-size: 12px; }
+.oc-chat-image {
+  display: block;
+  max-width: min(480px, 100%);
+  max-height: 320px;
+  margin-bottom: 4px;
+  border: 1px solid var(--oc-border);
+  border-radius: 6px;
+}
+.oc-chat-drop-active {
+  outline: 2px dashed rgba(var(--oc-primary-rgb), 0.45);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
 /* Transcript long-line handling inside collapsible tool blocks. */
 .ant-collapse-content-box pre {
   white-space: pre-wrap;
@@ -593,12 +650,14 @@ body {
   .oc-chat-toolbar .ant-btn,
   .oc-chat-sidebar-trigger,
   .oc-chat-queue-btn,
+  .oc-chat-attach-btn,
   .oc-chat-send-btn { min-height: 40px; }
   /* antd pins an icon-only circle button's width / min-width to the control
      height at specificity 0,3,0 (`:where().ant-btn.ant-btn-icon-only`); the
      same specificity + app.css loading after the cssinjs sheet lets the
      square 40px target win. */
-  .ant-btn.ant-btn-icon-only.oc-chat-send-btn { min-width: 40px; }
+  .ant-btn.ant-btn-icon-only.oc-chat-send-btn,
+  .ant-btn.ant-btn-icon-only.oc-chat-attach-btn { min-width: 40px; }
   .oc-chat-command-row { min-height: 40px; align-items: center; }
 }
 

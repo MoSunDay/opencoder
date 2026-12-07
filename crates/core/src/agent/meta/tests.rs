@@ -224,7 +224,7 @@ fn agent_ref_helpers_and_all_tools_dirs_shape() {
     make_resource(root, "tools", "zeta", 1, &[("run.sh", "")]);
     make_resource(root, "tools", "alpha", 3, &[("fmt", "")]);
     make_resource(root, "tools", "noversion", 0, &[]); // current 0 ⇒ skipped
-    // Cards: full ref, stale ref, no ref.
+                                                       // Cards: full ref, stale ref, no ref.
     let card = |name: &str, skills: Option<&str>, tools: Option<&str>| {
         std::fs::create_dir_all(root.join(name)).unwrap();
         std::fs::write(
@@ -266,10 +266,8 @@ fn card_resources_do_not_select_the_execution_runtime() {
     .unwrap();
     assert_eq!(card.name, "reviewer");
     assert_eq!(card.current.prompt.as_deref(), Some("reviewer"));
-    assert!(
-        serde_json::to_value(card)
-            .unwrap()
-            .get("run_mode")
-            .is_none()
-    );
+    assert!(serde_json::to_value(card)
+        .unwrap()
+        .get("run_mode")
+        .is_none());
 }

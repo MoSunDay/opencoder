@@ -10,6 +10,16 @@ pub const PROTOCOL_VERSION: u32 = 11;
 pub const HEARTBEAT_MS: u64 = 5_000;
 pub const STALE_MS: i64 = 20_000;
 pub const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
+/// Body limit for session requests that may carry image attachments:
+/// 6 × 4 MiB decoded base64 ≈ 32 MiB plus JSON overhead. Shared by the web
+/// API and the control-plane adapters so both entrypoints agree.
+pub const MAX_IMAGE_BODY_BYTES: usize = 36 * 1024 * 1024;
+/// Server→node command frame capacity: a serialized image-attachment
+/// command (body plus envelope) must fit in one websocket frame.
+pub const MAX_COMMAND_BYTES: usize = MAX_IMAGE_BODY_BYTES + 1024 * 1024;
+/// Node→server reply frame capacity: command results (e.g. a transcript
+/// page carrying image data URIs) share the same single-frame budget.
+pub const MAX_REPLY_BYTES: usize = MAX_COMMAND_BYTES;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

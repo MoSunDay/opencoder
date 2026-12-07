@@ -352,3 +352,19 @@ fn workflow_lookup_errors_propagate_and_untracked_missing_rows_are_inconsistent(
 
 #[cfg(test)]
 mod dag_step_events;
+
+#[tokio::test]
+async fn read_reply_accepts_image_sized_responses() {
+    use axum::response::IntoResponse;
+
+    // A transcript reply carrying a base64 image exceeds the old 2 MiB cap;
+    // `read_reply` must surface it instead of failing the node operation.
+    let payload = "a".repeat(3 * 1024 * 1024);
+    let response = axum::Json(json!({"text": payload})).into_response();
+    let reply = read_reply(response).await.unwrap();
+    assert_eq!(reply.status, 200);
+    assert_eq!(
+        reply.body["text"].as_str().map(str::len),
+        Some(3 * 1024 * 1024)
+    );
+}

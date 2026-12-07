@@ -1,5 +1,5 @@
 use super::{native, worker};
-use opencoder_core::fleet::{RpcReply, MAX_FRAME_BYTES};
+use opencoder_core::fleet::{RpcReply, MAX_REPLY_BYTES};
 use opencoder_llm::ChatStream;
 use opencoder_node::fleet::NodeService;
 use opencoder_worker::Worker;
@@ -179,7 +179,7 @@ impl Fleet {
             .await
             .unwrap();
         let status = response.status().as_u16();
-        let bytes = axum::body::to_bytes(response.into_body(), MAX_FRAME_BYTES)
+        let bytes = axum::body::to_bytes(response.into_body(), MAX_REPLY_BYTES)
             .await
             .unwrap();
         RpcReply {

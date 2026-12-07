@@ -52,7 +52,7 @@ query 为只读查询，backup 复制一致快照；checkpoint 执行 TRUNCATE �
     (
         "session",
         "会话管理",
-        "创建会话、交互与读取过程",
+        "创建会话（可携带首条 prompt 与图片附件）、交互与读取过程",
         &["/api/sessions"],
     ),
     (
@@ -228,6 +228,12 @@ mod tests {
             .unwrap()
             .description
             .contains("编辑和删除"));
+        assert!(entries
+            .iter()
+            .find(|entry| entry.source_id == "session")
+            .unwrap()
+            .description
+            .contains("图片附件"));
         assert_eq!(platform_for_path("/api/project-unregistered"), None);
         assert_eq!(platform_for_path("/api/unknown"), None);
         assert!(entries

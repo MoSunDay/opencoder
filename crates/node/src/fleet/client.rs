@@ -9,8 +9,12 @@ use report::{begin_report, ReportFrames};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, protocol::frame::coding::CloseCode, Message},
+    connect_async_with_config,
+    tungstenite::{
+        client::IntoClientRequest,
+        protocol::{frame::coding::CloseCode, WebSocketConfig},
+        Message,
+    },
 };
 
 pub async fn run(remote: &str, token: &str, service: Arc<dyn NodeService>) -> Result<()> {
@@ -79,8 +83,18 @@ async fn connection_with_period(
             INDEX_REPORT_DELTA_VERSION.parse()?,
         );
     }
-    let (socket, response) =
-        tokio::time::timeout(std::time::Duration::from_secs(15), connect_async(request)).await??;
+    // Image attachments ride a single server→node command frame (up to
+    // `MAX_COMMAND_BYTES`); the client default frame cap is only 16 MiB.
+    let config = WebSocketConfig {
+        max_frame_size: Some(MAX_COMMAND_BYTES),
+        max_message_size: Some(MAX_COMMAND_BYTES),
+        ..Default::default()
+    };
+    let (socket, response) = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        connect_async_with_config(request, Some(config), false),
+    )
+    .await??;
     let flow_controlled = response
         .headers()
         .get(INDEX_REPORT_ACK_HEADER)
@@ -254,7 +268,7 @@ async fn connection_with_period(
             frame = reader.next() => {
                 let Some(frame) = frame else { bail!("server closed channel"); };
                 match frame? {
-                    Message::Text(text) if text.len() <= MAX_FRAME_BYTES => match serde_json::from_str::<ServerFrame>(&text)? {
+                    Message::Text(text) if text.len() <= MAX_COMMAND_BYTES => match serde_json::from_str::<ServerFrame>(&text)? {
                         ServerFrame::Call { request_id, operation } => {
                             if let NodeOperation::Maintenance { command } = &operation {
                                 if command.action == INDEX_REPORT_ACK_ACTION && flow_controlled {
@@ -397,7 +411,7 @@ where
     S::Error: std::error::Error + Send + Sync + 'static,
 {
     let text = serde_json::to_string(frame)?;
-    if text.len() > MAX_FRAME_BYTES {
+    if text.len() > MAX_REPLY_BYTES {
         bail!("node frame exceeds size limit");
     }
     tokio::time::timeout(

@@ -1,14 +1,14 @@
 //! Global, project and initiative tag catalog; same handlers on both HTTP surfaces.
 use crate::{
-    AppState,
     api_project_util::{error_400, error_404, error_409, require_deps},
+    AppState,
 };
 use axum::{
-    Json,
     extract::{Path, Query, State},
     response::{IntoResponse, Response},
+    Json,
 };
-use opencoder_store::project::{ProjectTag, tags::TagError};
+use opencoder_store::project::{tags::TagError, ProjectTag};
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;

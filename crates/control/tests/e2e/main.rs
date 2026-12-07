@@ -40,6 +40,8 @@ mod schedule_api;
 mod scheduler_metrics;
 #[path = "sessions/acceptance.rs"]
 mod session_acceptance;
+#[path = "sessions/images.rs"]
+mod session_images;
 mod sessions_agent;
 mod sessions_compat_extra;
 mod sessions_relay;

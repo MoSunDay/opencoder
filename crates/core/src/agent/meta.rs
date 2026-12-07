@@ -24,9 +24,9 @@ use crate::config::env::global_opencoder_home;
 // The shared-pool read path lives in `resource.rs`; re-exported here so
 // `agent::meta::*` remains the single import surface for the agents root.
 pub use super::resource::{
-    AGENT_CATEGORIES, ResourceMeta, agent_skill_roots, agent_tools_dirs, all_tools_dirs,
-    category_dir, list_resources, read_resource_meta, resource_current_version_dir,
-    resource_version_dir, validate_resource_name,
+    agent_skill_roots, agent_tools_dirs, all_tools_dirs, category_dir, list_resources,
+    read_resource_meta, resource_current_version_dir, resource_version_dir, validate_resource_name,
+    ResourceMeta, AGENT_CATEGORIES,
 };
 
 /// Agent/resource name length cap (keeps paths and TUI rows sane).

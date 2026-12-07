@@ -2,6 +2,7 @@ const CASES = [
   { name: 'platform', script: 'platform.js', native: true, pages: ['nodes', 'users', 'topics', 'schedules', 'dag', 'team', 'chat', 'agents'] },
   { name: 'chat-transcript', script: 'conversations/transcript.js', pages: ['chat'] },
   { name: 'chat-gates', script: 'conversations/gates.js', pages: ['chat'] },
+  { name: 'chat-attachments', script: 'conversations/attachments.js', pages: ['chat'] },
   { name: 'chat-mobile', script: 'conversations/mobile.js', pages: ['chat'] },
   { name: 'project', script: 'project/main.js', args: ['--workbench-only'], pages: ['project'] },
   { name: 'project-capabilities', script: 'project/capabilities/main.js', native: true, pages: ['project', 'chat', 'dag', 'brain', 'topics'] },

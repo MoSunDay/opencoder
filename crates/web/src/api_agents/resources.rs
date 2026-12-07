@@ -1,10 +1,10 @@
 //! Both Web and Control expose the same agent-identity resource contract.
 use crate::AppState;
 use axum::{
-    Json,
     extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
+    Json,
 };
 use opencoder_agents::resources::{self, RestoreRequest, SaveRequest};
 use serde_json::json;

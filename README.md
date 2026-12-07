@@ -48,7 +48,7 @@ OpenCoder 是一个完全独立、从零实现的 Rust 原生编码代理。`ope
 
 ### 🧠 编码代理与会话
 - **多 Agent 与模型模式** — 内置 `act` / `plan` / `explore` / `build`；Shared/Act/Plan 三套模型、生成参数与上下文覆盖，`--model` / `--agent` 和命名 Env 均可切换。
-- **完整工具链** — bash / PowerShell、文件读取与编辑、目录浏览、内容搜索、后台任务、持久 SSH（tmux）、图片查看、提问工具与多模态图片输入。
+- **完整工具链** — bash / PowerShell、文件读取与编辑、目录浏览、内容搜索、后台任务、持久 SSH（tmux）、图片查看、提问工具与多模态图片输入（TUI 粘贴本地图片路径或图片 URL，Web 会话用 📎 附加图片）。
 - **交互式 TUI** — ratatui 三区布局、Step 阶梯、subagent 折叠/下钻、消息队列、steer/followup、Plan/Act 切换、模型/Env/CLI/Skill 斜杠命令、剪贴板与 hooks；配置 `opencoder_server.enabled` / `opencoder_server.url` 后，TUI 也可作为 Server 任务的远程瘦客户端。
 - **多端运行** — `opencoder run` 无头流式输出、`opencoder-server` 的 Web 控制台/SSE、远程瘦客户端，以及 `opencoder ts` 的 tmux 受管会话（SSH 断线后自动 reattach）。
 - **会话生命周期** — Turso 持久化、跨进程 resume/fork、异步标题、`.opencoder` 二进制导出/导入（含完整 subagent 树）、事件单一真相源与无损回放、idle 队列与 doom-loop 守卫。
@@ -66,7 +66,7 @@ OpenCoder 是一个完全独立、从零实现的 Rust 原生编码代理。`ope
 - **Server 控制面** — `opencoder-server`：Web 控制台、认证与用户/Token、全局定义、执行索引、调度、资源准入、cron、drain 与平滑发布；细节见 [Agent 调度平台](features/platform/agent-platform/index.md)。
 - **节点执行面** — `opencoder-agent`：稳定 Host + 版本化 Runtime、Bearer WS 注册/心跳、能力声明、执行日志与结果回传；运行明细保存在节点。
 - **调度与恢复** — 执行准入与能力校验、节点选择、资源请求、容量健康、按执行 ID 查询结果、中断/恢复与平滑发布信号。
-- **Web 控制台** — 会话聊天与 SSE 回放、全部执行、定时任务、DAG 画布、Brain 运行历史、项目/Tag、TODO、Team、Agent 会话与配置、Ontology 五页、节点与用户权限。
+- **Web 控制台** — 会话聊天与 SSE 回放（支持 📎 图片附件：选择 / 粘贴 / 拖拽，纯图片可直接发送）、全部执行、定时任务、DAG 画布、Brain 运行历史、项目/Tag、TODO、Team、Agent 会话与配置、Ontology 五页、节点与用户权限。
 - **管理 CLI** — `opencoder-cli` 覆盖 health/ready/drain、exec、session、nodes、dag、todo、project、brain、ontology、teams、agents、schedule、storage 与 raw；stdout 单 JSON、稳定退出码。
 
 ### 🔀 编排与工作流

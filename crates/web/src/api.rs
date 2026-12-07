@@ -33,6 +33,15 @@ pub struct CreateBody {
     envs: std::collections::BTreeMap<String, String>,
     agent: Option<String>,
     model: Option<String>,
+    /// Optional first prompt, admitted as part of creation (the SPA may
+    /// navigate away as soon as the id returns). Empty/absent creates an
+    /// idle session.
+    #[serde(default)]
+    prompt: Option<String>,
+    /// Optional first-prompt image attachments: `data:image/<fmt>;base64,...`
+    /// or `http(s)://` URLs, validated before the session row is written.
+    #[serde(default)]
+    images: Vec<String>,
 }
 
 pub async fn create_session(
@@ -46,6 +55,14 @@ pub async fn create_session(
             }
         }
     }
+    // Validate attachments BEFORE writing the session row: a rejected image
+    // must not leave an empty session behind.
+    let images = body.as_ref().map(|b| b.images.clone()).unwrap_or_default();
+    if let Err(e) = crate::api_images::validate_images(&images) {
+        return error_400(e);
+    }
+    let codex =
+        body.as_ref().and_then(|b| b.harness) == Some(opencoder_core::harness::Harness::Codex);
     let id = opencoder_session::runner::new_id();
     let now = opencoder_core::message::now_ms();
     let meta = SessionMeta {
@@ -91,6 +108,33 @@ pub async fn create_session(
     .await
     {
         return error_400(e.to_string());
+    }
+    // The first prompt rides the create request (a fresh session's SPA lane
+    // may navigate away as soon as the id returns). Admit it through the
+    // exact same validation/config/drain path as a standalone prompt POST.
+    // `model` stays off the Codex lane: the meta row already carries it and
+    // a Codex model override is refused as fixed-at-start.
+    let prompt = body.as_ref().and_then(|b| b.prompt.clone());
+    let has_prompt = prompt.as_deref().is_some_and(|p| !p.trim().is_empty());
+    if has_prompt || !images.is_empty() {
+        let first = PromptBody {
+            prompt: prompt.unwrap_or_default(),
+            display: None,
+            input_id: None,
+            images,
+            delivery: Some("steer".into()),
+            agent: None,
+            model: if codex {
+                None
+            } else {
+                body.as_ref().and_then(|b| b.model.clone())
+            },
+            skill: None,
+        };
+        let response = post_prompt(State(state.clone()), Path(id.clone()), None, Json(first)).await;
+        if !response.status().is_success() {
+            return response;
+        }
     }
     Json(json!({ "id": id })).into_response()
 }
@@ -214,7 +258,9 @@ pub struct PromptBody {
     /// returns the first admitted row; reusing it for another prompt is 409.
     pub input_id: Option<String>,
     /// Optional image attachments as data URIs (`data:image/<fmt>;base64,...`)
-    /// or `http(s)://` URLs. Forwarded to `SessionInput.images` so vision
+    /// or `http(s)://` URLs. Both shapes are validated server-side (count,
+    /// size, MIME + magic number for data URIs); local paths and `file://`
+    /// are rejected with 400. Forwarded to `SessionInput.images` so vision
     /// models receive them. Empty/absent for plain-text prompts.
     #[serde(default)]
     pub images: Vec<String>,
@@ -231,6 +277,8 @@ pub struct PromptBody {
 #[derive(Deserialize)]
 pub struct SubagentSteerBody {
     pub prompt: String,
+    /// Validated image attachments (data URI or http(s) URL) forwarded to the
+    /// child session's steer input.
     #[serde(default)]
     pub images: Vec<String>,
 }
@@ -245,6 +293,11 @@ pub async fn post_prompt(
 ) -> Response {
     if let Some(resp) = reject_node_session(&state, &id).await {
         return resp;
+    }
+    // Attachments are validated before any config/client work so a bad image
+    // is a plain 400 and never reaches admission.
+    if let Err(e) = crate::api_images::validate_images(&body.images) {
+        return error_400(e);
     }
     // Only an explicit `agent` field is an admission-time mode change: it
     // rewrites the session config, so it must be refused while a drain runs.
@@ -510,6 +563,9 @@ pub async fn post_subagent_steer(
 
     if let Some(resp) = reject_node_session(&state, &id).await {
         return resp;
+    }
+    if let Err(e) = crate::api_images::validate_images(&body.images) {
+        return error_400(e);
     }
     if opencoder_session::control_cmd::is_mode_control(&body.prompt) {
         return error_409("mode switch refused while subagent running");

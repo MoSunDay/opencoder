@@ -108,7 +108,15 @@ pub fn build_app_with_auth(
         .route("/api/executions/:id/project-runs", get(executions::project_runs))
         .route("/api/executions/:id/team-turns", get(executions::team_turns))
         .route("/api/executions/:id/artifact", get(streaming::artifact::download))
-        .route("/api/sessions", get(session::list).post(session::create))
+        .route(
+            "/api/sessions",
+            get(session::list)
+                .post(session::create)
+                // Session creation may carry the first prompt + base64 images.
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    opencoder_core::fleet::MAX_IMAGE_BODY_BYTES,
+                )),
+        )
         .route("/api/sessions/:id/events", get(stream::events))
         .route("/api/teams", get(catalog::teams).post(catalog::save_team))
         .route("/api/dag/defs", get(catalog::dag_defs).post(catalog::save_dag))
@@ -172,7 +180,15 @@ pub fn build_app_with_auth(
         .route("/api/brain/capabilities/:id/target", get(brain::target).put(brain::bind))
         .route("/api/brain/agents", get(brain::agents))
         .route("/api/brain/search", post(api_brain::search))
-        .fallback(api::session::relay);
+        .fallback(
+            // The relay forwards /api/sessions/:id/* bodies (prompt + images)
+            // to the owning node; raise only this fallback's body limit.
+            axum::routing::any(api::session::relay).layer(
+                axum::extract::DefaultBodyLimit::max(
+                    opencoder_core::fleet::MAX_IMAGE_BODY_BYTES,
+                ),
+            ),
+        );
     if let Some(ontology) = &state.ontology {
         app = app.nest(
             "/api/ontology",

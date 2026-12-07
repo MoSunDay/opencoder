@@ -9,17 +9,17 @@
 
 use std::sync::Arc;
 
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
+use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
 use opencoder_core::message::now_ms;
 use opencoder_store::{ProjectGoalPatch, ProjectGoalRecord, ProjectGoalStatus};
 
-use crate::AppState;
 use crate::api_project_util::{error_400, error_404, error_500, rec_list, require_deps, to_json};
+use crate::AppState;
 
 // ── goals ──────────────────────────────────────────────────────────────
 
@@ -140,5 +140,9 @@ pub async fn delete_goal(State(state): State<Arc<AppState>>, Path(id): Path<Stri
 
 fn trimmed(s: String) -> Result<String, ()> {
     let t = s.trim().to_string();
-    if t.is_empty() { Err(()) } else { Ok(t) }
+    if t.is_empty() {
+        Err(())
+    } else {
+        Ok(t)
+    }
 }

@@ -9,23 +9,23 @@
 use std::io;
 use std::sync::Arc;
 
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use base64::Engine;
+use axum::Json;
 use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
-use opencoder_agents::{VersionFile, rollback_resource, write::save_shared_version};
+use opencoder_agents::{rollback_resource, write::save_shared_version, VersionFile};
 use opencoder_core::agent::{
-    AGENT_CATEGORIES, list_agents, list_resources, read_agent_meta, read_resource_meta,
-    validate_resource_name,
+    list_agents, list_resources, read_agent_meta, read_resource_meta, validate_resource_name,
+    AGENT_CATEGORIES,
 };
 
-use crate::AppState;
 use crate::api_agents::fan_out_reload;
+use crate::AppState;
 
 /// Decoded payload cap per request (1.5 MiB) — the whole `files` array,
 /// not per file.

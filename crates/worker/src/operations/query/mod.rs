@@ -25,7 +25,7 @@ pub(super) use pages::{messages, project_runs, team_turns, todo_items};
 
 pub(crate) async fn read_reply(response: axum::response::Response) -> Result<RpcReply> {
     let status = response.status().as_u16();
-    let bytes = axum::body::to_bytes(response.into_body(), MAX_FRAME_BYTES).await?;
+    let bytes = axum::body::to_bytes(response.into_body(), MAX_REPLY_BYTES).await?;
     let body = if bytes.is_empty() {
         Value::Null
     } else {

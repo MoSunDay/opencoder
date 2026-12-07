@@ -114,10 +114,18 @@ pub(super) async fn run(
     )
     .await?;
     let mut initial_driver_ensured = false;
-    if let Some(prompt) = input["prompt"].as_str().filter(|s| !s.trim().is_empty()) {
-        let prompt = match kind {
-            ExecutionKind::Maintenance => format!("你是本节点的维护 agent。使用 node_maintenance 工具查询真实的状态、日志、资源和任务；只有用户明确要求时才修改配置或控制任务，不主动修复，不删除鉴权数据。\n\n用户指令：{prompt}"),
-            _ => prompt.into(),
+    // An image-only first turn has an empty prompt but must still be admitted
+    // (the web API accepts empty text + images; skipping it here would leave
+    // the new session idle with the attachments dropped).
+    let prompt_text = input["prompt"].as_str().unwrap_or("");
+    let has_prompt = !prompt_text.trim().is_empty();
+    let images = input.get("images").cloned().unwrap_or(json!([]));
+    let has_images = images.as_array().is_some_and(|list| !list.is_empty());
+    if has_prompt || has_images {
+        let prompt = match (kind, has_prompt) {
+            (ExecutionKind::Maintenance, true) => format!("你是本节点的维护 agent。使用 node_maintenance 工具查询真实的状态、日志、资源和任务；只有用户明确要求时才修改配置或控制任务，不主动修复，不删除鉴权数据。\n\n用户指令：{prompt_text}"),
+            (_, true) => prompt_text.to_owned(),
+            (_, false) => String::new(),
         };
         let reply = native(
             worker,
@@ -126,9 +134,9 @@ pub(super) async fn run(
             json!({
                 "input_id": format!("initial-{id}"),
                 "prompt": prompt,
-                "display": input["prompt"],
+                "display": if has_prompt { input["prompt"].clone() } else { Value::Null },
                 "delivery": "queue",
-                "images": input.get("images").cloned().unwrap_or(json!([])),
+                "images": images,
             }),
         )
         .await?;

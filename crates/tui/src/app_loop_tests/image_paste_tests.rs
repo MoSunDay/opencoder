@@ -240,7 +240,11 @@ fn paste_data_text_plain_inserts_text() {
 #[test]
 fn paste_local_path_attaches() {
     let png_bytes: &[u8] = &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-    let tmp = tempfile::NamedTempFile::with_suffix(".png").unwrap();
+    let tmp = tempfile::Builder::new()
+        .prefix("a")
+        .suffix(".png")
+        .tempfile()
+        .unwrap();
     std::fs::write(tmp.path(), png_bytes).unwrap();
     let path_str = tmp.path().to_str().unwrap().to_string();
     let mut pending: Vec<(String, String)> = Vec::new();
@@ -259,6 +263,15 @@ fn paste_local_path_attaches() {
     assert!(matches!(flow, LoopFlow::Proceed));
     assert_eq!(pending.len(), 1);
     assert!(pending[0].0.starts_with("data:image/png;base64,"));
+    // The submission boundary (`begin_submitted_turn` → snapshot_image_uris →
+    // UiCmd::Prompt) must send the data URI — never the local path.
+    let uris = crate::app_helpers::snapshot_image_uris(&pending);
+    assert_eq!(uris, vec![pending[0].0.clone()]);
+    assert!(!uris[0].contains(path_str.as_str()));
+    // The label is the file name (UI hint), not the temporary path.
+    assert!(pending[0].1.ends_with(".png"), "label was {}", pending[0].1);
+    assert!(!pending[0].1.contains(std::path::MAIN_SEPARATOR));
+    assert_ne!(pending[0].1, path_str);
     assert!(input.is_empty());
 }
 

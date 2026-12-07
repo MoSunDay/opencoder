@@ -22,6 +22,13 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。细节以代码为准；历史
     （见 [changelog](../../../features/changelog/2026-12-04/web-queue-steer-now-and-panel-parity.md)、
     [changelog](../../../features/changelog/2026-12-04/web-running-model-pick-queued.md)、
     [changelog](../../../features/changelog/2026-12-04/web-subagent-single-cancel-double-click.md)）
+  - [api_images.rs](../../../crates/web/src/api_images.rs) 会话图片附件校验：`POST /api/sessions`、
+    `/prompt`、`/subagents/:task_id/steer` 的 `images` 只接受 `data:image/(png|jpeg|jpg|webp|gif);base64` 与
+    `http(s)` URL（单图解码后 ≤4 MiB、≤6 张、URL ≤4096 字符），base64 + 魔数校验在写入会话行 / pending
+    input 之前完成，其余（本地路径、`file://`、`javascript:`、SVG、超限）400 且不留空会话；三条路由
+    `DefaultBodyLimit` 36 MiB（nginx 样例同步 36m）。`create` 的 `prompt`/`images` 随创建经 `post_prompt`
+    受理（Codex 不透传 `model`）
+    （见 [changelog](../../../features/changelog/2026-12-07/web-image-attach.md)）
 - [sse_dag.rs](../../../crates/web/src/sse_dag.rs) — DAG 运行事件流（回放+直播、Last-Event-ID 续传、
   exact-seq 去重）；直播 `Lagged` 合成带 `lag` 标记的 `error` 帧（id 复用回放头作重连游标），不静默丢弃
 - [api_transcript.rs](../../../crates/web/src/api_transcript.rs) — 会话完整展示消息块按序号与字节偏移读取
@@ -108,6 +115,13 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。细节以代码为准；历史
   [chat/useSessionCommands.js](../../../crates/web/spa/src/chat/useSessionCommands.js) 命令车道（直接切换门控、
   `@` 菜单、`/compact` 忙拒）、[chat/ChatDialogs.jsx](../../../crates/web/spa/src/chat/ChatDialogs.jsx) 弹窗层（见
   [changelog](../../../features/changelog/2026-12-06/web-session-gates-and-queue-parity.md)）。
+  图片附件：📎 选择 / 粘贴文件 / 粘贴 data URI 或 http(s) 图片 URL / 拖拽 → 缩略图条（单张删除、校验错误），
+  纯图片草稿 Enter 与发送按钮均可提交 `prompt:''` + `images`（Sender 空文本禁用按钮时克隆 `disabled:false`），
+  成功才清空、失败保留；清除上下文与图片互斥；转录把图片块渲染为 `img.oc-chat-image`（`safeImageSrc` 只放行
+  data:image 与 http(s)）。模块：[chat/attachments.js](../../../crates/web/spa/src/chat/attachments.js) 纯函数
+  （校验 / 读取 / 载荷 / 错误文案）、[chat/useChatAttachments.js](../../../crates/web/spa/src/chat/useChatAttachments.js)
+  状态 hook、[ui/imageSrc.js](../../../crates/web/spa/src/ui/imageSrc.js) 安全 src 与指纹
+  （见 [changelog](../../../features/changelog/2026-12-07/web-image-attach.md)）
   响应式外壳：[ui/useMediaQuery.js](../../../crates/web/spa/src/ui/useMediaQuery.js) 的 `NARROW_SCREEN_QUERY`
   （≤767px，与 `app.css` 断点同源）驱动 [chat/chatMobileNav.jsx](../../../crates/web/spa/src/chat/chatMobileNav.jsx)
   （窄屏以「会话 N」触发按钮 + 左侧 Drawer 承载同一份 `DialogSidebar`，桌面原样内联）与
@@ -144,8 +158,9 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。细节以代码为准；历史
   [conversations](../../../scripts/acceptance/conversations/README.md)（会话 e2e：`browser.js` 身份 / 工具 /
   续聊；`transcript.js` 转录渲染对齐 TUI——阶梯、模型切换、Compaction；`gates.js` 会话门控对齐——忙时裸切换
   拒绝、空闲清空拒绝、武装 5s 自动折叠；`mobile.js` 会话页 390×844 触屏外壳——抽屉选节点、无横向溢出、
-  40px 点击高度、端到端发送与重开、768/767 实时换壳；真实浏览器 + 脚本化回环 LLM，页面范围 `ui/scope.js` 的
-  `chat-transcript`、`chat-gates` 与 `chat-mobile`）
+  40px 点击高度、端到端发送与重开、768/767 实时换壳；`attachments.js` 附图链路——选择器缩略图、纯图片
+  Enter 的创建载荷、既有会话 prompt+images、条带清空；真实浏览器 + 脚本化回环 LLM，页面范围 `ui/scope.js` 的
+  `chat-transcript`、`chat-gates`、`chat-attachments` 与 `chat-mobile`）
 
 ## 相关
 

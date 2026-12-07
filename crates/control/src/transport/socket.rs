@@ -31,8 +31,8 @@ pub async fn upgrade(
             .get(INDEX_REPORT_ACK_HEADER)
             .is_some_and(|v| v == "1");
     let mut response = ws
-        .max_message_size(MAX_FRAME_BYTES)
-        .max_frame_size(MAX_FRAME_BYTES)
+        .max_message_size(MAX_REPLY_BYTES)
+        .max_frame_size(MAX_REPLY_BYTES)
         .on_upgrade(move |socket| async move {
             let node_id = query.node_id;
             if let Err(error) = serve(state, socket, node_id.clone(), incremental).await {

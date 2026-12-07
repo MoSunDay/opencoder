@@ -318,12 +318,10 @@ fn builtin_wins_and_corrupt_file_agents_fall_back() {
     let (dir, _g) = scoped_agents();
     // A file agent (illegally) named like a builtin must not shadow it.
     write_file_agent(dir.path(), "act", Some("impostor"), None, None);
-    assert!(
-        resolve_agent("act")
-            .unwrap()
-            .prompt
-            .contains("You are OpenCoder")
-    );
+    assert!(resolve_agent("act")
+        .unwrap()
+        .prompt
+        .contains("You are OpenCoder"));
     // Corrupt agent card → silent None.
     write_file_agent(dir.path(), "corrupt", Some("s"), None, None);
     std::fs::write(dir.path().join("corrupt/meta.json"), "{ not json").unwrap();

@@ -42,7 +42,8 @@ describe('execution detail shares the TUI Say/Step ladder', () => {
     ]} />);
     expect(screen.getByText('1 Step')).toBeTruthy();
     expect(screen.queryByText(/Say\(/)).toBeNull();
-    expect(screen.getByText('[image]')).toBeTruthy();
+    expect(screen.queryByText('[image]')).toBeNull();
+    expect(screen.getByAltText('[image]').className).toContain('oc-chat-image');
   });
   it('retains an expanded ladder when live status rows disappear on snapshot settlement', () => {
     const turns = turnsFromMessages(messages);

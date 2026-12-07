@@ -25,13 +25,14 @@ pub mod resource;
 
 pub use compose::compose_prompt;
 pub use meta::{
-    AgentHistoryEntry, AgentMeta, AgentReferences, AgentRefs, agent_description, agent_dir,
-    agents_dir, list_agents, read_agent_meta, set_agents_dir_override, validate_agent_name,
+    agent_description, agent_dir, agents_dir, list_agents, read_agent_meta,
+    set_agents_dir_override, validate_agent_name, AgentHistoryEntry, AgentMeta, AgentReferences,
+    AgentRefs,
 };
 pub use resource::{
-    AGENT_CATEGORIES, ResourceMeta, agent_skill_roots, agent_tools_dirs, all_tools_dirs,
-    category_dir, list_resources, read_resource_meta, resource_current_version_dir,
-    resource_version_dir, tools_paths, validate_resource_name,
+    agent_skill_roots, agent_tools_dirs, all_tools_dirs, category_dir, list_resources,
+    read_resource_meta, resource_current_version_dir, resource_version_dir, tools_paths,
+    validate_resource_name, ResourceMeta, AGENT_CATEGORIES,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

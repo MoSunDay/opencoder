@@ -9,6 +9,7 @@ pub mod api_dag_binaries;
 pub mod api_dag_binaries_nfs;
 pub mod api_dag_workspace_nfs;
 pub mod api_events;
+pub mod api_images;
 pub mod api_inputs;
 pub mod api_meta;
 pub mod api_model;
@@ -230,7 +231,11 @@ pub fn build_app(state: Arc<AppState>, token: Option<String>, web: bool) -> axum
             "/api/sessions",
             get(api::list_sessions)
                 .post(api::create_session)
-                .delete(api_subagents::clear_sessions),
+                .delete(api_subagents::clear_sessions)
+                // create may carry the first prompt + base64 images.
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    api_images::IMAGE_BODY_LIMIT,
+                )),
         )
         .route(
             "/api/sessions/:id",
@@ -238,7 +243,11 @@ pub fn build_app(state: Arc<AppState>, token: Option<String>, web: bool) -> axum
         )
         .route("/api/sessions/:id/messages", get(api::get_messages))
         .route("/api/sessions/:id/transcript", get(api_transcript::get))
-        .route("/api/sessions/:id/prompt", post(api::post_prompt))
+        .route(
+            "/api/sessions/:id/prompt",
+            post(api::post_prompt)
+                .layer(axum::extract::DefaultBodyLimit::max(api_images::IMAGE_BODY_LIMIT)),
+        )
         .route("/api/sessions/:id/events", get(api::get_events))
         .route("/api/sessions/:id/seq", get(api::get_event_seq))
         .route("/api/sessions/:id/agent", post(api::post_agent))
@@ -253,7 +262,8 @@ pub fn build_app(state: Arc<AppState>, token: Option<String>, web: bool) -> axum
         )
         .route(
             "/api/sessions/:id/subagents/:task_id/steer",
-            post(api::post_subagent_steer),
+            post(api::post_subagent_steer)
+                .layer(axum::extract::DefaultBodyLimit::max(api_images::IMAGE_BODY_LIMIT)),
         )
         .route(
             "/api/sessions/:id/subagents/:task_id/cancel",

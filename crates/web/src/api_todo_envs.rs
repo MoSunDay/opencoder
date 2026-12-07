@@ -14,18 +14,18 @@
 
 use std::sync::Arc;
 
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
-use serde_json::{Value, json};
+use axum::Json;
+use serde_json::{json, Value};
 
 use opencoder_core::share_fs::{
     agent_tool_path, atomic_write, atomic_write_json, env_context_path, env_dir, list_child_dirs,
     list_child_files, read_json_opt, resolve_tool_ref, tool_ref, validate_share_name,
 };
 
-use crate::AppState;
 use crate::api_todo_util::{error_400, error_404, error_409, error_500, is_version, share_root};
+use crate::AppState;
 
 /// Resolved `(share root)` for the request, or a 500 response.
 #[allow(clippy::result_large_err)] // Return the already-built Axum response at this HTTP boundary; boxing adds an allocation per error.

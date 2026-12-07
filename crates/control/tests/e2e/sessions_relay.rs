@@ -319,8 +319,11 @@ async fn relay_rejects_bad_ids_tails_and_bodies_before_any_node_call() {
         )
         .await;
     assert_eq!(status, 400, "{}", String::from_utf8_lossy(&bytes));
-    // Bodies over the 2 MiB frame limit are refused the same way.
-    let oversized = format!("\"{}\"", "a".repeat(2 * 1024 * 1024 + 1));
+    // Bodies over the session image limit (36 MiB) are refused the same way.
+    let oversized = format!(
+        "\"{}\"",
+        "a".repeat(opencoder_core::fleet::MAX_IMAGE_BODY_BYTES + 1)
+    );
     let (status, _) = h
         .req_bytes(
             Method::POST,

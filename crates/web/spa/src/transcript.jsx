@@ -58,6 +58,7 @@ import { Markdown } from './project/markdown.jsx';
 import { SubagentCancelContext, SubagentContent } from './subagentBlock.jsx';
 import { SubagentFoldContext } from './subagentFold.js';
 import { MONO_VAR } from './ui/mono.js';
+import { safeImageSrc } from './ui/imageSrc.js';
 
 const { Text, Paragraph } = Typography;
 
@@ -84,6 +85,12 @@ function RoleAvatar({ role }) {
 /// (message roles are identified by the user / robot avatars).
 function TextContent({ turn }) {
   if (turn.role === 'assistant' && !turn.image) return <AssistantText turn={turn} />;
+  const imageSrc = turn.image ? safeImageSrc(turn.url) : null;
+  if (imageSrc) {
+    // Persisted image block (user attachment or tool image): raster data URI
+    // / http(s) URL only — anything else falls through to the `[image]` text.
+    return <img className="oc-chat-image" src={imageSrc} alt="[image]" />;
+  }
   return (
     <Paragraph
       style={{

@@ -8,13 +8,13 @@
 //! 2. platform users created via the admin API — looked up by sha256 digest;
 //!    only digests are ever stored or queried.
 
-use axum::Json;
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{header, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use opencoder_core::identity::{Identity, token_hash};
+use axum::Json;
+use opencoder_core::identity::{token_hash, Identity};
 use opencoder_store::Store;
 use serde_json::json;
 use std::sync::Arc;
@@ -256,11 +256,9 @@ mod tests {
             .await,
             Some(Identity::admin("admin"))
         );
-        assert!(
-            identify(state.seed_token, state.lookup, "unknown".into())
-                .await
-                .is_none()
-        );
+        assert!(identify(state.seed_token, state.lookup, "unknown".into())
+            .await
+            .is_none());
     }
 
     #[tokio::test]

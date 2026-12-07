@@ -323,7 +323,7 @@ describe('steps ladder (snapshot, message-pair semantics)', () => {
     const turns = turnsFromMessages([
       { role: 'assistant', blocks: [{ kind: 'tool_use', id: 'a', name: 'bash', input: {} }] },
       { role: 'assistant', blocks: [{ kind: 'text', text: 'mid say' }] },
-      { role: 'assistant', blocks: [{ kind: 'image_url', url: 'x.png' }] },
+      { role: 'assistant', blocks: [{ kind: 'image_url', url: 'https://example.com/x.png' }] },
       { role: 'assistant', blocks: [{ kind: 'tool_use', id: 'b', name: 'read', input: {} }] },
     ]);
     // The image turn is presentation, NOT a Say (TUI parity: Image blocks
@@ -333,7 +333,9 @@ describe('steps ladder (snapshot, message-pair semantics)', () => {
     expect(turns[0].steps[0].calls.map((c) => c.id)).toEqual(['a']);
     expect(turns[1]).toMatchObject({ kind: 'text', role: 'assistant', text: 'mid say' });
     expect(turns[2].steps[0].calls.map((c) => c.id)).toEqual(['b']);
-    expect(turns[3]).toMatchObject({ kind: 'text', role: 'assistant', text: '[image]', image: true });
+    expect(turns[3]).toMatchObject({
+      kind: 'text', role: 'assistant', text: '[image]', image: true, url: 'https://example.com/x.png',
+    });
   });
 
   it('(l) reasoning + text with NO tool after folds the think run into a call-less step', () => {

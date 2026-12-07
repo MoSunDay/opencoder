@@ -196,3 +196,35 @@ async fn registered_workflow_definitions_and_inputs_are_pinned_without_rewriting
     assert_eq!(status, 404, "{rejection}");
     assert_eq!(h.node.journal_ids(), vec!["dag-custom-workflow"]);
 }
+
+/// An inline Todos spec is pinned as written: `resolve` decodes `input.spec`
+/// only to validate it, so the optional `memory_estimate_bytes` declared at
+/// the top level of the spec reaches the node unchanged.
+#[tokio::test]
+async fn inline_todos_spec_keeps_the_memory_estimate_on_the_pinned_definition() {
+    let h = Harness::new().await;
+    let spec = json!({
+        "schema_version": 1, "id": "wf-estimate", "name": "estimate",
+        "objective": "ship it",
+        "todos": [{
+            "id": "t1", "title": "T1", "requirement_background": "bg",
+            "instructions": "do it", "agent": "act",
+            "acceptance": {"criteria": "c"},
+        }],
+        "metadata": {},
+        "memory_estimate_bytes": 1u64 << 30,
+    });
+    let (status, receipt) = submit(
+        &h,
+        json!({"id": "todos-estimate-1", "kind": "todos",
+            "node_id": "node-e2e", "input": {"spec": spec}}),
+    )
+    .await;
+    assert_eq!(status, 202, "{receipt}");
+    assert_eq!(h.node.journal_ids(), vec!["todos-estimate-1"]);
+    let pinned = h
+        .node
+        .pinned_definition("todos-estimate-1")
+        .expect("assignment reached the node");
+    assert_eq!(pinned, spec, "the inline spec is pinned verbatim");
+}

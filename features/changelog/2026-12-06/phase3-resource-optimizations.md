@@ -191,3 +191,28 @@ queued 契约。全部定向测试与验收通过，同步/转发/SSE 的既有�
 - Clippy：`cargo clippy -p opencoder-core -p opencoder-control --all-targets -- -D warnings` → 零警告；两 crate `cargo fmt --check` → 无漂移。
 - 测试范围：定义保存 / 解析 / 受理链路与上述夹具二进制；未运行全量测试。评审 P3（内存约束无预留记账、父级 cgroup 更紧限额时可用量可能高估）
   仍为待办，不随本节关闭。
+
+### 收尾（二）：预估传递边界用例 + 文档精度（评审 P4）
+
+一句话：上一节评审的四个 P4 收口——DAG 信封「省略即清空」此前只有实现没有用例，Team 内联 `input.definition` 与 Todos 内联
+`input.spec` 两条传递路径同样缺用例，文档把 400/422 混写为 400；另把静态核查确认的 SPA 保存缺口记录为 web 待办。本节无实现改动。
+
+- DAG：省略预估的再次保存清空存储值（信封记录最新声明，不与历史声明合并），`created_at` 保留、`updated_at` 前移；
+  清空后的重复保存为无操作（缺省与缺省相等）。
+- Team：内联 `input.definition` 走与存储目标相同的类型化路径，预估经成员能力快照冻结的重序列化到达节点 pinned 定义。
+- Todos：`resolve` 对 `input.spec` 仅解码校验不重写，顶层 `memory_estimate_bytes` 原样到达节点 pinned 定义。
+- 文档：`agents/platform/control/index.md` 精确为「DAG 信封非法值 400 / Team 类型化 422」，补三种定义形态与 SPA 缺口说明。
+- web 待办（本轮不改，`crates/web` 由并行会话在途修改）：`crates/web/spa/src/dag/defsTab.jsx` 的保存仅提交 `{ spec }`，
+  按「省略即清空」语义会清空已声明的预估；修复需在保存信封中回传当前预估。
+
+| 功能 | 测试名 | 文件 |
+| --- | --- | --- |
+| e2e DAG 省略预估即清空（创建时间保留、更新时间前移）；清空后的重复保存为无操作 | `teams_dag_defs::dag::dag_save_persists_the_memory_estimate_as_envelope_metadata`（扩展） | `crates/control/tests/e2e/teams_dag_defs/dag.rs` |
+| e2e Team 内联 `input.definition` 的预估到达节点 pinned 定义 | `teams_dag_defs::teams::team_memory_estimate_survives_save_and_reaches_the_pinned_definition`（扩展） | `crates/control/tests/e2e/teams_dag_defs/teams.rs` |
+| e2e Todos 内联 `input.spec` 顶层预估原样到达节点 pinned 定义 | `executions_submit::inline_todos_spec_keeps_the_memory_estimate_on_the_pinned_definition` | `crates/control/tests/e2e/executions_submit.rs` |
+
+- 定向回归（实跑）：`cargo test -p opencoder-control --test e2e -- teams_dag_defs executions_submit` → 18 passed
+  （12 + 6，含 1 新增与 2 扩展）。
+- Clippy：`cargo clippy -p opencoder-control --all-targets -- -D warnings` → 零警告；`cargo fmt --check -p opencoder-control` → 无漂移。
+- 测试范围：三个 e2e 用例所在的两组模块；未运行全量测试。评审 P3（内存约束无预留记账、父级 cgroup 更紧限额时可用量可能高估）
+  仍为待办，不随本节关闭。

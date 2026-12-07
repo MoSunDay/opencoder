@@ -307,8 +307,9 @@ async fn padded_team_member_names_normalize_before_the_freeze() {
 
 /// The memory estimate is a typed field of the team definition: `POST /api/teams`
 /// stores it and the resolve-time re-serialization that freezes member
-/// capability snapshots keeps it on the pinned definition; a non-integer is
-/// refused by the typed extractor before storage.
+/// capability snapshots keeps it on the pinned definition, for a stored target
+/// and an inline `input.definition` alike; a non-integer is refused by the
+/// typed extractor before storage.
 #[tokio::test]
 async fn team_memory_estimate_survives_save_and_reaches_the_pinned_definition() {
     let h = Harness::new().await;
@@ -345,6 +346,26 @@ async fn team_memory_estimate_survives_save_and_reaches_the_pinned_definition() 
         .pinned_definition("team-estimate-1")
         .expect("assignment reached the node");
     assert_eq!(pinned["memory_estimate_bytes"], json!(2 * gib));
+
+    // An inline definition takes the same typed path: the estimate rides on
+    // `input.definition` and survives the capability-freezing re-serialization.
+    let mut inline: serde_json::Value = serde_json::from_str(TEAM).unwrap();
+    inline["memory_estimate_bytes"] = json!(gib);
+    let (status, body) = h
+        .req(
+            Method::POST,
+            "/api/executions",
+            Some(json!({"id": "team-estimate-2", "kind": "team",
+                "node_id": "node-e2e", "input": {"definition": inline}})),
+        )
+        .await;
+    assert_eq!(status, 202, "{body}");
+    let pinned = h
+        .node
+        .pinned_definition("team-estimate-2")
+        .expect("assignment reached the node");
+    assert_eq!(pinned["name"], json!("demo"));
+    assert_eq!(pinned["memory_estimate_bytes"], json!(gib));
 
     let mut malformed: serde_json::Value = serde_json::from_str(TEAM).unwrap();
     malformed["memory_estimate_bytes"] = json!("2GiB");

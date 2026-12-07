@@ -199,7 +199,8 @@ async fn dag_definition_spec_validation_table() {
 
 /// The memory estimate is envelope metadata next to `spec`: it persists on the
 /// definition, an identical save is a no-op, editing only the estimate moves
-/// the update time, and a malformed value is refused before storage.
+/// the update time, omitting it clears the stored value, and a malformed
+/// value is refused before storage.
 #[tokio::test]
 async fn dag_save_persists_the_memory_estimate_as_envelope_metadata() {
     let h = Harness::new().await;
@@ -241,4 +242,21 @@ async fn dag_save_persists_the_memory_estimate_as_envelope_metadata() {
         fetched, edited,
         "a rejected save leaves the stored envelope unchanged"
     );
+
+    // Omitting the estimate on a later save clears it: the envelope tracks
+    // the latest declaration, never a merge of every declaration so far.
+    let (status, cleared) = h
+        .req(Method::POST, "/api/dag/defs", Some(json!({"spec": spec})))
+        .await;
+    assert_eq!(status, 200, "{cleared}");
+    assert!(cleared.get("memory_estimate_bytes").is_none(), "{cleared}");
+    assert_eq!(cleared["created_at"], created["created_at"]);
+    assert!(cleared["updated_at"].as_i64().unwrap() > edited["updated_at"].as_i64().unwrap());
+
+    // Absence compares equal to absence: repeating the clearing save is a no-op.
+    let (status, same) = h
+        .req(Method::POST, "/api/dag/defs", Some(json!({"spec": spec})))
+        .await;
+    assert_eq!(status, 200, "{same}");
+    assert_eq!(same, cleared, "a repeated clearing save is a no-op");
 }

@@ -5,6 +5,8 @@ import { EditButton } from '../ui/permissions.jsx';
 // Local validation feedback (specValidate.js) plus the server's 400 problem
 // list when POST /api/dag/defs rejects the draft; switching JSON → 画布 is
 // blocked while the text does not parse.
+// The memory estimate is envelope metadata next to `spec`, edited in its own
+// field (definitionEnvelope.js): an emptied field is an explicit clear.
 
 import { Alert, Button, Drawer, Form, Input, Segmented, Space, Typography } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -13,6 +15,7 @@ import { MONO_VAR } from '../ui/mono.js';
 import { CanvasEditor } from './editor/canvasEditor.jsx';
 import { parseSpecDraft, problemsFromApiError, validateSpec } from './specValidate.js';
 import { CatalogConflict } from './catalog/conflict.jsx';
+import { estimateInputValue, fmtBytes, parseEstimateInput } from './definitionEnvelope.js';
 
 const { Text } = Typography;
 const { TextArea } = Input;
@@ -32,8 +35,9 @@ const EXAMPLE_SPEC = JSON.parse(EXAMPLE);
 /// DefEditor — controlled drawer, two edit modes: 画布 (visual canvas,
 /// default) and JSON (textarea power mode). The canvas maintains a spec
 /// draft (object) in this component; the JSON mode edits text that parses
-/// back into the same draft. onSave(spec) contract unchanged: reject keeps
-/// the drawer open with problems rendered.
+/// back into the same draft. onSave(spec, estimateBytes): null means "no
+/// constraint" (key omitted) — an emptied field is an explicit clear. A
+/// rejected save keeps the drawer open with problems rendered.
 export function DefEditor({ open, def, saving, onClose, onSave }) {
   const msg = useMessage();
   const source = useRef(def);
@@ -46,6 +50,7 @@ export function DefEditor({ open, def, saving, onClose, onSave }) {
   const [conflict, setConflict] = useState(null);
   const [positions, setPositions] = useState({});
   const [canvasKey, setCanvasKey] = useState(0);
+  const [estimateText, setEstimateText] = useState('');
 
   // (Re)load on open: def.spec when editing, the shipped example otherwise.
   // canvasKey bump remounts CanvasEditor so the fresh draft is the base.
@@ -60,6 +65,7 @@ export function DefEditor({ open, def, saving, onClose, onSave }) {
     setProblems([]);
     setConflict(null);
     setPositions({});
+    setEstimateText(estimateInputValue(source.current));
     setCanvasKey((k) => k + 1);
   }, [open, recordId]);
 
@@ -68,6 +74,10 @@ export function DefEditor({ open, def, saving, onClose, onSave }) {
     () => (draft && typeof draft === 'object' && !Array.isArray(draft) ? validateSpec(draft) : []),
     [draft],
   );
+
+  // The estimate field is validated live: its error joins the problem list
+  // on submit and the hint under the field shows the human-readable size.
+  const estimate = useMemo(() => parseEstimateInput(estimateText), [estimateText]);
 
   /// 画布 → JSON serializes the draft; JSON → 画布 parses the text back and
   /// REFUSES to switch while it does not parse (problems + warning).
@@ -115,12 +125,12 @@ export function DefEditor({ open, def, saving, onClose, onSave }) {
       specForSave = draft;
     }
     const local = validateSpec(specForSave);
-    if (local.length) {
-      setProblems(local);
+    if (local.length || estimate.error) {
+      setProblems(estimate.error ? [...local, estimate.error] : local);
       return;
     }
     try {
-      await onSave(specForSave);
+      await onSave(specForSave, estimate.bytes);
       setProblems([]); // parent closes the drawer on success
     } catch (e) {
       setConflict(e.body?.details?.url ? e : null);
@@ -149,6 +159,23 @@ export function DefEditor({ open, def, saving, onClose, onSave }) {
           spec 为 JSON：name / description? / steps[]，每个 step 为 name、depends_on[]、kind{' '}
           {'{type: "agent"|"binary", ...}'}。步骤名须为小写 slug。
         </Text>
+        <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+          <Text>内存预估（字节）</Text>
+          <Input
+            disabled={saving}
+            aria-label="dag-def-memory-estimate"
+            inputMode="numeric"
+            value={estimateText}
+            onChange={(e) => setEstimateText(e.target.value)}
+            placeholder="留空 = 不约束"
+            style={{ fontFamily: MONO_VAR, fontSize: 12 }}
+          />
+          <Text type={estimate.error ? 'danger' : 'secondary'} style={{ fontSize: 12 }}>
+            {estimate.error || (estimate.bytes === null
+              ? '留空 = 不约束；保存即清除已声明的预估'
+              : '≈ ' + fmtBytes(estimate.bytes) + ' · 受理时作为节点选点的硬约束；留空保存即清除')}
+          </Text>
+        </Space>
         <Segmented
           disabled={saving}
           value={mode}

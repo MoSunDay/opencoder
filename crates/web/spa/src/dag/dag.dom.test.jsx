@@ -181,7 +181,8 @@ describe('DefEditor', () => {
     const onSave = vi.fn();
     render(<DefEditor open def={null} saving={false} onClose={vi.fn()} onSave={onSave} />);
     fireEvent.click(screen.getByText('JSON')); // default is now the canvas mode
-    const area = screen.getByRole('textbox');
+    // the estimate field is a textbox too: address the spec textarea by placeholder
+    const area = screen.getByPlaceholderText('粘贴或编辑工作流 JSON');
     fireEvent.change(area, { target: { value: '{ nope' } });
     fireEvent.click(screen.getByText('保 存'));
     expect(await screen.findByText(/JSON 解析失败/)).toBeTruthy();
@@ -202,7 +203,7 @@ describe('DefEditor', () => {
     );
     render(<DefEditor open def={null} saving={false} onClose={vi.fn()} onSave={onSave} />);
     fireEvent.click(screen.getByText('JSON')); // default is now the canvas mode
-    fireEvent.change(screen.getByRole('textbox'), {
+    fireEvent.change(screen.getByPlaceholderText('粘贴或编辑工作流 JSON'), {
       target: { value: JSON.stringify({ name: 'ok', steps: [{ name: 'a', kind: { type: 'binary', resource: 'tool' } }] }) },
     });
     fireEvent.click(screen.getByText('保 存'));

@@ -4,6 +4,8 @@ import { EditButton } from '../ui/permissions.jsx';
 // current fleet) + create/edit drawer (defEditor.jsx).
 // Endpoints: GET /api/dag/defs, POST /api/dag/defs, DELETE /api/dag/defs/:id,
 // POST /api/dag/defs/:id/dispatch {node_id?} → {run_id}.
+// The save envelope carries the definition's current memory estimate
+// (envelope metadata next to `spec`); see definitionEnvelope.js.
 
 import { Alert, Button, Drawer, Input, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -13,6 +15,7 @@ import { useMessage } from '../ui/appMessage.js';
 import { useNodes } from '../fleet/useNodes.js';
 import { newId, nodeOptions as buildNodeOptions } from '../fleet/model.js';
 import { DefEditor } from './defEditor.jsx';
+import { estimateOf, fmtBytes, saveEnvelope } from './definitionEnvelope.js';
 import { err } from '../notice.js';
 import { DynamicBatches } from './dynamic/batches.jsx';
 import { dispatchInput, inputNodes } from './dynamic/model.js';
@@ -68,10 +71,10 @@ export function DefsTab({ onNotice, onDispatched, initialPrompt = '' }) {
     };
   }, [load]);
 
-  const save = async (spec) => {
+  const save = async (spec, estimateBytes) => {
     setSaving(true);
     try {
-      await apiPost('/api/dag/defs', { spec });
+      await apiPost('/api/dag/defs', saveEnvelope(spec, estimateBytes));
     } finally {
       if (alive.current) {
         setSaving(false);
@@ -144,6 +147,7 @@ export function DefsTab({ onNotice, onDispatched, initialPrompt = '' }) {
           <Text strong>{v || r.id}</Text>
           {r.error ? <Tag color="warning" style={{ marginTop: 2 }}>定义无法解析：{r.error}</Tag> : null}
           {r.spec && r.spec.description ? <Text type="secondary" style={{ fontSize: 12 }}>{r.spec.description}</Text> : null}
+          {estimateOf(r) !== null ? <Text type="secondary" style={{ fontSize: 12 }}>内存预估 ≈ {fmtBytes(r.memory_estimate_bytes)}</Text> : null}
         </Space>
       ),
     },

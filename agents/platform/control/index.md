@@ -34,7 +34,8 @@ Server 侧执行索引只保存五字段 `ExecutionIndex`（id / created_at / ki
   非法值 400，裸 `spec` 携带该键仍 400），Team 为类型化字段（`POST /api/teams` 持久化，内联 `input.definition` 同样适用，
   解析重序列化时保留；非法值 422），Todos 内联 `input.spec` 顶层（`WorkflowSpec` 解码仅校验不重写，原样到达节点）；
   三者均随 Assignment 到达节点（submit / results / capabilities / private_context）。
-  已知缺口：SPA 的 DAG 定义保存目前仅提交 `{ spec }`（`crates/web/spa/src/dag/defsTab.jsx`），会清空已声明的预估，web 侧待办
+  SPA：定义编辑器以独立字段回传当前预估（`crates/web/spa/src/dag/defEditor.jsx`，留空保存 = 显式清除、非整数字节本地拒绝；
+  信封组装 `dag/definitionEnvelope.js`），内嵌 dist 随下次重建带上该修复
 - [api/resource_admission/](../../../crates/control/src/api/resource_admission/mod.rs) — 外部资源提供方准入、查询与释放
 - `src/api/users.rs`、`api/users/tokens.rs` — 用户与独立 Token 管理
 - `src/api/project/`、`api/project.rs`、`api/project_links/` — Project 中继与 TODO 执行/能力引用

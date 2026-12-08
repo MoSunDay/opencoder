@@ -71,13 +71,13 @@ pub(crate) fn ctrl(c: char) -> crossterm::event::KeyEvent {
 
 // ── HOME isolation ─────────────────────────────────────────────────────────
 //
-// `Config::save_target` walks `config_candidates(working_dir)`, which appends
-// the global files `~/.opencoder/config.json` / `~/.opencoder/opencoder.json`
-// and the XDG `~/.config/opencoder/config.json`. A test that passes a tempdir
-// as `working_dir` but leaves the real `HOME`/`XDG_CONFIG_HOME` in place causes
-// `save_target` to fall through the (non-existent) project-local candidates to
-// the *real* global config and overwrite the user's `~/.opencoder/config.json`
-// (observed: `model` clobbered to a test value).
+// `Config::save_target` is repo-scoped (`project_config_paths(working_dir)`),
+// but `Config::load` still merges the global files `~/.opencoder/config.json` /
+// `~/.opencoder/opencoder.json` and the XDG `~/.config/opencoder/config.json`,
+// and the Env marker / Env directories resolve under the real `HOME`. A test
+// that passes a tempdir as `working_dir` but leaves the real `HOME` /
+// `XDG_CONFIG_HOME` in place reads (and an Env-aware write then overwrites)
+// the *real* global config (observed: `model` clobbered to a test value).
 //
 // `lock_home` installs a *thread-local* config-home override (no process-env
 // mutation) so every global candidate resolves inside the tempdir and the real

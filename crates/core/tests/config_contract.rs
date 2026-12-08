@@ -599,6 +599,45 @@ fn save_env_var_api_key_roundtrips_through_resolve() {
     );
 }
 
+/// A `null` member is a delete (`merge_json`), on the load side too: the
+/// `merge_fields` path serializes the block merged so far, deletes the nulled
+/// key and deserializes. A file that nulls the non-optional `modes.shared`
+/// block therefore resets that block to its default; before the rule the
+/// literal null failed deserialization and the inherited block silently won.
+/// Sibling blocks from the lower-priority file survive.
+#[test]
+fn null_member_resets_a_non_optional_block_instead_of_being_ignored() {
+    let _g = ENV_LOCK.lock().unwrap();
+    let (_home_guard, dir) = isolated_home();
+    fs::create_dir_all(dir.path().join(".opencoder")).unwrap();
+    fs::write(
+        dir.path().join("opencoder.json"),
+        r#"{
+            "modes": {
+                "shared": { "model": "shared/model", "max_tokens": 1111 },
+                "act": { "model": "act/model" }
+            }
+        }"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".opencoder/config.json"),
+        r#"{ "modes": { "shared": null } }"#,
+    )
+    .unwrap();
+
+    let cfg = Config::load(dir.path()).unwrap();
+    assert_eq!(
+        cfg.modes.shared,
+        Default::default(),
+        "the nulled block resets instead of keeping the inherited value"
+    );
+    assert_eq!(
+        cfg.modes.act.as_ref().and_then(|act| act.model.as_deref()),
+        Some("act/model")
+    );
+}
+
 /// Isolate HOME + XDG_CONFIG_HOME into a temp dir so `Config::load` from `dir`
 /// does not pick up the developer's real global config. Returns the home guard
 /// (keep it alive for the test body) and a clean working-dir tempdir.

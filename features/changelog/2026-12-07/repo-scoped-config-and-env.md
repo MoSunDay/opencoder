@@ -53,7 +53,9 @@ TUI `/env` 默认操作 repo 选择、`/env global ...` 操作全局 marker。
   校验），不碰 marker；`activate_config_env` 复用同一实现。
 - `merge_json`：补丁里的 `null` 成员一律删键，父对象由补丁新引入时也一样（此前会原样落盘字面量 `null`）。`project.env: null`
   经 `Config::save` 或 Web `PATCH /api/config?scope=repo` 写入无 `project` 键的 repo 文件时，不再变成显式关闭，而与递归合并
-  一致：删除 = unset（marker 重新生效）。
+  一致：删除 = unset（marker 重新生效）。加载侧同一规则经 `merge_fields`（先序列化当前块再合并再反序列化）：文件对
+  **非 Option 子块**写 `null`（如 `modes.shared: null`）由「字面量 null 反序列化失败 -> 整块忽略、保留下层值」变为
+  「删键 -> 取 serde default 重置该块」，兄弟块保留；Option 字段两种路径都是 `None`，不受影响。
 
 ### 入口
 
@@ -102,6 +104,7 @@ TUI `/env` 默认操作 repo 选择、`/env global ...` 操作全局 marker。
 | `set_repo_config_env` / `clear_repo_config_env` 往返与 status 字段 | `set_and_clear_repo_config_env_round_trip` | `crates/core/tests/config_repo_env.rs` |
 | clear 无选择时不写文件、不改无关键的项目文件；多处选择逐一删除、其他键保留、返回最具体文件 | `clearing_without_any_repo_selection_writes_nothing` | `crates/core/tests/config_repo_env.rs` |
 | `merge_json` 的 null 成员一律删键：`project.env: null` 写入无 `project` 键的 repo 文件得到 unset（marker 重新生效）而非显式关闭；新引入的父对象下不落字面量 null | `null_patch_members_are_deleted_even_under_a_new_parent` | `crates/core/tests/config_repo_env.rs` |
+| `merge_json` null 删键在加载侧的语义（`merge_fields`）：文件 `modes.shared: null` 把该非 Option 子块重置为默认值（此前整块被忽略、保留下层值），兄弟块保留 | `null_member_resets_a_non_optional_block_instead_of_being_ignored` | `crates/core/tests/config_contract.rs` |
 | `validate_config_env` 只读预检：合法 Env 通过、缺失 / 非法名 / 损坏 config.json 与 Env 领域文件拒绝、`modes: null` 放行、不写 marker | `validate_config_env_preflights_without_touching_the_marker` | `crates/core/tests/config_local_env.rs` |
 | `resolve_config_env`：Name 命中 / Off 隐藏 marker / Unset 回退 / 缺失与非法报错 | `repo_selection_names_the_env_and_beats_the_global_marker`、`repo_off_hides_the_marker_and_unset_falls_back_to_it`、`missing_or_invalid_repo_env_is_an_error` | `crates/core/src/config/local_env/resolution.rs` |
 | `project.env` 校验：空串允许、非空须合法 | `env_selection_validates_names_and_accepts_off` | `crates/core/src/config/project/mod.rs` |

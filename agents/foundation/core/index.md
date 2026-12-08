@@ -15,7 +15,7 @@ Commit: 6c3491fd94ec48f28aa51058feb4dd7c9e3daf83
 - [src/config.rs](../../../crates/core/src/config.rs)、[src/config/](../../../crates/core/src/config) — Config 加载与合并
   （`load_with_home`、`load_with_home_frozen`、`load_operator`、`effective_domain_value`、`domain_file_for`）；
   [config/env.rs](../../../crates/core/src/config/env.rs) 候选链与环境叠加、[merge.rs](../../../crates/core/src/config/merge.rs)
-  合并（`merge_json`：补丁的 null 成员一律删键，父对象由补丁新引入时亦然）、[snapshot.rs](../../../crates/core/src/config/snapshot.rs) 快照、[redact.rs](../../../crates/core/src/config/redact.rs) 脱敏
+  合并（`merge_json`：补丁的 null 成员一律删键，父对象由补丁新引入时亦然；加载侧 `merge_fields` 同规则，对非 Option 子块的 `null` 是重置为默认值而非忽略）、[snapshot.rs](../../../crates/core/src/config/snapshot.rs) 快照、[redact.rs](../../../crates/core/src/config/redact.rs) 脱敏
 - [src/config/runtime/](../../../crates/core/src/config/runtime) — Agent、DAG、Ontology、MCP、CLI、技能等运行配置；
   [mode.rs](../../../crates/core/src/config/runtime/mode.rs) 的 `Config::effective_for_mode` 按“legacy 顶层 →
   `modes.shared` → 独立 `modes.act`/`modes.plan`”解析 `model`、`reasoning_effort`、`interleaved_thinking`、

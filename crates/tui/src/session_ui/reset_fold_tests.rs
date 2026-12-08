@@ -463,3 +463,62 @@ async fn resume_replay_auto_folds_detached_records_above_the_summary() {
     );
     assert!(chat.subagent_headers().is_empty());
 }
+
+/// The store-aware rebuild goes through the same card builder as resume: the
+/// detached record above the summary carries a ONE-row bounded summary even
+/// when its persisted result is multi-line and long.
+#[tokio::test]
+async fn compacting_store_rebuild_bounds_the_detached_card_summary() {
+    use crate::chat::SUBAGENT_SUMMARY_COLS;
+    use unicode_width::UnicodeWidthStr;
+    let store: Arc<dyn opencoder_store::Store> =
+        Arc::new(opencoder_store::TursoStore::open_memory().await.unwrap());
+    for id in ["sess-bounded", "child-1"] {
+        store
+            .create_session(&opencoder_store::SessionMeta {
+                id: id.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+    store
+        .append_message("sess-bounded", &spawning_message("a1", "task-1"))
+        .await
+        .unwrap();
+    // Live sequence: the row is created Running and the result text lands with
+    // the completion write (`create_subagent_task` persists the creation
+    // fields only; terminal rows stay terminal).
+    let long = format!("head\n{}", "z".repeat(500));
+    let mut record = task_record(SubagentStatus::Running, None, None);
+    record.parent_session_id = "sess-bounded".into();
+    store.create_subagent_task(&record).await.unwrap();
+    store
+        .complete_subagent_task("sess-bounded", "task-1", &long, true)
+        .await
+        .unwrap();
+
+    let mut chat = ChatView::default();
+    super::rebuild_after_reset(
+        &mut chat,
+        &[
+            summary_message("s1", "folded history"),
+            Message::user("u1", "tail"),
+        ],
+        &store,
+        "sess-bounded",
+    )
+    .await;
+    let Some(ChatBlock::Subagent { summary, .. }) = chat.blocks.first() else {
+        panic!(
+            "the detached record sits above the summary: {:?}",
+            chat.blocks
+        );
+    };
+    assert!(
+        !summary.contains(['\n', '\r'])
+            && summary.width() <= SUBAGENT_SUMMARY_COLS
+            && summary.ends_with('\u{2026}'),
+        "detached card summary must be one bounded row: {summary:?}"
+    );
+}

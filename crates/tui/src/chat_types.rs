@@ -19,6 +19,15 @@ pub(crate) const SPINNER: [&str; 10] = [
 /// header.
 pub(crate) const TOOL_OUTPUT_LINES: usize = 200;
 
+/// Display-column budget of a subagent card's summary row
+/// (`ChatBlock::Subagent::summary`), shared by the live path
+/// (`mark_subagent_done`) and every replay path (`session_ui`'s card builder,
+/// `build_subagent_block`) so both render the same single bounded row. The live
+/// `SubagentEnd.summary` is a short preview built by the session; a persisted
+/// task `result` is the full text (multi-line, possibly kilobytes). Aligned
+/// with the session's preview length and the web client's summary cap.
+pub(crate) const SUBAGENT_SUMMARY_COLS: usize = 120;
+
 /// A single visual block in the transcript. Replaces the flat `Vec<Line>`
 /// model so we can have collapsible thinking blocks, streaming-vs-rendered
 /// assistant text, and tool blocks with structured output.

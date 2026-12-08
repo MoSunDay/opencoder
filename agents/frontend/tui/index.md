@@ -94,6 +94,9 @@ ratatui + crossterm 终端交互界面。细节以代码为准；历史只在条
   `coalesce_steps` 折叠 Thinking、按 Say 闭合并组（与 `chat_steps.rs` 共用阶梯语义）
 - `session_ui/replay.rs` — 压缩摘要合成消息（`SUMMARY_PREFIX`）由回放入口拦截并就地渲染为
   `Compaction` 折叠块；`/task` 切换、resume 与 mid-run 重建共用 `summary + tail + 续跑` 顺序；
+  `session_ui/replay.rs::build_subagent_block` 的卡片 summary 经 `chat_helpers::subagent_summary_preview` 单行化并
+  截断到 `SUBAGENT_SUMMARY_COLS`（120 列），与实时 `mark_subagent_done` 行同形——持久化 result 全文只留在
+  store / 子视图（见 [changelog](../../../features/changelog/2026-12-07/tui-subagent-summary-bounded-row.md)）；
   `compaction_block.rs::finalize_compaction` 对回放孪生块幂等去重；mid-run 压缩重建丢弃在途 prompt 的
   `User` 回显（clear-context 重建仍补回显边界）。嵌套子视图同契约：`ChatView::apply(TranscriptReset)` →
   `session_ui/reset_fold.rs::rebuild_view_from_messages` 就地折叠（一个摘要块恒在头部，连续压缩只留最新），

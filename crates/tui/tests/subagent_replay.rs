@@ -609,3 +609,63 @@ async fn replay_keeps_detached_subagent_records_above_the_compaction_block() {
     assert_eq!(subagent_cards, 3, "each record renders exactly one card");
     assert_eq!(chat.tokens_total, 3 * 70, "one child spend per card");
 }
+
+/// A persisted task `result` is the full text (multi-line, kilobytes). The
+/// replayed card's summary must be ONE bounded row — the same shape as the
+/// live `SubagentEnd` preview — so every card of a resumed transcript renders
+/// as a single line (`opencoder-tui` keeps the budget in
+/// `chat::SUBAGENT_SUMMARY_COLS`, 120 display columns).
+#[tokio::test]
+async fn replay_bounds_a_long_multiline_result_to_one_summary_row() {
+    use unicode_width::UnicodeWidthStr;
+    const SUMMARY_COLS: usize = 120;
+    let (_dir, store) = fresh().await;
+    make_session(&store, "parent").await;
+    make_session(&store, "child-long").await;
+    let mut asst_msg = Message::assistant("a1");
+    asst_msg.blocks.push(ContentBlock::text("delegating"));
+    store
+        .append_message("parent", &Message::user("u1", "go"))
+        .await
+        .unwrap();
+    store.append_message("parent", &asst_msg).await.unwrap();
+    store
+        .create_subagent_task(&running_task(
+            "task-long",
+            "parent",
+            "child-long",
+            "a1",
+            "explore",
+            "scan",
+            1200,
+        ))
+        .await
+        .unwrap();
+    store
+        .complete_subagent_task(
+            "parent",
+            "task-long",
+            &format!("head of the result\n{}", "y".repeat(500)),
+            true,
+        )
+        .await
+        .unwrap();
+
+    let messages = store.load_messages("parent").await.unwrap();
+    let store_arc: Arc<dyn Store> = store.clone();
+    let chat = replay_into_chat("act", &messages, &store_arc, "parent", 0).await;
+    let Some(ChatBlock::Subagent { summary, .. }) = chat
+        .blocks
+        .iter()
+        .find(|b| matches!(b, ChatBlock::Subagent { id, .. } if id == "task-long"))
+    else {
+        panic!("task-long block should exist");
+    };
+    assert!(!summary.contains('\n'), "one row: {summary:?}");
+    assert!(summary.width() <= SUMMARY_COLS, "{summary:?}");
+    assert!(
+        summary.ends_with('\u{2026}'),
+        "trimmed with an ellipsis: {summary:?}"
+    );
+    assert!(summary.starts_with("head of the result"), "{summary:?}");
+}

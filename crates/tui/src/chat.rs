@@ -59,6 +59,7 @@ pub use types::*;
 #[path = "chat_helpers.rs"]
 mod helpers;
 pub use helpers::block_text;
+pub(crate) use helpers::subagent_summary_preview;
 pub(crate) use helpers::{push_duration_span, short, summarize, tool_output_lines};
 
 #[path = "chat_step_render.rs"]
@@ -759,7 +760,7 @@ impl ChatView {
         *done = true;
         *bok = ok;
         *bcan = cancelled;
-        *smry = sanitize_multiline(summary).into_owned();
+        *smry = subagent_summary_preview(summary);
         view.llm_round_started_at_ms = None;
         view.frozen_round_ms = None;
         // A cancelled/failed child never emits its own LlmRoundEnd/Done:

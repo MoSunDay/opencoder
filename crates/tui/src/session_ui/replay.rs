@@ -15,8 +15,8 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::chat::{
-    coalesce_steps, short, single_step_group, summarize, tool_output_lines, ChatBlock, ChatView,
-    Step, ToolCall,
+    coalesce_steps, short, single_step_group, subagent_summary_preview, summarize,
+    tool_output_lines, ChatBlock, ChatView, Step, ToolCall,
 };
 use crate::terminal_text::{sanitize_multiline, sanitize_single_line};
 use crate::theme;
@@ -627,7 +627,7 @@ pub(super) async fn build_subagent_block(
         done,
         ok,
         cancelled,
-        summary: sanitize_multiline(&summary).into_owned(),
+        summary: subagent_summary_preview(&summary),
         started_at_ms: task.started_at,
         elapsed_ms: task
             .completed_at

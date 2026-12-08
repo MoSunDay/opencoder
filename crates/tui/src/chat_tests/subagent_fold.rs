@@ -14,6 +14,7 @@
 use super::super::*;
 use super::line_accounting::assert_line_accounting_matches;
 use ratatui::style::Modifier;
+use unicode_width::UnicodeWidthStr;
 
 const GROUP_OPEN: &str = "> subagents";
 const GROUP_CLOSED: &str = "\u{25b8} subagents";
@@ -381,5 +382,42 @@ fn group_header_click_clears_the_compaction_auto_fold() {
         flat.iter().any(|l| l.contains("child done")),
         "the run's rows render again"
     );
+    assert_line_accounting_matches(&v);
+}
+
+/// The live `SubagentEnd.summary` is a session-built preview, but a result with
+/// embedded newlines still reaches `mark_subagent_done` verbatim. The card must
+/// stay ONE row — the summary is single-lined and bounded exactly like a
+/// replayed card — so the group header and the line accounting (one row per
+/// card) stay truthful.
+#[test]
+fn subagent_end_with_newlines_stays_one_row() {
+    let mut v = ChatView::default();
+    start(&mut v, "s1", "p1");
+    end(&mut v, "s1", "(3 tool calls) first\nsecond\r\nthird");
+    let Some(ChatBlock::Subagent { summary, .. }) = v.blocks.first() else {
+        panic!("expected the subagent card");
+    };
+    assert!(
+        !summary.contains(['\n', '\r']),
+        "live summary must be one row: {summary:?}"
+    );
+    assert!(
+        summary.width() <= SUBAGENT_SUMMARY_COLS,
+        "live summary exceeds the column budget: {summary:?}"
+    );
+    assert_eq!(
+        summary, "(3 tool calls) first second third",
+        "newlines become spaces, the preview text is kept"
+    );
+
+    let flat = lines(&v);
+    assert_eq!(flat.len(), 2, "group header + ONE row: {flat:?}");
+    assert!(
+        flat[1].contains("first") && flat[1].contains("third"),
+        "{}",
+        flat[1]
+    );
+    assert_eq!(v.subagent_headers().len(), 1, "one row target per card");
     assert_line_accounting_matches(&v);
 }

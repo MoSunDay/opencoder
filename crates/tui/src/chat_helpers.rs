@@ -1,4 +1,4 @@
-use crate::chat::{ChatView, TOOL_OUTPUT_LINES};
+use crate::chat::{ChatView, SUBAGENT_SUMMARY_COLS, TOOL_OUTPUT_LINES};
 use crate::composer;
 use crate::terminal_text::{sanitize_multiline, sanitize_single_line};
 use ratatui::style::{Color, Style};
@@ -37,6 +37,15 @@ pub(crate) fn summarize(input: &serde_json::Value) -> String {
 /// emoji text no longer overflows its visual budget.
 pub(crate) fn short(s: &str, n: usize) -> String {
     composer::truncate_to_width(&sanitize_single_line(s.trim()), n)
+}
+
+/// One bounded row for a subagent card's summary, whatever its source: the
+/// live `SubagentEnd.summary` preview (may still embed newlines) or a persisted
+/// task `result` (multi-line, kilobytes). Single-lines the text and truncates
+/// it to `SUBAGENT_SUMMARY_COLS` display columns, so a card is always exactly
+/// one row and the header / line-accounting mirrors stay truthful.
+pub(crate) fn subagent_summary_preview(s: &str) -> String {
+    short(s, SUBAGENT_SUMMARY_COLS)
 }
 
 /// Captured tool-output rows for an expanded function call: sanitize, cap at

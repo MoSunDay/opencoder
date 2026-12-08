@@ -358,3 +358,41 @@ async fn replay_truncated_child_log_seals_open_says() {
         other => panic!("expected Subagent block, got {other:?}"),
     }
 }
+
+/// A persisted `result` is the FULL task text (multi-line, kilobytes) — unlike
+/// the live `SubagentEnd` preview. The replayed card's summary must be ONE
+/// bounded row like the live one (no newline, at most `SUBAGENT_SUMMARY_COLS`
+/// display columns, ellipsis when trimmed), or `collect_headers` /
+/// `line_accounting` — which count a card as one row — drift from the render.
+#[tokio::test]
+async fn replayed_subagent_summary_is_one_bounded_line() {
+    use crate::chat::SUBAGENT_SUMMARY_COLS;
+    use unicode_width::UnicodeWidthStr;
+    let store: Arc<dyn opencoder_store::Store> = Arc::new(EmptyChildStore::new());
+    let long = format!("line one\nline two {}\r\nlast", "x".repeat(500));
+    for (status, ok) in [
+        (SubagentStatus::Completed, Some(true)),
+        (SubagentStatus::Failed, None),
+    ] {
+        let task = task_record(status, Some(&long), ok);
+        let ChatBlock::Subagent { summary, .. } = build_subagent_block(&task, &store).await else {
+            panic!("expected Subagent block for {status:?}");
+        };
+        assert!(
+            !summary.contains(['\n', '\r']),
+            "{status:?}: summary must stay one row: {summary:?}"
+        );
+        assert!(
+            summary.width() <= SUBAGENT_SUMMARY_COLS,
+            "{status:?}: summary exceeds {SUBAGENT_SUMMARY_COLS} columns: {summary:?}"
+        );
+        assert!(
+            summary.ends_with('\u{2026}'),
+            "{status:?}: a trimmed summary carries an ellipsis: {summary:?}"
+        );
+        assert!(
+            summary.starts_with("line one line two"),
+            "{status:?}: the head of the result is kept: {summary:?}"
+        );
+    }
+}

@@ -1,106 +1,18 @@
-//! CLI dispatch for `config`, `models`, and `session` subcommands.
+//! CLI dispatch for the `session` subcommand (the `config` and `models`
+//! subcommands live in `config_cmd.rs`).
 //!
-//! `config show` / `models` are pure P1 (resolved-config display).
 //! `session list|show|delete` reads the turso store — shared with P3 resume.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
 
-use opencoder_core::Config;
 use opencoder_store::{
     export_bundle, import_bundle, read_bundle, write_bundle, SessionFilter, SessionMeta, Store,
     TursoStore,
 };
 
-use crate::{Cli, ConfigSub, SessionSub};
-
-pub async fn config_dispatch(cli: &Cli, sub: &Option<ConfigSub>) -> Result<()> {
-    match sub {
-        Some(ConfigSub::Show) | None => {
-            let workdir = current_workdir(cli)?;
-            let cfg = Config::load(&workdir)?;
-            println!("{}", config_show_json(&cfg)?);
-            Ok(())
-        }
-        Some(ConfigSub::Set { model }) => {
-            let workdir = current_workdir(cli)?;
-            let patch = serde_json::json!({ "model": model });
-            let path =
-                Config::save(&workdir, &patch).context("failed to persist model to config")?;
-            let cfg = Config::load(&workdir)?;
-            println!(
-                "default model \u{2192} {} (provider: {}, id: {})",
-                cfg.model,
-                cfg.provider_id(),
-                cfg.model_id()
-            );
-            println!("saved \u{2192} {}", path.display());
-            Ok(())
-        }
-    }
-}
-
-pub async fn models_dispatch(cli: &Cli) -> Result<()> {
-    let workdir = current_workdir(cli)?;
-    let cfg = Config::load(&workdir)?;
-    print!("{}", models_summary(&cfg));
-    Ok(())
-}
-
-/// Render the `opencoder models` summary as a string. Extracted from
-/// `models_dispatch` so the reasoning_effort display path is unit-testable
-/// without spawning the binary or a live model.
-pub(crate) fn models_summary(cfg: &Config) -> String {
-    let mut s = String::new();
-    s.push_str(&format!(
-        "primary      : {}  (provider: {}, id: {})\n",
-        cfg.model,
-        cfg.provider_id(),
-        cfg.model_id()
-    ));
-    match &cfg.small_model {
-        Some(m) => s.push_str(&format!("small_model  : {m}\n")),
-        None => s.push_str("small_model  : <unset, falls back to primary>\n"),
-    }
-    match &cfg.reasoning_effort {
-        Some(e) => s.push_str(&format!("thinking     : {e}  (reasoning_effort)\n")),
-        None => s.push_str("thinking     : <unset, provider default>\n"),
-    }
-    match cfg.interleaved_thinking {
-        Some(true) => {
-            s.push_str("interleave   : on  (reasoning_content round-trip on tool turns)\n")
-        }
-        Some(false) => s.push_str("interleave   : off\n"),
-        None => s.push_str("interleave   : <unset, defaults on>\n"),
-    }
-    s.push_str(&format!("context_limit: {}\n", cfg.context_limit()));
-    s.push_str(&format!(
-        "compaction   : auto={} threshold={} reserved={} tail_turns={}\n",
-        cfg.compaction.auto,
-        cfg.compaction.context_threshold,
-        cfg.compaction.reserved,
-        cfg.compaction.tail_turns,
-    ));
-    // List all named providers from the `providers` registry.
-    if cfg.providers.is_empty() {
-        s.push_str("providers    : <none configured — using legacy `provider` field>\n");
-    } else {
-        let active = cfg.provider_id();
-        let mut names: Vec<&String> = cfg.providers.keys().collect();
-        names.sort();
-        for name in names {
-            let p = &cfg.providers[name];
-            let mark = if name == active { "*" } else { " " };
-            let model_id = p.model.as_deref().unwrap_or("<no default model>");
-            s.push_str(&format!(
-                "provider {mark}   : {} | {} | {}\n",
-                name, p.base_url, model_id
-            ));
-        }
-    }
-    s
-}
+use crate::{Cli, SessionSub};
 
 /// `session list|show|export` only read. They open the store read-only so a
 /// live TUI or `run` owning the same database is never displaced, and they
@@ -247,7 +159,9 @@ async fn show_session_json(store: &TursoStore, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn current_workdir(cli: &Cli) -> Result<PathBuf> {
+/// The working directory a command operates on: `--workdir` when given,
+/// else the process cwd.
+pub(crate) fn current_workdir(cli: &Cli) -> Result<PathBuf> {
     if let Some(w) = &cli.workdir {
         return Ok(w.clone());
     }
@@ -331,20 +245,9 @@ fn show_message_line(m: &opencoder_core::Message) -> String {
     format!("[{:?}] {}", m.role, text)
 }
 
-/// `config show` body: the serialized config with every `api_key` masked
-/// (first 4 chars + `***`). Pure (value → [`redact_json`] → pretty string) so
-/// the "stdout never carries a full key" contract is unit-testable without
-/// spawning the binary.
-pub(crate) fn config_show_json(cfg: &Config) -> Result<String> {
-    let value = serde_json::to_value(cfg).context("serialize config")?;
-    let redacted = opencoder_core::config::redact::redact_json(&value);
-    serde_json::to_string_pretty(&redacted).context("serialize config")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::models_summary;
-    use opencoder_core::{Config, ContentBlock, Message, Role};
+    use opencoder_core::{ContentBlock, Message, Role};
 
     /// Only the inspecting arms open the store read-only; delete and import
     /// are writers and keep the default open.
@@ -421,153 +324,6 @@ mod tests {
         };
         tool.display = Some("kept".into());
         assert_eq!(super::show_message_line(&tool), "[Assistant] kept");
-    }
-
-    #[test]
-    fn config_show_json_masks_api_keys() {
-        use std::collections::HashMap;
-
-        let mut providers = HashMap::new();
-        providers.insert(
-            "zhipuai".to_string(),
-            opencoder_core::ProviderConfig {
-                temperature: None,
-                protocol: "chat_completions".into(),
-                base_url: "https://api.example/v1".into(),
-                api_key: Some("sk-test-1234567890abcdef".into()),
-                model: None,
-                headers: Vec::new(),
-            },
-        );
-        providers.insert(
-            "short".to_string(),
-            opencoder_core::ProviderConfig {
-                temperature: None,
-                protocol: "chat_completions".into(),
-                base_url: "https://api.example/v1".into(),
-                api_key: Some("abcd".into()),
-                model: None,
-                headers: Vec::new(),
-            },
-        );
-        let cfg = Config {
-            providers,
-            ..Config::default()
-        };
-        let out = super::config_show_json(&cfg).unwrap();
-        assert!(
-            out.contains("\"sk-t***\""),
-            "long key must be masked to first 4 chars + ***:\n{out}"
-        );
-        assert!(
-            out.contains("\"***\""),
-            "short key (<=4 chars) must be fully masked:\n{out}"
-        );
-        assert!(
-            !out.contains("sk-test-1234567890abcdef"),
-            "full api_key values must never appear:\n{out}"
-        );
-    }
-
-    #[test]
-    fn models_summary_shows_reasoning_effort_when_set() {
-        let cfg = Config {
-            reasoning_effort: Some("medium".into()),
-            ..Default::default()
-        };
-        let s = models_summary(&cfg);
-        assert!(
-            s.contains("thinking     : medium  (reasoning_effort)"),
-            "reasoning_effort line must appear, got:\n{s}"
-        );
-    }
-
-    #[test]
-    fn models_summary_shows_unset_when_absent() {
-        let cfg = Config::default();
-        let s = models_summary(&cfg);
-        assert!(
-            s.contains("thinking     : <unset, provider default>"),
-            "absent reasoning_effort must render unset marker, got:\n{s}"
-        );
-    }
-
-    #[test]
-    fn models_summary_shows_interleave_on_by_default() {
-        let cfg = Config::default();
-        let s = models_summary(&cfg);
-        assert!(
-            s.contains("interleave   : on  (reasoning_content round-trip on tool turns)"),
-            "default interleaved_thinking must render on, got:\n{s}"
-        );
-    }
-
-    #[test]
-    fn models_summary_shows_interleave_off() {
-        let cfg = Config {
-            interleaved_thinking: Some(false),
-            ..Default::default()
-        };
-        let s = models_summary(&cfg);
-        assert!(
-            s.contains("interleave   : off"),
-            "interleaved_thinking=false must render off, got:\n{s}"
-        );
-    }
-
-    #[test]
-    fn models_summary_lists_named_providers() {
-        use opencoder_core::ProviderConfig;
-        use std::collections::HashMap;
-
-        let mut providers = HashMap::new();
-        providers.insert(
-            "deepseek".to_string(),
-            ProviderConfig {
-                temperature: None,
-                protocol: "chat_completions".into(),
-                base_url: "https://api.deepseek.com/v1".to_string(),
-                api_key: Some("sk-dk".to_string()),
-                model: Some("deepseek-chat".to_string()),
-                headers: Vec::new(),
-            },
-        );
-        providers.insert(
-            "openai".to_string(),
-            ProviderConfig {
-                temperature: None,
-                protocol: "chat_completions".into(),
-                base_url: "https://api.openai.com/v1".to_string(),
-                api_key: None,
-                model: Some("gpt-4o".to_string()),
-                headers: Vec::new(),
-            },
-        );
-        let cfg = Config {
-            model: "deepseek/deepseek-chat".to_string(),
-            providers,
-            ..Default::default()
-        };
-        let s = models_summary(&cfg);
-        // Both providers listed with their base_url and model.
-        assert!(
-            s.contains("provider *   : deepseek | https://api.deepseek.com/v1 | deepseek-chat"),
-            "active provider (deepseek) must be marked with *, got:\n{s}"
-        );
-        assert!(
-            s.contains("provider     : openai | https://api.openai.com/v1 | gpt-4o"),
-            "inactive provider (openai) must be listed without marker, got:\n{s}"
-        );
-    }
-
-    #[test]
-    fn models_summary_shows_none_when_no_providers() {
-        let cfg = Config::default();
-        let s = models_summary(&cfg);
-        assert!(
-            s.contains("providers    : <none configured"),
-            "empty providers must show the 'none configured' line, got:\n{s}"
-        );
     }
 
     #[tokio::test]
@@ -680,36 +436,5 @@ mod tests {
         let store = TursoStore::open_memory().await.unwrap();
         let err = build_session_json(&store, "does-not-exist").await;
         assert!(err.is_err(), "missing session must error, not empty output");
-    }
-
-    #[tokio::test]
-    async fn config_set_persists_model_to_disk() {
-        use crate::{Cli, Command};
-        use clap::Parser;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let workdir = tmp.path();
-        // Pre-create opencoder.json with an editable key so save_target
-        // resolves to this project-local file (never touches ~/.opencoder).
-        std::fs::write(workdir.join("opencoder.json"), r#"{"model":"old-model"}"#).unwrap();
-
-        let cli = Cli::parse_from([
-            "opencoder",
-            "--workdir",
-            workdir.to_str().unwrap(),
-            "config",
-            "set",
-            "openai/gpt-4o",
-        ]);
-        if let Some(Command::Config { sub }) = &cli.command {
-            super::config_dispatch(&cli, sub).await.unwrap();
-        } else {
-            panic!("expected Config command");
-        }
-
-        // Config file updated with the new model.
-        let raw = std::fs::read_to_string(workdir.join("opencoder.json")).unwrap();
-        let cfg: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        assert_eq!(cfg["model"], "openai/gpt-4o");
     }
 }

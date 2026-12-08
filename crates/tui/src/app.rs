@@ -10,11 +10,10 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::TuiOpts;
 use crate::cache_salt_menu::CacheSaltMenu;
 use crate::chat::ChatView;
 use crate::command::CommandMenu;
-use crate::key_handler::{KeyAction, handle_key};
+use crate::key_handler::{handle_key, KeyAction};
 use crate::menu::SkillMenu;
 use crate::model_menu::ModelMenu;
 use crate::queue_admitter;
@@ -23,6 +22,7 @@ use crate::skill_persist::{act_plan_highlight, initial_skill_state};
 use crate::task::TaskPicker;
 use crate::terminal::consume_modifier_or_release;
 use crate::worker::{UiCmd, UiEvent};
+use crate::TuiOpts;
 #[path = "app_bootstrap.rs"]
 mod app_bootstrap;
 #[path = "app_display.rs"]
@@ -159,18 +159,10 @@ pub(super) async fn run_app(
     let mut selection: crate::remote::Selection = None;
     // TUI-internal subtask hub: dedicated watcher channel + dispatch slot
     // (survives `/task` switches, unlike the session worker channels).
-    let mut subtask_ui = crate::subtask_events::SubtaskUi::new();
+    let mut subtask_ui = app_subtask::startup(&config, &store, &session_id, chat.remote).await;
     // Fullscreen `/subtasks` detail view; `None` = closed. Owned here so it
     // survives nothing (cleared on every `/task` switch, like the modals).
     let mut subtask_view: Option<crate::subtask_detail::SubtaskView> = None;
-    // Warm the `@capability` mention catalog (idle no-op when remote is off).
-    subtask_ui.refresh_caps(&config);
-    // Resume local subtask pollers; remote sessions have no local registry.
-    if !chat.remote {
-        subtask_ui
-            .maybe_spawn_watcher(&config, &store, &session_id)
-            .await;
-    }
     let startup_env_model = explicit_model.as_deref().filter(|_| opts.model.is_none());
     loop {
         let flow = app_loop::drain_pending_env(
@@ -266,9 +258,11 @@ pub(super) async fn run_app(
                     subtask_ui.settle_switch(true, pending.parent_after_switch);
                     subtask_view = None;
                     if !chat.remote {
-                        subtask_ui
-                            .maybe_spawn_watcher(&config, &store, &session_id)
-                            .await;
+                        subtask_ui.maybe_spawn_watcher_with_registry(
+                            &config,
+                            &session_id,
+                            state.registry,
+                        );
                     }
                     dirty = true;
                     render_pending = true;

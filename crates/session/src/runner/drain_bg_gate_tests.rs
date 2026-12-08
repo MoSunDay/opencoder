@@ -7,7 +7,7 @@
 //! steer claim.
 
 use super::super::test_fixtures::{make_session, session_with_pending, session_with_queue};
-use super::{DrainModeAction, IdleAction, drain_mode_step, idle_drain};
+use super::{drain_mode_step, idle_drain, DrainModeAction, IdleAction};
 use opencoder_store::Delivery;
 
 #[tokio::test]
@@ -38,7 +38,10 @@ async fn idle_drain_with_pending_background_leaves_queued_row_pending() {
     // Once the result was delivered the gate opens and the row is consumed.
     session.background.mark_delivered("call-1");
     let action = idle_drain(&mut session, &mut |_| {}, None).await.unwrap();
-    assert!(matches!(action, IdleAction::SkipLlm), "bare command applied");
+    assert!(
+        matches!(action, IdleAction::SkipLlm),
+        "bare command applied"
+    );
     assert_eq!(session.agent.name, "plan");
 }
 
@@ -128,5 +131,9 @@ async fn idle_drain_parks_instead_of_claiming_pending_steer() {
         .pending_inputs(&session.id, Delivery::Queue)
         .await
         .unwrap();
-    assert_eq!(queued.len(), 1, "queued row still waits for the steer's turn");
+    assert_eq!(
+        queued.len(),
+        1,
+        "queued row still waits for the steer's turn"
+    );
 }

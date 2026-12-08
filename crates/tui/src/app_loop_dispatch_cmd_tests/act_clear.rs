@@ -477,8 +477,8 @@ async fn manual_confirm_while_running_refuses_without_interrupt() {
 /// `control_cmd_string`, and the compound tail survives `head_rest`.
 #[test]
 fn backtab_and_typed_clear_context_are_one_path() {
-    use crate::clear_confirm::{CLEAR_CONTEXT_CMD, head_rest};
-    use crate::command::{SlashAction, control_cmd_string, parse};
+    use crate::clear_confirm::{head_rest, CLEAR_CONTEXT_CMD};
+    use crate::command::{control_cmd_string, parse, SlashAction};
 
     // Every spelling the UI can produce parses to the same action.
     assert_eq!(parse(CLEAR_CONTEXT_CMD), Some(SlashAction::ClearContext));

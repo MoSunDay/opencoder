@@ -153,7 +153,9 @@ fn disk_patches_deep_merge_and_delete_nested_mode_overrides() {
     let home = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
     let _guard = scoped_config_home(home.path().to_path_buf());
-    let target = work.path().join("opencoder.json");
+    // `Auto` without an existing project file writes the repo-scope fallback
+    // (`<workdir>/.opencoder/config.json` outside a git repo), never global.
+    let target = work.path().join(".opencoder").join("config.json");
 
     Config::save(
         work.path(),
@@ -200,9 +202,11 @@ fn malformed_nested_model_patches_are_rejected_before_writing() {
             "unexpected error: {error}"
         );
         assert!(!work.path().join("opencoder.json").exists());
+        assert!(!work.path().join(".opencoder").join("config.json").exists());
 
         let wrong_type = json!({"modes": {mode: {"model": 42}}});
         assert!(Config::save(work.path(), &wrong_type).is_err());
         assert!(!work.path().join("opencoder.json").exists());
+        assert!(!work.path().join(".opencoder").join("config.json").exists());
     }
 }

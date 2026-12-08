@@ -1,11 +1,11 @@
 //! Tests for `handle_skill_outcome` — the `/skill` modal's persistence layer.
 //! The toggle patch (`{"skills":{<name>:{"enabled":<bool>}}}`) must land in
-//! the `skills.json` domain file (global under the scoped home when no file
-//! pre-exists), and `config.json` must not gain a `skills` key.
+//! the `skills.json` domain file (repo scope when no Env is active, never the
+//! global home), and `config.json` must not gain a `skills` key.
 
 use std::path::PathBuf;
 
-use super::{HOME_TEST_LOCK, auto_ack_commands};
+use super::{auto_ack_commands, HOME_TEST_LOCK};
 use crate::app::app_loop::*;
 use crate::chat::{ChatBlock, ChatView};
 use crate::skill_menu::{SkillList, SkillMenu};
@@ -46,19 +46,22 @@ fn discovered_skill() -> Skill {
     }
 }
 
-/// Toggling a discovered skill via the `/skill` menu writes `skills.json`
-/// under the scoped home (no pre-existing files → global write target) and
+/// Toggling a discovered skill via the `/skill` menu writes `skills.json` in
+/// the repo scope (`<workdir>/.opencoder/skills.json`: `EnvAware` falls back
+/// to the repo route when no Env is active, never to the global home) and
 /// never creates `config.json` or puts a `skills` key into it. The reloaded
 /// config carries the toggle and `ReloadConfig` is dispatched.
 #[tokio::test]
 async fn skill_toggle_writes_skills_domain_file_not_config_json() {
     let tmp = tempfile::tempdir().unwrap();
     let _iso = opencoder_core::scoped_config_home(tmp.path().to_path_buf());
-    // Distinct project dir so the project candidate (`project/.opencoder/
-    // skills.json`) and the global one differ — proving the write went global.
+    // Distinct project dir so the repo candidate (`project/.opencoder/
+    // skills.json`) and the global one differ — proving the write stayed out
+    // of the global home.
     let workdir = tmp.path().join("project");
     std::fs::create_dir_all(&workdir).unwrap();
     let global_skills = tmp.path().join(".opencoder").join("skills.json");
+    let repo_skills = workdir.join(".opencoder").join("skills.json");
 
     let mut config = Config::default();
     let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel::<UiCmd>(64);
@@ -96,7 +99,7 @@ async fn skill_toggle_writes_skills_domain_file_not_config_json() {
 
     // The toggle landed in the skills domain file (whose top level IS the
     // per-skill map — no `skills` wrapper), exactly one entry.
-    let saved = read_json(&global_skills);
+    let saved = read_json(&repo_skills);
     assert_eq!(saved["alpha"]["enabled"], true);
     assert_eq!(
         saved.as_object().map(|o| o.len()),
@@ -111,11 +114,12 @@ async fn skill_toggle_writes_skills_domain_file_not_config_json() {
         "the handler must adopt the reloaded config"
     );
 
-    // config.json is never created by a domain-only patch, and the project
-    // domain file was never created either (the write went global).
+    // config.json is never created by a domain-only patch, and nothing lands
+    // under the global home (the write went to the repo scope).
     assert!(!tmp.path().join(".opencoder").join("config.json").exists());
+    assert!(!global_skills.exists(), "`Auto` never falls back to global");
     assert!(!workdir.join("opencoder.json").exists());
-    assert!(!workdir.join(".opencoder").join("skills.json").exists());
+    assert!(!workdir.join(".opencoder").join("config.json").exists());
 }
 
 #[allow(clippy::await_holding_lock)]
@@ -251,7 +255,7 @@ async fn skill_reload_dispatch_failure_keeps_live_config_and_reports_disk_save()
     assert_eq!(serde_json::to_value(&config).unwrap(), config_before);
     assert!(menu.is_some());
     assert_eq!(
-        read_json(&tmp.path().join(".opencoder/skills.json"))["alpha"]["enabled"],
+        read_json(&workdir.join(".opencoder/skills.json"))["alpha"]["enabled"],
         true
     );
     let text = marker_text(&chat);
@@ -307,7 +311,11 @@ async fn skill_worker_failure_keeps_outer_domain_and_reports_disk_save() {
         }
     ));
     assert_eq!(serde_json::to_value(&config).unwrap(), before);
-    assert!(tmp.path().join("home/.opencoder/skills.json").exists());
+    assert!(
+        workdir.join(".opencoder/skills.json").exists(),
+        "the disk write went to the repo scope"
+    );
+    assert!(!tmp.path().join("home/.opencoder/skills.json").exists());
     let text = marker_text(&chat);
     assert!(text.contains("runtime reload failed"), "{text}");
     assert!(text.contains("disk changes were saved"), "{text}");

@@ -18,7 +18,9 @@ Windows 节点只接受 `ExecutionKind::Operator`，用户边界见
   保留，同时移除维护注册（其 Drop 释放进程级扩展槽）；回归 `state/tests.rs` 的
   `terminal_release_collects_unused_gates_and_maintenance_registrations`
 - [state/config_cache.rs](../../../crates/worker/src/state/config_cache.rs) — 缓存键指纹：每个候选文件的路径/size/mtime、active marker 与 stale 状态、
-  活动 Env 文件、workdir/global/XDG 发现身份；无活动 Env 而仅 XDG 提供 `config.json`/`cli.json`/`skills.json` 时，创建、同长编辑和删除同样入键；
+  活动 Env 文件、workdir/global/XDG 发现身份；repo 作用域：候选含 repo root（最近 `.git` 祖先）的 `config.json`/`opencoder.json`
+  与 `.opencoder/<domain>.json`，Env 状态改用 `config_env_status_for(workdir)`，键带 `repo_env`；repo 选择生效期间 marker 不入指纹
+  （加载不看 marker，repo 配置文件本身在候选中），选择清除后 marker 重新入键；无活动 Env 而仅 XDG 提供 `config.json`/`cli.json`/`skills.json` 时，创建、同长编辑和删除同样入键；
   候选路径按 `Missing`/`Regular`/`Directory`/`Other` 分别入指纹（非普通文件不折叠为缺失），元数据或 mtime 读取错误向上传播、不复用旧缓存
 - `state.rs` `configuration_shared` — 按完整指纹缓存 effective config 为共享 `Arc`，文件、Env 或发现目录变化都会失效；默认 `Config::load` 的
   所有现有调用方都读取 active Env（并非仅交互式缓存加载），显式 `Some(home)`、frozen 与 operator 加载保持隔离；harness task-local 作用域旁路

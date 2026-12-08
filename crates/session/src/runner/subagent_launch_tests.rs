@@ -8,14 +8,14 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use opencoder_core::{Config, resolve_agent};
+use opencoder_core::{resolve_agent, Config};
 use opencoder_llm::{ChatStream, MockChatClient};
 use opencoder_store::{SessionMeta, Store, SubagentStatus, SubagentTaskRecord, TursoStore};
 use serde_json::json;
 
 use super::prepare_launch;
-use crate::SessionState;
 use crate::runner::subagent_name::for_task;
+use crate::SessionState;
 
 fn meta(id: &str) -> SessionMeta {
     SessionMeta {

@@ -11,7 +11,7 @@ pub mod transcript;
 mod worker;
 pub use selection::{catalog, select};
 pub(crate) use selection::{poll_ui, request, Selection};
-pub(crate) use session::{create, load};
+pub(crate) use session::{create, load, load_with};
 pub(crate) use worker::spawn;
 
 pub async fn admit(

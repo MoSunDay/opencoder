@@ -1,10 +1,11 @@
 //! Configuration persistence, separated from runtime configuration shape.
 use super::*;
 
-/// Selects where an explicit configuration save lands. `Auto` always preserves
-/// legacy project/global routing. `EnvAware` opts an entry point into the active
-/// Env and otherwise falls back to `Auto`. Project/Global never implicitly
-/// intercept into an Env.
+/// Selects where an explicit configuration save lands. `Auto` and `Project`
+/// target repo scope only (the working directory, else its repo root) and never
+/// the global files. `EnvAware` opts an entry point into the Env selected for
+/// the working directory (repo selection, else global marker) and otherwise
+/// falls back to `Auto`. Project/Global never implicitly intercept into an Env.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigSaveRoute {
     Auto,
@@ -22,12 +23,15 @@ pub struct ConfigSaveTarget {
     pub active_env: Option<String>,
 }
 
-fn resolve_for_route(route: ConfigSaveRoute) -> Result<Option<local_env::ConfigEnvResolution>> {
+fn resolve_for_route(
+    route: ConfigSaveRoute,
+    working_dir: &Path,
+) -> Result<Option<local_env::ConfigEnvResolution>> {
     if matches!(
         route,
         ConfigSaveRoute::EnvAware | ConfigSaveRoute::ActiveEnv
     ) {
-        local_env::resolve_active_config_env().map(Some)
+        local_env::resolve_config_env(working_dir).map(Some)
     } else {
         Ok(None)
     }
@@ -62,35 +66,27 @@ fn editable_target(candidates: impl IntoIterator<Item = PathBuf>, fallback: Path
     fallback
 }
 
-fn auto_target(working_dir: &Path) -> ConfigSaveTarget {
-    let path = editable_target(
-        env::config_candidates(working_dir),
-        working_dir.join("opencoder.json"),
-    );
-    let route = if path == working_dir.join(".opencoder/config.json")
-        || path == working_dir.join("opencoder.json")
-    {
-        ConfigSaveRoute::Project
-    } else {
-        ConfigSaveRoute::Global
-    };
+/// Repo-scope config.json target: the first project file (working directory,
+/// then repo root) that already carries editable keys, else the repo root's
+/// `.opencoder/config.json`. Global files are never chosen.
+fn project_config_target(working_dir: &Path) -> ConfigSaveTarget {
+    let fallback = repo::repo_root(working_dir)
+        .join(".opencoder")
+        .join("config.json");
     ConfigSaveTarget {
-        route,
-        path,
+        route: ConfigSaveRoute::Project,
+        path: editable_target(repo::project_config_paths(working_dir), fallback),
         active_env: None,
     }
 }
 
+/// `Auto` keeps the repo-scope project routing: project files only.
+fn auto_target(working_dir: &Path) -> ConfigSaveTarget {
+    project_config_target(working_dir)
+}
+
 fn project_target(working_dir: &Path) -> ConfigSaveTarget {
-    let candidates = env::config_candidates(working_dir)
-        .into_iter()
-        .filter(|path| path.starts_with(working_dir))
-        .take(2);
-    ConfigSaveTarget {
-        route: ConfigSaveRoute::Project,
-        path: editable_target(candidates, working_dir.join("opencoder.json")),
-        active_env: None,
-    }
+    project_config_target(working_dir)
 }
 
 fn domain_target(
@@ -114,9 +110,7 @@ fn domain_target(
             active()
         }
         ConfigSaveRoute::ActiveEnv => None,
-        ConfigSaveRoute::Project => {
-            domain::is_domain_key(key).then(|| domain::project_domain_path(working_dir, key))
-        }
+        ConfigSaveRoute::Project => domain::write_target(working_dir, key),
         ConfigSaveRoute::Global => domain::global_domain_path(key),
     };
     target.ok_or_else(|| CoreError::Config(format!("no save target for domain `{key}`")))
@@ -142,6 +136,24 @@ fn target_for(
     }
 }
 
+/// `true` when the patch sets `project.env` (to any value, `null` included).
+fn patch_gets_repo_env(patch: &serde_json::Value) -> bool {
+    patch
+        .get("project")
+        .and_then(|project| project.get("env"))
+        .is_some()
+}
+
+fn repo_env_route_error(target: &ConfigSaveTarget) -> CoreError {
+    let scope = match target.route {
+        ConfigSaveRoute::Global => "the global config",
+        _ => "an active Env",
+    };
+    CoreError::Config(format!(
+        "project.env is repo-scoped; save it with the Project route (repo config), not {scope}"
+    ))
+}
+
 impl Config {
     /// Legacy target query. Interactive Env routing is explicit via
     /// [`ConfigSaveRoute::EnvAware`] or [`ConfigSaveRoute::ActiveEnv`].
@@ -152,12 +164,13 @@ impl Config {
     /// Resolve a config.json destination with route metadata. This performs no
     /// writes. `EnvAware` resolves to the actual ActiveEnv/Project/Global route.
     pub fn save_target_for(working_dir: &Path, route: ConfigSaveRoute) -> Result<ConfigSaveTarget> {
-        let active_env = resolve_for_route(route)?;
+        let active_env = resolve_for_route(route, working_dir)?;
         target_for(working_dir, route, active_env.as_ref())
     }
 
-    /// Save through the legacy project/global target selection. Configuration
-    /// entry points must opt into active-Env routing with `EnvAware`.
+    /// Save through the repo-scope target selection (project files only,
+    /// never global). Configuration entry points opt into Env routing with
+    /// `EnvAware`.
     pub fn save(working_dir: &Path, patch: &serde_json::Value) -> Result<PathBuf> {
         Self::save_with_route(working_dir, patch, ConfigSaveRoute::Auto)
     }
@@ -171,7 +184,7 @@ impl Config {
     ) -> Result<PathBuf> {
         // Resolve once before any write. Every domain and config target below
         // consumes this snapshot, so a mixed save cannot change Env mid-write.
-        let active_env = resolve_for_route(route)?;
+        let active_env = resolve_for_route(route, working_dir)?;
         Self::save_with_resolved_env(working_dir, patch, route, active_env.as_ref())
     }
 
@@ -190,6 +203,15 @@ impl Config {
         } else {
             None
         };
+        // `project.env` is repo-scoped: it must never ride along into the
+        // global file or an Env, where the repo walk would not find it.
+        if patch_gets_repo_env(patch) {
+            if let Some(target) = remainder_target.as_ref().filter(|target| {
+                target.route == ConfigSaveRoute::Global || target.active_env.is_some()
+            }) {
+                return Err(repo_env_route_error(target));
+            }
+        }
         let mut last_domain = None;
         for (key, value) in &domains {
             let written = if route == ConfigSaveRoute::Auto {
@@ -212,16 +234,25 @@ impl Config {
     }
 
     /// Merge a patch into canonical global config, ignoring project and Env.
+    /// The repo-scoped `project.env` key is rejected before anything is written.
     pub fn save_global(patch: &serde_json::Value) -> Result<PathBuf> {
+        if patch_gets_repo_env(patch) {
+            let target = ConfigSaveTarget {
+                route: ConfigSaveRoute::Global,
+                path: PathBuf::new(),
+                active_env: None,
+            };
+            return Err(repo_env_route_error(&target));
+        }
         let _ = Self::ensure_global_config()?;
         let target = Self::global_config_path()?;
         Self::save_to(&target, patch)
     }
 
+    /// Merge `patch` into `target`. Nothing is created on disk before every
+    /// validation passed: a refused save leaves no file and no parent directory
+    /// behind (`write_config_save` creates the directory at write time).
     pub(super) fn save_to(target: &Path, patch: &serde_json::Value) -> Result<PathBuf> {
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let mut root: serde_json::Value = if target.exists() {
             let raw = std::fs::read_to_string(target)
                 .map_err(|e| CoreError::Config(format!("read config {}: {e}", target.display())))?;

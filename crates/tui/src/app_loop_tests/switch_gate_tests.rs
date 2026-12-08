@@ -17,7 +17,7 @@
 
 use super::*;
 
-use super::super::app_loop_actions::{ModeSwitch, dispatch_mode_switch};
+use super::super::app_loop_actions::{dispatch_mode_switch, ModeSwitch};
 
 #[test]
 fn mode_switch_target_maps_primary_agent_names() {

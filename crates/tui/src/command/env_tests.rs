@@ -40,3 +40,41 @@ fn env_commands_reject_missing_or_extra_operands() {
     }
     assert_eq!(parse("/envs extra"), None);
 }
+
+#[test]
+fn env_commands_parse_global_scope_and_reject_missing_operands() {
+    let cases = [
+        (
+            "/env global beta",
+            EnvCommand::ActivateGlobal("beta".into()),
+        ),
+        (
+            "/env global use beta",
+            EnvCommand::ActivateGlobal("beta".into()),
+        ),
+        (
+            "/env global activate beta",
+            EnvCommand::ActivateGlobal("beta".into()),
+        ),
+        ("/env global off", EnvCommand::DeactivateGlobal),
+        ("/env global none", EnvCommand::DeactivateGlobal),
+        ("/env global deactivate", EnvCommand::DeactivateGlobal),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(parse(input), Some(SlashAction::Env(expected)), "{input}");
+    }
+    for input in [
+        "/env global",
+        "/env global off now",
+        "/env global use",
+        "/env global list",
+    ] {
+        match parse(input) {
+            Some(SlashAction::Env(EnvCommand::Invalid(message))) => {
+                assert!(message.starts_with("usage: /env"), "{input}: {message}");
+                assert!(message.contains("/env global off"), "{input}: {message}");
+            }
+            other => panic!("{input} should produce an Env usage error, got {other:?}"),
+        }
+    }
+}

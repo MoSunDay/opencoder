@@ -137,7 +137,7 @@ async fn handle_mcp_outcome_save_failure_pushes_error_marker() {
     );
 }
 
-/// Reload-failure: the mcp patch saves fine into the global `mcp.json`
+/// Reload-failure: the mcp patch saves fine into the repo-scoped `mcp.json`
 /// domain file (a domain-only patch never touches config.json), but the
 /// reload hits a corrupt *global* config.json candidate (`.opencoder/
 /// config.json` under the isolated home) and fails. An error marker is
@@ -189,10 +189,11 @@ async fn handle_mcp_outcome_reload_failure_pushes_error_marker() {
         "ReloadConfig must not be sent on reload failure"
     );
 
-    // The save itself succeeded: the server landed in the global domain file
-    // (`<scoped-home>/.opencoder/mcp.json`, whose top level IS the server
-    // map — no `mcp_servers` wrapper), not in config.json.
-    let saved = read_json(&tmp.path().join(".opencoder").join("mcp.json"));
+    // The save itself succeeded: the server landed in the repo domain file
+    // (`<workdir>/.opencoder/mcp.json`, whose top level IS the server map —
+    // no `mcp_servers` wrapper), not in config.json nor the global home.
+    let saved = read_json(&workdir.join(".opencoder").join("mcp.json"));
+    assert!(!tmp.path().join(".opencoder").join("mcp.json").exists());
     assert_eq!(
         saved["mysrv"]["enabled"], false,
         "the mcp patch must persist to mcp.json even when the reload fails"
@@ -207,24 +208,26 @@ async fn handle_mcp_outcome_reload_failure_pushes_error_marker() {
 /// Domain-file routing (the config.json hard-cut): Save / toggle / delete
 /// from the `/mcp` menu all land in `mcp.json` — config.json is never
 /// created or touched. With no pre-existing domain file the write target is
-/// the global one under the scoped home; a null-delete leaves the key absent.
+/// the repo scope (`<workdir>/.opencoder/mcp.json`), never the global home;
+/// a null-delete leaves the key absent.
 #[tokio::test]
 async fn handle_mcp_outcome_save_toggle_delete_write_mcp_domain_file() {
     let tmp = tempfile::tempdir().unwrap();
     let _iso = opencoder_core::scoped_config_home(tmp.path().to_path_buf());
-    // Distinct project dir so the project candidate (`project/.opencoder/
+    // Distinct project dir so the repo candidate (`project/.opencoder/
     // mcp.json`) and the global one (`<scoped-home>/.opencoder/mcp.json`)
-    // are different paths — proving which one the write picked.
+    // are different paths — proving the write stayed out of the global home.
     let workdir = tmp.path().join("project");
     std::fs::create_dir_all(&workdir).unwrap();
     let global_mcp = tmp.path().join(".opencoder").join("mcp.json");
+    let repo_mcp = workdir.join(".opencoder").join("mcp.json");
 
     let mut config = Config::default();
     let (cmd_tx, _cmd_rx) = tokio::sync::mpsc::channel::<UiCmd>(64);
     let mut chat = ChatView::default();
 
-    // 1) Save from a filled form → creates the global mcp.json (the project
-    //    file does not exist, so the global file is the write target).
+    // 1) Save from a filled form → creates the repo-scoped mcp.json (no
+    //    file pre-exists; `Auto` never falls back to the global home).
     let mut mcp_menu = Some(form_ready_to_save());
     handle_mcp_outcome(
         &mut mcp_menu,
@@ -236,7 +239,7 @@ async fn handle_mcp_outcome_save_toggle_delete_write_mcp_domain_file() {
     )
     .await;
 
-    let saved = read_json(&global_mcp);
+    let saved = read_json(&repo_mcp);
     // The domain file's top level IS the server map — no `mcp_servers` wrapper.
     assert_eq!(saved["mysrv"]["enabled"], false);
     assert_eq!(saved["mysrv"]["inject_to"], serde_json::json!(["parent"]));
@@ -263,7 +266,7 @@ async fn handle_mcp_outcome_save_toggle_delete_write_mcp_domain_file() {
     )
     .await;
 
-    let toggled = read_json(&global_mcp);
+    let toggled = read_json(&repo_mcp);
     assert_eq!(toggled["mysrv"]["enabled"], true);
     assert_eq!(
         toggled["mysrv"]["inject_to"],
@@ -297,7 +300,7 @@ async fn handle_mcp_outcome_save_toggle_delete_write_mcp_domain_file() {
         "the list closes after a confirmed delete"
     );
 
-    let deleted = read_json(&global_mcp);
+    let deleted = read_json(&repo_mcp);
     assert!(
         deleted.get("mysrv").is_none(),
         "a null-delete must leave the key absent from mcp.json"
@@ -308,8 +311,9 @@ async fn handle_mcp_outcome_save_toggle_delete_write_mcp_domain_file() {
     );
 
     // A domain-only patch must never create or touch any config.json — and
-    // the project domain file was never created either (writes went global).
+    // nothing lands under the global home (the writes went to the repo scope).
     assert!(!tmp.path().join(".opencoder").join("config.json").exists());
+    assert!(!global_mcp.exists(), "`Auto` never falls back to global");
     assert!(!workdir.join("opencoder.json").exists());
-    assert!(!workdir.join(".opencoder").join("mcp.json").exists());
+    assert!(!workdir.join(".opencoder").join("config.json").exists());
 }

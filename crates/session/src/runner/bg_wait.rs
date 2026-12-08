@@ -23,14 +23,14 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio_util::sync::CancellationToken;
 
-use super::bg::{BackgroundDone, Incoming, TaskRef, truncate_result};
-use super::bg_recover::{RECOVER_GRACE, recover_due};
-use super::compact_step::{TurnGuards, maybe_compact};
+use super::bg::{truncate_result, BackgroundDone, Incoming, TaskRef};
+use super::bg_recover::{recover_due, RECOVER_GRACE};
+use super::compact_step::{maybe_compact, TurnGuards};
 use super::drain::has_pending_queues;
 use super::new_id;
 use super::steer::{cancel_guard, has_pending_steers, reset_turn_cancel};
-use crate::SessionState;
 use crate::runner::SessionEvent;
+use crate::SessionState;
 
 /// How often the wait re-checks for a steer / queued input admitted while
 /// the parent was parked on the background channel.

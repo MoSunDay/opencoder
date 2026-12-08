@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 #[serde(default, deny_unknown_fields)]
 pub struct ProjectConfig {
     pub todo_storage: TodoStorageConfig,
+    /// Repo-level Env selection. `Some("")` turns Env selection off for this
+    /// repo; `None` leaves it unset (the global marker decides).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,6 +78,11 @@ pub(super) fn validate(root: &serde_json::Value) -> crate::error::Result<()> {
                 "project.todo_storage.max_file_bytes must be positive".into(),
             ));
         }
+        // An empty string is the explicit "off" selection; anything else must
+        // be a usable Env name so a typo fails closed instead of being ignored.
+        if let Some(env) = parsed.env.as_deref().filter(|env| !env.is_empty()) {
+            super::local_env::validate_config_env_name(env)?;
+        }
         if let Some(url) = &parsed.todo_storage.nfs_service_url {
             let valid = url
                 .strip_prefix("http://127.0.0.1:")
@@ -104,6 +113,35 @@ mod tests {
             std::fs::write(dir.path().join("opencoder.json"), patch.to_string()).unwrap();
             assert!(crate::Config::load_with_home_frozen(dir.path(), Some(dir.path())).is_err());
         }
+    }
+    #[test]
+    fn env_selection_validates_names_and_accepts_off() {
+        let defaults = serde_json::to_value(ProjectConfig::default()).unwrap();
+        assert!(
+            defaults.get("env").is_none(),
+            "an unset selection is not serialized: {defaults}"
+        );
+        for (env, valid) in [
+            (serde_json::json!(null), true),
+            (serde_json::json!(""), true),
+            (serde_json::json!("team-1"), true),
+            (serde_json::json!("bad name"), false),
+            (serde_json::json!("../escape"), false),
+        ] {
+            let result = validate(&serde_json::json!({"project": {"env": env}}));
+            assert_eq!(result.is_ok(), valid, "env = {env}: {result:?}");
+        }
+        let parsed: ProjectConfig =
+            serde_json::from_value(serde_json::json!({"env": "team-1"})).unwrap();
+        assert_eq!(parsed.env.as_deref(), Some("team-1"));
+        let parsed: ProjectConfig = serde_json::from_value(serde_json::json!({"env": ""})).unwrap();
+        assert_eq!(
+            parsed.env.as_deref(),
+            Some(""),
+            "empty stays an explicit off"
+        );
+        let parsed: ProjectConfig = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(parsed.env, None);
     }
     #[test]
     fn defaults_and_nested_overlays_preserve_storage() {

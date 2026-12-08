@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::FutureExt;
@@ -12,10 +12,10 @@ use tokio::sync::mpsc;
 use crate::SessionState;
 
 use super::bg::{BackgroundDone, BackgroundHub, ChannelSink, Incoming};
-use super::event::{MAX_OUTPUT, Sink};
+use super::event::{Sink, MAX_OUTPUT};
 use super::steer::{await_cancel, await_turn_cancel};
-use super::subagent::{SubagentLaunch, boxed_subagent_body, prepare_launch};
-use super::supervise::{SuperviseCtx, force_cancel_subagent, supervise};
+use super::subagent::{boxed_subagent_body, prepare_launch, SubagentLaunch};
+use super::supervise::{force_cancel_subagent, supervise, SuperviseCtx};
 
 /// Safety-net timeout for a single leaf-tool execution. Prevents a hung tool
 /// (e.g. an ssh_pty tmux call that never returns, or a hung tool whose future

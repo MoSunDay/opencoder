@@ -1,7 +1,7 @@
 //! Materialize the selected agent resources inside the execution workspace.
 use crate::SessionState;
-use anyhow::{Context, Result, ensure};
-use opencoder_core::{Agent, AgentKind, AgentMode, ToolFilter, agent};
+use anyhow::{ensure, Context, Result};
+use opencoder_core::{agent, Agent, AgentKind, AgentMode, ToolFilter};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

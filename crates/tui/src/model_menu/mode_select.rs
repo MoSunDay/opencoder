@@ -50,8 +50,9 @@ impl SaveTargetInfo {
     pub fn resolve(workdir: &Path, requested: ConfigSaveRoute) -> Self {
         // `EnvAware` resolves to the active Env file or, without one, to the
         // legacy project/global target; the active Env is also surfaced for
-        // the menu's save-target line.
-        let active_env = opencoder_core::config_env_status()
+        // the menu's save-target line. Status is repo-aware, like the route:
+        // a `project.env` selection wins over the global marker.
+        let active_env = opencoder_core::config_env_status_for(workdir)
             .ok()
             .and_then(|status| status.active);
         match Config::save_target_for(workdir, requested) {

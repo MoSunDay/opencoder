@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use opencoder_core::{Config, Tool, ToolArc, ToolContext, ToolOutput, resolve_agent};
-use opencoder_llm::{ChatStream, MockChatClient, tool_call::CompletedToolCall};
+use opencoder_core::{resolve_agent, Config, Tool, ToolArc, ToolContext, ToolOutput};
+use opencoder_llm::{tool_call::CompletedToolCall, ChatStream, MockChatClient};
 use serde_json::json;
 
 use super::super::event::Sink;
-use super::{DEFAULT_TOOL_TIMEOUT, execute_call, leaf_tool_timeout};
+use super::{execute_call, leaf_tool_timeout, DEFAULT_TOOL_TIMEOUT};
 use crate::{SessionEvent, SessionState};
 
 struct HangingTool;

@@ -42,25 +42,32 @@ pub(crate) struct FileStats {
 /// Everything a cached config was computed from: where the load reads its
 /// files (workdir plus the resolved global/XDG dirs, so callers with a
 /// different discovery view never reuse each other's entry), the interactive
-/// active-Env selection, and the file stats at those locations.
+/// active-Env selection (plus the repo `project.env` selection it may derive
+/// from), and the file stats at those locations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConfigKey {
     workdir: PathBuf,
     global_dir: Option<PathBuf>,
     xdg_dirs: Vec<PathBuf>,
     active_env: Option<PathBuf>,
+    /// Repo `project.env` selection; it wins over the global marker, so a
+    /// change between two selections is part of the key even while both
+    /// resolve to the same active Env.
+    repo_env: Option<String>,
     stale_marker: bool,
     files: FileStats,
 }
 
 /// Candidate files a config load from `workdir` reads. The `config.json`
 /// candidate chain comes straight from core discovery
-/// (`config::candidates_with_home`), and the domain files come from core's
-/// routing table (`config::domain_file_names`), so this set cannot drift
-/// from what `Config::load` actually stats and parses. `global_dir` must be
-/// core's resolved global config directory (`Config::global_config_path`'s
-/// parent); extra `xdg_dirs` cover locations the caller wants fingerprinted
-/// even when core's own resolution picks a different one.
+/// (`config::candidates_with_home`), which already spans the working
+/// directory and its repo root, and the domain files come from core's
+/// routing table (`config::domain_file_names`) under the working directory,
+/// its repo root and `global_dir`, so this set cannot drift from what
+/// `Config::load` actually stats and parses. `global_dir` must be core's
+/// resolved global config directory (`Config::global_config_path`'s parent);
+/// extra `xdg_dirs` cover locations the caller wants fingerprinted even when
+/// core's own resolution picks a different one.
 pub(crate) fn candidate_files(
     workdir: &Path,
     global_dir: Option<&Path>,
@@ -68,8 +75,13 @@ pub(crate) fn candidate_files(
 ) -> Vec<PathBuf> {
     let home = global_dir.and_then(Path::parent);
     let mut paths = opencoder_core::config::candidates_with_home(workdir, home);
+    let repo_root = opencoder_core::config::repo_root(workdir);
     for file in opencoder_core::config::domain_file_names() {
         paths.push(workdir.join(".opencoder").join(file));
+        // A nested workdir also reads the repo root's domain files (see
+        // `domain::project_domain_paths`); the repo root repeats the
+        // workdir's own entry when there is no `.git` ancestor.
+        paths.push(repo_root.join(".opencoder").join(file));
         if let Some(dir) = global_dir {
             paths.push(dir.join(file));
         }
@@ -135,7 +147,10 @@ pub(crate) fn file_stats(paths: &[PathBuf]) -> opencoder_core::Result<FileStats>
 /// redirects its XDG candidate there under the override, and without it that
 /// path is never read — the extra entry only costs one stat.
 ///
-/// Only this interactive key consults `config_env_status`; explicit-home,
+/// The Env view is the strict workdir-aware status: a repo `project.env`
+/// selection wins over the global marker (an invalid one is an error, never a
+/// cached no-Env config), and the active Env's files are the ones the load
+/// reads. Only this interactive key consults the Env status; explicit-home,
 /// frozen and operator loaders do not use the worker configuration cache.
 pub(crate) fn config_key(workdir: &Path) -> opencoder_core::Result<ConfigKey> {
     let global_dir = Config::global_config_path()
@@ -146,12 +161,17 @@ pub(crate) fn config_key(workdir: &Path) -> opencoder_core::Result<ConfigKey> {
         xdg_dirs.push(root.to_path_buf());
     }
 
-    // Do not let a marker I/O error reuse a cached no-Env configuration.
-    let env = opencoder_core::config_env_status()?;
+    // Do not let a marker I/O error (or a broken repo selection) reuse a
+    // cached configuration.
+    let env = opencoder_core::config_env_status_for(workdir)?;
     let mut candidates = candidate_files(workdir, global_dir.as_deref(), &xdg_dirs);
     // The marker is covered even when stale, and active files are covered even
-    // when missing so creation/removal invalidates just like edits do.
-    candidates.push(env.marker_path.clone());
+    // when missing so creation/removal invalidates just like edits do. While a
+    // repo selection wins the load never consults the marker (the repo config
+    // file itself is a covered candidate), so marker edits must not invalidate.
+    if env.repo_env.is_none() {
+        candidates.push(env.marker_path.clone());
+    }
     if let Some(directory) = env.active_path.as_ref() {
         for file in ["config.json", "cli.json", "skills.json"] {
             candidates.push(directory.join(file));
@@ -165,6 +185,7 @@ pub(crate) fn config_key(workdir: &Path) -> opencoder_core::Result<ConfigKey> {
         global_dir,
         xdg_dirs,
         active_env: env.active_path,
+        repo_env: env.repo_env,
         stale_marker: env.stale_marker,
         files,
     })
@@ -193,7 +214,11 @@ mod tests {
                 .iter()
                 .map(|path| path.display().to_string())
                 .collect();
-        // ... plus every domain file core routes out of config.json ...
+        // ... plus every domain file core routes out of config.json, under the
+        // working directory, its repo root and the global dir. `/work` has no
+        // `.git` ancestor, so its repo root is itself and the entry dedups.
+        let repo_root = opencoder_core::config::repo_root(workdir);
+        assert_eq!(repo_root, workdir);
         for dir in ["/work/.opencoder", "/home/.opencoder"] {
             for file in opencoder_core::config::domain_file_names() {
                 expected.push(format!("{dir}/{file}"));
@@ -211,6 +236,65 @@ mod tests {
         actual.sort();
         expected.sort();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn candidate_files_cover_the_repo_root_of_a_nested_workdir() {
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir(repo.path().join(".git")).unwrap();
+        let nested = repo.path().join("sub/deep");
+        std::fs::create_dir_all(&nested).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let global_dir = home.path().join(".opencoder");
+        let xdg_dirs = [home.path().to_path_buf()];
+        let actual = candidate_files(&nested, Some(&global_dir), &xdg_dirs);
+        let strings: Vec<String> = actual
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+
+        // Core's own config.json chain already spans the repo root.
+        let core = opencoder_core::config::candidates_with_home(&nested, Some(home.path()));
+        for file in [".opencoder/config.json", "opencoder.json"] {
+            let repo_file = repo.path().join(file);
+            assert!(
+                core.contains(&repo_file),
+                "core discovery must list {}",
+                repo_file.display()
+            );
+            assert!(
+                strings.contains(&repo_file.display().to_string()),
+                "candidate_files must fingerprint {}",
+                repo_file.display()
+            );
+        }
+
+        // Every domain file is fingerprinted under the nested workdir, the
+        // repo root and the global dir, exactly where a load reads them.
+        for file in opencoder_core::config::domain_file_names() {
+            for path in [
+                nested.join(".opencoder").join(file),
+                repo.path().join(".opencoder").join(file),
+                global_dir.join(file),
+            ] {
+                assert!(
+                    strings.contains(&path.display().to_string()),
+                    "candidate_files must fingerprint {}",
+                    path.display()
+                );
+            }
+        }
+        assert_eq!(
+            actual.len(),
+            actual
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            "candidates must stay sorted and deduplicated"
+        );
+        let mut sorted = actual.clone();
+        sorted.sort();
+        assert_eq!(actual, sorted);
     }
 
     #[test]

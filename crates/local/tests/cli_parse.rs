@@ -74,9 +74,10 @@ fn config_set_subcommand_parsed() {
     let cli = parse(&["opencoder", "config", "set", "anthropic/claude-3"]);
     match cli.command {
         Some(Command::Config {
-            sub: Some(ConfigSub::Set { model }),
+            sub: Some(ConfigSub::Set { model, global }),
         }) => {
             assert_eq!(model, "anthropic/claude-3");
+            assert!(!global, "default route is the repo config");
         }
         other => panic!("expected ConfigSub::Set, got {other:?}"),
     }
@@ -87,12 +88,98 @@ fn config_set_bare_model_parsed() {
     let cli = parse(&["opencoder", "config", "set", "glm-5.2"]);
     match cli.command {
         Some(Command::Config {
-            sub: Some(ConfigSub::Set { model }),
+            sub: Some(ConfigSub::Set { model, global }),
         }) => {
             assert_eq!(model, "glm-5.2");
+            assert!(!global, "default route is the repo config");
         }
         other => panic!("expected ConfigSub::Set, got {other:?}"),
     }
+}
+
+#[test]
+fn config_set_global_flag_parsed() {
+    let cli = parse(&["opencoder", "config", "set", "openai/gpt-4o", "--global"]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::Config {
+            sub: Some(ConfigSub::Set { model, global: true })
+        }) if model == "openai/gpt-4o"
+    ));
+    let cli = parse(&["opencoder", "config", "set", "openai/gpt-4o"]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::Config {
+            sub: Some(ConfigSub::Set { model, global: false })
+        }) if model == "openai/gpt-4o"
+    ));
+}
+
+#[test]
+fn config_env_subcommand_variants() {
+    let cli = parse(&["opencoder", "config", "env"]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::Config {
+            sub: Some(ConfigSub::Env {
+                name: None,
+                clear: false,
+                global: false
+            })
+        })
+    ));
+
+    let cli = parse(&["opencoder", "config", "env", "alpha"]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::Config {
+            sub: Some(ConfigSub::Env { name, clear: false, global: false })
+        }) if name.as_deref() == Some("alpha")
+    ));
+
+    let cli = parse(&["opencoder", "config", "env", "alpha", "--global"]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::Config {
+            sub: Some(ConfigSub::Env { name, clear: false, global: true })
+        }) if name.as_deref() == Some("alpha")
+    ));
+
+    let cli = parse(&["opencoder", "config", "env", "--clear"]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::Config {
+            sub: Some(ConfigSub::Env {
+                name: None,
+                clear: true,
+                global: false
+            })
+        })
+    ));
+
+    let cli = parse(&["opencoder", "config", "env", "--clear", "--global"]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::Config {
+            sub: Some(ConfigSub::Env {
+                name: None,
+                clear: true,
+                global: true
+            })
+        })
+    ));
+}
+
+#[test]
+fn config_env_rejects_name_with_clear_and_extra_positional() {
+    assert!(
+        Cli::try_parse_from(["opencoder", "config", "env", "alpha", "--clear"]).is_err(),
+        "--clear must conflict with an Env name"
+    );
+    assert!(
+        Cli::try_parse_from(["opencoder", "config", "env", "alpha", "beta"]).is_err(),
+        "at most one Env name is accepted"
+    );
 }
 
 #[test]

@@ -9,13 +9,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
-use opencoder_core::{Config, ContentBlock, Message, MessageUsage, Role, message::now_ms};
+use opencoder_core::{message::now_ms, Config, ContentBlock, Message, MessageUsage, Role};
 use opencoder_llm::ChatStream;
 use opencoder_store::{Delivery, Store, SubagentStatus, SubagentTaskRecord};
 
-use crate::SessionState;
 use crate::resume::resume;
 use crate::resume_replay_child::replay_child;
+use crate::SessionState;
 use tokio_util::sync::CancellationToken;
 
 /// Replay subagent tasks stuck in `Running` for `id`, then resume the parent.

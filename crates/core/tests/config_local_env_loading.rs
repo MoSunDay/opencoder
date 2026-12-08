@@ -155,6 +155,10 @@ fn env_mcp_and_schedules_do_not_override_legacy_domain_sources() {
 
 #[test]
 fn env_aware_and_legacy_save_routes_do_not_leak_into_each_other() {
+    // Auto is repo-scoped (never global): without a project file it creates
+    // `<repo>/.opencoder/config.json`, and domain patches land in the repo's
+    // `.opencoder/<domain>.json` (seeded from the global file by
+    // copy-on-write). Only `Global` writes under `~/.opencoder`.
     let home = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
     let _guard = scoped_config_home(home.path().to_path_buf());
@@ -164,7 +168,10 @@ fn env_aware_and_legacy_save_routes_do_not_leak_into_each_other() {
     let automatic = Config::save_target_for(work.path(), ConfigSaveRoute::Auto).unwrap();
     assert_eq!(automatic.route, ConfigSaveRoute::Project);
     assert_eq!(automatic.active_env, None);
-    assert_eq!(automatic.path, work.path().join("opencoder.json"));
+    assert_eq!(
+        automatic.path,
+        work.path().join(".opencoder").join("config.json")
+    );
     let env_aware = Config::save_target_for(work.path(), ConfigSaveRoute::EnvAware).unwrap();
     assert_eq!(env_aware.route, ConfigSaveRoute::ActiveEnv);
     assert_eq!(env_aware.active_env.as_deref(), Some("env"));
@@ -173,7 +180,7 @@ fn env_aware_and_legacy_save_routes_do_not_leak_into_each_other() {
         Config::save_target_for(work.path(), ConfigSaveRoute::Project)
             .unwrap()
             .path,
-        work.path().join("opencoder.json")
+        automatic.path
     );
 
     Config::save_with_route(
@@ -238,13 +245,12 @@ fn env_aware_and_legacy_save_routes_do_not_leak_into_each_other() {
         8192
     );
     assert!(read(&env.path.join("config.json")).get("keymap").is_none());
-    assert_eq!(
-        read(&work.path().join("opencoder.json"))["model"],
-        "project/project-model"
-    );
-    assert_eq!(
-        read(&work.path().join("opencoder.json"))["keymap"]["help"],
-        "alt+h"
+    let project_config = work.path().join(".opencoder").join("config.json");
+    assert_eq!(read(&project_config)["model"], "project/project-model");
+    assert_eq!(read(&project_config)["keymap"]["help"], "alt+h");
+    assert!(
+        !work.path().join("opencoder.json").exists(),
+        "Auto/Project no longer create the legacy workdir file"
     );
     assert_eq!(
         read(&home.path().join(".opencoder/config.json"))["model"],
@@ -252,10 +258,19 @@ fn env_aware_and_legacy_save_routes_do_not_leak_into_each_other() {
     );
     assert!(read(&env.path.join("cli.json"))["env-cli"].is_object());
     assert!(read(&env.path.join("skills.json"))["env-skill"].is_object());
-    assert!(read(&work.path().join(".opencoder/cli.json"))["project-cli"].is_object());
-    assert!(read(&home.path().join(".opencoder/cli.json"))["global-cli"].is_object());
-    assert!(read(&home.path().join(".opencoder/cli.json"))["legacy-cli"].is_object());
-    assert!(read(&home.path().join(".opencoder/mcp.json"))["legacy"].is_object());
+    let project_cli = read(&work.path().join(".opencoder/cli.json"));
+    assert!(project_cli["project-cli"].is_object());
+    assert!(
+        project_cli["legacy-cli"].is_object(),
+        "Auto merges into the repo file"
+    );
+    assert_eq!(
+        read(&home.path().join(".opencoder/cli.json")),
+        json!({"global-cli": {"enabled": true, "content": "global"}}),
+        "only the explicit Global route writes the global file"
+    );
+    assert!(read(&work.path().join(".opencoder/mcp.json"))["legacy"].is_object());
+    assert!(!home.path().join(".opencoder/mcp.json").exists());
     assert!(!env.path.join("mcp.json").exists());
 
     deactivate_config_env().unwrap();
@@ -270,7 +285,7 @@ fn env_aware_and_legacy_save_routes_do_not_leak_into_each_other() {
     )
     .unwrap();
     assert_eq!(
-        read(&work.path().join("opencoder.json"))["model"],
+        read(&work.path().join(".opencoder/config.json"))["model"],
         "fallback/fallback-model"
     );
 }

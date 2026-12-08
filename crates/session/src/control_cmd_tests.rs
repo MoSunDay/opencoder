@@ -142,7 +142,7 @@ fn parse_compound_recognized_as_command() {
     );
 }
 
-use opencoder_core::{Config, ContentBlock, resolve_agent};
+use opencoder_core::{resolve_agent, Config, ContentBlock};
 use opencoder_llm::{ChatStream, MockChatClient};
 use opencoder_store::TursoStore;
 
@@ -186,10 +186,9 @@ async fn apply_switch_agent_changes_agent_and_emits() {
 
     let evs = collect_events(&mut session, ControlCmd::SwitchAgent("plan".into()));
     assert_eq!(session.agent.name, "plan");
-    assert!(
-        evs.iter()
-            .any(|e| matches!(e, SessionEvent::AgentSwitch(a) if a == "plan"))
-    );
+    assert!(evs
+        .iter()
+        .any(|e| matches!(e, SessionEvent::AgentSwitch(a) if a == "plan")));
 
     // Persisted to the store.
     let meta = store.get_session(&session.id).await.unwrap().unwrap();

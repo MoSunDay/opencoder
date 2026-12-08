@@ -236,7 +236,7 @@ async fn fold_error_resyncs_steer_mirror_from_store() {
 /// present when the rebuild happened).
 #[test]
 fn reconcile_ok_reinserts_after_done_overwrite_race() {
-    use crate::queue_admitter::{AdmitReconcile, reconcile_ok};
+    use crate::queue_admitter::{reconcile_ok, AdmitReconcile};
     // temp row -1 already overwritten by the Done-triggered rebuild.
     let mut items = vec![(9, "real-b".to_string())];
     assert_eq!(
@@ -254,7 +254,7 @@ fn reconcile_ok_reinserts_after_done_overwrite_race() {
 /// actor-completion path the UI loop actually uses.
 #[test]
 fn apply_done_reinserts_after_done_overwrite_race() {
-    use crate::queue_admitter::{AdmitDone, InflightAdmit, apply_done};
+    use crate::queue_admitter::{apply_done, AdmitDone, InflightAdmit};
     let mut st = crate::queue_admitter::AdmitUiState {
         next_temp_seq: -1,
         inflight: vec![InflightAdmit {

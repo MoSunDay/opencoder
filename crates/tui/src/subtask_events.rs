@@ -83,7 +83,29 @@ impl SubtaskUi {
         let registry = crate::remote::subtasks::load_registry(store, session_id)
             .await
             .unwrap_or_default();
-        let pending = crate::subtask_registry::pending_ids(&registry);
+        self.spawn_watcher_for(config, session_id, &registry);
+    }
+
+    /// [`maybe_spawn_watcher`] against a registry the caller already loaded
+    /// (a `/task` switch reads it to recompute the `[sub x/x]` badge), so the
+    /// re-arm after a switch costs no extra `harness_runtime` round-trip.
+    /// Takes the registry by value: the switch has no further use for it.
+    pub(crate) fn maybe_spawn_watcher_with_registry(
+        &mut self,
+        config: &Config,
+        session_id: &str,
+        registry: Vec<opencoder_core::harness::SubtaskRef>,
+    ) {
+        self.spawn_watcher_for(config, session_id, &registry);
+    }
+
+    fn spawn_watcher_for(
+        &mut self,
+        config: &Config,
+        session_id: &str,
+        registry: &[opencoder_core::harness::SubtaskRef],
+    ) {
+        let pending = crate::subtask_registry::pending_ids(registry);
         let targets: Vec<crate::subtask_watcher::WatchTarget> = pending
             .into_iter()
             .filter(|id| !self.watched.contains(id))
@@ -463,6 +485,43 @@ mod tests {
         ui.refresh_caps(&Config::default());
         assert!(ui.caps_refresh.is_none(), "no request was armed");
         assert!(ui.poll_caps().is_none());
+    }
+
+    /// Config that can build a Server client: the re-arm only needs the
+    /// construction to succeed, the watcher's own polling is out of scope.
+    fn watcher_config() -> Config {
+        let mut config = Config::default();
+        config.opencoder_server.enabled = true;
+        config.opencoder_server.url = "http://127.0.0.1:1".into();
+        config
+    }
+
+    /// Startup re-arm: pending registry entries of the store's runtime row
+    /// get a poller, terminal ones do not.
+    #[tokio::test]
+    async fn rearm_reads_the_registry_and_watches_pending_entries() {
+        let store = store_with_registry(
+            "parent",
+            vec![entry("agent-a", "running", 0), entry("agent-b", "done", 5)],
+        )
+        .await;
+        let mut ui = SubtaskUi::new();
+        ui.maybe_spawn_watcher(&watcher_config(), &store, "parent")
+            .await;
+        assert_eq!(ui.watched, HashSet::from(["agent-a".to_string()]));
+    }
+
+    /// Post-switch re-arm: the registry the switch already read is used as
+    /// is — same pending/terminal split, and there is no store to read from.
+    #[tokio::test]
+    async fn rearm_with_registry_watches_pending_entries_without_a_store() {
+        let mut ui = SubtaskUi::new();
+        ui.maybe_spawn_watcher_with_registry(
+            &watcher_config(),
+            "parent",
+            vec![entry("agent-a", "running", 0), entry("agent-b", "done", 5)],
+        );
+        assert_eq!(ui.watched, HashSet::from(["agent-a".to_string()]));
     }
 
     /// A successful switch lands the staged `/subtasks` descent parent.

@@ -103,10 +103,17 @@ async fn load_session_for_switch_on_compacted_session_loads_summary_then_offset_
     let (store, inner) = compacted_store(&dir).await;
     let client: Arc<dyn ChatStream> = Arc::new(MockChatClient::new());
 
-    let (session, pending) =
-        load_session_for_switch(&store, SESSION, Config::default(), &client, dir.path())
-            .await
-            .unwrap();
+    let SwitchedSession {
+        session,
+        pending,
+        reads,
+    } = load_session_for_switch(&store, SESSION, Config::default(), &client, dir.path())
+        .await
+        .unwrap();
+    assert!(
+        reads.meta.is_some() && reads.registry.is_empty() && reads.tasks.is_empty(),
+        "the loader hands back the rows it read: the session row, an empty runtime and no task rows"
+    );
     assert_eq!(pending, 0, "no subagent task exists");
     assert_eq!(session.id, SESSION);
     assert_eq!(session.summary.as_deref(), Some(SUMMARY));

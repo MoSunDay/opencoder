@@ -8,8 +8,21 @@ use ratatui::Frame;
 
 use super::env::EnvMenu;
 
+/// One-line summary of the selections that decide the effective Env; `none`
+/// marks an unset value.
+fn status_line(menu: &EnvMenu) -> String {
+    format!(
+        "Repo Env: {} | Global Env: {} | Effective: {}",
+        menu.repo_env.as_deref().unwrap_or("none"),
+        menu.global_env.as_deref().unwrap_or("none"),
+        menu.effective_env.as_deref().unwrap_or("none")
+    )
+}
+
 pub fn render(frame: &mut Frame, area: Rect, composer_top: u16, menu: &EnvMenu) {
-    let height = (menu.entries.len() as u16 + 10)
+    // rows: title, status, entries (or the empty hint), up to five transient
+    // lines, blank, footer, plus the two border rows.
+    let height = (menu.entries.len() as u16 + 11)
         .clamp(10, 22)
         .min(composer_top.max(1));
     let width = 78u16.min(area.width.saturating_sub(4));
@@ -21,10 +34,16 @@ pub fn render(frame: &mut Frame, area: Rect, composer_top: u16, menu: &EnvMenu) 
     );
     frame.render_widget(Clear, popup);
 
-    let mut lines = vec![Line::styled(
-        "Local configuration Envs",
-        Style::default().add_modifier(Modifier::BOLD),
-    )];
+    let mut lines = vec![
+        Line::styled(
+            "Local configuration Envs",
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        Line::styled(
+            status_line(menu),
+            Style::default().fg(crate::theme::subtle()),
+        ),
+    ];
     if menu.entries.is_empty() {
         lines.push(Line::styled(
             "No Envs. Press n to create one.",
@@ -65,7 +84,7 @@ pub fn render(frame: &mut Frame, area: Rect, composer_top: u16, menu: &EnvMenu) 
     }
     if menu.stale_marker {
         lines.push(Line::styled(
-            "The active Env marker is stale and is being ignored.",
+            "The global Env marker is stale and is being ignored.",
             Style::default().fg(crate::theme::warn_color()),
         ));
     }
@@ -83,7 +102,7 @@ pub fn render(frame: &mut Frame, area: Rect, composer_top: u16, menu: &EnvMenu) 
     }
     lines.push(Line::raw(""));
     lines.push(Line::styled(
-        "↑/↓ select · Enter use · n new · o no Env · d delete · Esc close",
+        "↑/↓ select · Enter use (repo) · n new · o off (repo) · d delete · Esc close",
         Style::default().fg(crate::theme::accent()),
     ));
     frame.render_widget(

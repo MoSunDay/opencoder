@@ -473,6 +473,114 @@ async fn configuration_cache_tracks_active_env_transitions_and_files() {
 }
 
 #[tokio::test]
+async fn configuration_cache_tracks_repo_env_selection_and_repo_root_files() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let _home = opencoder_core::scoped_config_home(home.clone());
+    // The worker runs from a nested directory of a repo whose root owns the
+    // config files: the repo `project.env` selection and the repo-root
+    // config/domain files are reached through the repo walk, not the workdir.
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let sub = repo.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let repo_config = repo.join(".opencoder").join("config.json");
+
+    let env_a = opencoder_core::create_config_env("a").unwrap();
+    let env_b = opencoder_core::create_config_env("b").unwrap();
+    for (env, model) in [(&env_a, "env/a-model"), (&env_b, "env/b-model")] {
+        write_json(
+            &env.path.join("config.json"),
+            serde_json::json!({"model": model}),
+        );
+    }
+    // The global marker selects `b` before the repo selects anything.
+    opencoder_core::activate_config_env("b").unwrap();
+    let opts = WorkerOptions {
+        workdir: sub.clone(),
+        ..options(root.path())
+    };
+    let worker = Worker::open(opts, None).await.unwrap();
+    let marker_only = configuration_shared(&worker).unwrap();
+    assert_eq!(marker_only.model, "env/b-model");
+
+    // Pinning the repo selection writes the repo-root config file and wins
+    // over the marker.
+    assert_eq!(
+        opencoder_core::set_repo_config_env(&sub, "a").unwrap(),
+        repo_config
+    );
+    let repo_selected = configuration_shared(&worker).unwrap();
+    assert!(!Arc::ptr_eq(&marker_only, &repo_selected));
+    assert_eq!(repo_selected.model, "env/a-model");
+    let status = opencoder_core::config_env_status_for(&sub).unwrap();
+    assert_eq!(status.repo_env.as_deref(), Some("a"));
+    assert_eq!(status.active.as_deref(), Some("a"));
+
+    // Marker edits never reach the load while the repo selection wins: the
+    // cached configuration stays the very same object.
+    opencoder_core::activate_config_env("a").unwrap();
+    assert!(Arc::ptr_eq(
+        &repo_selected,
+        &configuration_shared(&worker).unwrap()
+    ));
+    opencoder_core::deactivate_config_env().unwrap();
+    assert!(Arc::ptr_eq(
+        &repo_selected,
+        &configuration_shared(&worker).unwrap()
+    ));
+    opencoder_core::activate_config_env("b").unwrap();
+    assert!(Arc::ptr_eq(
+        &repo_selected,
+        &configuration_shared(&worker).unwrap()
+    ));
+    assert_eq!(worker.configuration().unwrap().model, "env/a-model");
+
+    // Clearing the selection rewrites the repo-root config; the marker's Env
+    // applies again.
+    assert_eq!(
+        opencoder_core::clear_repo_config_env(&sub).unwrap(),
+        repo_config
+    );
+    let marker_again = configuration_shared(&worker).unwrap();
+    assert!(!Arc::ptr_eq(&repo_selected, &marker_again));
+    assert_eq!(marker_again.model, "env/b-model");
+    assert!(opencoder_core::config_env_status_for(&sub)
+        .unwrap()
+        .repo_env
+        .is_none());
+
+    // The repo-root config file is covered although it is not under the
+    // workdir; a key the active Env leaves unset makes the reload visible.
+    std::thread::sleep(Duration::from_millis(5));
+    write_json(
+        &repo_config,
+        serde_json::json!({"project": {"todo_storage": {"uploads_enabled": false}}}),
+    );
+    let edited_repo_config = configuration_shared(&worker).unwrap();
+    assert!(!Arc::ptr_eq(&marker_again, &edited_repo_config));
+    assert!(!edited_repo_config.project.todo_storage.uploads_enabled);
+    assert_eq!(edited_repo_config.model, "env/b-model");
+
+    // Repo-root domain files are read from the nested workdir once the active
+    // Env stops shadowing them, and creating one invalidates just the same.
+    std::fs::remove_file(env_b.path.join("skills.json")).unwrap();
+    let unshadowed = configuration_shared(&worker).unwrap();
+    assert!(!Arc::ptr_eq(&edited_repo_config, &unshadowed));
+    assert!(!unshadowed.skills.contains_key("root-skill"));
+    let repo_skills = repo.join(".opencoder").join("skills.json");
+    write_json(
+        &repo_skills,
+        serde_json::json!({"root-skill": {"enabled": true}}),
+    );
+    let with_repo_skills = configuration_shared(&worker).unwrap();
+    assert!(!Arc::ptr_eq(&unshadowed, &with_repo_skills));
+    assert!(with_repo_skills.skills.contains_key("root-skill"));
+    assert_eq!(with_repo_skills.model, "env/b-model");
+    worker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn configuration_cache_missing_to_directory_forces_a_real_load() {
     let root = tempfile::tempdir().unwrap();
     let _home = opencoder_core::config::scoped_config_home(root.path().join("home"));

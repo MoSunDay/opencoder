@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use opencoder_core::{Config, Message, Role, ToolOutput, resolve_agent};
+use opencoder_core::{resolve_agent, Config, Message, Role, ToolOutput};
 use opencoder_llm::{ChatStream, MockChatClient};
 use opencoder_store::{Delivery, SessionInput};
 use tokio_util::sync::CancellationToken;
@@ -19,9 +19,9 @@ use super::super::bg::{BackgroundDone, Incoming};
 use super::super::compact_step::TurnGuards;
 use super::super::run_loop;
 use super::super::test_fixtures::make_session_with_client;
-use super::{WaitOutcome, wait};
-use crate::SessionState;
+use super::{wait, WaitOutcome};
 use crate::runner::SessionEvent;
+use crate::SessionState;
 
 pub(super) fn session(config: Config, mock: Arc<dyn ChatStream>) -> SessionState {
     SessionState::new(
@@ -139,14 +139,12 @@ async fn wait_reports_proceed_for_a_result_already_queued() {
     .await
     .unwrap();
     assert_eq!(out, WaitOutcome::Proceed);
-    assert!(
-        session
-            .messages
-            .last()
-            .unwrap()
-            .text()
-            .contains("queued result")
-    );
+    assert!(session
+        .messages
+        .last()
+        .unwrap()
+        .text()
+        .contains("queued result"));
     assert!(!hub.has_pending());
     assert_eq!(
         statuses(&events),
@@ -365,9 +363,7 @@ async fn bare_command_steer_is_held_until_background_result_injected() {
     hub.register_cancel("call-bg", token.clone());
     // The first user turn drives the run into its first model round, whose
     // idle boundary parks on the (fake) detached child below.
-    session
-        .record(Message::user("u1", "go"))
-        .await;
+    session.record(Message::user("u1", "go")).await;
 
     // `run_loop` resets the hub counters in `begin_run`, so the fake child
     // cannot be armed before the call: it is counted from inside the FIRST
@@ -388,38 +384,39 @@ async fn bare_command_steer_is_held_until_background_result_injected() {
     // the result lands -- the gate must hold it every time. Exactly like the
     // real detached task, the child deregisters its cancel token before it
     // sends `Done` through the CURRENT run's sender.
-    let firer = tokio::spawn({
-        let events = events.clone();
-        let store = store.clone();
-        let hub = hub.clone();
-        async move {
-            while !events.lock().unwrap().iter().any(
-                |ev| matches!(ev, SessionEvent::Status(s) if s.starts_with("waiting for ")),
-            ) {
-                tokio::time::sleep(Duration::from_millis(10)).await;
+    let firer =
+        tokio::spawn({
+            let events = events.clone();
+            let store = store.clone();
+            let hub = hub.clone();
+            async move {
+                while !events.lock().unwrap().iter().any(
+                    |ev| matches!(ev, SessionEvent::Status(s) if s.starts_with("waiting for ")),
+                ) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                store
+                    .admit_input(&SessionInput {
+                        seq: None,
+                        id: "steer-plan".into(),
+                        session_id: "bg-steer".into(),
+                        delivery: Delivery::Steer,
+                        prompt: "/plan".into(),
+                        images: vec![],
+                        admitted_seq: 0,
+                        promoted_seq: None,
+                        display_text: None,
+                    })
+                    .await
+                    .unwrap();
+                tokio::time::sleep(Duration::from_millis(700)).await;
+                hub.remove_cancel("call-bg");
+                hub.sender()
+                    .send(Incoming::Done(done("call-bg", "late result", false)))
+                    .await
+                    .unwrap();
             }
-            store
-                .admit_input(&SessionInput {
-                    seq: None,
-                    id: "steer-plan".into(),
-                    session_id: "bg-steer".into(),
-                    delivery: Delivery::Steer,
-                    prompt: "/plan".into(),
-                    images: vec![],
-                    admitted_seq: 0,
-                    promoted_seq: None,
-                    display_text: None,
-                })
-                .await
-                .unwrap();
-            tokio::time::sleep(Duration::from_millis(700)).await;
-            hub.remove_cancel("call-bg");
-            hub.sender()
-                .send(Incoming::Done(done("call-bg", "late result", false)))
-                .await
-                .unwrap();
-        }
-    });
+        });
     run_loop(&mut session, &HashMap::new(), &mut on_event, false)
         .await
         .unwrap();

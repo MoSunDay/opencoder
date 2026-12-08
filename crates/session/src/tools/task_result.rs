@@ -15,7 +15,7 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
-use opencoder_core::{Tool, ToolContext, ToolOutput, json};
+use opencoder_core::{json, Tool, ToolContext, ToolOutput};
 use opencoder_store::{Store, SubagentStatus};
 use serde_json::Value;
 

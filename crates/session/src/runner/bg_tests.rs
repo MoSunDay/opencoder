@@ -6,13 +6,13 @@
 
 use std::sync::{Arc, Mutex};
 
-use opencoder_core::{Config, ToolOutput, resolve_agent};
+use opencoder_core::{resolve_agent, Config, ToolOutput};
 use opencoder_llm::MockChatClient;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    BackgroundDone, BackgroundGuard, BackgroundHub, Incoming, SubagentSink, TaskRef,
-    recorded_truncation, truncate_result,
+    recorded_truncation, truncate_result, BackgroundDone, BackgroundGuard, BackgroundHub, Incoming,
+    SubagentSink, TaskRef,
 };
 use crate::runner::event::Sink;
 use crate::{SessionEvent, SessionState};
@@ -163,7 +163,10 @@ fn parked_ids_expose_the_stash() {
     hub.stash_done(done_struct("call-1"));
     assert!(hub.parked_ids().contains("call-1"));
     assert!(hub.pop_stashed().is_some());
-    assert!(hub.parked_ids().is_empty(), "popping removes it from the park");
+    assert!(
+        hub.parked_ids().is_empty(),
+        "popping removes it from the park"
+    );
 }
 
 // ---- Stash (serial delivery) ----

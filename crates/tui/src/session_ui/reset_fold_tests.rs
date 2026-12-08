@@ -4,8 +4,8 @@
 //! rebuilding them from records — both child paths: the live
 //! `SubagentChild(TranscriptReset)` routing and the persisted-event replay.
 
-use super::replay::build_subagent_block;
 use super::subagent_block_tests::{task_record, EmptyChildStore};
+use super::subagent_blocks::build_subagent_block;
 use super::subagent_compaction_tests::{child_view, flattened, summary_message};
 use crate::chat::{ChatBlock, ChatView};
 use opencoder_core::{ContentBlock, Message};

@@ -12,8 +12,8 @@ use anyhow::Result;
 use async_trait::async_trait;
 use opencoder_core::{Message, Role, Tool, ToolArc, ToolContext, ToolOutput};
 use opencoder_llm::{ChatRequest, ChatStream, CompletedToolCall, LlmEvent};
-use serde_json::{Value, json};
-use tokio::sync::{Notify, Semaphore, mpsc};
+use serde_json::{json, Value};
+use tokio::sync::{mpsc, Notify, Semaphore};
 
 use super::background::{is_notification_header, text_done};
 

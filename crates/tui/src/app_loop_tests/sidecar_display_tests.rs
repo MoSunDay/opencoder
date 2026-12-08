@@ -5,7 +5,7 @@
 
 use super::*;
 
-use crate::chat::{SidecarPanel, block_text};
+use crate::chat::{block_text, SidecarPanel};
 
 fn line_text(line: &Line<'_>) -> String {
     line.spans.iter().map(|s| s.content.as_ref()).collect()

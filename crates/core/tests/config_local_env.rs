@@ -1,7 +1,7 @@
 use opencoder_core::{
     activate_config_env, config_env_status, create_config_env, deactivate_config_env,
-    delete_config_env, list_config_envs, scoped_config_home, validate_config_env_name, Config,
-    ConfigEnvInfo, ConfigMode,
+    delete_config_env, list_config_envs, scoped_config_home, validate_config_env,
+    validate_config_env_name, Config, ConfigEnvInfo, ConfigMode,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -150,6 +150,71 @@ fn null_modes_preflight_resets_merged_modes_without_accepting_invalid_config() {
         assert!(attempted.is_err(), "accepted invalid config {invalid}");
         assert_eq!(std::fs::read(&marker).unwrap(), original);
     }
+}
+
+/// `validate_config_env` is the read-only preflight a repo `project.env`
+/// selection runs first: it rejects what a marker activation rejects and
+/// never creates a directory or touches the marker.
+#[test]
+fn validate_config_env_preflights_without_touching_the_marker() {
+    let home = tempfile::tempdir().unwrap();
+    let _guard = scoped_config_home(home.path().to_path_buf());
+    let env = create_config_env("checked").unwrap();
+    populate(&env, "checked");
+    let config = env.path.join("config.json");
+    let valid = serde_json::json!({"model": "checked-provider/checked-model"});
+
+    assert!(
+        validate_config_env("checked").is_ok(),
+        "a well-formed Env passes"
+    );
+    let error = validate_config_env("missing").unwrap_err().to_string();
+    assert!(error.contains("Env `missing` does not exist"), "{error}");
+    assert!(
+        validate_config_env("bad name").is_err(),
+        "the name is validated first"
+    );
+    assert!(
+        !home.path().join(".opencoder/envs/missing").exists(),
+        "validation never creates the Env"
+    );
+
+    write_json(&config, serde_json::json!({"modes": null}));
+    assert!(
+        validate_config_env("checked").is_ok(),
+        "`modes: null` is a reset, not an error"
+    );
+
+    for (value, needle) in [
+        (
+            serde_json::json!({"model": "a/b"}),
+            "malformed `model` value `a/b`",
+        ),
+        (
+            serde_json::json!({"model": "checked-provider/checked-model", "max_tokens": "x"}),
+            "invalid Env config",
+        ),
+    ] {
+        write_json(&config, value);
+        let error = validate_config_env("checked").unwrap_err().to_string();
+        assert!(error.contains(needle), "{error}");
+    }
+    write_json(&config, valid);
+    write_json(
+        &env.path.join("skills.json"),
+        serde_json::json!({"bad": "not-an-object"}),
+    );
+    let error = validate_config_env("checked").unwrap_err().to_string();
+    assert!(
+        error.contains("skills.json"),
+        "Env-aware domain files: {error}"
+    );
+
+    assert!(
+        !home.path().join(".opencoder/active_env").exists(),
+        "validation never writes the marker"
+    );
+    assert_eq!(config_env_status().unwrap().active, None);
 }
 
 #[test]

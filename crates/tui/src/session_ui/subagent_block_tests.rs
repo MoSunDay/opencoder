@@ -2,7 +2,7 @@
 //! Kept in a child module file so `session_ui.rs` stays within the 800-line
 //! budget while retaining access to the module-private builder.
 
-use super::replay::build_subagent_block;
+use super::subagent_blocks::build_subagent_block;
 use crate::chat::ChatBlock;
 use opencoder_core::Message;
 use opencoder_store::{SubagentStatus, SubagentTaskRecord};

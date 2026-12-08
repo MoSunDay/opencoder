@@ -13,8 +13,8 @@ use std::path::Path;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::LoopFlow;
 use super::app_loop_actions::cancel_running_turn;
+use super::LoopFlow;
 use crate::app_helpers::{start_turn, worker_dead};
 use crate::chat::ChatView;
 use crate::clear_confirm::refuse_fire;

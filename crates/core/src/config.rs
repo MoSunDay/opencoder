@@ -32,6 +32,7 @@ mod persistence;
 mod project;
 mod provider;
 pub mod redact;
+mod repo;
 mod save_io;
 mod schedule;
 #[path = "config/runtime/skill.rs"]
@@ -57,6 +58,7 @@ pub use operator::{LinuxIdentityMode, OperatorAccessMode, OperatorConfig};
 pub use persistence::{ConfigSaveRoute, ConfigSaveTarget};
 pub use project::{ProjectConfig, TodoNfsConfig, TodoStorageConfig};
 pub use provider::{Endpoint, HttpHeader, ProviderConfig};
+pub use repo::{project_config_paths, repo_root};
 pub use schedule::{
     load_schedules, schedules_path, validate_id as validate_schedule_id, ScheduleJob, ScheduleKind,
     ScheduleOverlap, SchedulesConfig,
@@ -514,10 +516,10 @@ impl Config {
         home: Option<&Path>,
         apply_environment: bool,
     ) -> Result<Config> {
-        // One strict resolution is the complete operation's Env snapshot.
-        // Explicit-home and frozen loads deliberately do not inspect it.
+        // One strict, repo-aware resolution is the complete operation's Env
+        // snapshot. Explicit-home and frozen loads deliberately do not inspect it.
         let active_env = if apply_environment && home.is_none() {
-            Some(local_env::resolve_active_config_env()?)
+            Some(local_env::resolve_config_env(working_dir)?)
         } else {
             None
         };

@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::*;
 use crate::SessionEvent;
-use opencoder_core::{Config, Tool, ToolContext, ToolOutput, resolve_agent};
+use opencoder_core::{resolve_agent, Config, Tool, ToolContext, ToolOutput};
 use opencoder_llm::{ChatStream, MockChatClient};
 use tokio_util::sync::CancellationToken;
 

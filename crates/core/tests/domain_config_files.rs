@@ -1,7 +1,8 @@
 //! Integration tests for the domain config files (`mcp.json` / `cli.json` /
 //! `skills.json`): the three map domains are hard-cut from `config.json` and
-//! live only in dedicated files. Covers the pinned decisions — two-candidate
-//! lookup (project shadows global), write-target resolution (双无写全局),
+//! live only in dedicated files. Covers the pinned decisions: layered lookup
+//! (the project file shadows global), repo-scoped write targets (Auto never
+//! writes global; a new file is seeded from the one it shadows),
 //! null-deletes-key, corrupt-refuses-write (损坏拒写), the legacy
 //! config.json hard-cut, and `Config::save` split-routing (分流).
 //!
@@ -34,32 +35,41 @@ fn write_json(path: &Path, body: &str) {
     std::fs::write(path, body).unwrap();
 }
 
-// --- Decision 2: neither file exists -> the GLOBAL domain file is created ---
+// --- Decision 2 (repo scope): neither file exists -> the REPO domain file is
+// created and the global one is left alone ---
 #[test]
-fn save_creates_global_domain_file_when_neither_exists() {
+fn save_creates_repo_domain_file_when_neither_exists() {
     let home = tempfile::tempdir().unwrap();
-    let work = tempfile::tempdir().unwrap();
     let _guard = scoped_config_home(home.path().to_path_buf());
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::create_dir(repo.path().join(".git")).unwrap();
+    let work = repo.path().join("pkg");
+    std::fs::create_dir_all(&work).unwrap();
 
     let written = Config::save(
-        work.path(),
+        &work,
         &serde_json::json!({ "skills": { "review": { "enabled": true } } }),
     )
     .unwrap();
 
     let global = global_domain_file(home.path(), "skills.json");
-    assert_eq!(written, global, "neither candidate exists -> create global");
+    let project = project_domain_file(repo.path(), "skills.json");
     assert_eq!(
-        read_json(&global)["review"]["enabled"],
+        written, project,
+        "neither candidate exists -> create the repo file"
+    );
+    assert!(!global.exists(), "Auto never creates the global file");
+    assert_eq!(
+        read_json(&project)["review"]["enabled"],
         serde_json::json!(true)
     );
     assert!(
-        !project_domain_file(work.path(), "skills.json").exists(),
-        "no project domain file should be created"
+        !project_domain_file(&work, "skills.json").exists(),
+        "no workdir-level domain file should be created"
     );
 
-    // the freshly-created global file is exactly what load picks up
-    let cfg = Config::load(work.path()).unwrap();
+    // the freshly-created repo file is exactly what load picks up
+    let cfg = Config::load(&work).unwrap();
     assert_eq!(cfg.enabled_skill_names(), vec!["review".to_string()]);
 }
 
@@ -106,14 +116,22 @@ fn null_patch_entry_deletes_domain_key() {
         &serde_json::json!({ "skills": { "review": null } }),
     )
     .unwrap();
-    assert_eq!(written, global, "global file exists -> it is the target");
+    // No project file exists -> Auto creates the repo-level file (seeded from
+    // the global one by copy-on-write); the global file itself is untouched.
+    let project = project_domain_file(work.path(), "skills.json");
+    assert_eq!(written, project, "Auto targets repo scope, never global");
 
-    let on_disk = read_json(&global);
+    let on_disk = read_json(&project);
     assert!(
         !on_disk.as_object().unwrap().contains_key("review"),
         "null entry must delete the key from the domain file"
     );
     assert_eq!(on_disk["other"]["enabled"], serde_json::json!(true));
+    assert_eq!(
+        read_json(&global)["review"]["enabled"],
+        serde_json::json!(true),
+        "the lower-priority global file is not modified"
+    );
 
     let cfg = Config::load(work.path()).unwrap();
     assert!(!cfg.skills.contains_key("review"), "deleted key is gone");
@@ -127,7 +145,8 @@ fn corrupt_domain_file_refuses_write_and_loads_as_absent() {
     let work = tempfile::tempdir().unwrap();
     let _guard = scoped_config_home(home.path().to_path_buf());
 
-    let target = global_domain_file(home.path(), "skills.json");
+    // The project file is the Auto write target once it exists.
+    let target = project_domain_file(work.path(), "skills.json");
     let corrupt = "{ this is :: not valid json";
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
     std::fs::write(&target, corrupt).unwrap();
@@ -146,6 +165,39 @@ fn corrupt_domain_file_refuses_write_and_loads_as_absent() {
     // Decision 3 (read side): corrupt is warned + treated as absent, not an error
     let cfg = Config::load(work.path()).unwrap();
     assert!(cfg.skills.is_empty(), "corrupt domain file loads as absent");
+}
+
+// --- Decision 4 (copy-on-write): a corrupt lower-priority file is skipped as
+// a seed, exactly like on the load side ---
+#[test]
+fn corrupt_global_domain_file_does_not_block_a_repo_save() {
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let _guard = scoped_config_home(home.path().to_path_buf());
+
+    let global = global_domain_file(home.path(), "skills.json");
+    write_json(&global, "{ this is :: not valid json");
+
+    let written = Config::save(
+        work.path(),
+        &serde_json::json!({ "skills": { "fresh": { "enabled": true } } }),
+    )
+    .unwrap();
+    assert_eq!(written, project_domain_file(work.path(), "skills.json"));
+    assert_eq!(
+        read_json(&written),
+        serde_json::json!({"fresh": {"enabled": true}}),
+        "the corrupt seed reads as absent"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&global).unwrap(),
+        "{ this is :: not valid json",
+        "the corrupt file is left untouched"
+    );
+    assert_eq!(
+        Config::load(work.path()).unwrap().enabled_skill_names(),
+        vec!["fresh".to_string()]
+    );
 }
 
 // --- Decision 3: a valid-but-non-object domain file is treated as absent ---
@@ -207,10 +259,10 @@ fn mixed_patch_routes_domain_and_config_keys_separately() {
     )
     .unwrap();
 
-    let config_json = work.path().join("opencoder.json");
+    let config_json = work.path().join(".opencoder").join("config.json");
     assert_eq!(
         written, config_json,
-        "non-empty config remainder -> config.json path (domain writes still happen)"
+        "non-empty config remainder -> repo config.json path (domain writes still happen)"
     );
     let config_disk = read_json(&config_json);
     assert_eq!(config_disk["model"], serde_json::json!("prov/model"));
@@ -218,8 +270,12 @@ fn mixed_patch_routes_domain_and_config_keys_separately() {
         !config_disk.as_object().unwrap().contains_key("skills"),
         "skills must NOT land in config.json"
     );
-    let skills_disk = read_json(&global_domain_file(home.path(), "skills.json"));
+    let skills_disk = read_json(&project_domain_file(work.path(), "skills.json"));
     assert_eq!(skills_disk["review"]["enabled"], serde_json::json!(true));
+    assert!(
+        !global_domain_file(home.path(), "skills.json").exists(),
+        "Auto writes repo scope only"
+    );
 
     // roundtrip: both halves come back from their own files
     let cfg = Config::load(work.path()).unwrap();
@@ -240,18 +296,22 @@ fn domain_only_patch_returns_domain_target_and_skips_config_json() {
     )
     .unwrap();
 
-    let global_cli = global_domain_file(home.path(), "cli.json");
+    let project_cli = project_domain_file(work.path(), "cli.json");
     assert_eq!(
-        written, global_cli,
-        "domain-only patch -> last domain target"
+        written, project_cli,
+        "domain-only patch -> last domain target (repo scope)"
     );
     assert!(
-        !work.path().join("opencoder.json").exists(),
+        !global_domain_file(home.path(), "cli.json").exists(),
+        "the global file is never the Auto target"
+    );
+    assert!(
+        !work.path().join(".opencoder").join("config.json").exists(),
         "no config.json should be created for a domain-only patch"
     );
-    assert!(
-        !project_domain_file(work.path(), "cli.json").exists(),
-        "no project domain file should be created (global is the default target)"
+    assert_eq!(
+        read_json(&project_cli),
+        serde_json::json!({"git": {"enabled": true, "content": "use git"}})
     );
 
     let cfg = Config::load(work.path()).unwrap();
@@ -261,7 +321,7 @@ fn domain_only_patch_returns_domain_target_and_skips_config_json() {
     assert_eq!(cli[0].1.content, "use git");
 }
 
-// --- Decision 7 (tail): empty patch keeps the legacy config.json behavior ---
+// --- Decision 7 (tail): an empty patch still writes the repo config.json ---
 #[test]
 fn empty_patch_still_writes_config_json() {
     let home = tempfile::tempdir().unwrap();
@@ -269,8 +329,13 @@ fn empty_patch_still_writes_config_json() {
     let _guard = scoped_config_home(home.path().to_path_buf());
 
     let written = Config::save(work.path(), &serde_json::json!({})).unwrap();
-    assert_eq!(written, work.path().join("opencoder.json"));
-    assert!(work.path().join("opencoder.json").exists());
+    let config_json = work.path().join(".opencoder").join("config.json");
+    assert_eq!(
+        written, config_json,
+        "Auto falls back to the repo config file"
+    );
+    assert!(config_json.exists());
+    assert!(!global_domain_file(home.path(), "config.json").exists());
 }
 
 // --- load picks up entries from every domain file ---

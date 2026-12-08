@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use anyhow::{Result, anyhow};
-use opencoder_core::{Config, ContentBlock, Message, Role, resolve_agent};
+use anyhow::{anyhow, Result};
+use opencoder_core::{resolve_agent, Config, ContentBlock, Message, Role};
 use opencoder_llm::ChatStream;
-use opencoder_store::{Store, SubagentStatus};
+use opencoder_store::{Store, SubagentStatus, SubagentTaskRecord};
 
 use crate::SessionState;
 use tokio_util::sync::CancellationToken;
@@ -60,6 +60,27 @@ impl ResumeRepairs {
     }
 }
 
+/// Store reads a caller may already hold for the session it is about to
+/// resume. A `/task` switch needs the same rows before resume runs (the
+/// remote probe, the pending-replay hint and the transcript rebuild), so
+/// handing them back here skips the repeat round-trips. Every field is
+/// optional: `None` keeps the original store read, so a caller that holds
+/// nothing passes [`ResumePrefetch::default`] and gets [`resume`]'s exact
+/// behaviour.
+#[derive(Default, Clone)]
+pub struct ResumePrefetch {
+    /// `get_session(id)` result. A row whose id does not match the resumed
+    /// session is ignored and the store is read again, so a stale prefetch
+    /// can never resurrect another session's metadata.
+    pub meta: Option<opencoder_store::SessionMeta>,
+    /// `harness_runtime(id)` result. A missing row (`None`) is not a
+    /// prefetch, so it costs the original read again (rare: every session
+    /// that ran a turn persists its runtime).
+    pub harness_runtime: Option<opencoder_core::harness::HarnessRuntime>,
+    /// `list_subagent_tasks(id)` result.
+    pub subagent_tasks: Option<Vec<SubagentTaskRecord>>,
+}
+
 /// Rebuild a session from persisted history. The agent/model come from the
 /// stored session metadata when available, so a resumed session keeps its
 /// original configuration rather than the caller's defaults. Stuck-task and
@@ -73,8 +94,32 @@ pub async fn resume(
     client: Arc<dyn ChatStream>,
     working_dir: PathBuf,
 ) -> Result<SessionState> {
+    let (session, repairs) = resume_with_repairs(
+        store.clone(),
+        id,
+        config,
+        client,
+        working_dir,
+        ResumePrefetch::default(),
+    )
+    .await?;
+    repairs.apply(store, id).await;
+    Ok(session)
+}
+
+/// [`resume`] reusing store reads the caller already made (see
+/// [`ResumePrefetch`]). The rebuilt session and the applied repairs are
+/// identical to [`resume`]; only the redundant reads are skipped.
+pub async fn resume_with_prefetch(
+    store: Arc<dyn Store>,
+    id: &str,
+    config: Config,
+    client: Arc<dyn ChatStream>,
+    working_dir: PathBuf,
+    prefetch: ResumePrefetch,
+) -> Result<SessionState> {
     let (session, repairs) =
-        resume_with_repairs(store.clone(), id, config, client, working_dir).await?;
+        resume_with_repairs(store.clone(), id, config, client, working_dir, prefetch).await?;
     repairs.apply(store, id).await;
     Ok(session)
 }
@@ -89,7 +134,15 @@ pub async fn resume_deferred(
     client: Arc<dyn ChatStream>,
     working_dir: PathBuf,
 ) -> Result<(SessionState, ResumeRepairs)> {
-    resume_with_repairs(store, id, config, client, working_dir).await
+    resume_with_repairs(
+        store,
+        id,
+        config,
+        client,
+        working_dir,
+        ResumePrefetch::default(),
+    )
+    .await
 }
 
 async fn resume_with_repairs(
@@ -98,14 +151,21 @@ async fn resume_with_repairs(
     mut config: Config,
     client: Arc<dyn ChatStream>,
     working_dir: PathBuf,
+    prefetch: ResumePrefetch,
 ) -> Result<(SessionState, ResumeRepairs)> {
-    let meta = store
-        .get_session(id)
-        .await?
-        .ok_or_else(|| anyhow!("session not found: {id}"))?;
+    let meta = match prefetch.meta {
+        Some(meta) if meta.id == id => meta,
+        _ => store
+            .get_session(id)
+            .await?
+            .ok_or_else(|| anyhow!("session not found: {id}"))?,
+    };
 
     let model_overrides = store.get_session_model_overrides(id).await?;
-    let stored_harness = store.harness_runtime(id).await?;
+    let stored_harness = match prefetch.harness_runtime {
+        Some(runtime) => Some(runtime),
+        None => store.harness_runtime(id).await?,
+    };
     let mut harness = stored_harness.clone().unwrap_or_default();
     if stored_harness.is_none() && store.last_message_seq(id).await? == 0 {
         harness.harness =
@@ -170,7 +230,10 @@ async fn resume_with_repairs(
     // interrupted mid-subagent. Mark them Cancelled (not Failed): a cancelled
     // task keeps its parent tool_use open so it is replayed on the next user
     // turn (run_with_registry), rather than recording a terminal error result.
-    let tasks = store.list_subagent_tasks(id).await.unwrap_or_default();
+    let tasks = match prefetch.subagent_tasks {
+        Some(tasks) => tasks,
+        None => store.list_subagent_tasks(id).await.unwrap_or_default(),
+    };
     let mut repairs = ResumeRepairs::default();
     for task in &tasks {
         if task.status == SubagentStatus::Running {

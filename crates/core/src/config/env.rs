@@ -31,7 +31,7 @@ pub fn looks_like_env_var(s: &str) -> bool {
 /// tempdir on the *current thread only* — no process-env mutation, so no UB —
 /// while production code (which never sets it) keeps reading the real env.
 ///
-/// When set, [`config_candidates`] resolves every global candidate inside the
+/// When set, [`candidates_with_home`] resolves every global candidate inside the
 /// override dir, and [`env_get`] returns `None` for every name (so env overlays
 /// like `OPENCODER_MODEL` / `OPENAI_API_KEY` never leak in from the host).
 pub fn scoped_config_home(home: PathBuf) -> ScopedConfigHome {
@@ -111,12 +111,7 @@ pub(crate) fn env_get(name: &str) -> Option<String> {
     }
 }
 
-/// Legacy file-only candidate chain used for explicit non-Env save routing.
-pub(super) fn config_candidates(working_dir: &Path) -> Vec<PathBuf> {
-    candidates_for_load(working_dir, None, None)
-}
-
-/// [`config_candidates`] with the global home explicitly redirected: the
+/// Candidate chain with the global home explicitly redirected: the
 /// `~/.opencoder` (and XDG fallback) entries resolve inside `home` instead
 /// of the real user home. Project candidates still resolve against
 /// `working_dir`. The explicit override wins over the thread-local test
@@ -124,9 +119,11 @@ pub(super) fn config_candidates(working_dir: &Path) -> Vec<PathBuf> {
 /// isolation (`Config::load_with_home`) uses this to pin a session's global
 /// config view to its frozen snapshot.
 pub fn candidates_with_home(working_dir: &Path, home_override: Option<&Path>) -> Vec<PathBuf> {
+    // Lenient: this helper cannot return resolution errors, so a broken repo
+    // selection falls back to no Env (fail closed) with a warning.
     let active_env = home_override
         .is_none()
-        .then(super::local_env::active_config_env_resolution);
+        .then(|| super::local_env::active_config_env_resolution_for(working_dir));
     candidates_for_load(working_dir, home_override, active_env.as_ref())
 }
 
@@ -140,10 +137,8 @@ pub(super) fn candidates_for_load(
     if let Some(active) = super::local_env::active_info(active_env) {
         v.push(active.path.join("config.json"));
     }
-    v.extend([
-        working_dir.join(".opencoder").join("config.json"),
-        working_dir.join("opencoder.json"),
-    ]);
+    // Working-dir files first, then the repo root's (see `repo::repo_root`).
+    v.extend(super::repo::project_config_paths(working_dir));
     let home = home_override
         .map(Path::to_path_buf)
         .or_else(config_home_dir);

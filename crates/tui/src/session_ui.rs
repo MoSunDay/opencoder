@@ -7,8 +7,10 @@ use crate::chat::ChatView;
 mod carry;
 mod replay;
 mod reset_fold;
+mod subagent_blocks;
 pub use replay::rebuild_after_reset;
 pub use replay::replay_into_chat;
+pub(crate) use replay::replay_into_chat_with;
 pub use replay::replay_messages;
 pub use reset_fold::rebuild_view_from_messages;
 
@@ -608,6 +610,10 @@ mod tests {
 
 #[cfg(test)]
 mod subagent_block_tests;
+
+#[cfg(test)]
+#[path = "session_ui/subagent_batch_tests.rs"]
+mod subagent_batch_tests;
 
 #[cfg(test)]
 mod image_prefetch_tests;

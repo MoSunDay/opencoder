@@ -138,6 +138,8 @@ Commit: 0abfe0c77
   单 server 冷启动不拖住其余 server；Phase 1 差集、Phase 3 短锁应用与断开
 - [src/tools/](../../../crates/session/src/tools) — 工具注册与实现；[command/](../../../crates/session/src/tools/command/mod.rs) 共享命令执行与后台任务
 - [src/resume.rs](../../../crates/session/src/resume.rs) — 会话恢复（`resume` / `resume_deferred`、`ResumeRepairs`、后台标题生成）；
+  `resume_with_prefetch` / `ResumePrefetch`：调用方已读的 session 行、harness runtime 与子任务行直接复用
+  （`None` 或 id 不符的 meta 回退自行读取），重建结果与修复写入和普通 `resume` 逐项一致（TUI `/task` 切换用）；
   [src/fork.rs](../../../crates/session/src/fork.rs) — 会话派生（CLI `--fork`、Web API、TUI `/fork` 共用）；两者保留完整 Shared/Act/Plan
   可选覆盖及整体 `NULL`
 - [src/resume_replay.rs](../../../crates/session/src/resume_replay.rs) — resume 的子任务 replay 编排（`resume_and_replay`、

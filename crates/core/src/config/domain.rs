@@ -10,6 +10,11 @@
 //! - `cli` / `skills`: active Env, project, global, then XDG.
 //! - `mcp` / `schedules`: project, then global (their legacy routing).
 //!
+//! "Project" spans the working directory and then its repo root (see
+//! `super::repo::repo_root`); saves always target project scope and never the
+//! global files, seeding a brand-new file from the first lower-priority one
+//! (copy-on-write) so global entries keep loading through the shadowing file.
+//!
 //! Explicit scoped-home and frozen loaders skip the interactive active Env;
 //! operator loading reads only its own explicit directory.
 
@@ -92,11 +97,27 @@ pub const fn domain_file_names() -> [&'static str; DOMAIN_FILES.len()] {
     names
 }
 
-/// Project-scope domain file: `<working_dir>/.opencoder/<domain>.json`.
-/// A non-domain key yields a never-existing path (see [`NOT_A_DOMAIN_FILE`]).
-pub(crate) fn project_domain_path(working_dir: &Path, key: &str) -> PathBuf {
+/// Project-scope domain files, most specific first: `<working_dir>/.opencoder/`
+/// then `<repo_root>/.opencoder/` (see [`super::repo::repo_root`]). A
+/// non-domain key yields one never-existing path (see [`NOT_A_DOMAIN_FILE`]).
+pub(crate) fn project_domain_paths(working_dir: &Path, key: &str) -> Vec<PathBuf> {
     let file = domain_file_name(key).unwrap_or(NOT_A_DOMAIN_FILE);
-    working_dir.join(".opencoder").join(file)
+    let root = super::repo::repo_root(working_dir);
+    let mut dirs = vec![working_dir.to_path_buf()];
+    if !dirs.contains(&root) {
+        dirs.push(root);
+    }
+    dirs.into_iter()
+        .map(|dir| dir.join(".opencoder").join(file))
+        .collect()
+}
+
+/// XDG-scope domain file, when the key supports the XDG fallback.
+fn xdg_domain_path_with_home(key: &str, home: Option<&Path>) -> Option<PathBuf> {
+    if !supports_active_env(key) {
+        return None;
+    }
+    Some(super::env::xdg_opencoder_home(home)?.join(domain_file_name(key)?))
 }
 
 /// Global-scope domain file: `<global_opencoder_home>/<domain>.json`. `None`
@@ -125,14 +146,15 @@ pub(crate) fn effective_path(working_dir: &Path, key: &str) -> Option<PathBuf> {
 
 /// [`effective_path`] with the global home redirected (see
 /// [`global_domain_path_with_home`]). Explicit homes exclude the interactive
-/// active Env; the legacy standalone view resolves it at most once.
+/// active Env; the legacy standalone view resolves it (repo-aware, lenient)
+/// at most once.
 pub(crate) fn effective_path_with_home(
     working_dir: &Path,
     key: &str,
     home: Option<&Path>,
 ) -> Option<PathBuf> {
     let active_env = (home.is_none() && supports_active_env(key))
-        .then(super::local_env::active_config_env_resolution);
+        .then(|| super::local_env::active_config_env_resolution_for(working_dir));
     effective_path_for_load(working_dir, key, home, active_env.as_ref())
 }
 
@@ -153,36 +175,29 @@ pub(crate) fn effective_path_for_load(
             }
         }
     }
-    let project = project_domain_path(working_dir, key);
-    if project.exists() {
-        return Some(project);
+    for project in project_domain_paths(working_dir, key) {
+        if project.exists() {
+            return Some(project);
+        }
     }
     if let Some(global) = global_domain_path_with_home(key, home) {
         if global.exists() {
             return Some(global);
         }
     }
-    if !supports_active_env(key) {
-        return None;
-    }
-    let xdg = super::env::xdg_opencoder_home(home)?.join(domain_file_name(key)?);
-    xdg.exists().then_some(xdg)
+    xdg_domain_path_with_home(key, home).filter(|xdg| xdg.exists())
 }
 
-/// Write target for a domain patch: the project file if it already exists,
-/// else the global one — created on save. Falls back to the project path when
-/// no home resolves.
+/// Write target for a domain patch: the first existing project file (working
+/// directory, then repo root), else `<repo_root>/.opencoder/<domain>.json`,
+/// created on save. Never the global file; non-domain keys yield `None`.
 pub(crate) fn write_target(working_dir: &Path, key: &str) -> Option<PathBuf> {
     if !is_domain_key(key) {
         return None;
     }
-    let project = project_domain_path(working_dir, key);
-    if project.exists() {
-        return Some(project);
-    }
-    // Whether or not a global file exists, it is the target from here on
-    // (created on save); only an unresolvable home falls back to the project.
-    global_domain_path(key).or(Some(project))
+    let mut paths = project_domain_paths(working_dir, key);
+    let fallback = paths.pop();
+    paths.into_iter().find(|path| path.exists()).or(fallback)
 }
 
 /// Read the effective domain file for `key`. Missing/empty -> `None`. Corrupt
@@ -273,13 +288,12 @@ fn read_root(target: &Path) -> anyhow::Result<serde_json::Value> {
     }
 }
 
-/// Merge `patch` into the domain file for `key` (pretty-printed, parents
-/// created). A `null` entry deletes that key from the file (the
-/// [`super::merge::merge_json`] semantics); a whole-domain `null` patch
-/// empties the file to `{}` instead of writing a literal `null` (see the
-/// normalization below). An existing-but-corrupt target file refuses the
-/// write (error) and is left byte-for-byte untouched, mirroring
-/// `Config::save_to`. Returns the path written.
+/// Merge `patch` into the project-scope domain file for `key` (see
+/// [`write_target`]). A file created by this save is seeded (copy-on-write)
+/// with the first existing lower-priority domain file it will shadow (the
+/// later project paths, then global `~/.opencoder/<file>`, then XDG) so a
+/// single saved entry does not hide the entries users already rely on.
+/// Returns the path written.
 pub(crate) fn save_domain(
     working_dir: &Path,
     key: &str,
@@ -287,18 +301,51 @@ pub(crate) fn save_domain(
 ) -> anyhow::Result<PathBuf> {
     let target = write_target(working_dir, key)
         .ok_or_else(|| anyhow::anyhow!("no write target for domain key `{key}`"))?;
-    save_domain_to(target, key, patch)
+    let seed = seed_source(working_dir, key, &target);
+    save_domain_seeded(target, key, patch, seed.as_deref())
 }
 
+/// Lower-priority domain file to copy when `target` does not exist yet
+/// (copy-on-write). A corrupt seed reads as absent, like on the load side.
+fn seed_source(working_dir: &Path, key: &str, target: &Path) -> Option<PathBuf> {
+    if target.exists() || !is_domain_key(key) {
+        return None;
+    }
+    let mut lower_priority = project_domain_paths(working_dir, key)
+        .into_iter()
+        .skip_while(|path| path != target)
+        .skip(1)
+        .filter(|path| path.exists())
+        .chain(global_domain_path(key).filter(|path| path.exists()))
+        .chain(xdg_domain_path_with_home(key, None).filter(|path| path.exists()));
+    lower_priority.next()
+}
+
+/// [`save_domain_to`] without seeding: the target's own content (or `{}`) is
+/// the pre-merge root. Env and Global callers write into their own scope and
+/// never inherit a lower-priority file.
 pub(crate) fn save_domain_to(
     target: PathBuf,
     key: &str,
     patch: &serde_json::Value,
 ) -> anyhow::Result<PathBuf> {
+    save_domain_seeded(target, key, patch, None)
+}
+
+fn save_domain_seeded(
+    target: PathBuf,
+    key: &str,
+    patch: &serde_json::Value,
+    seed: Option<&Path>,
+) -> anyhow::Result<PathBuf> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let mut root: serde_json::Value = read_root(&target)?;
+    let mut root: serde_json::Value = match seed {
+        // Same tolerate-corrupt rule as loading: a bad seed is skipped.
+        Some(source) => read_effective_from(source).unwrap_or_else(|| serde_json::json!({})),
+        None => read_root(&target)?,
+    };
     super::merge::merge_json(&mut root, patch);
     // A whole-domain `null` patch (e.g. `{"cli": null}` after `split_patch`)
     // must not write a literal 4-byte `null` file: `merge_json`'s fallthrough
@@ -343,7 +390,13 @@ pub(crate) fn probe_mcp_conflict(working_dir: &Path, patch: &serde_json::Value) 
         .filter(|(key, _)| *key == "mcp_servers")
         .find_map(|(key, value)| {
             let target = write_target(working_dir, key)?;
-            let mut merged = read_root(&target).ok()?;
+            // Mirror `save_domain`: a fresh target starts from its seed.
+            let mut merged = match seed_source(working_dir, key, &target) {
+                Some(source) => {
+                    read_effective_from(&source).unwrap_or_else(|| serde_json::json!({}))
+                }
+                None => read_root(&target).ok()?,
+            };
             super::merge::merge_json(&mut merged, value);
             let servers = merged.as_object()?;
             let (offending, existing) = super::mcp_guard::mcp_name_collision(servers)?;
@@ -444,15 +497,31 @@ mod tests {
     }
 
     #[test]
-    fn project_domain_path_lives_under_opencoder_dir() {
-        let p = project_domain_path(Path::new("/w"), "skills");
-        assert_eq!(p, PathBuf::from("/w/.opencoder/skills.json"));
+    fn project_domain_paths_live_under_opencoder_dir() {
+        let paths = project_domain_paths(Path::new("/w"), "skills");
+        assert_eq!(paths, [PathBuf::from("/w/.opencoder/skills.json")]);
         // non-domain keys map to a never-existing placeholder path
-        let foreign = project_domain_path(Path::new("/w"), "fps");
+        let foreign = project_domain_paths(Path::new("/w"), "fps");
         assert_eq!(
             foreign,
-            PathBuf::from("/w/.opencoder/__not_a_domain__.json")
+            [PathBuf::from("/w/.opencoder/__not_a_domain__.json")]
         );
+    }
+
+    #[test]
+    fn project_domain_paths_add_the_repo_root_after_the_workdir() {
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir(repo.path().join(".git")).unwrap();
+        let nested = repo.path().join("pkg");
+        assert_eq!(
+            project_domain_paths(&nested, "cli"),
+            [
+                nested.join(".opencoder/cli.json"),
+                repo.path().join(".opencoder/cli.json"),
+            ]
+        );
+        // The repo root itself: one entry (no duplicates).
+        assert_eq!(project_domain_paths(repo.path(), "cli").len(), 1);
     }
 
     #[test]

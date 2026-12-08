@@ -15,7 +15,7 @@ Commit: 6c3491fd94ec48f28aa51058feb4dd7c9e3daf83
 - [src/config.rs](../../../crates/core/src/config.rs)、[src/config/](../../../crates/core/src/config) — Config 加载与合并
   （`load_with_home`、`load_with_home_frozen`、`load_operator`、`effective_domain_value`、`domain_file_for`）；
   [config/env.rs](../../../crates/core/src/config/env.rs) 候选链与环境叠加、[merge.rs](../../../crates/core/src/config/merge.rs)
-  合并、[snapshot.rs](../../../crates/core/src/config/snapshot.rs) 快照、[redact.rs](../../../crates/core/src/config/redact.rs) 脱敏
+  合并（`merge_json`：补丁的 null 成员一律删键，父对象由补丁新引入时亦然）、[snapshot.rs](../../../crates/core/src/config/snapshot.rs) 快照、[redact.rs](../../../crates/core/src/config/redact.rs) 脱敏
 - [src/config/runtime/](../../../crates/core/src/config/runtime) — Agent、DAG、Ontology、MCP、CLI、技能等运行配置；
   [mode.rs](../../../crates/core/src/config/runtime/mode.rs) 的 `Config::effective_for_mode` 按“legacy 顶层 →
   `modes.shared` → 独立 `modes.act`/`modes.plan`”解析 `model`、`reasoning_effort`、`interleaved_thinking`、
@@ -30,13 +30,27 @@ Commit: 6c3491fd94ec48f28aa51058feb4dd7c9e3daf83
   `config.json` 候选链中活动 Env 覆盖项目、全局与 XDG，领域文件按 活动 Env → 项目 → 全局 → XDG 选取一个有效
   文件、不跨文件逐 key 合并。显式 `Some(home)`、frozen 与 operator 加载隔离该状态；stale marker 保留非 Env
   回退；marker 或 Env 目录的非 `NotFound` I/O 错误使严格加载 fail closed，不降级复用 legacy 配置；
-  [preflight.rs](../../../crates/core/src/config/local_env/preflight.rs) 将合法的 `modes: null` 按重置模式块处理
+  [preflight.rs](../../../crates/core/src/config/local_env/preflight.rs) 将合法的 `modes: null` 按重置模式块处理。
+  Env 选择优先级：repo 配置 `project.env`（`resolve_config_env(workdir)`）> 全局 marker；`""`/`null` 显式关闭，
+  引用缺失/非法 Env 时加载、`EnvAware` 保存与 `config_env_status_for(workdir)` 均 fail closed（与 marker 的 stale
+  宽松语义区分）；`set_repo_config_env` 走 `Project` 路由，`clear_repo_config_env` 只改写仍带 `project.env` 的项目文件
+  （无选择时不写盘；清除即 unset，marker 重新生效）；`validate_config_env(name)` 是公开的只读严格预检，marker 激活与
+  repo 级选择共用（[preflight.rs](../../../crates/core/src/config/local_env/preflight.rs)）；`ConfigEnvStatus` 带
+  `source`/`repo_env`/`global_env`，`config_env_status()` 仍是 marker 视图（见
+  [changelog](../../../features/changelog/2026-12-07/repo-scoped-config-and-env.md)）
+- [config/repo.rs](../../../crates/core/src/config/repo.rs) — repo 作用域：`repo_root(workdir)` 取最近 `.git`（目录或
+  文件）祖先、无则回退 `workdir`；`project_config_paths` = workdir `.opencoder/config.json`、`opencoder.json`，再
+  repo root 同名两文件。读链：活动 Env → workdir 项目 → repo root 项目 → `~/.opencoder` → XDG；领域文件同样
+  workdir 优先、repo root 其次
 - [src/config/persistence/](../../../crates/core/src/config/persistence/mod.rs)、
   [domain.rs](../../../crates/core/src/config/domain.rs) — 模型菜单及 `/cli`、`/skill` 显式以 `ConfigSaveRoute::EnvAware`
-  启用 Env 路由；`EnvAware` 与 `ActiveEnv` 各自在每次保存的任何写入前只解析一次 active Env。活动 Env 将
-  模型/分模式生成参数、CLI、Skill 分别路由到对应 Env 文件，无活动 Env 或 stale marker 时回退 legacy `Auto`；
-  `Auto` 与显式 `Project`/`Global` 不被活动 Env 劫持，`ActiveEnv` 无活动时直接报错；`EnvAware` 遇 marker 或
-  Env 目录的非 `NotFound` I/O 错误在任何写入前 fail closed。领域文件仅 CLI/Skill 支持 Env，MCP/schedules 保持原目标
+  启用 Env 路由；`EnvAware` 与 `ActiveEnv` 各自在每次保存的任何写入前只解析一次 Env（repo 选择，否则 marker）。
+  活动 Env 将模型/分模式生成参数、CLI、Skill 分别路由到对应 Env 文件，无活动 Env 时回退 `Auto`；`Auto` 与
+  `Project` 只写 repo 作用域（`project_config_paths` 中首个带可编辑键的文件，否则新建 `<repo>/.opencoder/config.json`，
+  **不再回退全局**），`Global` 显式写全局，二者均不被活动 Env 劫持；`ActiveEnv` 无活动时直接报错；`EnvAware` 遇
+  marker / repo 选择 / Env 目录错误在任何写入前 fail closed；`project.env` 是 repo-only 键，`Global` 与 Env 目标拒绝。
+  领域文件：已存在的项目文件（workdir 优先，其次 repo root）否则 `<repo>/.opencoder/<domain>.json`，新建时以下一层
+  有效文件打底（copy-on-write）；仅 CLI/Skill 支持 Env，MCP/schedules 不进 Env
 - [tests/config_overlay/](../../../crates/core/tests/config_overlay/main.rs) — 配置覆盖契约测试
 - [identity/permissions.rs](../../../crates/core/src/identity/permissions.rs) — 共享 HTTP 授权纯函数；
   [src/identity.rs](../../../crates/core/src/identity.rs) — 平台身份（角色、已认证调用者载荷、token）

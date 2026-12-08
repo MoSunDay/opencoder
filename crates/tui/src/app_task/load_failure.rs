@@ -17,7 +17,9 @@ pub(super) struct CurrentTask {
     old_commands: mpsc::Receiver<UiCmd>,
     snapshots: std::collections::HashMap<String, crate::session_ui::SessionUiState>,
     running: bool,
-    chat: ChatView,
+    /// What the switch rebuilt; readable by the sibling read-accounting
+    /// tests (`read_counts.rs`).
+    pub(super) chat: ChatView,
     history: Vec<String>,
     scroll: u32,
     follow: bool,
@@ -26,7 +28,8 @@ pub(super) struct CurrentTask {
     queue_items: Vec<(i64, String)>,
     active_skill: Option<String>,
     active_skill_body: Option<String>,
-    session_id: String,
+    /// The live session after the switch; see [`CurrentTask::chat`].
+    pub(super) session_id: String,
     input: String,
     cursor_idx: usize,
     hist_idx: Option<usize>,

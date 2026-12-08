@@ -9,14 +9,14 @@ use crate::error::Result;
 
 impl Config {
     /// Load the live configuration and the requested effective raw domain
-    /// values from one strict active-Env resolution. Returned values follow
+    /// values from one strict, repo-aware Env resolution. Returned values follow
     /// `domain_keys` order; an unknown or unresolved domain yields `None`.
-    /// MCP and schedules retain their legacy project/global routing.
+    /// MCP and schedules keep their project/global routing.
     pub fn load_with_domain_values(
         working_dir: &Path,
         domain_keys: &[&str],
     ) -> Result<(Config, Vec<Option<Value>>)> {
-        let active_env = local_env::resolve_active_config_env()?;
+        let active_env = local_env::resolve_config_env(working_dir)?;
         Self::load_snapshot_with_resolved_env(
             working_dir,
             None,

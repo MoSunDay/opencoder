@@ -29,6 +29,11 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。细节以代码为准；历史
     `DefaultBodyLimit` 36 MiB（nginx 样例同步 36m）。`create` 的 `prompt`/`images` 随创建经 `post_prompt`
     受理（Codex 不透传 `model`）
     （见 [changelog](../../../features/changelog/2026-12-07/web-image-attach.md)）
+- [api_ops.rs](../../../crates/web/src/api_ops.rs) `patch_config`（`PATCH /api/config?scope=repo|global|env`）：默认 `repo`
+  = core `Auto`（只写 repo 作用域，不再落全局）；`global` = `Global`、`env` = `EnvAware`（repo 选中的 Env，否则 repo）；
+  非法 scope 400；patch 携带 repo-only 键 `project.env` 而 scope 为 `global`、或 `env` 命中活动 Env 时 400；保存后仍向
+  所有 live handle 发 `ReloadConfig`，`GET /api/config` 不变（见
+  [changelog](../../../features/changelog/2026-12-07/repo-scoped-config-and-env.md)）
 - [sse_dag.rs](../../../crates/web/src/sse_dag.rs) — DAG 运行事件流（回放+直播、Last-Event-ID 续传、
   exact-seq 去重）；直播 `Lagged` 合成带 `lag` 标记的 `error` 帧（id 复用回放头作重连游标），不静默丢弃
 - [api_transcript.rs](../../../crates/web/src/api_transcript.rs) — 会话完整展示消息块按序号与字节偏移读取

@@ -26,7 +26,12 @@ ratatui + crossterm 终端交互界面。细节以代码为准；历史只在条
   前不落 session 行。Resume/Fork 先恢复持久化选择再重应用显式胜者，恢复 / client 构造 / 模型持久化 /
   新 worker 就绪全部成功后才同步外层 config/client/chat/context，任一失败保留原状态；远端 `remote::load`
   先于本地 resume，错误链带 `task switch remote load|resume for session <id>`，失败只按 session id +
-  错误链记 warn（见 [changelog](../../../features/changelog/2026-11-28/task-switch-remote-load-context.md)）
+  错误链记 warn（见 [changelog](../../../features/changelog/2026-11-28/task-switch-remote-load-context.md)）。
+  Resume/Fork 目标的 session 行、`harness_runtime`、`list_subagent_tasks` 各只读一次（`SwitchPrefetch`），
+  供 resume（`resume_with_prefetch`）、转录回放（`replay_into_chat_with`）、`[sub x/x]` 重算与 watcher
+  重新武装（`maybe_spawn_watcher_with_registry`）复用；首次访问的 steer / queue 两次 `pending_inputs`
+  并发；切换按段打 `tracing::debug!`（`task switch timing`：load / client / away_registry / replay /
+  pending / total，只含 id 与计数，见 [changelog](../../../features/changelog/2026-12-07/task-switch-load-perf.md)）
 - [worker.rs](../../../crates/tui/src/worker.rs) — 分派 Server 或本地会话 actor，桥接 `SessionEvent`
   到聊天渲染；turn 代标：`ResetCancel(CancellationToken, gen)` / `TurnDone(String, gen)` 携带并回显
   代数，app 逐 turn 比对 `turn_gen` 丢弃旧代结果；回合失败以 per-turn `Arc<AtomicBool>` 去重 Error 事件
@@ -94,9 +99,13 @@ ratatui + crossterm 终端交互界面。细节以代码为准；历史只在条
   `coalesce_steps` 折叠 Thinking、按 Say 闭合并组（与 `chat_steps.rs` 共用阶梯语义）
 - `session_ui/replay.rs` — 压缩摘要合成消息（`SUMMARY_PREFIX`）由回放入口拦截并就地渲染为
   `Compaction` 折叠块；`/task` 切换、resume 与 mid-run 重建共用 `summary + tail + 续跑` 顺序；
-  `session_ui/replay.rs::build_subagent_block` 的卡片 summary 经 `chat_helpers::subagent_summary_preview` 单行化并
-  截断到 `SUBAGENT_SUMMARY_COLS`（120 列），与实时 `mark_subagent_done` 行同形——持久化 result 全文只留在
-  store / 子视图（见 [changelog](../../../features/changelog/2026-12-07/tui-subagent-summary-bounded-row.md)）；
+  [session_ui/subagent_blocks.rs](../../../crates/tui/src/session_ui/subagent_blocks.rs) `build_subagent_blocks`
+  用 JoinSet + 信号量（8）并发重建整批子代理卡片、按记录顺序返回（不足 2 张内联；panic 的卡由调用方内联补建），
+  `replay_into_chat_with` 接收调用方已读的 meta / task 行（`/task` 切换）而不重读；
+  `build_subagent_block`
+  的卡片 summary 经 `chat_helpers::subagent_summary_preview` 单行化并截断到 `SUBAGENT_SUMMARY_COLS`（120 列），
+  与实时 `mark_subagent_done` 行同形——持久化 result 全文只留在 store / 子视图（见
+  [changelog](../../../features/changelog/2026-12-07/tui-subagent-summary-bounded-row.md)）；
   `compaction_block.rs::finalize_compaction` 对回放孪生块幂等去重；mid-run 压缩重建丢弃在途 prompt 的
   `User` 回显（clear-context 重建仍补回显边界）。嵌套子视图同契约：`ChatView::apply(TranscriptReset)` →
   `session_ui/reset_fold.rs::rebuild_view_from_messages` 就地折叠（一个摘要块恒在头部，连续压缩只留最新），
@@ -123,7 +132,14 @@ ratatui + crossterm 终端交互界面。细节以代码为准；历史只在条
 - [model_menu/env.rs](../../../crates/tui/src/model_menu/env.rs)、
   [env_view.rs](../../../crates/tui/src/model_menu/env_view.rs) — `/env`、`/envs` 本地 Env 管理
   （`use`/`activate`、`create`/`new`、`delete`/`rm`、`off`/`none`；Enter 使用、`n` 新建、`o` 不使用、`d`
-  删除）；切换后重载配置/client 与 CLI/Skill 状态、同步 MCP pool，并以 `{}` 清除 Shared/Act/Plan 会话
+  删除）；`/env <name>` / `off` 默认操作 **repo 级选择**（repo 配置 `project.env`：激活先经 core `validate_config_env`
+  只读预检再 `set_repo_config_env`；`off` 走 `clear_repo_config_env`，是 unset 而非显式关闭，marker 重新生效、无选择时不写
+  文件），`/env global <name>` / `global off` 操作全局 marker；
+  菜单经 `config_env_status_for(workdir)` 显示 `Repo Env | Global Env | Effective`，`*` 标记生效 Env，
+  repo 选择引用缺失/非法 Env 时显示错误、`off` 可恢复；删除 repo 选中的 Env 前先清除选择；
+  `SaveTargetInfo::resolve` 同样 repo-aware，`/model`、`/config`、`/cli`、`/skill` 的 `EnvAware` 保存无 Env 时落
+  repo 文件（见 [changelog](../../../features/changelog/2026-12-07/repo-scoped-config-and-env.md)）；
+  切换后重载配置/client 与 CLI/Skill 状态、同步 MCP pool，并以 `{}` 清除 Shared/Act/Plan 会话
   覆盖；已落行会话持久化目标 Env 的 Shared 基值；已消费的一次性 Skill body 标记保留
 - [model_session_switch.rs](../../../crates/tui/src/model_session_switch.rs)、
   [worker/model_commands.rs](../../../crates/tui/src/worker/model_commands.rs) — 会话级 Act/Plan 选择
@@ -180,7 +196,7 @@ ratatui + crossterm 终端交互界面。细节以代码为准；历史只在条
   `bound_summary` 截断摘要至 2048 字符
 - [subtask_detail.rs](../../../crates/tui/src/subtask_detail.rs) — `/subtasks` 全屏视图（列表 + 详情）：
   `j/k` 选择、`r` 刷新、`c` 取消、`Enter` 进入子会话、`Ctrl+Enter` 把结果追加回主任务
-- [app_subtask.rs](../../../crates/tui/src/app_subtask.rs) — `/subtasks` 键路由与 tick 轮询：先收取消
+- [app_subtask.rs](../../../crates/tui/src/app_subtask.rs) — 启动期 subtask hub 构造（`startup`：能力目录预热 + 本地 poller 恢复）、`/subtasks` 键路由与 tick 轮询：先收取消
   响应的终态、再收 watcher 回报；本地已结算目标丢弃迟到更新；追加回主任务前校验 `main_task_id`
 - [tests/subtask_restore_floor.rs](../../../crates/tui/tests/subtask_restore_floor.rs) — `/task` 切换
   恢复下限回归：切回恢复 `max(回放用量, 快照 + 休眠期注册表增量)`，不回退也不重复计数

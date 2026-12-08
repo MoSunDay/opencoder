@@ -25,15 +25,15 @@ use anyhow::Result;
 use opencoder_core::agent::list_agents;
 use opencoder_core::harness::HarnessRuntime;
 use opencoder_core::{
-    Agent, AgentKind, AgentMode, ContentBlock, Message, builtin_agents, message::now_ms,
-    resolve_agent,
+    builtin_agents, message::now_ms, resolve_agent, Agent, AgentKind, AgentMode, ContentBlock,
+    Message,
 };
 use opencoder_store::SessionPatch;
 use std::path::PathBuf;
 
-use crate::SessionState;
-use crate::runner::SessionEvent;
 use crate::runner::new_id;
+use crate::runner::SessionEvent;
+use crate::SessionState;
 
 /// Sentinel value stored in `handoff_plan` so [`crate::resume`] reconstructs a
 /// fresh-start marker (not a directive boundary) after a

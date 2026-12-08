@@ -1,24 +1,24 @@
 //! Additional HTTP handlers for feature-parity with the TUI:
 //! fork, compact, handoff, config, skill, and background-process management.
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
+use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 use tracing::warn;
 
-use opencoder_core::Config;
+use opencoder_core::{Config, ConfigSaveRoute};
 use opencoder_llm::{ChatClient, ChatStream};
 use opencoder_store::SessionPatch;
 
-use crate::AppState;
 use crate::api::{error_400, error_404, error_409, error_500};
 use crate::cmd::DrainCmd;
 use crate::handle::{send_cmd, start_drain_locked};
+use crate::AppState;
 
 pub(crate) async fn reject_codex_override(state: &AppState, id: &str) -> Option<Response> {
     match state.store.harness_runtime(id).await {
@@ -189,20 +189,92 @@ pub async fn get_config(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-/// PATCH /api/config — merge a JSON patch into the config file and reload.
+/// `?scope=` of `PATCH /api/config`: `repo` (default) merges the patch into
+/// the repo config files only, `global` into the user-global `config.json`,
+/// `env` into the Env selected for this workdir (the repo's `project.env`,
+/// else the global active-Env marker; repo scope when none is active).
+#[derive(serde::Deserialize, Default)]
+pub struct ConfigScopeQuery {
+    pub scope: Option<String>,
+}
+
+/// Map the `?scope=` value onto a core save route. An unknown value is an
+/// error so a typo never silently writes to another scope.
+pub fn config_save_route(scope: Option<&str>) -> Result<ConfigSaveRoute, String> {
+    match scope {
+        None | Some("repo") => Ok(ConfigSaveRoute::Auto),
+        Some("global") => Ok(ConfigSaveRoute::Global),
+        Some("env") => Ok(ConfigSaveRoute::EnvAware),
+        Some(other) => Err(format!(
+            "invalid scope `{other}`: expected repo, global or env"
+        )),
+    }
+}
+
+/// `true` when `route` would store the repo-scoped `project.env` key outside
+/// the repo config files (the global file, or an Env that is active for this
+/// workdir). Env routing falls back to repo scope when no Env is active, so
+/// only a resolved active Env counts. An unresolvable selection (for example
+/// a repo `project.env` naming a missing Env) is the error the save reports.
+fn misroutes_repo_env(
+    workdir: &std::path::Path,
+    route: ConfigSaveRoute,
+) -> opencoder_core::Result<bool> {
+    match route {
+        ConfigSaveRoute::Auto | ConfigSaveRoute::Project => Ok(false),
+        ConfigSaveRoute::EnvAware | ConfigSaveRoute::ActiveEnv => {
+            Ok(Config::save_target_for(workdir, route)?
+                .active_env
+                .is_some())
+        }
+        ConfigSaveRoute::Global => Ok(true),
+    }
+}
+
+/// PATCH /api/config: merge a JSON patch into the config and reload.
+///
+/// `?scope=` selects the destination: `repo` (default) writes the project
+/// config files and never the global ones, `global` writes the user-global
+/// `config.json`, `env` writes the Env selected for this workdir (falling
+/// back to repo scope when none is active). The repo-only key `project.env`
+/// is refused with 400 for `global` and for an `env` save that resolves to
+/// an active Env: it is only read from project files, so storing it elsewhere
+/// would silently select nothing.
 pub async fn patch_config(
     State(state): State<Arc<AppState>>,
+    Query(query): Query<ConfigScopeQuery>,
     Json(patch): Json<serde_json::Value>,
 ) -> Response {
+    let route = match config_save_route(query.scope.as_deref()) {
+        Ok(route) => route,
+        Err(msg) => return error_400(msg),
+    };
+    if patch
+        .get("project")
+        .and_then(|project| project.get("env"))
+        .is_some()
+    {
+        match misroutes_repo_env(&state.workdir, route) {
+            Ok(true) => return error_400("project.env is repo-scoped: use scope=repo"),
+            Ok(false) => {}
+            Err(e) => return error_500(format!("config save: {e:#}")),
+        }
+    }
     // Pre-flight the core MCP name-collision guard (bug #14) so a bad
     // patch is a 4xx client error, not the save-time guard surfacing as a
     // 500. The probe mirrors the save's domain routing read-only; the
-    // check-then-save window is accepted — `Config::save` re-checks before
+    // check-then-save window is accepted: the save re-checks before
     // writing and refuses the file, so a race cannot corrupt the config.
-    if let Some(msg) = opencoder_core::config::mcp_name_conflict_in_patch(&state.workdir, &patch) {
-        return error_400(msg);
+    // The probe reads the repo-routed domain files, so it only applies to
+    // the repo and Env-aware routes; elsewhere the save-time guard stands.
+    if matches!(route, ConfigSaveRoute::Auto | ConfigSaveRoute::EnvAware) {
+        if let Some(msg) =
+            opencoder_core::config::mcp_name_conflict_in_patch(&state.workdir, &patch)
+        {
+            return error_400(msg);
+        }
     }
-    if let Err(e) = Config::save(&state.workdir, &patch) {
+    if let Err(e) = Config::save_with_route(&state.workdir, &patch, route) {
         return error_500(format!("config save: {e:#}"));
     }
     // Reload all live sessions that have a handle.

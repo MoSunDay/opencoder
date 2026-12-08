@@ -11,8 +11,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use opencoder_core::ToolArc;
 use opencoder_core::config::McpServerConfig;
+use opencoder_core::ToolArc;
 
 use super::client::McpClient;
 use super::tool::{build_tools, is_mcp_tool};
@@ -471,21 +471,17 @@ mod tests {
             let mut pool = MCP_POOL.lock().unwrap();
             pool.sessions.entry("cleanup-test".to_string()).or_default();
         }
-        assert!(
-            MCP_POOL
-                .lock()
-                .unwrap()
-                .sessions
-                .contains_key("cleanup-test")
-        );
+        assert!(MCP_POOL
+            .lock()
+            .unwrap()
+            .sessions
+            .contains_key("cleanup-test"));
         cleanup("cleanup-test").await;
-        assert!(
-            !MCP_POOL
-                .lock()
-                .unwrap()
-                .sessions
-                .contains_key("cleanup-test")
-        );
+        assert!(!MCP_POOL
+            .lock()
+            .unwrap()
+            .sessions
+            .contains_key("cleanup-test"));
     }
 
     #[tokio::test]
@@ -495,13 +491,11 @@ mod tests {
         assert!(tools_for("noop-session").is_empty());
         // A session without enabled servers must not materialise an entry in
         // the process-global pool (it would otherwise pin it forever).
-        assert!(
-            !MCP_POOL
-                .lock()
-                .unwrap()
-                .sessions
-                .contains_key("noop-session")
-        );
+        assert!(!MCP_POOL
+            .lock()
+            .unwrap()
+            .sessions
+            .contains_key("noop-session"));
         cleanup("noop-session").await;
     }
 

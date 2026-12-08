@@ -181,6 +181,7 @@ async fn platform_tui_entry_synchronizes_interactive_env_and_mode_model_configur
     let description = capability["description"].as_str().unwrap();
     for text in [
         "/env",
+        "/env global",
         "/envs",
         "/model",
         "/config",

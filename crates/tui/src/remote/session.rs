@@ -51,7 +51,24 @@ pub(crate) async fn load(
     workdir: &Path,
 ) -> Result<Option<SessionState>> {
     let runtime = store.harness_runtime(id).await?;
-    let is_remote = store.get_session(id).await?.is_some_and(|meta| {
+    let meta = store.get_session(id).await?;
+    load_with(id, runtime, meta, config, client, store, workdir).await
+}
+
+/// [`load`] against the two rows the caller already read (`harness_runtime`
+/// then `get_session`, the same order [`load`] uses). A `/task` switch reads
+/// them for its own remote probe and resume prefetch, so the probe must not
+/// pay for them twice. `None` keeps the "no row" meaning it has in [`load`].
+pub(crate) async fn load_with(
+    id: &str,
+    runtime: Option<HarnessRuntime>,
+    meta: Option<SessionMeta>,
+    config: Config,
+    client: Arc<dyn ChatStream>,
+    store: Arc<dyn Store>,
+    workdir: &Path,
+) -> Result<Option<SessionState>> {
+    let is_remote = meta.is_some_and(|meta| {
         meta.kind
             .as_deref()
             .is_some_and(|kind| kind.starts_with("tui_remote_"))

@@ -30,10 +30,12 @@ pub use agent::{
     strip_build_delegation, tool_preamble, Agent, AgentKind, AgentMode, ToolFilter,
 };
 pub use config::local_env::{
-    activate_config_env, config_env_dir, config_env_status, create_config_env,
-    deactivate_config_env, delete_config_env, list_config_envs, validate_config_env_name,
-    ConfigEnvInfo, ConfigEnvStatus,
+    activate_config_env, clear_repo_config_env, config_env_dir, config_env_status,
+    config_env_status_for, create_config_env, deactivate_config_env, delete_config_env,
+    list_config_envs, set_repo_config_env, validate_config_env, validate_config_env_name,
+    ConfigEnvInfo, ConfigEnvSource, ConfigEnvStatus,
 };
+pub use config::repo_root;
 pub use config::validate_team_turn_budgets;
 pub use config::{
     looks_like_env_var, scoped_config_home, AgentDefaults, CliConfig, CompactionConfig, Config,

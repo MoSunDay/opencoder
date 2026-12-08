@@ -258,10 +258,11 @@ async fn load_session_for_switch_is_pure_load_no_replay() {
     let before_parent = store.load_messages("parent").await.unwrap();
     let before_child = store.load_messages("child-x").await.unwrap();
 
-    let (session, pending) =
-        load_session_for_switch(&store, "parent", Config::default(), &client, dir.path())
-            .await
-            .unwrap();
+    let SwitchedSession {
+        session, pending, ..
+    } = load_session_for_switch(&store, "parent", Config::default(), &client, dir.path())
+        .await
+        .unwrap();
 
     // Pending count feeds the hint marker.
     assert_eq!(pending, 1, "one cancelled task must be reported pending");
@@ -362,7 +363,7 @@ async fn load_session_for_switch_counts_only_pending_statuses() {
         .await
         .unwrap();
 
-    let (_session, pending) =
+    let SwitchedSession { pending, .. } =
         load_session_for_switch(&store, "p", Config::default(), &client, dir.path())
             .await
             .unwrap();
@@ -492,3 +493,10 @@ mod fork_failure;
 
 #[path = "compacted_switch.rs"]
 mod compacted_switch;
+
+// Test support: the read-counting store spy, then the tests using it.
+#[path = "counting_store.rs"]
+mod counting_store;
+
+#[path = "read_counts.rs"]
+mod read_counts;

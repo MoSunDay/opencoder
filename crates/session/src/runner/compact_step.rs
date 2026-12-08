@@ -11,13 +11,13 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use anyhow::{Result, anyhow};
+use anyhow::{anyhow, Result};
 use opencoder_core::ToolArc;
 use serde_json::Value;
 
-use crate::SessionState;
 use crate::compaction;
 use crate::runner::SessionEvent;
+use crate::SessionState;
 
 /// Turn-scoped bookkeeping the run loop keeps across iterations and a
 /// compaction resets. Borrowed mutably for the duration of one step.

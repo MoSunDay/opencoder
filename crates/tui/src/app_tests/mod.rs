@@ -1,6 +1,6 @@
 //! Tests for app::handle_key — split into a separate file to keep app.rs ≤800 lines.
 
-pub(super) use crate::app::{KeyAction, handle_key};
+pub(super) use crate::app::{handle_key, KeyAction};
 pub(super) use crate::app_helpers::resume_hint;
 pub(super) use crate::frame::flash_visible;
 pub(super) use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};

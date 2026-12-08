@@ -1,4 +1,5 @@
 mod agent_override;
+pub mod config_cmd;
 pub mod daemon;
 pub mod display;
 pub mod exit_tips;
@@ -238,10 +239,24 @@ pub struct DaemonOpts {
 pub enum ConfigSub {
     /// Show the merged config as JSON.
     Show,
-    /// Set the global default model and persist it to opencoder.json.
+    /// Set the default model and persist it to the repo config (use --global for the global config).
     Set {
         /// Model as "provider/model_id" (e.g. "anthropic/claude-3" or "glm-5.2").
         model: String,
+        /// Save to the global config instead of the repo config.
+        #[arg(long)]
+        global: bool,
+    },
+    /// Show or change the config Env selection for this repo (project.env).
+    Env {
+        /// Env name to select; omit to show the current status.
+        name: Option<String>,
+        /// Remove the selection instead of setting one.
+        #[arg(long, conflicts_with = "name")]
+        clear: bool,
+        /// Operate on the global Env marker (~/.opencoder/active_env) instead of the repo selection.
+        #[arg(long)]
+        global: bool,
     },
 }
 

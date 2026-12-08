@@ -9,8 +9,8 @@
 //! The grandchild-card carry-over of the fold itself lives in
 //! `reset_fold_tests.rs`; it shares this module's fixtures.
 
-use super::replay::build_subagent_block;
 use super::subagent_block_tests::{task_record, EmptyChildStore};
+use super::subagent_blocks::build_subagent_block;
 use crate::chat::{ChatBlock, ChatView};
 use opencoder_core::Message;
 use opencoder_session::SessionEvent;

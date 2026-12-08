@@ -3,7 +3,7 @@
 //! confirmed delete) must land in the `cli.json` domain file, and a
 //! domain-only patch must never create or touch `config.json`.
 
-use super::{HOME_TEST_LOCK, auto_ack_commands};
+use super::{auto_ack_commands, HOME_TEST_LOCK};
 use crate::app::app_loop::*;
 use crate::chat::{ChatBlock, ChatView};
 use crate::cli_menu::{CliField, CliForm, CliList, CliMenu};
@@ -44,25 +44,26 @@ fn form_ready_to_save() -> CliMenu {
 }
 
 /// Domain-file routing for the `/cli` menu: Save / toggle / delete all land
-/// in `cli.json` (global under the scoped home when no file pre-exists) and
-/// `config.json` is never created. A null-delete leaves the key absent.
+/// in `cli.json` (repo scope when no Env is active; never the global home)
+/// and `config.json` is never created. A null-delete leaves the key absent.
 #[tokio::test]
 async fn handle_cli_outcome_save_toggle_delete_write_cli_domain_file() {
     let tmp = tempfile::tempdir().unwrap();
     let _iso = opencoder_core::scoped_config_home(tmp.path().to_path_buf());
-    // Distinct project dir so the project candidate (`project/.opencoder/
+    // Distinct project dir so the repo candidate (`project/.opencoder/
     // cli.json`) and the global one (`<scoped-home>/.opencoder/cli.json`)
-    // are different paths — proving which one the write picked.
+    // are different paths — proving the write stayed out of the global home.
     let workdir = tmp.path().join("project");
     std::fs::create_dir_all(&workdir).unwrap();
     let global_cli = tmp.path().join(".opencoder").join("cli.json");
+    let repo_cli = workdir.join(".opencoder").join("cli.json");
 
     let mut config = Config::default();
     let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel::<UiCmd>(64);
     let mut cmd_rx = auto_ack_commands(cmd_rx);
     let mut chat = ChatView::default();
 
-    // 1) Save from a filled form → creates the global cli.json.
+    // 1) Save from a filled form → creates the repo-scoped cli.json.
     let mut cli_menu = Some(form_ready_to_save());
     handle_cli_outcome(
         &mut cli_menu,
@@ -88,7 +89,7 @@ async fn handle_cli_outcome_save_toggle_delete_write_cli_domain_file() {
         "a successful save must dispatch ReloadConfig"
     );
 
-    let saved = read_json(&global_cli);
+    let saved = read_json(&repo_cli);
     // The domain file's top level IS the entry map — no `cli` wrapper.
     assert_eq!(saved["mycli"]["enabled"], false);
     assert_eq!(saved["mycli"]["inject_to"], serde_json::json!(["parent"]));
@@ -111,7 +112,7 @@ async fn handle_cli_outcome_save_toggle_delete_write_cli_domain_file() {
     )
     .await;
 
-    let toggled = read_json(&global_cli);
+    let toggled = read_json(&repo_cli);
     assert_eq!(toggled["mycli"]["enabled"], true);
     assert_eq!(
         toggled["mycli"]["content"], "",
@@ -144,7 +145,7 @@ async fn handle_cli_outcome_save_toggle_delete_write_cli_domain_file() {
         "the list closes after a confirmed delete"
     );
 
-    let deleted = read_json(&global_cli);
+    let deleted = read_json(&repo_cli);
     assert!(
         deleted.get("mycli").is_none(),
         "a null-delete must leave the key absent from cli.json"
@@ -154,11 +155,12 @@ async fn handle_cli_outcome_save_toggle_delete_write_cli_domain_file() {
         "the reloaded config must drop the deleted cli entry"
     );
 
-    // A domain-only patch must never create any config.json — and the
-    // project domain file was never created either (writes went global).
+    // A domain-only patch must never create any config.json — and nothing
+    // lands under the global home (the writes went to the repo scope).
     assert!(!tmp.path().join(".opencoder").join("config.json").exists());
+    assert!(!global_cli.exists(), "`Auto` never falls back to global");
     assert!(!workdir.join("opencoder.json").exists());
-    assert!(!workdir.join(".opencoder").join("cli.json").exists());
+    assert!(!workdir.join(".opencoder").join("config.json").exists());
 }
 
 #[allow(clippy::await_holding_lock)]
@@ -277,7 +279,11 @@ async fn cli_reload_dispatch_failure_keeps_live_config_and_reports_disk_save() {
 
     assert_eq!(serde_json::to_value(&config).unwrap(), config_before);
     assert!(menu.is_none());
-    assert!(tmp.path().join(".opencoder/cli.json").exists());
+    assert!(
+        workdir.join(".opencoder/cli.json").exists(),
+        "the disk write went to the repo scope"
+    );
+    assert!(!tmp.path().join(".opencoder/cli.json").exists());
     let text = marker_text(&chat);
     assert!(text.contains("reload dispatch failed"), "{text}");
     assert!(text.contains("live config was not refreshed"), "{text}");
@@ -328,7 +334,11 @@ async fn cli_worker_failure_keeps_outer_domain_and_reports_disk_save() {
         }
     ));
     assert_eq!(serde_json::to_value(&config).unwrap(), before);
-    assert!(tmp.path().join("home/.opencoder/cli.json").exists());
+    assert!(
+        workdir.join(".opencoder/cli.json").exists(),
+        "the disk write went to the repo scope"
+    );
+    assert!(!tmp.path().join("home/.opencoder/cli.json").exists());
     let text = marker_text(&chat);
     assert!(text.contains("runtime reload failed"), "{text}");
     assert!(text.contains("disk changes were saved"), "{text}");

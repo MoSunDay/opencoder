@@ -1,27 +1,11 @@
-use std::path::Path;
-
 use crate::command::EnvCommand;
-use crate::model_menu::env::{handle_key, EnvMenu};
 use crate::model_menu::{ModeMenuKind, ModeSelection, ModelMenu, ModelOutcome};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use opencoder_core::{
-    activate_config_env, config_env_status, create_config_env, Config, ConfigMode, ConfigSaveRoute,
+    activate_config_env, config_env_status, config_env_status_for, create_config_env, Config,
+    ConfigEnvSource, ConfigMode, ConfigSaveRoute,
 };
 
-fn execute(workdir: &Path, command: EnvCommand) -> (ModelOutcome, Option<ModelMenu>) {
-    handle_key(
-        EnvMenu::with_command(workdir, command),
-        KeyEvent::new(KeyCode::Null, KeyModifiers::NONE),
-    )
-}
-
-fn write_env_config(home: &Path, name: &str, value: serde_json::Value) {
-    std::fs::write(
-        home.join(".opencoder/envs").join(name).join("config.json"),
-        value.to_string(),
-    )
-    .unwrap();
-}
+use super::common::{execute_env_command as execute, write_env_config};
 
 #[test]
 fn env_create_activate_and_active_delete_have_distinct_reload_behavior() {
@@ -44,6 +28,7 @@ fn env_create_activate_and_active_delete_have_distinct_reload_behavior() {
     assert_eq!(menu.entries.len(), 1);
     assert!(!menu.entries[0].active);
     assert_eq!(config_env_status().unwrap().active, None);
+    assert_eq!(config_env_status_for(&workdir).unwrap().active, None);
     write_env_config(
         &home,
         "alpha",
@@ -57,10 +42,16 @@ fn env_create_activate_and_active_delete_have_distinct_reload_behavior() {
     assert!(next.is_none());
     assert_eq!(config.model, "openai/env-model");
     assert_eq!(config.context_limit(), 12_000);
-    assert!(label.contains("alpha"));
+    assert_eq!(label, "activated Env `alpha` (repo)");
+    let status = config_env_status_for(&workdir).unwrap();
+    assert_eq!(status.active.as_deref(), Some("alpha"));
+    assert_eq!(status.source, ConfigEnvSource::Repo);
+    assert_eq!(status.repo_env.as_deref(), Some("alpha"));
+    assert_eq!(status.global_env, None);
     assert_eq!(
-        config_env_status().unwrap().active.as_deref(),
-        Some("alpha")
+        config_env_status().unwrap().active,
+        None,
+        "a repo-scoped activation leaves the global marker alone"
     );
 
     let selection = ModeSelection::new(
@@ -84,8 +75,19 @@ fn env_create_activate_and_active_delete_have_distinct_reload_behavior() {
     };
     assert!(next.is_none());
     assert_eq!(config.model, "openai/base-model");
-    assert_eq!(config_env_status().unwrap().active, None);
+    assert_eq!(config_env_status_for(&workdir).unwrap().active, None);
     assert!(!home.join(".opencoder/envs/alpha").exists());
+    assert!(
+        !repo_config(&workdir)
+            .get("project")
+            .is_some_and(|p| p.get("env").is_some()),
+        "deleting the repo-selected Env clears project.env: {}",
+        repo_config(&workdir)
+    );
+}
+
+fn repo_config(workdir: &std::path::Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(workdir.join("opencoder.json")).unwrap()).unwrap()
 }
 
 #[test]
@@ -97,6 +99,7 @@ fn save_target_views_follow_model_and_config_scope_routes() {
     std::fs::write(workdir.join("opencoder.json"), "{}\n").unwrap();
     let _isolation = opencoder_core::scoped_config_home(home.clone());
     create_config_env("alpha").unwrap();
+    // Marker-only selection: the repo config carries no `project.env`.
     activate_config_env("alpha").unwrap();
 
     let model = ModeSelection::new(
@@ -167,9 +170,12 @@ fn invalid_env_preflight_keeps_previous_active_env_and_shows_error() {
         .as_deref()
         .is_some_and(|error| error.contains("broken")));
     assert_eq!(
-        config_env_status().unwrap().active.as_deref(),
-        Some("stable")
+        config_env_status_for(&workdir).unwrap().active.as_deref(),
+        Some("stable"),
+        "a rejected Env restores the previous repo selection"
     );
+    assert_eq!(menu.repo_env.as_deref(), Some("stable"));
+    assert_eq!(menu.effective_env.as_deref(), Some("stable"));
 }
 
 #[test]

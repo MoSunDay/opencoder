@@ -1,7 +1,8 @@
 //! Subtask integration helpers for the main event loop.
 //!
 //! Extracted from `app.rs` to keep that file under the 800-line iteration
-//! cap (the `app_notepad` pattern): fullscreen `/subtasks` key routing, the
+//! cap (the `app_notepad` pattern): the startup hub (capability catalog
+//! warm-up + local poller resume), fullscreen `/subtasks` key routing, the
 //! shared append-to-parent action (Ctrl+Enter and the detail view), and the
 //! per-tick subtask pollers (watcher deliveries, one-shot dispatch
 //! completion, capability catalog, detail refresh/cancel).
@@ -22,6 +23,25 @@ use crate::worker::UiEvent;
 
 /// Fallback terminal height when app.rs cannot probe the terminal size.
 pub(crate) const FALLBACK_TERM_H: u16 = 24;
+
+/// Startup subtask hub: fresh state with the `@capability` catalog warmed
+/// (idle no-op when remote is off) and the local pollers resumed. Remote
+/// sessions have no local registry, so they skip the poller spawn.
+pub(crate) async fn startup(
+    config: &Config,
+    store: &Arc<dyn Store>,
+    session_id: &str,
+    remote: bool,
+) -> SubtaskUi {
+    let mut subtask_ui = SubtaskUi::new();
+    subtask_ui.refresh_caps(config);
+    if !remote {
+        subtask_ui
+            .maybe_spawn_watcher(config, store, session_id)
+            .await;
+    }
+    subtask_ui
+}
 
 /// Route one key while the fullscreen `/subtasks` view is open. Returns
 /// `true` when the key was consumed (app.rs sets dirty + continues). `Esc`

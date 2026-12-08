@@ -9,13 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::{anyhow, Result};
 use serde_json::Value;
 use tokio::sync::{oneshot, watch};
 
 use super::protocol::{
     ClientInfo, InitializeParams, InitializeResult, JsonRpcBase, JsonRpcRequest, JsonRpcResponse,
-    PROTOCOL_VERSION, ToolCallResult, ToolsListResult,
+    ToolCallResult, ToolsListResult, PROTOCOL_VERSION,
 };
 use super::transport::McpTransport;
 

@@ -450,9 +450,12 @@ fn save_persists_patch_and_roundtrips() {
         "compaction": { "context_threshold": 100000 }
     });
     let written = Config::save(dir.path(), &patch).unwrap();
-    assert!(
-        written.ends_with("opencoder.json"),
-        "must save to project-local opencoder.json"
+    // Auto is repo-scoped: without an existing project file it creates
+    // `<repo>/.opencoder/config.json` (the workdir is its own repo root here).
+    assert_eq!(
+        written,
+        dir.path().join(".opencoder").join("config.json"),
+        "must save to the repo-scoped config file, never the global one"
     );
 
     let cfg = Config::load(dir.path()).unwrap();
@@ -521,7 +524,7 @@ fn save_refuses_malformed_model_value() {
     );
     // No file should have been written for the rejected value.
     assert!(
-        !dir.path().join("opencoder.json").exists(),
+        !dir.path().join(".opencoder").exists() && !dir.path().join("opencoder.json").exists(),
         "rejected model must not produce a config file"
     );
 
@@ -551,7 +554,7 @@ fn save_refuses_empty_model_value() {
     );
     // Refused before any write: no config file materialised.
     assert!(
-        !dir.path().join("opencoder.json").exists(),
+        !dir.path().join(".opencoder").exists() && !dir.path().join("opencoder.json").exists(),
         "rejected empty model must not produce a config file"
     );
 }

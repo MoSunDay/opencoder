@@ -7,14 +7,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use opencoder_core::{ToolArc, resolve_agent};
+use opencoder_core::{resolve_agent, ToolArc};
 use opencoder_llm::ChatStream;
-use opencoder_session::{SessionEvent, SessionState, run_with_registry};
+use opencoder_session::{run_with_registry, SessionEvent, SessionState};
 use opencoder_store::{Store, SubagentStatus};
 use tokio_util::sync::CancellationToken;
 
 use super::background::config;
-use super::burst::{Burst, child_result};
+use super::burst::{child_result, Burst};
 
 /// Upper bound for one run; a wedged delivery path fails fast instead of
 /// hanging the suite.

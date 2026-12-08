@@ -26,7 +26,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/fork", "从已有会话复制上下文创建新任务 (fork picker)"),
     ("/model", "切换供应商 / 模型 (provider picker)"),
     ("/envs", "管理本地配置 Env（创建 / 切换 / 停用 / 删除）"),
-    ("/env", "管理或切换本地配置 Env"),
+    ("/env", "管理或切换本地配置 Env（默认 repo 级选择；global 子命令操作全局 marker）"),
     ("/mcp", "管理 MCP server 列表 (enable/disable/增删改)"),
     ("/cli", "管理 CLI 注册内容及注入范围 (parent/subagents/all)"),
     (
@@ -65,12 +65,18 @@ pub const COMMANDS: &[(&str, &str)] = &[
 ];
 
 /// Local Env operation requested by a typed slash command.
+///
+/// `Activate` / `Deactivate` edit the repo-level selection (`project.env`,
+/// which wins over the global marker); `ActivateGlobal` / `DeactivateGlobal`
+/// edit the user-global `active_env` marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EnvCommand {
     Show,
     Activate(String),
+    ActivateGlobal(String),
     Create(String),
     Deactivate,
+    DeactivateGlobal,
     Delete(String),
     Invalid(String),
 }
@@ -261,24 +267,41 @@ pub fn parse(input: &str) -> Option<SlashAction> {
 }
 
 fn parse_env(arguments: Vec<&str>) -> EnvCommand {
-    const USAGE: &str =
-        "usage: /env [name] | /env use <name> | /env create <name> | /env delete <name> | /env off";
+    const USAGE: &str = "usage: /env [name] | /env use <name> | /env off | /env global <name> | /env global off | /env create <name> | /env delete <name>";
     match arguments.as_slice() {
         [] | ["list"] => EnvCommand::Show,
         ["off" | "none" | "deactivate"] => EnvCommand::Deactivate,
-        [name]
-            if !matches!(
-                *name,
-                "use" | "activate" | "create" | "new" | "delete" | "remove" | "rm"
-            ) =>
-        {
-            EnvCommand::Activate((*name).to_string())
-        }
+        [name] if !is_env_subcommand(name) => EnvCommand::Activate((*name).to_string()),
         ["use" | "activate", name] => EnvCommand::Activate((*name).to_string()),
+        ["global", name] if !is_env_subcommand(name) => {
+            EnvCommand::ActivateGlobal((*name).to_string())
+        }
+        ["global", "use" | "activate", name] => EnvCommand::ActivateGlobal((*name).to_string()),
+        ["global", "off" | "none" | "deactivate"] => EnvCommand::DeactivateGlobal,
         ["create" | "new", name] => EnvCommand::Create((*name).to_string()),
         ["delete" | "remove" | "rm", name] => EnvCommand::Delete((*name).to_string()),
         _ => EnvCommand::Invalid(USAGE.to_string()),
     }
+}
+
+/// Sub-command words never double as an Env name in the single-operand
+/// forms (`/env <name>`, `/env global <name>`); they are usage errors there.
+fn is_env_subcommand(word: &str) -> bool {
+    matches!(
+        word,
+        "list"
+            | "use"
+            | "activate"
+            | "create"
+            | "new"
+            | "delete"
+            | "remove"
+            | "rm"
+            | "off"
+            | "none"
+            | "deactivate"
+            | "global"
+    )
 }
 
 fn dispatch(name: &str) -> Option<SlashAction> {

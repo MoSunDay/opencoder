@@ -9,14 +9,14 @@ use std::sync::Arc;
 
 use opencoder_core::{ContentBlock, Message, Role};
 use opencoder_llm::estimate_messages_for_display;
-use opencoder_session::SessionEvent;
-use opencoder_store::{Store, SubagentStatus, SubagentTaskRecord};
+use opencoder_store::{SessionMeta, Store, SubagentTaskRecord};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use super::subagent_blocks::{build_subagent_blocks, push_subagent_block};
 use crate::chat::{
-    coalesce_steps, short, single_step_group, subagent_summary_preview, summarize,
-    tool_output_lines, ChatBlock, ChatView, Step, ToolCall,
+    coalesce_steps, single_step_group, summarize, tool_output_lines, ChatBlock, ChatView, Step,
+    ToolCall,
 };
 use crate::terminal_text::{sanitize_multiline, sanitize_single_line};
 use crate::theme;
@@ -331,6 +331,15 @@ pub(super) fn replay_one(
     }
 }
 
+/// Store reads a replay would otherwise repeat: the session row (handoff
+/// card) and the subagent records (cards). `None` performs the original
+/// read, so a caller that holds nothing keeps the exact old behaviour.
+#[derive(Default)]
+struct ReplayReads {
+    meta: Option<SessionMeta>,
+    tasks: Option<Vec<SubagentTaskRecord>>,
+}
+
 /// Build a fresh `ChatView` for a resumed session by replaying stored messages
 /// and reconstructing subagent blocks from persisted `subagent_tasks` records.
 pub async fn replay_into_chat(
@@ -347,8 +356,69 @@ pub async fn replay_into_chat(
         session_id,
         preserve_tokens_total,
         None,
+        ReplayReads::default(),
     )
     .await
+}
+
+/// [`replay_into_chat`] against store reads the caller already made (the
+/// session row for the handoff card, the subagent records for the cards), so
+/// a `/task` switch pays for each row once. The rebuilt view is identical.
+pub async fn replay_into_chat_with(
+    agent_name: &str,
+    messages: &[Message],
+    store: &Arc<dyn Store>,
+    session_id: &str,
+    preserve_tokens_total: u64,
+    meta: Option<SessionMeta>,
+    tasks: Vec<SubagentTaskRecord>,
+) -> ChatView {
+    replay_into_chat_inner(
+        agent_name,
+        messages,
+        store,
+        session_id,
+        preserve_tokens_total,
+        None,
+        ReplayReads {
+            meta,
+            tasks: Some(tasks),
+        },
+    )
+    .await
+}
+
+/// Every card one replay pushes, in push order: a compacting rebuild leads
+/// with the records the fold detached (parent message gone, then parent-less)
+/// above the Compaction block; otherwise each card follows its parent
+/// assistant message and parent-less cards append at the end. The concurrent
+/// card build and the push loops share this order, so the transcript shape
+/// cannot drift from the serial path.
+fn card_order(
+    compacting: bool,
+    messages: &[Message],
+    tasks_by_parent: &HashMap<&str, Vec<SubagentTaskRecord>>,
+    missing_tasks: &[SubagentTaskRecord],
+    orphan_tasks: &[SubagentTaskRecord],
+) -> Vec<SubagentTaskRecord> {
+    let interleaved = || {
+        messages
+            .iter()
+            .filter(|msg| msg.role == Role::Assistant)
+            .filter_map(|msg| tasks_by_parent.get(msg.id.as_str()))
+            .flatten()
+            .cloned()
+    };
+    if compacting {
+        missing_tasks
+            .iter()
+            .cloned()
+            .chain(orphan_tasks.iter().cloned())
+            .chain(interleaved())
+            .collect()
+    } else {
+        interleaved().chain(orphan_tasks.iter().cloned()).collect()
+    }
 }
 
 /// Replay with the in-flight turn's verbatim echo. A compacted rebuild keeps
@@ -365,6 +435,7 @@ async fn replay_into_chat_inner(
     session_id: &str,
     preserve_tokens_total: u64,
     deferred_echo: Option<&str>,
+    reads: ReplayReads,
 ) -> ChatView {
     let mut chat = ChatView {
         agent: sanitize_single_line(agent_name).into_owned(),
@@ -376,7 +447,11 @@ async fn replay_into_chat_inner(
     // and a last-say seed marker is stripped to its preserved text so the raw
     // marker never reaches the UI (the preserved reply renders like a plan
     // card: read-only context carried across the clear).
-    if let Ok(Some(meta)) = store.get_session(session_id).await {
+    let meta = match reads.meta {
+        Some(meta) => Some(meta),
+        None => store.get_session(session_id).await.ok().flatten(),
+    };
+    if let Some(meta) = meta {
         if let Some(plan) = meta
             .handoff_plan
             .as_deref()
@@ -400,10 +475,13 @@ async fn replay_into_chat_inner(
         }
     }
 
-    let tasks = store
-        .list_subagent_tasks(session_id)
-        .await
-        .unwrap_or_default();
+    let tasks = match reads.tasks {
+        Some(tasks) => tasks,
+        None => store
+            .list_subagent_tasks(session_id)
+            .await
+            .unwrap_or_default(),
+    };
     // Hoisted above the partition: `compacting` decides what a record the
     // transcript cannot hang anything on becomes (see the pre-loop push).
     let compacting = has_compaction_summary(messages);
@@ -452,16 +530,34 @@ async fn replay_into_chat_inner(
             (text.trim() == echo.trim()).then_some(idx)
         });
 
+    // Build every card once, concurrently, in the exact order the loops below
+    // push them (see `card_order`): the batch replaces the per-card serial
+    // `events_after` round-trips that made a many-child replay N+1. The
+    // iterator is consumed straight down, so `push_subagent_block` still does
+    // the token accounting in transcript order — nothing is double-counted.
+    let mut cards = build_subagent_blocks(
+        card_order(
+            compacting,
+            messages,
+            &tasks_by_parent,
+            &missing_tasks,
+            &orphan_tasks,
+        ),
+        store,
+    )
+    .await
+    .into_iter();
+
     // Compacting rebuild: records whose spawning message was folded away (and
     // parent-less records) are re-pushed BEFORE the message loop, so they sit
     // ABOVE the Compaction block the loop pushes at the summary's position —
     // the same order the live finalize shows (`[detached records, Compaction,
-    // retained tail, continued run]`). `push_subagent_block` keeps the token
-    // accounting, so nothing is double-counted.
+    // retained tail, continued run]`).
     if compacting {
-        for task in missing_tasks.iter().chain(orphan_tasks.iter()) {
-            let block = build_subagent_block(task, store).await;
-            push_subagent_block(&mut chat, block);
+        for _ in missing_tasks.iter().chain(orphan_tasks.iter()) {
+            if let Some(block) = cards.next() {
+                push_subagent_block(&mut chat, block);
+            }
         }
     }
 
@@ -477,9 +573,10 @@ async fn replay_into_chat_inner(
         // Interleave child blocks under their parent assistant message.
         if msg.role == Role::Assistant {
             if let Some(task_list) = tasks_by_parent.remove(msg.id.as_str()) {
-                for task in task_list {
-                    let block = build_subagent_block(&task, store).await;
-                    push_subagent_block(&mut chat, block);
+                for _ in task_list {
+                    if let Some(block) = cards.next() {
+                        push_subagent_block(&mut chat, block);
+                    }
                 }
             }
         }
@@ -490,9 +587,10 @@ async fn replay_into_chat_inner(
     // clear-context is a fresh start, not a compaction of the same story.
     // A compacting rebuild already pushed both groups above the fold.
     if !compacting {
-        for task in orphan_tasks {
-            let block = build_subagent_block(&task, store).await;
-            push_subagent_block(&mut chat, block);
+        for _ in &orphan_tasks {
+            if let Some(block) = cards.next() {
+                push_subagent_block(&mut chat, block);
+            }
         }
     }
 
@@ -533,21 +631,12 @@ async fn replay_into_chat_inner(
     chat
 }
 
-/// Push a reconstructed subagent block, folding the child's lifetime token
-/// spend into the parent's `[tok cost]` — mirrors the live path where
-/// `SubagentChild(LlmUsage)` events accumulate into the parent view.
-fn push_subagent_block(chat: &mut ChatView, block: ChatBlock) {
-    if let ChatBlock::Subagent { view, .. } = &block {
-        chat.tokens_total = chat.tokens_total.saturating_add(view.tokens_total);
-    }
-    chat.blocks.push(block);
-}
-
 /// Rebuild the chat view after a mid-run `TranscriptReset` (compaction /
 /// clear-context), carrying over cross-reset UI state: saved annotation,
 /// submitted flag, first prompt, the session-lifetime token accumulation
 /// (floored via `preserve_tokens_total`) and the sticky disclosure choices
-/// (`carry::carry_view_state`).
+/// (`carry::carry_view_state`). Mid-run the caller holds no prefetched rows,
+/// so the rebuild performs the store reads itself.
 pub async fn rebuild_after_reset(
     chat: &mut ChatView,
     msgs: &[Message],
@@ -568,6 +657,7 @@ pub async fn rebuild_after_reset(
         session_id,
         saved_tokens_total,
         saved_turn_echo.as_deref(),
+        ReplayReads::default(),
     )
     .await;
     super::carry::carry_view_state(chat, &mut rebuilt);
@@ -586,115 +676,6 @@ pub async fn rebuild_after_reset(
     // one rule shared with resume and `/task` switch — and survives the
     // `carry_view_state` swap above (it copies only the user's disclosure
     // choices).
-}
-
-/// Reconstruct a `ChatBlock::Subagent` from a persisted `SubagentTaskRecord`,
-/// including rebuilding the child `ChatView` from stored events.
-pub(super) async fn build_subagent_block(
-    task: &SubagentTaskRecord,
-    store: &Arc<dyn Store>,
-) -> ChatBlock {
-    let (done, ok, cancelled, summary) = match task.status {
-        SubagentStatus::Completed => (
-            true,
-            task.ok.unwrap_or(true),
-            false,
-            task.result.clone().unwrap_or_default(),
-        ),
-        SubagentStatus::Failed => (true, false, false, task.result.clone().unwrap_or_default()),
-        SubagentStatus::Cancelled => (true, false, true, "(cancelled)".to_string()),
-        SubagentStatus::Running | SubagentStatus::Unknown => {
-            // Interrupted during resume — display as done/failed with a marker.
-            (true, false, false, "(interrupted)".to_string())
-        }
-    };
-
-    let mut view = reconstruct_child_view(&task.child_session_id, &task.agent, store).await;
-    // The persisted event log may end mid-stream (crash / kill between
-    // flushes): the child never emitted its round-terminal frames, and
-    // unlike the live path — whose `mark_subagent_done` finalizes the child
-    // view — a rebuilt view has no turn end to repair it. Finalize once
-    // here so a truncated log never resurrects an open Say whose body
-    // renders raw markdown.
-    view.finalize_assistant();
-
-    ChatBlock::Subagent {
-        id: task.task_id.clone(),
-        child_session_id: task.child_session_id.clone(),
-        kind: sanitize_single_line(&task.agent).into_owned(),
-        prompt: short(&task.prompt, 90),
-        view,
-        done,
-        ok,
-        cancelled,
-        summary: subagent_summary_preview(&summary),
-        started_at_ms: task.started_at,
-        elapsed_ms: task
-            .completed_at
-            .map(|c| ((c - task.started_at).max(0)) as u64),
-    }
-}
-
-/// Rebuild a child `ChatView` from persisted events (primary) or messages
-/// (fallback) under the child session id.
-pub(super) async fn reconstruct_child_view(
-    child_session_id: &str,
-    agent_name: &str,
-    store: &Arc<dyn Store>,
-) -> ChatView {
-    // Primary: replay persisted events.
-    let events = store
-        .events_after(child_session_id, 0)
-        .await
-        .unwrap_or_default();
-    if !events.is_empty() {
-        let mut view = ChatView {
-            agent: sanitize_single_line(agent_name).into_owned(),
-            ..Default::default()
-        };
-        for rec in &events {
-            if let Some(ev) = deserialize_event(&rec.payload) {
-                view.apply(&ev);
-            }
-        }
-        // `apply` already accumulates the ctx estimate on discrete events
-        // (tool start/end, queue/steer consumed, compaction, ...), so the
-        // meter comes for free. Deliberately NO second full `load_messages`
-        // scan per child: it doubled the query cost of every transcript
-        // rebuild, and only the crash-lost tail of the event log could ever
-        // be missed — a minor under-report, not a correctness bug.
-        return view;
-    }
-
-    // Fallback: replay messages.
-    tracing::debug!(
-        child_session_id,
-        "no persisted events for subagent child, falling back to messages"
-    );
-    let messages = store
-        .load_messages(child_session_id)
-        .await
-        .unwrap_or_default();
-    if messages.is_empty() {
-        tracing::debug!(
-            child_session_id,
-            "no events or messages for subagent child session"
-        );
-    }
-    replay_messages(agent_name, &messages)
-}
-
-/// Deserialize a `SessionEvent` from a stored event payload.
-/// Child events are double-encoded: `Value::String(json_string)`.
-pub(super) fn deserialize_event(payload: &serde_json::Value) -> Option<SessionEvent> {
-    match payload {
-        serde_json::Value::String(s) => serde_json::from_str::<SessionEvent>(s)
-            .map_err(|e| tracing::warn!(error = %e, "failed to deserialize string event payload"))
-            .ok(),
-        other => serde_json::from_value::<SessionEvent>(other.clone())
-            .map_err(|e| tracing::warn!(error = %e, "failed to deserialize json event payload"))
-            .ok(),
-    }
 }
 
 /// Overall wall-clock budget for one prefetch batch. Partial success is

@@ -21,8 +21,8 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::HOME_TEST_LOCK;
 use super::config_busy_gate_tests::{config, markers, notice_texts, press};
+use super::HOME_TEST_LOCK;
 use crate::app::app_loop::*;
 use crate::chat::ChatView;
 use crate::model_menu::{ModeConfigForm, ModeField, ModeMenuKind, ModeSelection, ModelMenu};
@@ -269,8 +269,8 @@ async fn config_generation_save_while_running_with_full_channel_still_applies_at
 
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
-async fn config_generation_save_while_running_with_closed_channel_still_applies_at_the_next_request()
- {
+async fn config_generation_save_while_running_with_closed_channel_still_applies_at_the_next_request(
+) {
     run_blocked_queue(Blocked::Closed, "channel closed").await;
 }
 

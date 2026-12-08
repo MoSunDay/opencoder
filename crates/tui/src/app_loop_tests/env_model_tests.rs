@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use super::{HOME_TEST_LOCK, auto_ack_commands};
+use super::{auto_ack_commands, HOME_TEST_LOCK};
 use crate::app::app_loop::*;
 use crate::chat::ChatView;
 use crate::command::EnvCommand;
 use crate::model_menu::{EnvMenu, ModeField, ModeMenuKind, ModeSelection, ModelMenu, ProviderList};
 use crate::worker::UiCmd;
-use opencoder_core::{Config, ConfigMode, activate_config_env, create_config_env};
+use opencoder_core::{activate_config_env, create_config_env, Config, ConfigMode};
 use opencoder_llm::{ChatStream, MockChatClient};
 use opencoder_store::SessionModelOverrides;
 

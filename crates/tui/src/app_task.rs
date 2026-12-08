@@ -4,25 +4,26 @@
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use anyhow::{Context, Result};
-use opencoder_core::{Config, resolve_agent};
+use opencoder_core::{resolve_agent, Config};
 use opencoder_llm::ChatStream;
 use opencoder_session::{SessionState, SharedCancel};
-use opencoder_store::{Delivery, Store, SubagentStatus};
+use opencoder_store::{Delivery, Store, SubagentStatus, SubagentTaskRecord};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::TuiOpts;
 use crate::app_helpers::sys_tokens_for;
 use crate::chat::ChatView;
 use crate::task::TaskPicker;
 use crate::theme;
 use crate::worker::{
-    ChildRuntimeHandles, ClearAllGate, UiCmd, UiEvent, gate_clear_all, rebind_session, spawn_task,
+    gate_clear_all, rebind_session, spawn_task, ChildRuntimeHandles, ClearAllGate, UiCmd, UiEvent,
 };
+use crate::TuiOpts;
 
 /// Runtime and display state produced by a fully prepared task switch.
 ///
@@ -37,6 +38,10 @@ pub(crate) struct TaskSwitchState {
     pub model: String,
     pub compaction_threshold: u64,
     pub context_limit: u64,
+    /// The switched-to session's subtask registry, read once with its other
+    /// rows. The caller hands it to `maybe_spawn_watcher_with_registry` so
+    /// the post-switch re-arm costs no extra `harness_runtime` round-trip.
+    pub registry: Vec<opencoder_core::harness::SubtaskRef>,
     /// Join handle of the freshly spawned worker. The caller installs it as
     /// the live worker so `finish` joins the RIGHT task at exit: the handle
     /// from startup is already finished after a switch, so awaiting it let
@@ -53,6 +58,7 @@ fn task_switch_state(session: &SessionState) -> TaskSwitchState {
         model: session.effective_model(),
         compaction_threshold: session.config.compaction.context_threshold,
         context_limit: session.effective_context_limit(),
+        registry: Vec::new(),
         // Placeholder until the worker is spawned below; every success path
         // overwrites it before `switch_state` is returned.
         worker: tokio::spawn(async {}),
@@ -146,7 +152,8 @@ pub(crate) async fn switch_session(
     // session — sidecar history never crosses sessions.
     sidecar_ask: &mut mpsc::Sender<crate::sidecar_ui::SidecarCmd>,
 ) -> Result<TaskSwitchState> {
-    let (new_session, pending_replay) = match &pick {
+    let started = Instant::now();
+    let (mut new_session, pending_replay, target_reads) = match &pick {
         crate::task::TaskPick::Remote(remote) => (
             crate::remote::create(
                 remote.clone(),
@@ -157,6 +164,7 @@ pub(crate) async fn switch_session(
             )
             .await?,
             0,
+            SwitchPrefetch::default(),
         ),
         crate::task::TaskPick::New => {
             let new_session_id = opencoder_session::runner::new_id();
@@ -184,7 +192,7 @@ pub(crate) async fn switch_session(
             // layer's lazy creation). An untouched task therefore never
             // appears in /task, and a model request is always preceded by
             // the row it belongs to.
-            (sess, 0)
+            (sess, 0, SwitchPrefetch::default())
         }
         crate::task::TaskPick::Resume(id) => {
             let new_config = Config::load(workdir).unwrap_or_else(|_| config.clone());
@@ -192,7 +200,8 @@ pub(crate) async fn switch_session(
             // serially block the UI for minutes (per-child replay timeout is
             // minutes-scale). `replay_cancelled_tasks` on the next user turn
             // owns that work instead.
-            load_session_for_switch(store, id, new_config, client, workdir).await?
+            let loaded = load_session_for_switch(store, id, new_config, client, workdir).await?;
+            (loaded.session, loaded.pending, loaded.reads)
         }
         crate::task::TaskPick::Fork(id) => {
             // Clone the selected session (meta + messages) into a fresh id,
@@ -207,10 +216,13 @@ pub(crate) async fn switch_session(
             );
             let new_id = opencoder_session::fork::fork_session(store.as_ref(), id).await?;
             let new_config = Config::load(workdir).unwrap_or_else(|_| config.clone());
-            load_session_for_switch(store, &new_id, new_config, client, workdir).await?
+            let loaded =
+                load_session_for_switch(store, &new_id, new_config, client, workdir).await?;
+            (loaded.session, loaded.pending, loaded.reads)
         }
     };
-    let (mut new_session, pending_replay) = (new_session, pending_replay);
+    let load_ms = elapsed_ms(started);
+    let client_started = Instant::now();
     if new_session.harness.remote.is_none() {
         // Resume first to learn the durable model, then construct the client
         // from the restored active mode's effective config. An explicit
@@ -226,6 +238,7 @@ pub(crate) async fn switch_session(
         crate::app_helpers::reapply_session_model(&mut new_session, explicit_model).await?;
         new_session.client = new_client;
     }
+    let client_ms = elapsed_ms(client_started);
     let mut switch_state = task_switch_state(&new_session);
     if !chat.remote {
         cancel.cancel();
@@ -270,11 +283,13 @@ pub(crate) async fn switch_session(
     // Σ subtask registry tokens of the session being switched AWAY from
     // (`session_id` is still the old id here): the dormant-growth baseline
     // stored in its snapshot for the restore floor.
+    let away_registry_started = Instant::now();
     let subtask_seen = crate::subtask_registry::sum_tokens(
         &crate::remote::subtasks::load_registry(store, session_id)
             .await
             .unwrap_or_default(),
     );
+    let away_registry_ms = elapsed_ms(away_registry_started);
     // Save current session's UI state before switching.
     session_states.insert(
         session_id.clone(),
@@ -296,19 +311,19 @@ pub(crate) async fn switch_session(
     let restored = session_states.remove(&new_session_id);
     // Authoritative subtask registry of the session being switched TO: the
     // restore floor and the [sub x/x] badge recompute from it, never from a
-    // possibly-stale snapshot.
-    let subtask_registry = crate::remote::subtasks::load_registry(store, &new_session_id)
-        .await
-        .unwrap_or_default();
+    // possibly-stale snapshot. It is the `harness_runtime` row the switch
+    // already read (`SwitchPrefetch::registry`), so no second read here.
+    let subtask_registry = target_reads.registry;
     // Always rebuild the chat transcript from the
     // store on switch-back. A cached snapshot can
     // be stale -- background subagents may have
     // progressed or completed while the session
     // was dormant, so replaying from store
     // ensures the latest state is shown.
+    let replay_started = Instant::now();
     *chat = match &pick {
         crate::task::TaskPick::Resume(_) | crate::task::TaskPick::Fork(_) => {
-            crate::session_ui::replay_into_chat(
+            crate::session_ui::replay_into_chat_with(
                 &agent_name_for_tokens,
                 &resumed_messages,
                 store,
@@ -325,6 +340,8 @@ pub(crate) async fn switch_session(
                     ),
                     None => crate::subtask_registry::sum_tokens(&subtask_registry),
                 },
+                target_reads.meta,
+                target_reads.tasks,
             )
             .await
         }
@@ -333,6 +350,7 @@ pub(crate) async fn switch_session(
             ..Default::default()
         },
     };
+    let replay_ms = elapsed_ms(replay_started);
     chat.remote = remote.is_some();
     chat.shared_model = switch_state.shared_model.clone();
     chat.model_overrides = switch_state.model_overrides.clone();
@@ -347,6 +365,7 @@ pub(crate) async fn switch_session(
     chat.sidecar = None;
     // Restore UI interaction state from cache,
     // or initialise fresh for a new session.
+    let mut pending_ms = None;
     if let Some(st) = restored {
         *history = st.history;
         *scroll = st.scroll;
@@ -367,18 +386,16 @@ pub(crate) async fn switch_session(
         *follow = true;
         *queue_scroll = 0;
         *sys_tokens = sys_tokens_for(&agent_name_for_tokens, &workdir_for_tokens, None);
-        chat.steer_items = crate::queue_panel::pending_mirror(
-            store
-                .pending_inputs(&new_session_id, Delivery::Steer)
-                .await
-                .unwrap_or_default(),
+        // Two independent reads of the same table: issue them together (the
+        // store serves reads concurrently) and keep each one's own fallback.
+        let pending_started = Instant::now();
+        let (steer, queue) = tokio::join!(
+            store.pending_inputs(&new_session_id, Delivery::Steer),
+            store.pending_inputs(&new_session_id, Delivery::Queue),
         );
-        *queue_items = crate::queue_panel::pending_mirror(
-            store
-                .pending_inputs(&new_session_id, Delivery::Queue)
-                .await
-                .unwrap_or_default(),
-        );
+        pending_ms = Some(elapsed_ms(pending_started));
+        chat.steer_items = crate::queue_panel::pending_mirror(steer.unwrap_or_default());
+        *queue_items = crate::queue_panel::pending_mirror(queue.unwrap_or_default());
         *active_skill = None;
         *active_skill_body = None;
     }
@@ -387,6 +404,7 @@ pub(crate) async fn switch_session(
     // (and a first visit has no snapshot at all).
     chat.subtask_done = crate::subtask_registry::done_count(&subtask_registry);
     chat.subtask_total = subtask_registry.len() as u32;
+    switch_state.registry = subtask_registry;
     // Pending subagents exist: surface a hint marker instead of blocking on
     // eager replay.
     if let Some(text) = pending_replay_hint(pending_replay) {
@@ -427,7 +445,26 @@ pub(crate) async fn switch_session(
     if let Some(body) = &*active_skill_body {
         *skill_handle.lock().unwrap_or_else(|e| e.into_inner()) = Some(body.clone());
     }
+    // Only ids and counters: never a title, prompt or message content.
+    tracing::debug!(
+        target_session_id = %session_id,
+        load_ms,
+        client_ms,
+        away_registry_ms,
+        replay_ms,
+        pending_ms,
+        total_ms = elapsed_ms(started),
+        subagents = switch_state.registry.len(),
+        blocks = chat.blocks.len(),
+        "task switch timing"
+    );
     Ok(switch_state)
+}
+
+/// Milliseconds since `from`, saturating at `u64::MAX` for a clock that
+/// (impossibly) exceeds it — a timing field must never panic the switch.
+fn elapsed_ms(from: Instant) -> u64 {
+    u64::try_from(from.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// The `TaskOutcome::ClearAll { keep_session_id }` arm: wipe every task
@@ -490,37 +527,85 @@ pub(crate) async fn handle_clear_all(
     }
 }
 
+/// Store rows one `/task` switch (Resume/Fork) needs for the target session,
+/// read once and reused by every later step: the remote probe and resume
+/// consume them here, the transcript rebuild and the watcher re-arm consume
+/// them after the switch. A fresh or remote task carries no local rows and
+/// uses `Default`.
+#[derive(Default)]
+pub(crate) struct SwitchPrefetch {
+    pub meta: Option<opencoder_store::SessionMeta>,
+    /// `harness_runtime(id)`'s subtask registry: the `[sub x/x]` badge
+    /// recompute, the restore floor and the watcher re-arm all read it.
+    pub registry: Vec<opencoder_core::harness::SubtaskRef>,
+    pub tasks: Vec<SubagentTaskRecord>,
+}
+
+/// A fully loaded switch target: the resumed session, the pending-replay hint
+/// count and the rows the switch already read (see [`SwitchPrefetch`]).
+pub(crate) struct SwitchedSession {
+    pub session: SessionState,
+    pub pending: usize,
+    pub reads: SwitchPrefetch,
+}
+
 /// Pure-data load for a `/task` switch (Resume/Fork): rebuilds the target
-/// session via [`opencoder_session::resume::resume`] WITHOUT replaying
-/// pending subagents. Pending (Running/Cancelled) children stay untouched —
-/// the runner's `replay_cancelled_tasks` picks them up on the next user turn
-/// (cancellable, with spinner feedback), so the switch itself never blocks
-/// on serial LLM re-runs. Returns the loaded session plus the number of
-/// pending tasks for the post-switch hint marker.
+/// session via [`opencoder_session::resume::resume_with_prefetch`] WITHOUT
+/// replaying pending subagents. Pending (Running/Cancelled) children stay
+/// untouched — the runner's `replay_cancelled_tasks` picks them up on the
+/// next user turn (cancellable, with spinner feedback), so the switch itself
+/// never blocks on serial LLM re-runs.
 ///
-/// The remote probe runs BEFORE the local resume; its failure must carry the
-/// same switch + session context so the error chain names the path that failed.
+/// The target's session row, harness runtime and subagent records are read
+/// exactly once (the same reads used to be repeated by the remote probe, the
+/// resume, the transcript replay and the registry recompute). The remote
+/// probe runs BEFORE the local resume; its failure must carry the same
+/// switch + session context so the error chain names the path that failed.
 pub(crate) async fn load_session_for_switch(
     store: &Arc<dyn Store>,
     id: &str,
     config: Config,
     client: &Arc<dyn ChatStream>,
     workdir: &Path,
-) -> Result<(SessionState, usize)> {
-    if let Some(session) =
-        crate::remote::load(id, config.clone(), client.clone(), store.clone(), workdir)
-            .await
-            .with_context(|| format!("task switch remote load for session {id}"))?
+) -> Result<SwitchedSession> {
+    // One read of each row the switch needs, in the order the old path read
+    // them (runtime, then the session row) so an error chain is unchanged.
+    let runtime = store.harness_runtime(id).await?;
+    let meta = store.get_session(id).await?;
+    let registry = runtime
+        .as_ref()
+        .map(|runtime| runtime.subtasks.clone())
+        .unwrap_or_default();
+    if let Some(session) = crate::remote::load_with(
+        id,
+        runtime.clone(),
+        meta.clone(),
+        config.clone(),
+        client.clone(),
+        store.clone(),
+        workdir,
+    )
+    .await
+    .with_context(|| format!("task switch remote load for session {id}"))?
     {
-        return Ok((session, 0));
+        // A remote bookmark never runs local children, so its card list is
+        // empty by construction; the session row it did read still feeds the
+        // transcript rebuild.
+        return Ok(SwitchedSession {
+            session,
+            pending: 0,
+            reads: SwitchPrefetch {
+                meta,
+                registry,
+                tasks: Vec::new(),
+            },
+        });
     }
-    // `list_subagent_tasks` is indexed on (parent_session_id, seq); one
-    // cheap query both counts the hint and feeds nothing else — replay is
-    // deferred by design.
-    let pending = store
-        .list_subagent_tasks(id)
-        .await
-        .unwrap_or_default()
+    // `list_subagent_tasks` is indexed on (parent_session_id, seq); one read
+    // both counts the hint and feeds resume + the transcript replay — the
+    // replay itself is deferred by design.
+    let tasks = store.list_subagent_tasks(id).await.unwrap_or_default();
+    let pending = tasks
         .iter()
         .filter(|t| {
             matches!(
@@ -529,16 +614,29 @@ pub(crate) async fn load_session_for_switch(
             )
         })
         .count();
-    let session = opencoder_session::resume::resume(
+    let session = opencoder_session::resume::resume_with_prefetch(
         store.clone(),
         id,
         config,
         client.clone(),
         workdir.to_path_buf(),
+        opencoder_session::ResumePrefetch {
+            meta: meta.clone(),
+            harness_runtime: runtime,
+            subagent_tasks: Some(tasks.clone()),
+        },
     )
     .await
     .with_context(|| format!("task switch resume for session {id}"))?;
-    Ok((session, pending))
+    Ok(SwitchedSession {
+        session,
+        pending,
+        reads: SwitchPrefetch {
+            meta,
+            registry,
+            tasks,
+        },
+    })
 }
 
 /// Log a failed `/task` switch and build the user-visible flash text. Only

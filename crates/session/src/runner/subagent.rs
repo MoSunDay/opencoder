@@ -6,7 +6,7 @@ use opencoder_core::{Agent, Config};
 use opencoder_store::Store;
 use tokio_util::sync::CancellationToken;
 
-use super::bg::{TaskRef, truncate_result};
+use super::bg::{truncate_result, TaskRef};
 use super::*;
 use crate::SharedCancel;
 
@@ -657,8 +657,8 @@ mod launch_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
 
     /// Dropping a `FlushAbortOnDrop` that still holds its handle must abort
@@ -706,8 +706,8 @@ mod tests {
             .take()
             .expect("handle must be present after construction");
         drop(guard); // disarmed — must NOT abort
-        // Awaiting must succeed — if take() had failed and drop(guard) had
-        // aborted the task, this would panic with a JoinError.
+                     // Awaiting must succeed — if take() had failed and drop(guard) had
+                     // aborted the task, this would panic with a JoinError.
         taken.await.unwrap();
     }
 }

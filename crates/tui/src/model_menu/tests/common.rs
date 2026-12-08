@@ -89,6 +89,31 @@ pub(crate) fn lock_home(home: &std::path::Path) -> opencoder_core::ScopedConfigH
     opencoder_core::scoped_config_home(home.to_path_buf())
 }
 
+/// Run one typed `/env` command through the manager as its pending command
+/// (the first keystroke executes it).
+pub(crate) fn execute_env_command(
+    workdir: &std::path::Path,
+    command: crate::command::EnvCommand,
+) -> (
+    crate::model_menu::ModelOutcome,
+    Option<crate::model_menu::ModelMenu>,
+) {
+    crate::model_menu::env::handle_key(
+        crate::model_menu::EnvMenu::with_command(workdir, command),
+        crossterm::event::KeyEvent::new(KeyCode::Null, KeyModifiers::NONE),
+    )
+}
+
+/// Seed `<home>/.opencoder/envs/<name>/config.json` with `value`.
+pub(crate) fn write_env_config(home: &std::path::Path, name: &str, value: serde_json::Value) {
+    std::fs::create_dir_all(home.join(".opencoder/envs").join(name)).unwrap();
+    std::fs::write(
+        home.join(".opencoder/envs").join(name).join("config.json"),
+        value.to_string(),
+    )
+    .unwrap();
+}
+
 // ── mask_key ──────────────────────────────────────────────────────────────
 
 #[test]

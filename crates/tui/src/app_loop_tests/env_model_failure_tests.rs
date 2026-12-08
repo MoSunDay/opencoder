@@ -8,7 +8,7 @@ use crate::chat::{ChatBlock, ChatView};
 use crate::command::EnvCommand;
 use crate::model_menu::{EnvMenu, ModelMenu};
 use crate::worker::UiCmd;
-use opencoder_core::{Config, create_config_env};
+use opencoder_core::{create_config_env, Config};
 use opencoder_llm::{ChatStream, MockChatClient};
 use opencoder_store::SessionModelOverrides;
 
@@ -120,7 +120,7 @@ async fn assert_failed_activation(
     assert_eq!(ticker.period(), original_period);
     let text = marker_text(&chat);
     assert!(
-        text.contains("[/env] activated Env `alpha` failed"),
+        text.contains("[/env] activated Env `alpha` (repo) failed"),
         "{text}"
     );
     assert!(text.contains("runtime unchanged"), "{text}");

@@ -10,8 +10,8 @@ use tokio::sync::mpsc;
 
 use super::bg_tests::{delta, label};
 use super::{
-    CHANNEL_CAPACITY, ChannelSink, Incoming, SubagentSink, is_droppable,
-    synthesized_terminal_frame, terminal_summary,
+    is_droppable, synthesized_terminal_frame, terminal_summary, ChannelSink, Incoming,
+    SubagentSink, CHANNEL_CAPACITY,
 };
 use crate::SessionEvent;
 
@@ -149,11 +149,9 @@ async fn channel_sink_sheds_a_structural_event_when_full_without_panicking() {
     sink.emit(SessionEvent::Done);
     let frames = drain(&mut rx);
     assert_eq!(frames.len(), CHANNEL_CAPACITY);
-    assert!(
-        frames
-            .iter()
-            .all(|f| !matches!(f, Incoming::Event(SessionEvent::Done)))
-    );
+    assert!(frames
+        .iter()
+        .all(|f| !matches!(f, Incoming::Event(SessionEvent::Done))));
 }
 
 #[tokio::test]
@@ -263,14 +261,12 @@ fn missing_terminal_frame_is_synthesized_from_the_result_until_one_is_enqueued()
     // The child's own frame got through afterwards: nothing is duplicated,
     // whatever the result.
     sink.emit(terminal("call-1", false, "cancelled"));
-    assert!(
-        sink.missing_terminal_frame("call-1", &ToolOutput::err("cancelled"))
-            .is_none()
-    );
-    assert!(
-        sink.missing_terminal_frame("call-2", &ToolOutput::ok("child findings"))
-            .is_none()
-    );
+    assert!(sink
+        .missing_terminal_frame("call-1", &ToolOutput::err("cancelled"))
+        .is_none());
+    assert!(sink
+        .missing_terminal_frame("call-2", &ToolOutput::ok("child findings"))
+        .is_none());
 }
 
 #[test]

@@ -216,45 +216,59 @@ fn agent_defaults_empty_object_deserializes_to_act() {
 }
 
 // --- Bug 1: Config::save must not silently wipe a corrupt config file ---
-// HOME is isolated to the temp dir so `save_target` resolves entirely
-// within it — otherwise a real ~/.opencoder/config.json carrying editable
-// keys would shadow the temp file. Both cases share one test so there is a
-// single HOME override, and HOME is restored before any assertion can panic.
+// HOME is isolated to the temp dir so the save target resolves entirely within
+// it; otherwise a real ~/.opencoder/config.json carrying editable keys could
+// shadow the temp file. Auto routing is repo-scoped: a project file that does
+// not parse (corrupt or empty) is never chosen as the target; it is left
+// byte-for-byte untouched and the save lands in the fallback
+// `<repo>/.opencoder/config.json`. When that fallback itself is empty or
+// whitespace-only it reads as `{}` and takes the patch.
 #[test]
 fn save_handles_corrupt_and_empty_config_files() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("opencoder.json");
-    // Thread-local isolation (no process-env mutation): keeps `save_target`'s
-    // global candidates inside the tempdir so a real ~/.opencoder/config.json
-    // can't shadow it — without racing concurrent `dirs::data_local_dir()`
-    // reads under parallel test execution (the setenv/getenv UB flake).
+    let fallback = dir.path().join(".opencoder/config.json");
+    // Thread-local isolation (no process-env mutation): keeps the save
+    // target's global candidates inside the tempdir so a real
+    // ~/.opencoder/config.json can't be picked up, without racing concurrent
+    // `dirs::data_local_dir()` reads under parallel test execution (the
+    // setenv/getenv UB flake).
     let _home = scoped_config_home(dir.path().to_path_buf());
 
-    // Corrupt file: save must refuse and leave it untouched.
+    // Corrupt file: skipped by the target scan and left untouched; the global
+    // file is never written (Auto is repo-scoped).
     let corrupt = "{ this is :: not valid json";
     std::fs::write(&target, corrupt).unwrap();
     let corrupt_res = Config::save(dir.path(), &serde_json::json!({ "fps": 20 }));
     let corrupt_contents = std::fs::read_to_string(&target).unwrap();
+    let corrupt_written = corrupt_res.as_ref().ok().cloned();
+    std::fs::remove_file(&fallback).unwrap();
 
-    // Empty/whitespace file: treated as an empty object, patch applied.
+    // Empty/whitespace file at the fallback: treated as an empty object.
+    std::fs::create_dir_all(fallback.parent().unwrap()).unwrap();
     std::fs::write(&target, "   \n  ").unwrap();
+    std::fs::write(&fallback, "  \n").unwrap();
     let empty_res = Config::save(dir.path(), &serde_json::json!({ "fps": 20 }));
-    let empty_written: Option<serde_json::Value> = empty_res
-        .ok()
-        .and_then(|p| serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).ok());
 
     // `_home` restores the prior isolation state on drop (even on panic), so
     // no override leaks into the rest of the process.
 
-    assert!(
-        corrupt_res.is_err(),
-        "save should refuse a corrupt file, got {corrupt_res:?}"
+    assert_eq!(
+        corrupt_written,
+        Some(fallback.clone()),
+        "a corrupt project file is skipped: the save lands in the repo fallback"
     );
     assert_eq!(
         corrupt_contents, corrupt,
         "corrupt file must be left untouched"
     );
-    let written = empty_written.expect("save of an empty/whitespace file should succeed");
+    let empty_written = empty_res.expect("save of an empty/whitespace file should succeed");
+    assert_eq!(
+        empty_written, fallback,
+        "an empty project file is skipped too; the fallback is the target"
+    );
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&empty_written).unwrap()).unwrap();
     assert_eq!(written["fps"], serde_json::json!(20));
 }
 

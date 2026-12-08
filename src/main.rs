@@ -106,9 +106,9 @@ async fn run() -> Result<()> {
                 .await
             }
             Some(Command::Config { sub }) => {
-                opencoder_local::session_cmd::config_dispatch(&cli, sub).await
+                opencoder_local::config_cmd::config_dispatch(&cli, sub).await
             }
-            Some(Command::Models) => opencoder_local::session_cmd::models_dispatch(&cli).await,
+            Some(Command::Models) => opencoder_local::config_cmd::models_dispatch(&cli).await,
             Some(Command::Session { sub }) => {
                 opencoder_local::session_cmd::session_dispatch(sub, &cli).await
             }

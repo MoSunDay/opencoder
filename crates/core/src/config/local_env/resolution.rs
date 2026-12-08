@@ -1,15 +1,23 @@
-//! One-shot active-Env resolution shared by a complete config operation.
+//! One-shot Env resolution shared by a complete config operation.
+//!
+//! Resolution is repo-first: a `project.env` selection in the project config
+//! files wins over the global `~/.opencoder/active_env` marker and is strict
+//! (a missing or invalid Env is an error). Without a repo selection the
+//! marker-only view below applies with its lenient stale semantics.
 
-use crate::error::Result;
+use std::path::Path;
 
+use crate::error::{CoreError, Result};
+
+use super::super::repo::RepoEnvSelection;
 use super::ConfigEnvInfo;
 
-/// The marker state observed by one config load/save operation.
+/// The Env state observed by one config load/save operation.
 ///
 /// `Stale` is a readable marker that does not identify a real Env directory;
 /// callers retain their normal non-Env fallback. Only I/O failures are errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ConfigEnvResolution {
+pub enum ConfigEnvResolution {
     Active(ConfigEnvInfo),
     NoEnv,
     Stale,
@@ -51,6 +59,34 @@ pub(crate) fn resolve_active_config_env() -> Result<ConfigEnvResolution> {
     }
 }
 
+/// Strict repo-aware resolution: `project.env` in the project config files
+/// (`Off` -> no Env; a name -> that Env, which must exist and be valid) and
+/// otherwise the marker-only [`resolve_active_config_env`].
+pub fn resolve_config_env(workdir: &Path) -> Result<ConfigEnvResolution> {
+    use super::super::repo::repo_env_selection;
+    let name = match repo_env_selection(workdir)? {
+        RepoEnvSelection::Off => return Ok(ConfigEnvResolution::NoEnv),
+        RepoEnvSelection::Unset => return resolve_active_config_env(),
+        RepoEnvSelection::Name(name) => name,
+    };
+    super::validate_config_env_name(&name).map_err(|error| {
+        CoreError::Config(format!("repo config selects an invalid Env: {error}"))
+    })?;
+    let path = super::config_env_dir(&name)?;
+    if super::real_directory(&path) {
+        Ok(ConfigEnvResolution::Active(ConfigEnvInfo {
+            name,
+            path,
+            active: true,
+        }))
+    } else {
+        Err(CoreError::Config(format!(
+            "repo config selects Env `{name}` but it does not exist ({})",
+            path.display()
+        )))
+    }
+}
+
 /// Compatibility resolution for legacy helpers whose signatures cannot return
 /// marker errors. Strict Core operations never use this after preflight.
 pub(crate) fn active_config_env_resolution() -> ConfigEnvResolution {
@@ -67,15 +103,35 @@ pub(crate) fn active_config_env_resolution() -> ConfigEnvResolution {
     }
 }
 
+/// Lenient [`resolve_config_env`] for helpers whose signatures cannot return
+/// errors: a broken repo selection warns and resolves to no Env (fail closed),
+/// mirroring the unreadable-marker branch of [`active_config_env_resolution`].
+pub(crate) fn active_config_env_resolution_for(workdir: &Path) -> ConfigEnvResolution {
+    match resolve_config_env(workdir) {
+        Ok(ConfigEnvResolution::Stale) => {
+            tracing::warn!("ignoring stale active Env marker");
+            ConfigEnvResolution::Stale
+        }
+        Ok(resolution) => resolution,
+        Err(error) => {
+            tracing::warn!("ignoring invalid repo Env selection: {error}");
+            ConfigEnvResolution::NoEnv
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use serde_json::{json, Value};
 
-    use super::{resolve_active_config_env, ConfigEnvResolution};
+    use super::{
+        active_config_env_resolution_for, resolve_active_config_env, resolve_config_env,
+        ConfigEnvResolution,
+    };
     use crate::config::env::scoped_config_home;
-    use crate::config::local_env::{activate_config_env, create_config_env};
+    use crate::config::local_env::{activate_config_env, create_config_env, ConfigEnvInfo};
     use crate::config::{Config, ConfigSaveRoute};
 
     fn write_json(path: &Path, value: Value) {
@@ -180,5 +236,115 @@ mod tests {
         ] {
             assert!(!wrong_scope.exists(), "wrote {}", wrong_scope.display());
         }
+    }
+    #[test]
+    fn repo_selection_names_the_env_and_beats_the_global_marker() {
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let _guard = scoped_config_home(home.path().to_path_buf());
+        let marker_env = create_config_env("marker").unwrap();
+        let repo_env = create_config_env("repo").unwrap();
+        populate(&marker_env, "marker");
+        populate(&repo_env, "repo");
+        activate_config_env("marker").unwrap();
+        write_json(
+            &work.path().join("opencoder.json"),
+            json!({"project": {"env": "repo"}}),
+        );
+        match resolve_config_env(work.path()).unwrap() {
+            ConfigEnvResolution::Active(active) => {
+                assert_eq!(active.name, "repo");
+                assert_eq!(active.path, repo_env.path);
+            }
+            other => panic!("expected the repo Env, got {other:?}"),
+        }
+        // The marker-only view is unchanged by the repo selection.
+        assert_eq!(
+            resolve_active_config_env().unwrap(),
+            ConfigEnvResolution::Active(ConfigEnvInfo {
+                name: "marker".into(),
+                path: marker_env.path.clone(),
+                active: true,
+            })
+        );
+        assert_eq!(
+            Config::load(work.path()).unwrap().model,
+            "repo/repo-model",
+            "Config::load follows the repo selection"
+        );
+    }
+
+    #[test]
+    fn repo_off_hides_the_marker_and_unset_falls_back_to_it() {
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let _guard = scoped_config_home(home.path().to_path_buf());
+        let marker_env = create_config_env("marker").unwrap();
+        populate(&marker_env, "marker");
+        activate_config_env("marker").unwrap();
+        let legacy = work.path().join("opencoder.json");
+        let project = work.path().join(".opencoder/config.json");
+
+        assert_eq!(
+            Config::load(work.path()).unwrap().model,
+            "marker/marker-model"
+        );
+        write_json(&project, json!({"project": {"env": ""}}));
+        assert_eq!(
+            resolve_config_env(work.path()).unwrap(),
+            ConfigEnvResolution::NoEnv
+        );
+        write_json(&legacy, json!({"model": "plain/model"}));
+        assert_eq!(Config::load(work.path()).unwrap().model, "plain/model");
+
+        write_json(&project, json!({"project": {"env": null}}));
+        assert_eq!(
+            resolve_config_env(work.path()).unwrap(),
+            ConfigEnvResolution::NoEnv
+        );
+        write_json(&project, json!({"project": {}}));
+        assert_eq!(
+            resolve_config_env(work.path()).unwrap(),
+            ConfigEnvResolution::Active(ConfigEnvInfo {
+                name: "marker".into(),
+                path: marker_env.path.clone(),
+                active: true,
+            }),
+            "without project.env the marker applies again"
+        );
+    }
+
+    #[test]
+    fn missing_or_invalid_repo_env_is_an_error() {
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let _guard = scoped_config_home(home.path().to_path_buf());
+        let legacy = work.path().join("opencoder.json");
+        for (selection, fragment) in [
+            (json!("ghost"), "does not exist"),
+            (json!("bad name"), "invalid Env"),
+            (json!(7), "project.env"),
+        ] {
+            write_json(&legacy, json!({"project": {"env": selection}}));
+            let error = resolve_config_env(work.path()).unwrap_err().to_string();
+            assert!(error.contains(fragment), "{error}");
+            assert!(Config::load(work.path()).is_err(), "load must fail closed");
+            assert_eq!(
+                active_config_env_resolution_for(work.path()),
+                ConfigEnvResolution::NoEnv,
+                "the lenient wrapper falls back to no Env"
+            );
+        }
+    }
+
+    fn populate(env: &ConfigEnvInfo, label: &str) {
+        write_json(
+            &env.path.join("config.json"),
+            json!({"model": format!("{label}/{label}-model")}),
+        );
+        write_json(
+            &env.path.join("skills.json"),
+            json!({"initial-skill": {"enabled": true}}),
+        );
     }
 }

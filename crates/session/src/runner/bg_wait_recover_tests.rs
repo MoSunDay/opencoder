@@ -11,12 +11,10 @@ use std::time::Duration;
 use opencoder_store::{Store, SubagentStatus, SubagentTaskRecord};
 
 use super::super::bg::Incoming;
-use super::super::bg_recover::{
-    CANCELLED_PLACEHOLDER, done_from_row, is_terminal, recover_due,
-};
-use super::bg_wait_tests::{done, guards, plain_session, statuses};
+use super::super::bg_recover::{done_from_row, is_terminal, recover_due, CANCELLED_PLACEHOLDER};
 use super::super::test_fixtures::make_session;
-use super::{WaitOutcome, wait_with_grace};
+use super::bg_wait_tests::{done, guards, plain_session, statuses};
+use super::{wait_with_grace, WaitOutcome};
 use crate::SessionState;
 
 fn record(id: &str, name: Option<&str>) -> SubagentTaskRecord {
@@ -104,7 +102,10 @@ fn is_terminal_covers_completed_failed_and_cancelled_only() {
     assert!(is_terminal(&SubagentStatus::Failed));
     assert!(is_terminal(&SubagentStatus::Cancelled));
     assert!(!is_terminal(&SubagentStatus::Running));
-    assert!(!is_terminal(&SubagentStatus::Unknown), "unknown is in-flight");
+    assert!(
+        !is_terminal(&SubagentStatus::Unknown),
+        "unknown is in-flight"
+    );
 }
 
 /// `is_error` follows the STATUS, not the stored `ok` flag: a cancel/timeout
@@ -118,14 +119,23 @@ fn done_from_row_follows_status_not_the_ok_flag() {
     let d = done_from_row(&row, true);
     assert_eq!(d.call_id, "call-1");
     assert_eq!(d.name.as_deref(), Some("scout"));
-    assert!(d.persisted, "a stored result with readback keeps the pointer");
-    assert!(d.output.is_error, "Cancelled is an error regardless of `ok`");
+    assert!(
+        d.persisted,
+        "a stored result with readback keeps the pointer"
+    );
+    assert!(
+        d.output.is_error,
+        "Cancelled is an error regardless of `ok`"
+    );
     assert_eq!(d.output.content, "self-reported");
 
     row.status = SubagentStatus::Completed;
     row.ok = Some(false);
     let d = done_from_row(&row, true);
-    assert!(!d.output.is_error, "Completed is a result regardless of `ok`");
+    assert!(
+        !d.output.is_error,
+        "Completed is a result regardless of `ok`"
+    );
 
     row.status = SubagentStatus::Cancelled;
     row.result = None;
@@ -144,7 +154,9 @@ async fn recover_due_without_a_store_returns_none() {
     let session = plain_session();
     session.background.spawn_started("call-1");
     let mut seen = HashMap::new();
-    assert!(recover_due(&session, &mut seen, Duration::ZERO).await.is_none());
+    assert!(recover_due(&session, &mut seen, Duration::ZERO)
+        .await
+        .is_none());
 }
 
 /// A still-running row is never recovered, even past the grace window.
@@ -155,7 +167,9 @@ async fn recover_due_ignores_a_running_row() {
     session.background.begin_run();
     session.background.spawn_started("call-1");
     let mut seen = HashMap::new();
-    assert!(recover_due(&session, &mut seen, Duration::ZERO).await.is_none());
+    assert!(recover_due(&session, &mut seen, Duration::ZERO)
+        .await
+        .is_none());
     assert!(session.background.is_pending("call-1"), "still pending");
 }
 
@@ -199,7 +213,9 @@ async fn recover_due_skips_results_parked_in_the_stash() {
         .unwrap();
     session.background.begin_run();
     session.background.spawn_started("call-1");
-    session.background.stash_done(done("call-1", "parked text", false));
+    session
+        .background
+        .stash_done(done("call-1", "parked text", false));
     let mut seen = HashMap::new();
     assert!(
         recover_due(&session, &mut seen, Duration::ZERO)
@@ -260,8 +276,7 @@ async fn recover_due_returns_one_result_per_poll_in_launch_order() {
 #[tokio::test]
 async fn wait_recovers_a_terminal_row_and_injects_it() {
     let (mut session, store) = make_session("bg-recover-wait").await;
-    seed_task(&store, &session.id, "call-1", Some("scout"))
-        .await;
+    seed_task(&store, &session.id, "call-1", Some("scout")).await;
     store
         .complete_subagent_task(&session.id, "call-1", "row findings", true)
         .await
@@ -271,7 +286,11 @@ async fn wait_recovers_a_terminal_row_and_injects_it() {
     hub.spawn_started("call-1");
 
     let (out, events) = park(&mut session, &mut rx, Duration::ZERO).await;
-    assert_eq!(out, WaitOutcome::Proceed, "the recovered result is answered");
+    assert_eq!(
+        out,
+        WaitOutcome::Proceed,
+        "the recovered result is answered"
+    );
     assert!(!hub.has_pending(), "the id is retired by the injection");
     assert_eq!(session.messages.len(), 1, "exactly one notification");
     assert_eq!(session.messages[0].text(), "row findings");
@@ -282,11 +301,13 @@ async fn wait_recovers_a_terminal_row_and_injects_it() {
     );
     let sts = statuses(&events);
     assert!(
-        sts.iter().any(|s| s.starts_with("waiting for 1 background")),
+        sts.iter()
+            .any(|s| s.starts_with("waiting for 1 background")),
         "the wait parked before recovering: {sts:?}"
     );
     assert!(
-        sts.iter().any(|s| s.starts_with("background subagent ") && s.ends_with(" finished")),
+        sts.iter()
+            .any(|s| s.starts_with("background subagent ") && s.ends_with(" finished")),
         "the injection is announced: {sts:?}"
     );
 }

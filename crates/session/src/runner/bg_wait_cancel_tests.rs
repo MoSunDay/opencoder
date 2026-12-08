@@ -14,9 +14,9 @@ use super::super::bg::Incoming;
 use super::super::compact_step::TurnGuards;
 use super::super::steer::is_turn_cancelled;
 use super::bg_wait_tests::{done, guards, plain_session, statuses};
-use super::{WaitOutcome, settle_wait, wait};
-use crate::SharedCancel;
+use super::{settle_wait, wait, WaitOutcome};
 use crate::runner::SessionEvent;
+use crate::SharedCancel;
 
 #[tokio::test]
 async fn wait_on_parent_cancel_forwards_frames_but_never_injects_results() {

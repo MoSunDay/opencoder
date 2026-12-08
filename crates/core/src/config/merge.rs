@@ -94,22 +94,25 @@ pub(super) fn has_editable_key(root: &serde_json::Value) -> bool {
     false
 }
 
-/// Recursive JSON object merge: `patch` wins; nested objects are merged
-/// key-by-key rather than replaced wholesale, so editing `compaction.context_threshold`
-/// preserves a sibling `tail_turns`.
+/// Recursive JSON object merge: `patch` wins; nested objects are merged key-by-key
+/// (also under a parent the patch introduces, so `compaction.context_threshold` keeps a
+/// sibling `tail_turns`); a `null` member deletes its key instead of being stored.
 pub(super) fn merge_json(dst: &mut serde_json::Value, patch: &serde_json::Value) {
     use serde_json::Value;
     match (dst, patch) {
         (Value::Object(d), Value::Object(p)) => {
             for (k, pv) in p {
-                match (d.get_mut(k), pv) {
-                    (Some(Value::Object(_)), Value::Object(_)) => {
+                match pv {
+                    Value::Null => {
+                        d.remove(k);
+                    }
+                    Value::Object(_) => {
+                        if !d.get(k).is_some_and(Value::is_object) {
+                            d.insert(k.clone(), Value::Object(Default::default()));
+                        }
                         if let Some(child) = d.get_mut(k) {
                             merge_json(child, pv);
                         }
-                    }
-                    (_, Value::Null) => {
-                        d.remove(k);
                     }
                     _ => {
                         d.insert(k.clone(), pv.clone());

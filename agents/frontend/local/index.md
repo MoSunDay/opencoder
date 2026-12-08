@@ -20,6 +20,11 @@ Commit: 6c3491fd94ec48f28aa51058feb4dd7c9e3daf83
   经 `TursoStore::open_reader` 只读打开（不取维护租约、不建库；`export` 携带 orphan 输入且不修复；
   schema 过旧时报告记录的版本与补救办法），`delete/import` 是多写者 WAL 下的普通写者；
   `tests/session_reader_dispatch.rs`、`tests/session_reader_old_schema.rs`
+- [src/config_cmd.rs](../../../crates/local/src/config_cmd.rs) — `config` / `models` 子命令；`config set` 默认写 repo 作用域
+  （`Config::save`），`--global` 走 `Config::save_global`；`config env [name] [--global] [--clear]` 读写 repo `project.env`
+  或全局 marker，无参数打印 repo / global / effective 三行，repo 选择无效时先打印 global 行再 fail closed；`--clear` 第二行
+  `repo config -> <path>` 报告被清理（或本应承载选择）的 repo 配置文件，无选择时不写盘；IO 集中在同步
+  `config_env_apply`，输出文本可不依赖 `Cli` 单测（`config_cmd/tests.rs`、`tests/cli_parse.rs`）
 - [src/todos_cmd.rs](../../../crates/local/src/todos_cmd.rs) — todos 子命令；`list/show/events` 只读打开
   （同上），run/resume 等变更子命令走建库写者；`interrupt`
   （[src/todos_interrupt.rs](../../../crates/local/src/todos_interrupt.rs)）只读打开并走持久 intent

@@ -7,7 +7,7 @@ import { matchesColumn } from '../views/projectTable.jsx';
 const api = vi.hoisted(() => ({ apiGet: vi.fn() }));
 vi.mock('../../api.js', () => api);
 import { MdEditDrawer } from '../views/mdDrawer.jsx';
-import { PeopleSelect, peopleColumns } from './fields.jsx';
+import { PeopleSelect, PeopleSummary, peopleColumns } from './fields.jsx';
 
 beforeEach(() => {
   api.apiGet.mockReset().mockResolvedValue({ people: [{ name: 'alice' }, { name: 'bob' }] });
@@ -51,11 +51,14 @@ it('shows directory errors, retains the selected person and retries', async () =
   expect(screen.queryByText('directory unavailable')).toBeNull();
 });
 
-it('filters owner and any follower without counting or changing records', () => {
-  const [owner, followers] = peopleColumns();
+it('keeps only the owner column in tables while retaining followers in detail summaries', () => {
+  const columns = peopleColumns();
+  expect(columns.map((column) => column.key)).toEqual(['owner']);
+  const [owner] = columns;
   const record = { owner_user_name: 'alice', follower_user_names: ['alice', 'bob'] };
   expect(matchesColumn(owner, record, ['alice'])).toBe(true);
   expect(matchesColumn(owner, record, ['bob'])).toBe(false);
-  expect(matchesColumn(followers, record, ['bob'])).toBe(true);
-  expect(matchesColumn(followers, record, ['missing'])).toBe(false);
+  render(<PeopleSummary record={record} />);
+  expect(screen.getByText('负责人：alice')).toBeTruthy();
+  expect(screen.getByText('关注人：alice、bob')).toBeTruthy();
 });

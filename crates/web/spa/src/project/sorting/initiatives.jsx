@@ -32,7 +32,7 @@ export function ProjectInitiatives({ projectId, rows, refresh, onNotice, openIni
   }];
   return <div>
     <Typography.Paragraph type="secondary">{preview ? '正在保存子项顺序…' : canEdit ? '拖动左侧手柄调整子项顺序' : '子项按已保存的顺序展示'}</Typography.Paragraph>
-    <ProjectTable label="项目内子项表格" viewKey={`project:${projectId}:initiatives`} scroll={{ x: 1964 }}
+    <ProjectTable label="项目内子项表格" viewKey={`project:${projectId}:initiatives`} scroll={{ x: 1244 }}
       rows={preview || rows} columns={columns} pagination={false} rowSorting={{ disabled: !canEdit || !!preview, onMove: move }}
       onRowClick={(row) => openInitiative(row.id)} locale={{ emptyText: '这个项目还没有子项' }} />
   </div>;

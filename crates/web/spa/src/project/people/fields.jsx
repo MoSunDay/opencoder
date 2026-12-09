@@ -36,6 +36,5 @@ export function PeopleSummary({ record }) {
 export function peopleColumns() {
   return [
     { title: '负责人', key: 'owner', kind: 'enum', width: 150, searchValue: (row) => row.owner_user_name || '未指定', render: (_, row) => row.owner_user_name || '未指定' },
-    { title: '关注人', key: 'followers', kind: 'enum', width: 200, searchValue: (row) => row.follower_user_names || [], render: (_, row) => <Typography.Text ellipsis={{ tooltip: true }}>{row.follower_user_names?.join('、') || '暂无'}</Typography.Text> },
   ];
 }

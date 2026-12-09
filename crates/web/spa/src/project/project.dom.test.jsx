@@ -24,8 +24,15 @@ it('has three Overview table tabs and a global TODO table including unassigned w
   render(<ProjectPanel onNotice={vi.fn()} />);
   expect(await screen.findByText('项目甲')).toBeTruthy();
   expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['项目', '子项', 'TODO']);
+  const projectsTable = screen.getByLabelText('项目表格');
+  expect(within(projectsTable).getByRole('columnheader', { name: /^负责人/ })).toBeTruthy();
+  expect(within(projectsTable).queryByRole('columnheader', { name: /^关注人/ })).toBeNull();
+  expect(projectsTable.querySelector('colgroup col')?.style.width).toBe('440px');
   fireEvent.click(screen.getByRole('tab', { name: 'TODO' }));
   const table = await screen.findByLabelText('TODO 表格');
+  expect(within(table).getByRole('columnheader', { name: /^负责人/ })).toBeTruthy();
+  expect(within(table).queryByRole('columnheader', { name: /^关注人/ })).toBeNull();
+  expect(table.querySelectorAll('colgroup col')[2]?.style.width).toBe('280px');
   expect(within(table).getByText('子项任务')).toBeTruthy();
   expect(within(table).getByText('未归属任务')).toBeTruthy();
   expect(within(table).getByText('前端')).toBeTruthy();

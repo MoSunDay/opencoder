@@ -126,6 +126,15 @@ async function main() {
         else await page.locator('.fleet-content .ant-tabs').getByRole('tab', { name: tab, exact: true }).click();
         const table = tab === 'Tag' ? page.getByLabel('Tag 表格', { exact: true }) : page.getByRole('tabpanel', { name: tab, exact: true }).locator('.project-table');
         await table.waitFor();
+        if (tab !== 'Tag') {
+          // 关注人 stays in forms/detail drawers; project tables keep 负责人 only.
+          assert.equal(await table.getByRole('columnheader', { name: /^负责人/ }).count(), 1, `${tab} table must list 负责人 column`);
+          assert.equal(await table.getByRole('columnheader', { name: /^关注人/ }).count(), 0, `${tab} table must not list 关注人 column`);
+        }
+        if (tab === '项目' && width >= 1280) {
+          const titleWidth = await table.getByRole('columnheader', { name: /^项目/ }).evaluate((el) => el.getBoundingClientRect().width);
+          assert(titleWidth >= 430, `项目 column width ${titleWidth} at ${width}px must be widened`);
+        }
         if (tab === '项目' || tab === '子项') {
           // 现状 moved out of the tables: it stays in the detail drawer only.
           const head = await table.locator('thead').allInnerTexts();
@@ -330,7 +339,7 @@ async function main() {
     await page.getByRole('button', { name: 'CRUD 验收项目', exact: true }).waitFor();
     const row = page.locator('.ant-table-row').filter({ hasText: 'CRUD 验收项目' });
     await row.getByText('alice', { exact: true }).waitFor();
-    await row.getByText('bob', { exact: true }).waitFor();
+    assert.equal(await row.getByText('bob', { exact: true }).count(), 0);
     assert.equal(overview.goals.find((goal) => goal.id === 'new-project').owner_user_name, 'alice');
     assert.deepEqual(overview.goals.find((goal) => goal.id === 'new-project').follower_user_names, ['bob']);
     await row.getByRole('button', { name: /操.*作/ }).click();
@@ -341,7 +350,8 @@ async function main() {
     await editing.getByRole('button', { name: /保.*存/ }).click();
     const updatedRow = page.locator('.ant-table-row').filter({ hasText: 'CRUD 已修改项目' });
     await updatedRow.getByText('未指定', { exact: true }).waitFor();
-    await updatedRow.getByText('bob', { exact: true }).waitFor();
+    assert.equal(await updatedRow.getByText('bob', { exact: true }).count(), 0);
+    assert.deepEqual(overview.goals.find((goal) => goal.id === 'new-project').follower_user_names, ['bob']);
     await updatedRow.getByRole('button', { name: /操.*作/ }).click();
     await page.getByRole('menuitem', { name: '删除', exact: true }).click();
     await page.getByRole('dialog', { name: '删除该项目？' }).getByRole('button', { name: /确.*定/ }).click();

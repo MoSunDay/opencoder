@@ -31,7 +31,7 @@ export function ProjectsTab({ overview, loading, refresh, onNotice, openProject 
     catch (error) { onNotice(err(error.message)); }
   };
   const columns = [
-    { title: '项目', key: 'title', width: 220, searchValue: (r) => r.title, render: (_, r) => <Button type="link" className="project-name" onClick={(e) => { e.stopPropagation(); openProject(r.id); }}><TableText>{r.title}</TableText></Button> },
+    { title: '项目', key: 'title', width: 440, searchValue: (r) => r.title, render: (_, r) => <Button type="link" className="project-name" onClick={(e) => { e.stopPropagation(); openProject(r.id); }}><TableText>{r.title}</TableText></Button> },
     { title: '状态', key: 'status', width: 100, kind: 'enum', searchValue: (r) => r.status === 'archived' ? '已归档' : '进行中', render: (_, r) => <Tag>{r.status === 'archived' ? '已归档' : '进行中'}</Tag> },
     { title: '子项数', key: 'groups', width: 90, kind: 'number', searchValue: (r) => r.initiatives?.length || 0, render: (_, r) => r.initiatives?.length || 0 },
     { title: 'TODO 数', key: 'todos', width: 100, kind: 'number', searchValue: (r) => r.progress.total, render: (_, r) => r.progress.total },
@@ -48,7 +48,7 @@ export function ProjectsTab({ overview, loading, refresh, onNotice, openProject 
   return <Space orientation="vertical" style={{ width: '100%' }} size={12}>
     {contextHolder}
     <EditButton type="primary" onClick={() => { setEditing(null); setOpen(true); }}>新建项目</EditButton>
-    <ProjectTable scroll={{ x: 1350 }} label="项目表格" rows={rows} columns={columns} onRowClick={(row) => openProject(row.id)} loading={loading} locale={{ emptyText: '还没有项目' }} />
+    <ProjectTable scroll={{ x: 1390 }} label="项目表格" rows={rows} columns={columns} onRowClick={(row) => openProject(row.id)} loading={loading} locale={{ emptyText: '还没有项目' }} />
     <MdEditDrawer open={open} title={editing ? '编辑项目' : '新建项目'} initial={editing} onCancel={() => setOpen(false)} onOk={save} />
   </Space>;
 }

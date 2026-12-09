@@ -30,6 +30,7 @@ it('initiative table and create/edit forms have no state, and retain TODO progre
   // header's accessible name is "<title> 筛选<title>" (filter button), hence
   // the anchored regexes; the positive control proves the lookup resolves.
   expect(table.getByRole('columnheader', { name: /^进度/ })).toBeTruthy();
+  expect(table.queryByRole('columnheader', { name: /^关注人/ })).toBeNull();
   expect(table.queryByRole('columnheader', { name: /^现状(?!更新时间)/ })).toBeNull();
   expect(table.queryByRole('columnheader', { name: /^现状更新时间/ })).toBeNull();
   expect(table.getByText('子项甲')).toBeTruthy();

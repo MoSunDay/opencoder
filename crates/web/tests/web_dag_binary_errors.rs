@@ -112,3 +112,25 @@ async fn unknown_pool_and_version_are_404() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn download_rejects_invalid_and_traversal_pool_names_with_400() {
+    let _scoped = scoped();
+    let router = app(state().await);
+    for bad in ["..%2Fetc", "bad%22name", ".hidden", "a%20b", "a%3Bb"] {
+        let path = format!("/api/dag/binaries/{bad}/versions/1/binary.bin");
+        let (status, body) = call(router.clone(), "GET", &path, None).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{path} must return 400: {body}"
+        );
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("invalid binary pool name"),
+            "{path}: {body}"
+        );
+    }
+}

@@ -101,9 +101,29 @@ impl McpClient {
 
     /// Send a JSON-RPC *request* and await the `result` field of its response.
     async fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
+        struct PendingGuard<'a> {
+            pending: &'a Mutex<HashMap<u64, oneshot::Sender<JsonRpcResponse>>>,
+            id: u64,
+        }
+        impl Drop for PendingGuard<'_> {
+            fn drop(&mut self) {
+                self.pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&self.id);
+            }
+        }
+
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, tx);
+        let _guard = PendingGuard {
+            pending: &self.pending,
+            id,
+        };
 
         let req = JsonRpcRequest {
             base: JsonRpcBase {
@@ -116,10 +136,9 @@ impl McpClient {
         let msg = serde_json::to_string(&req)?;
         self.transport.send(&msg).await?;
 
-        let resp = tokio::time::timeout(timeout, rx).await.map_err(|_| {
-            self.pending.lock().unwrap().remove(&id);
-            anyhow!("MCP `{method}` timed out after {:?}", timeout)
-        })??;
+        let resp = tokio::time::timeout(timeout, rx)
+            .await
+            .map_err(|_| anyhow!("MCP `{method}` timed out after {:?}", timeout))??;
 
         if let Some(err) = resp.error {
             return Err(anyhow!(err.to_string()));
@@ -326,5 +345,45 @@ mod tests {
         assert!(result.is_err());
         let msg = format!("{:#}", result.unwrap_err());
         assert!(msg.contains("tool not found"));
+    }
+
+    #[tokio::test]
+    async fn request_cleans_up_pending_entry_on_send_error_and_cancellation() {
+        struct FailingSend;
+        #[async_trait::async_trait]
+        impl McpTransport for FailingSend {
+            async fn send(&self, _msg: &str) -> Result<()> {
+                Err(anyhow!("broken pipe"))
+            }
+            async fn recv(&self) -> Result<String> {
+                futures::future::pending().await
+            }
+            async fn close(&self) {}
+        }
+
+        let failing = McpClient::new(Arc::new(FailingSend));
+        let err = failing
+            .request("tools/list", Value::Null, Duration::from_secs(1))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("broken pipe"), "{err}");
+        assert!(
+            failing.pending.lock().unwrap().is_empty(),
+            "send failure must remove pending entry"
+        );
+
+        // Cancellation (dropped future while waiting for reply) must also clean up.
+        let (client_t, _server_t) = MockTransport::pair();
+        let client = McpClient::new(Arc::new(client_t));
+        {
+            let fut = client.request("tools/list", Value::Null, Duration::from_secs(10));
+            tokio::pin!(fut);
+            let _ = tokio::time::timeout(Duration::from_millis(20), &mut fut).await;
+        }
+        assert!(
+            client.pending.lock().unwrap().is_empty(),
+            "dropped request future must remove pending entry"
+        );
+        client.close().await;
     }
 }

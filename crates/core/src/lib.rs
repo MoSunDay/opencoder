@@ -5,6 +5,7 @@ pub mod data_dir;
 pub mod error;
 pub mod harness;
 pub mod identity;
+pub mod image_input;
 pub mod json;
 pub mod message;
 pub mod platform;

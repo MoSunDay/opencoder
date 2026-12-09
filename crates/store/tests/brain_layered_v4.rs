@@ -246,7 +246,7 @@ async fn unknown_run_reads_as_none_and_forged_operations_rejected() {
 fn brain_v4_tables_do_not_increment_current_schema_version() {
     // v4 tables bootstrap unconditionally, so they must not move the
     // current schema version: the layered tables stay additive at the watermark.
-    assert_eq!(opencoder_store::turso_store::schema_watermark(), 42);
+    assert_eq!(opencoder_store::turso_store::schema_watermark(), 43);
 }
 
 fn recovery_change(old: &LayeredSnapshot) -> LayeredChange {

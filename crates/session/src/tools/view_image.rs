@@ -38,8 +38,46 @@ impl Tool for ViewImageTool {
         }
         // Resolve the same way the `read` tool does (absolute or relative to workdir).
         let full = super::read::resolve(ctx, path);
-        match std::fs::read(&full) {
+        let meta = match tokio::fs::metadata(&full).await {
+            Ok(meta) => meta,
+            Err(e) => {
+                return Ok(ToolOutput::err(format!(
+                    "view_image {}: {e}",
+                    full.display()
+                )));
+            }
+        };
+        if !meta.is_file() {
+            return Ok(ToolOutput::err(format!(
+                "view_image {}: not a regular file",
+                full.display()
+            )));
+        }
+        let max_bytes = opencoder_core::image_input::MAX_IMAGE_BYTES as u64;
+        if meta.len() == 0 {
+            return Ok(ToolOutput::err(format!(
+                "view_image {}: image file is empty",
+                full.display()
+            )));
+        }
+        if meta.len() > max_bytes {
+            return Ok(ToolOutput::err(format!(
+                "view_image {}: image exceeds maximum size of {} bytes (got {})",
+                full.display(),
+                max_bytes,
+                meta.len()
+            )));
+        }
+        match tokio::fs::read(&full).await {
             Ok(bytes) => {
+                if bytes.len() as u64 > max_bytes {
+                    return Ok(ToolOutput::err(format!(
+                        "view_image {}: image exceeds maximum size of {} bytes (got {})",
+                        full.display(),
+                        max_bytes,
+                        bytes.len()
+                    )));
+                }
                 let data_uri = super::image_data::bytes_to_data_uri(&bytes);
                 let kb = bytes.len() as f64 / 1024.0;
                 Ok(ToolOutput::ok_with_images(
@@ -144,6 +182,57 @@ mod tests {
         assert!(
             out.content.contains("view_image"),
             "error text should reference the tool: {}",
+            out.content
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_empty_and_directory_paths_return_error_without_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = ViewImageTool;
+
+        let empty = dir.path().join("empty.png");
+        std::fs::write(&empty, []).unwrap();
+        let out = tool
+            .execute(
+                json!({ "path": "empty.png" }),
+                &ctx(dir.path().to_path_buf()),
+            )
+            .await
+            .unwrap();
+        assert!(
+            out.is_error && out.content.contains("empty"),
+            "{}",
+            out.content
+        );
+
+        let huge = dir.path().join("huge.png");
+        let file = std::fs::File::create(&huge).unwrap();
+        file.set_len(opencoder_core::image_input::MAX_IMAGE_BYTES as u64 + 1)
+            .unwrap();
+        let out = tool
+            .execute(
+                json!({ "path": "huge.png" }),
+                &ctx(dir.path().to_path_buf()),
+            )
+            .await
+            .unwrap();
+        assert!(
+            out.is_error && out.content.contains("exceeds maximum size"),
+            "{}",
+            out.content
+        );
+        assert!(out.images.is_empty());
+
+        let subdir = dir.path().join("folder");
+        std::fs::create_dir(&subdir).unwrap();
+        let out = tool
+            .execute(json!({ "path": "folder" }), &ctx(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        assert!(
+            out.is_error && out.content.contains("not a regular file"),
+            "{}",
             out.content
         );
     }

@@ -280,10 +280,17 @@ async fn connection_with_period(
                                 }
                             }
                             if matches!(&operation, NodeOperation::Admission { .. }) {
-                                let permit = admission_capacity.clone().try_acquire_owned()
-                                    .context("node admission capacity exhausted")?;
-                                admission_tx.try_send((request_id, operation, permit))
-                                    .context("node admission queue unavailable")?;
+                                let permit = match admission_capacity.clone().try_acquire_owned() {
+                                    Ok(permit) => permit,
+                                    Err(_) => {
+                                        reply_busy(&tx, request_id, "node admission capacity exhausted");
+                                        continue;
+                                    }
+                                };
+                                if let Err(error) = admission_tx.try_send((request_id, operation, permit)) {
+                                    let (request_id, _, _) = error.into_inner();
+                                    reply_busy(&tx, request_id, "node admission queue unavailable");
+                                }
                                 continue;
                             }
                             let tx = tx.clone(); let service = service.clone();
@@ -291,8 +298,8 @@ async fn connection_with_period(
                             let permit = match capacity.clone().try_acquire_owned() {
                                 Ok(permit) => permit,
                                 Err(_) => {
-                                tx.try_send(NodeFrame::Reply { request_id, reply: RpcReply::error(503, "node control channel busy") })?;
-                                continue;
+                                    reply_busy(&tx, request_id, "node control channel busy");
+                                    continue;
                                 }
                             };
                             tokio::spawn(async move {
@@ -302,7 +309,11 @@ async fn connection_with_period(
                             });
                         }
                     },
-                    Message::Ping(data) => writer.send(Message::Pong(data)).await?,
+                    Message::Ping(data) => {
+                        let timeout = frame_write_timeout(data.len());
+                        tokio::time::timeout(timeout, writer.send(Message::Pong(data)))
+                            .await??;
+                    }
                     Message::Pong(_) => {},
                     Message::Close(frame) => return close_outcome(frame.map(|frame| frame.code)),
                     _ => bail!("invalid server frame"),
@@ -405,20 +416,51 @@ async fn prepare_owned_report(
     result.map(|report| (report, None))
 }
 
+/// Answer a busy/backpressured request with 503 without tearing down the
+/// node WebSocket when the outgoing frame queue is momentarily full.
+fn reply_busy(tx: &mpsc::Sender<NodeFrame>, request_id: String, message: &'static str) {
+    let frame = NodeFrame::Reply {
+        request_id: request_id.clone(),
+        reply: RpcReply::error(503, message),
+    };
+    match tx.try_send(frame) {
+        Ok(()) => {}
+        Err(mpsc::error::TrySendError::Full(frame)) => {
+            tracing::warn!(%request_id, message, "node reply queue full; deferring 503 reply");
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let _ =
+                    tokio::time::timeout(std::time::Duration::from_secs(5), tx.send(frame)).await;
+            });
+        }
+        Err(mpsc::error::TrySendError::Closed(_)) => {}
+    }
+}
+
 async fn send<S>(writer: &mut S, frame: &NodeFrame) -> Result<()>
 where
     S: futures::Sink<Message> + Unpin,
     S::Error: std::error::Error + Send + Sync + 'static,
 {
-    let text = serde_json::to_string(frame)?;
+    let mut text = serde_json::to_string(frame)?;
     if text.len() > MAX_REPLY_BYTES {
-        bail!("node frame exceeds size limit");
+        if let NodeFrame::Reply { request_id, .. } = frame {
+            tracing::warn!(
+                %request_id,
+                bytes = text.len(),
+                limit = MAX_REPLY_BYTES,
+                "node reply exceeded control frame limit; returning 413 without closing channel"
+            );
+            text = serde_json::to_string(&NodeFrame::Reply {
+                request_id: request_id.clone(),
+                reply: RpcReply::error(413, "node reply exceeds control frame limit"),
+            })?;
+        } else {
+            bail!("node frame exceeds size limit");
+        }
     }
-    tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        writer.send(Message::Text(text)),
-    )
-    .await??;
+    let timeout = frame_write_timeout(text.len());
+    tokio::time::timeout(timeout, writer.send(Message::Text(text))).await??;
     Ok(())
 }
 

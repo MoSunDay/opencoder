@@ -59,6 +59,21 @@ pub fn allowed(role: Role, method: &str, path: &str) -> bool {
     if path.starts_with("/api/executions/") && path.ends_with("/resources") {
         return matches!(method, "GET" | "HEAD");
     }
+    // Fleet-wide NFSv3 export lifecycle controls are infrastructure
+    // administration: non-admin roles may inspect status but cannot start/stop
+    // exports shared by every node.
+    if [
+        "/api/agents/nfs",
+        "/api/dag/binaries/nfs",
+        "/api/dag/workspace/nfs",
+        "/api/ontology/nfs",
+        "/api/project/todos/nfs",
+    ]
+    .iter()
+    .any(|root| family(path, root))
+    {
+        return matches!(method, "GET" | "HEAD");
+    }
     let platform = [
         "/api/project",
         "/api/executions",
@@ -140,5 +155,24 @@ mod tests {
             "PUT",
             "/api/resource-admission-provider"
         ));
+    }
+
+    #[test]
+    fn nfs_export_mutations_require_administration() {
+        for path in [
+            "/api/agents/nfs",
+            "/api/dag/binaries/nfs",
+            "/api/dag/workspace/nfs",
+            "/api/ontology/nfs",
+            "/api/project/todos/nfs",
+        ] {
+            for role in [Role::Viewer, Role::Editor] {
+                assert!(allowed(role, "GET", path), "{role:?} GET {path}");
+                for method in ["POST", "PUT", "PATCH", "DELETE"] {
+                    assert!(!allowed(role, method, path), "{role:?} {method} {path}");
+                }
+            }
+            assert!(allowed(Role::Admin, "POST", path), "Admin POST {path}");
+        }
     }
 }

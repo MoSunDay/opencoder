@@ -98,3 +98,65 @@ describe('Team 列表与执行记录', () => {
     expect(screen.queryByText(run.id)).toBeNull();
   });
 });
+
+describe('Team 内存预估回传', () => {
+  const TWO_GIB = 2 * 1024 * 1024 * 1024;
+  const setupWithEstimate = () => {
+    apiGet.mockImplementation(async (path) => {
+      if (path === '/api/teams') {
+        return {
+          teams: [{
+            name: 'release',
+            captain: 'lead',
+            members: [{ agent: 'lead' }],
+            memory_estimate_bytes: TWO_GIB,
+          }],
+        };
+      }
+      if (path === '/api/nodes') return { nodes: [] };
+      if (path === '/api/brain/agents') return { agents: [{ agent: 'lead', description: 'lead' }] };
+      return { executions: [] };
+    });
+    apiPost.mockResolvedValue({ ok: true });
+  };
+
+  it('displays and preserves memory_estimate_bytes when saved unchanged', async () => {
+    setupWithEstimate();
+    render(<FleetTeamsPanel />);
+    expect(await screen.findByText(/内存预估 ≈ 2 GiB/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /编\s*辑/ }));
+    const modal = within(await screen.findByRole('dialog', { name: 'Team 成员' }));
+    const field = modal.getByLabelText('team-memory-estimate');
+    await waitFor(() => expect(field.value).toBe(String(TWO_GIB)));
+
+    fireEvent.click(modal.getByRole('button', { name: '保存 Team' }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/teams', {
+      name: 'release',
+      captain: 'lead',
+      members: [{ agent: 'lead' }],
+      memory_estimate_bytes: TWO_GIB,
+    }));
+  });
+
+  it('rejects malformed estimates locally and omits the key when emptied', async () => {
+    setupWithEstimate();
+    render(<FleetTeamsPanel />);
+    expect(await screen.findByText(/内存预估 ≈ 2 GiB/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /编\s*辑/ }));
+    const modal = within(await screen.findByRole('dialog', { name: 'Team 成员' }));
+    const field = modal.getByLabelText('team-memory-estimate');
+    await waitFor(() => expect(field.value).toBe(String(TWO_GIB)));
+
+    fireEvent.change(field, { target: { value: 'abc' } });
+    fireEvent.click(modal.getByRole('button', { name: '保存 Team' }));
+    expect(await modal.findByText(/非负整数字节/)).toBeTruthy();
+    expect(apiPost).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.click(modal.getByRole('button', { name: '保存 Team' }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(1));
+    expect('memory_estimate_bytes' in apiPost.mock.calls[0][1]).toBe(false);
+  });
+});

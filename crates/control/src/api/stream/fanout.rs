@@ -21,8 +21,17 @@ use crate::release::Lifecycle;
 use serde_json::Value;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
+
+/// Recover the guard even after an unrelated poller panic so a single task
+/// failure cannot wedge the shared registry or trigger a double-panic abort
+/// inside `Registered::drop`.
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 use tokio::sync::mpsc;
 
 /// Identifies the paged node query behind a stream; equal keys at equal
@@ -114,8 +123,8 @@ struct Registered {
 
 impl Drop for Registered {
     fn drop(&mut self) {
-        let mut groups = self.registry.groups.lock().unwrap();
-        unregister(&mut groups, &self.group.key.lock().unwrap(), &self.group);
+        let mut groups = lock_or_recover(&self.registry.groups);
+        unregister(&mut groups, &lock_or_recover(&self.group.key), &self.group);
     }
 }
 
@@ -146,8 +155,8 @@ impl Registry {
         let (sink, viewer) = mpsc::channel(VIEWER_QUEUE);
         let key = GroupKey { stream, cursor };
         let (group, created) = {
-            let mut groups = self.groups.lock().unwrap();
-            match groups.get(&key) {
+            let mut groups = lock_or_recover(&self.groups);
+            let (group, created) = match groups.get(&key) {
                 Some(group) => (group.clone(), false),
                 None => {
                     let group = Arc::new(Group {
@@ -157,9 +166,13 @@ impl Registry {
                     groups.insert(key, group.clone());
                     (group, true)
                 }
-            }
+            };
+            // Attach under the registry lock (same groups -> sinks order as
+            // `poll` and `prune`) so a viewer cannot land on a group whose
+            // poller just advanced, merged, or unregistered it.
+            lock_or_recover(&group.sinks).push(sink);
+            (group, created)
         };
-        group.sinks.lock().unwrap().push(sink);
         if created {
             tokio::spawn(poll(self.clone(), group, lifecycle, fetch, empty_polls));
         }
@@ -169,7 +182,7 @@ impl Registry {
     /// Number of live groups; an inspection hook for the unit tests.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.groups.lock().unwrap().len()
+        lock_or_recover(&self.groups).len()
     }
 }
 
@@ -202,7 +215,7 @@ async fn poll(
         if !prune(&registry, &group) {
             return;
         }
-        let cursor = group.key.lock().unwrap().cursor;
+        let cursor = lock_or_recover(&group.key).cursor;
         let reply = tokio::select! {
             reply = fetch(cursor) => reply,
             _ = lifecycle.retired() => return,
@@ -210,18 +223,18 @@ async fn poll(
         // Fan-out, re-key and merge happen under the registry lock: a viewer
         // either attaches before the page is handed out or finds the group
         // at its new cursor.
-        let mut groups = registry.groups.lock().unwrap();
-        let mut sinks = group.sinks.lock().unwrap();
+        let mut groups = lock_or_recover(&registry.groups);
+        let mut sinks = lock_or_recover(&group.sinks);
         sinks.retain(|sink| !sink.is_closed());
         if sinks.is_empty() {
-            unregister(&mut groups, &group.key.lock().unwrap(), &group);
+            unregister(&mut groups, &lock_or_recover(&group.key), &group);
             return;
         }
         if reply.status != 200 {
             for sink in sinks.drain(..) {
                 let _ = sink.try_send(Notice::Error(reply.body.clone()));
             }
-            unregister(&mut groups, &group.key.lock().unwrap(), &group);
+            unregister(&mut groups, &lock_or_recover(&group.key), &group);
             return;
         }
         let page = Batch::from_page(&reply.body, cursor);
@@ -238,12 +251,12 @@ async fn poll(
             Err(_) => false,
         });
         if page.ended {
-            unregister(&mut groups, &group.key.lock().unwrap(), &group);
+            unregister(&mut groups, &lock_or_recover(&group.key), &group);
             return;
         }
         let advanced = page.cursor(cursor);
         if advanced > cursor {
-            let mut key = group.key.lock().unwrap();
+            let mut key = lock_or_recover(&group.key);
             let next = GroupKey {
                 stream: key.stream.clone(),
                 cursor: advanced,
@@ -251,8 +264,11 @@ async fn poll(
             unregister(&mut groups, &key, &group);
             match groups.get(&next) {
                 // Another group already polls from here: hand the viewers
-                // over; their channels stay open.
-                Some(target) => target.sinks.lock().unwrap().extend(sinks.drain(..)),
+                // over; their channels stay open, and this poller exits at once.
+                Some(target) => {
+                    lock_or_recover(&target.sinks).extend(sinks.drain(..));
+                    return;
+                }
                 None => {
                     *key = next.clone();
                     groups.insert(next, group.clone());
@@ -266,11 +282,11 @@ async fn poll(
 /// are held together (registry before group) so the "no viewer" decision and
 /// the unregistration are one step for attaching viewers.
 fn prune(registry: &Registry, group: &Arc<Group>) -> bool {
-    let mut groups = registry.groups.lock().unwrap();
-    let mut sinks = group.sinks.lock().unwrap();
+    let mut groups = lock_or_recover(&registry.groups);
+    let mut sinks = lock_or_recover(&group.sinks);
     sinks.retain(|sink| !sink.is_closed());
     if sinks.is_empty() {
-        unregister(&mut groups, &group.key.lock().unwrap(), group);
+        unregister(&mut groups, &lock_or_recover(&group.key), group);
         return false;
     }
     true

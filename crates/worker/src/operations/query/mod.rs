@@ -23,9 +23,22 @@ pub(super) use dag_steps::dag_steps;
 pub(super) use inspect::inspect;
 pub(super) use pages::{messages, project_runs, team_turns, todo_items};
 
+/// Reserve envelope headroom so the outer `NodeFrame::Reply` wrapper stays
+/// within [`MAX_REPLY_BYTES`].
+const REPLY_ENVELOPE_RESERVE: usize = 4096;
+
 pub(crate) async fn read_reply(response: axum::response::Response) -> Result<RpcReply> {
     let status = response.status().as_u16();
-    let bytes = axum::body::to_bytes(response.into_body(), MAX_REPLY_BYTES).await?;
+    let limit = MAX_REPLY_BYTES.saturating_sub(REPLY_ENVELOPE_RESERVE);
+    let bytes = match axum::body::to_bytes(response.into_body(), limit).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return Ok(RpcReply::error(
+                413,
+                "response exceeds node reply frame limit",
+            ));
+        }
+    };
     let body = if bytes.is_empty() {
         Value::Null
     } else {
@@ -33,6 +46,31 @@ pub(crate) async fn read_reply(response: axum::response::Response) -> Result<Rpc
             .unwrap_or_else(|_| json!({"error":String::from_utf8_lossy(&bytes)}))
     };
     Ok(RpcReply { status, body })
+}
+
+/// Choose how many leading event frames fit in one poll page.
+/// Normal multi-event pages stay within `MAX_FRAME_BYTES - 2048` (~2 MiB) so
+/// SSE polling stays lightweight, while a single large event (such as a
+/// `view_image` `ToolEnd` carrying a <=4 MiB base64 image) is still delivered
+/// solo up to `MAX_REPLY_BYTES - REPLY_ENVELOPE_RESERVE` instead of stalling
+/// the stream permanently with 413.
+pub(super) fn pack_event_frames(frames: &[Value]) -> Result<usize> {
+    let page_budget = MAX_FRAME_BYTES.saturating_sub(2048);
+    let single_budget = MAX_REPLY_BYTES.saturating_sub(REPLY_ENVELOPE_RESERVE);
+    let mut bytes = 0usize;
+    let mut count = 0usize;
+    for frame in frames {
+        let size = serde_json::to_vec(frame)?.len();
+        if count == 0 && size > page_budget {
+            return Ok(usize::from(size <= single_budget));
+        }
+        if count == 200 || bytes + size > page_budget {
+            break;
+        }
+        bytes += size;
+        count += 1;
+    }
+    Ok(count)
 }
 pub(crate) async fn native(
     worker: &Worker,
@@ -245,16 +283,7 @@ pub(super) async fn events(
             .map(|e| json!(e))
             .collect()
     };
-    let mut bytes = 0usize;
-    let mut count = 0;
-    for frame in &frames {
-        let size = serde_json::to_vec(frame)?.len();
-        if count == 200 || bytes + size > MAX_FRAME_BYTES - 2048 {
-            break;
-        }
-        bytes += size;
-        count += 1;
-    }
+    let count = pack_event_frames(&frames)?;
     if count == 0 && !frames.is_empty() {
         return Ok(RpcReply::error(
             413,

@@ -472,3 +472,66 @@ async fn reconcile_reservations_releases_only_non_pending_entries() {
     assert_eq!(hub.reconcile_reservations(&pending, late).await, 0);
     assert_eq!(hub.views().await[0].reserved_loops, 1);
 }
+
+#[tokio::test]
+async fn protocol_10_node_can_join_protocol_11_server() {
+    let hub = Hub::new(vec![]);
+    let (tx, _rx) = mpsc::channel(4);
+    let mut v10 = registration();
+    v10.protocol_version = MIN_PROTOCOL_VERSION;
+    hub.attach(v10, snapshot("g-v10", 1), tx)
+        .await
+        .expect("v10 node must remain compatible with v11 server");
+    let views = hub.views().await;
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].registration.protocol_version, MIN_PROTOCOL_VERSION);
+}
+
+#[tokio::test]
+async fn future_protocol_node_is_rejected() {
+    let hub = Hub::new(vec![]);
+    let (tx, _rx) = mpsc::channel(1);
+    let mut future = registration();
+    future.protocol_version = PROTOCOL_VERSION + 1;
+    let error = hub
+        .attach(future, snapshot("future", 1), tx)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("incompatible node protocol"));
+    assert!(hub.views().await.is_empty());
+}
+
+#[tokio::test]
+async fn oversized_command_returns_413_without_disconnecting_node() {
+    let hub = Hub::new(vec![]);
+    let (tx, mut rx) = mpsc::channel(4);
+    hub.attach(registration(), snapshot("g1", 1), tx)
+        .await
+        .unwrap();
+    hub.mark_index_synced("node-a", "g1").await;
+    let huge = "x".repeat(MAX_COMMAND_BYTES + 1024);
+    let reply = hub
+        .call(
+            "node-a",
+            NodeOperation::Command {
+                execution: ExecutionRef {
+                    id: "operator-big".into(),
+                    kind: ExecutionKind::Operator,
+                },
+                command: ExecutionCommand {
+                    action: "http".into(),
+                    input: serde_json::json!({"body": huge}),
+                },
+            },
+        )
+        .await;
+    assert_eq!(reply.status, 413);
+    assert!(
+        rx.try_recv().is_err(),
+        "oversized command must not enter socket queue"
+    );
+    assert!(
+        hub.views().await[0].online,
+        "node stays connected after 413"
+    );
+}

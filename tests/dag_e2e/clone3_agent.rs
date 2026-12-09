@@ -186,12 +186,17 @@ fn harness_agent_step_runs_the_runners_image_binary_inside_the_sandbox() {
     );
     assert_eq!(bundle["root"]["path"], json!("root"));
     assert_eq!(bundle["root"]["readonly"], json!(true));
-    assert_eq!(
-        bundle["mounts"][0]["destination"],
-        json!("/"),
-        "the first OCI mount is the tmpfs root: {bundle}"
-    );
-    assert_eq!(bundle["mounts"][0]["type"], json!("tmpfs"));
+    // clone3 bundles carry tmpfs `/` as their first OCI mount; runc bundles
+    // intentionally omit it because runc refuses a mount targeting the rootfs
+    // itself (tmpfs is mounted on the anchor before `runc run` starts).
+    if receipt["backend"] == "clone3" {
+        assert_eq!(
+            bundle["mounts"][0]["destination"],
+            json!("/"),
+            "the first OCI mount is the tmpfs root: {bundle}"
+        );
+        assert_eq!(bundle["mounts"][0]["type"], json!("tmpfs"));
+    }
     let mounts = bundle["mounts"].as_array().cloned().unwrap_or_default();
     let runners = mounts
         .iter()

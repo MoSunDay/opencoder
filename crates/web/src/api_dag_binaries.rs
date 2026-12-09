@@ -267,13 +267,15 @@ pub async fn rollback(
     }
 }
 
-/// GET /api/dag/binaries/:name/versions/:v/binary.bin — the pinned binary
-/// binary. Bodies are ≤32 MiB by construction, so the full byte vector
-/// is shipped in one response (no streaming).
+/// GET /api/dag/binaries/:name/versions/:v/binary.bin — stream the pinned
+/// binary asynchronously in 64 KiB chunks after validating the pool name.
 pub async fn download(
     State(_state): State<Arc<AppState>>,
     Path((name, v)): Path<(String, String)>,
 ) -> Response {
+    if let Err(e) = validate_name(&name) {
+        return error_400(format!("invalid binary pool name: {e}"));
+    }
     let version = match v.parse::<u32>() {
         Ok(v) => v,
         Err(_) => return error_400(format!("bad version: {v}")),
@@ -281,26 +283,45 @@ pub async fn download(
     let Some(root) = pool_root() else {
         return error_500("dag binary pool root not configured".to_string());
     };
-    let bytes = match std::fs::read(binary_bin(&root, &name, version)) {
-        Ok(bytes) => bytes,
+    let file = match tokio::fs::File::open(binary_bin(&root, &name, version)).await {
+        Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return error_404(&format!("unknown binary version: {name}/v{version}"));
         }
         Err(e) => return error_500(format!("read binary module: {e}")),
     };
-    // The name passed charset validation on write, so the disposition
-    // filename is header-safe by construction.
+    let len = match file.metadata().await {
+        Ok(meta) if meta.is_file() => meta.len(),
+        Ok(_) => return error_404(&format!("unknown binary version: {name}/v{version}")),
+        Err(e) => return error_500(format!("stat binary module: {e}")),
+    };
+    // Stream in 64 KiB chunks instead of loading up to 32-48 MiB synchronously
+    // on a tokio worker thread.
+    let stream = futures::stream::try_unfold(file, |mut file| async move {
+        use tokio::io::AsyncReadExt;
+        let mut buf = vec![0u8; 64 * 1024];
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            return Ok::<_, io::Error>(None);
+        }
+        buf.truncate(n);
+        Ok(Some((axum::body::Bytes::from(buf), file)))
+    });
+    // `name` passed `validate_name` above, so the disposition filename is safe.
     let disposition = format!("attachment; filename=\"{name}-v{version}.binary\"");
-    let len = bytes.len();
-    let mut response = (StatusCode::OK, Body::from(bytes)).into_response();
+    let mut response = (StatusCode::OK, Body::from_stream(stream)).into_response();
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
     );
     headers.insert(
+        header::HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
         header::CONTENT_LENGTH,
-        HeaderValue::from_str(&len.to_string()).expect("usize is a valid header"),
+        HeaderValue::from_str(&len.to_string()).expect("u64 is a valid header"),
     );
     if let Ok(value) = HeaderValue::from_str(&disposition) {
         headers.insert(header::CONTENT_DISPOSITION, value);

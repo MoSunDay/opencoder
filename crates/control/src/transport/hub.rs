@@ -163,10 +163,11 @@ impl Hub {
         mut snapshot: NodeSnapshot,
         tx: mpsc::Sender<SocketCommand>,
     ) -> anyhow::Result<()> {
-        if registration.protocol_version != PROTOCOL_VERSION {
+        if !protocol_compatible(registration.protocol_version) {
             anyhow::bail!(
-                "incompatible node protocol {}; server requires {}: upgrade server and node together",
+                "incompatible node protocol {}; server requires {}..={}: upgrade server and node together",
                 registration.protocol_version,
+                MIN_PROTOCOL_VERSION,
                 PROTOCOL_VERSION
             );
         }
@@ -489,6 +490,23 @@ impl Hub {
             NodeOperation::Create { assignment } => Some(assignment.index.clone()),
             _ => None,
         };
+        let frame = ServerFrame::Call {
+            request_id: id.clone(),
+            operation,
+        };
+        let frame_len = serialized_len(&frame);
+        if frame_len > MAX_COMMAND_BYTES {
+            let mut state = self.state.lock().await;
+            if let Some(execution) = execution.as_ref() {
+                release_claim(&mut state, execution);
+            }
+            return RpcReply::error(413, "server command exceeds node transport frame limit");
+        }
+        let timeout = if frame_len > MAX_FRAME_BYTES {
+            timeout.max(frame_write_timeout(frame_len) + DEFAULT_REQUEST_TIMEOUT)
+        } else {
+            timeout
+        };
         {
             let mut state = self.state.lock().await;
             if state.pending.len() >= 1024 {
@@ -514,10 +532,7 @@ impl Hub {
             let generation = connection.generation.clone();
             if connection
                 .tx
-                .try_send(SocketCommand::Frame(Box::new(ServerFrame::Call {
-                    request_id: id.clone(),
-                    operation,
-                })))
+                .try_send(SocketCommand::Frame(Box::new(frame)))
                 .is_err()
             {
                 return reject_undispatched(&mut state, execution.as_ref(), "node channel full");
@@ -553,6 +568,23 @@ impl Hub {
             }
         }
     }
+}
+
+fn serialized_len<T: serde::Serialize>(value: &T) -> usize {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(bytes.len());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, value)
+        .map(|_| counter.0)
+        .unwrap_or(usize::MAX)
 }
 
 fn release_claim(state: &mut State, record: &ExecutionIndex) -> Option<u64> {

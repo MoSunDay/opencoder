@@ -471,3 +471,53 @@ async fn inspection_returns_without_sampling_load_or_requesting_inventory() {
     assert!(rx.recv().await.is_none());
     assert!(triggers.recv().await.is_none());
 }
+
+#[tokio::test]
+async fn oversized_reply_degrades_to_413_without_closing_channel() {
+    use futures::SinkExt;
+    let (mut writer, mut reader) = futures::channel::mpsc::channel::<Message>(4);
+    let oversized = NodeFrame::Reply {
+        request_id: "req-huge".into(),
+        reply: RpcReply::ok(serde_json::json!({ "blob": "a".repeat(MAX_REPLY_BYTES) })),
+    };
+    send(&mut writer, &oversized)
+        .await
+        .expect("oversized reply must degrade to 413 instead of failing send");
+    writer.close().await.unwrap();
+    let Some(Message::Text(text)) = reader.next().await else {
+        panic!("expected text reply frame");
+    };
+    let decoded: NodeFrame = serde_json::from_str(&text).unwrap();
+    match decoded {
+        NodeFrame::Reply { request_id, reply } => {
+            assert_eq!(request_id, "req-huge");
+            assert_eq!(reply.status, 413);
+        }
+        other => panic!("unexpected frame: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn reply_busy_does_not_fail_when_outgoing_queue_is_full() {
+    let (tx, mut rx) = mpsc::channel(1);
+    tx.try_send(NodeFrame::Reply {
+        request_id: "first".into(),
+        reply: RpcReply::ok(serde_json::json!({})),
+    })
+    .unwrap();
+    // Queue is full: reply_busy must not panic or error, and delivers once drained.
+    reply_busy(&tx, "second".into(), "node control channel busy");
+    let first = rx.recv().await.unwrap();
+    assert!(matches!(first, NodeFrame::Reply { request_id, .. } if request_id == "first"));
+    let second = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+        .await
+        .expect("deferred 503 reply delivered")
+        .unwrap();
+    match second {
+        NodeFrame::Reply { request_id, reply } => {
+            assert_eq!(request_id, "second");
+            assert_eq!(reply.status, 503);
+        }
+        other => panic!("unexpected frame: {other:?}"),
+    }
+}

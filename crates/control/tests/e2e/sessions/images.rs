@@ -90,9 +90,11 @@ async fn session_relay_forwards_multimegabyte_images_as_http_commands() {
 #[tokio::test]
 async fn session_create_command_frame_exceeds_the_node_client_default() {
     let h = Harness::new().await;
-    // ~17.3 MiB base64: above the node websocket client's 16 MiB default
-    // frame cap, below `MAX_COMMAND_BYTES` (36 MiB body + 1 MiB envelope).
-    let image = image_data_uri(13 * 1024 * 1024);
+    // 5 × 3.5 MiB valid PNGs (~23.3 MiB base64): every single image respects
+    // the 4 MiB per-image limit while the combined frame exceeds the node
+    // websocket client's 16 MiB default cap and stays under `MAX_COMMAND_BYTES`.
+    let image = image_data_uri(3500 * 1024);
+    let images = vec![image.clone(); 5];
     let (status, body) = h
         .req(
             Method::POST,
@@ -101,7 +103,7 @@ async fn session_create_command_frame_exceeds_the_node_client_default() {
                 "id": "operator-image-create-2",
                 "agent": "act",
                 "prompt": "look",
-                "images": [image],
+                "images": images,
             })),
         )
         .await;
@@ -110,7 +112,52 @@ async fn session_create_command_frame_exceeds_the_node_client_default() {
         .node
         .journal_request("operator-image-create-2")
         .expect("journalled create request");
+    assert_eq!(request["input"]["images"].as_array().map(Vec::len), Some(5));
     assert_eq!(request["input"]["images"][0], json!(image));
+}
+
+#[tokio::test]
+async fn session_create_rejects_invalid_and_oversized_images_before_dispatch() {
+    let h = Harness::new().await;
+    let oversized = image_data_uri(4 * 1024 * 1024 + 1);
+    let valid = image_data_uri(64);
+    let too_many = vec![valid; 7];
+    for (id, images, needle) in [
+        (
+            "operator-bad-size",
+            json!([oversized]),
+            "exceeds the maximum",
+        ),
+        ("operator-bad-count", json!(too_many), "too many images"),
+        (
+            "operator-bad-scheme",
+            json!(["file:///etc/passwd"]),
+            "local paths",
+        ),
+        ("operator-bad-shape", json!("not-an-array"), "array"),
+    ] {
+        let (status, body) = h
+            .req(
+                Method::POST,
+                "/api/sessions",
+                Some(json!({
+                    "id": id,
+                    "agent": "act",
+                    "prompt": "look",
+                    "images": images,
+                })),
+            )
+            .await;
+        assert_eq!(status, 400, "{id}: {body}");
+        assert!(
+            body["error"].as_str().unwrap_or_default().contains(needle),
+            "{id}: {body}"
+        );
+        assert!(
+            h.node.journal_request(id).is_none(),
+            "{id} must not reach the node journal"
+        );
+    }
 }
 
 #[tokio::test]
@@ -136,4 +183,40 @@ async fn session_relay_returns_multimegabyte_node_replies() {
         .await;
     assert_eq!(status, 200, "{}", failure(&body));
     assert_eq!(body["blob"].as_str().map(str::len), Some(3 * 1024 * 1024));
+}
+
+#[tokio::test]
+async fn session_relay_rejects_invalid_images_before_forwarding_to_node() {
+    let h = Harness::new().await;
+    h.put_index(
+        "operator-image-relay-bad",
+        ExecutionKind::Operator,
+        ExecutionStatus::Idle,
+    )
+    .await;
+    let oversized = image_data_uri(4 * 1024 * 1024 + 1);
+    for tail in ["prompt", "steer"] {
+        for (images, needle) in [
+            (json!([oversized.clone()]), "exceeds the maximum"),
+            (json!(["file:///etc/passwd"]), "local paths"),
+            (json!("not-an-array"), "array"),
+        ] {
+            let (status, body) = h
+                .req(
+                    Method::POST,
+                    &format!("/api/sessions/operator-image-relay-bad/{tail}"),
+                    Some(json!({"prompt": "look", "images": images})),
+                )
+                .await;
+            assert_eq!(status, 400, "{tail}: {body}");
+            assert!(
+                body["error"].as_str().unwrap_or_default().contains(needle),
+                "{tail}: {body}"
+            );
+        }
+    }
+    assert!(
+        h.node.seen_commands().is_empty(),
+        "invalid relayed images must be rejected at control plane without calling node"
+    );
 }

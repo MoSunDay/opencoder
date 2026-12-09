@@ -389,3 +389,74 @@ async fn groups_are_isolated_by_stream_key() {
     }
     assert_eq!(registry.len(), 0, "every finished group is gone");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_subscribe_while_polling_never_misses_a_page() {
+    // Drive real multi-threaded contention between `subscribe` and `poll`
+    // across cursor advances, merges and terminal pages: every viewer must see
+    // the exact tail `(start..=3]` without skipping a page or hitting premature
+    // EOF from attaching to a just-unregistered group.
+    for _ in 0..8 {
+        let registry = Registry::default();
+        let lifecycle = Arc::new(Lifecycle::default());
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let fetch = source(&calls, |cursor| match cursor {
+            0 => page(vec![1], false, false),
+            1 => page(vec![2], false, false),
+            2 => page(vec![3], true, false),
+            _ => page(vec![], true, false),
+        });
+        let mut handles = Vec::new();
+        for start in [0i64, 0, 1, 1, 2, 2] {
+            let registry = registry.clone();
+            let lifecycle = lifecycle.clone();
+            let fetch = fetch.clone();
+            handles.push(tokio::spawn(async move {
+                let mut viewer = registry.subscribe(lifecycle, key(), start, 0, fetch);
+                let mut seen = Vec::new();
+                while let Some(notice) = viewer.recv().await {
+                    match notice {
+                        Notice::Page(batch) => {
+                            for row in &batch.rows {
+                                if let Some(seq) = row["seq"].as_i64() {
+                                    seen.push(seq);
+                                }
+                            }
+                            if batch.ended {
+                                break;
+                            }
+                        }
+                        Notice::Error(err) => panic!("unexpected error notice: {err}"),
+                    }
+                }
+                let expected: Vec<i64> = ((start + 1)..=3).collect();
+                assert_eq!(seen, expected, "viewer starting at {start}");
+            }));
+        }
+        for handle in handles {
+            handle.await.unwrap();
+        }
+        assert_eq!(registry.len(), 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn poisoned_registry_mutex_recovers_without_aborting_future_subscribers() {
+    let registry = Registry::default();
+    let cloned = registry.clone();
+    let _ = std::thread::spawn(move || {
+        let _guard = cloned.groups.lock().unwrap();
+        panic!("intentional poison");
+    })
+    .join();
+    assert!(registry.groups.is_poisoned());
+
+    let lifecycle = Arc::new(Lifecycle::default());
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let fetch = source(&calls, |_| page(vec![1], true, false));
+    let mut viewer = registry.subscribe(lifecycle, key(), 0, 0, fetch);
+    pass(FLOOR).await;
+    assert_eq!(viewer.recv().await, Some(served(vec![1], true)));
+    assert_eq!(viewer.recv().await, None);
+    assert_eq!(registry.len(), 0);
+}

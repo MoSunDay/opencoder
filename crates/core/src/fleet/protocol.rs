@@ -7,9 +7,36 @@ use serde_json::Value;
 
 // Versioned fleet transport with immutable execution configuration.
 pub const PROTOCOL_VERSION: u32 = 11;
+/// Lowest node protocol accepted by a control plane at [`PROTOCOL_VERSION`].
+/// Protocol 10 -> 11 only added `#[serde(default)]` optional memory fields on
+/// `NodeSnapshot`, which the scheduler treats as unknown (`None`).
+pub const MIN_PROTOCOL_VERSION: u32 = 10;
 pub const HEARTBEAT_MS: u64 = 5_000;
 pub const STALE_MS: i64 = 20_000;
 pub const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
+/// Baseline WebSocket frame write timeout for small control frames.
+pub const FRAME_WRITE_TIMEOUT_FLOOR_SECS: u64 = 5;
+/// Upper bound for frame write timeouts on large (up to 37 MiB) image frames.
+pub const FRAME_WRITE_TIMEOUT_CAP_SECS: u64 = 90;
+/// Conservative minimum link throughput assumed when scaling write timeouts.
+pub const FRAME_WRITE_MIN_BYTES_PER_SEC: usize = 512 * 1024;
+
+/// Whether a node advertising `version` can speak to this server.
+pub fn protocol_compatible(version: u32) -> bool {
+    (MIN_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&version)
+}
+
+/// Write deadline for one WebSocket frame of `bytes` payload.
+/// Small frames keep the 5s dead-peer floor; multi-megabyte image frames get
+/// proportional headroom (capped at 90s) so moderate links do not tear down
+/// the node channel mid-transfer.
+pub fn frame_write_timeout(bytes: usize) -> std::time::Duration {
+    let extra = (bytes / FRAME_WRITE_MIN_BYTES_PER_SEC) as u64;
+    let secs = FRAME_WRITE_TIMEOUT_FLOOR_SECS
+        .saturating_add(extra)
+        .min(FRAME_WRITE_TIMEOUT_CAP_SECS);
+    std::time::Duration::from_secs(secs)
+}
 /// Body limit for session requests that may carry image attachments:
 /// 6 × 4 MiB decoded base64 ≈ 32 MiB plus JSON overhead. Shared by the web
 /// API and the control-plane adapters so both entrypoints agree.
@@ -626,5 +653,32 @@ mod tests {
             "execution": {"id": "dag-run-1", "kind": "dag"}
         }))
         .is_err());
+    }
+
+    #[test]
+    fn protocol_compatibility_accepts_v10_and_v11_only() {
+        assert!(!protocol_compatible(4));
+        assert!(!protocol_compatible(9));
+        assert!(protocol_compatible(10));
+        assert!(protocol_compatible(11));
+        assert!(!protocol_compatible(12));
+    }
+
+    #[test]
+    fn frame_write_timeout_scales_for_large_payloads_and_caps() {
+        assert_eq!(
+            frame_write_timeout(0).as_secs(),
+            FRAME_WRITE_TIMEOUT_FLOOR_SECS
+        );
+        assert_eq!(
+            frame_write_timeout(128 * 1024).as_secs(),
+            FRAME_WRITE_TIMEOUT_FLOOR_SECS
+        );
+        assert_eq!(frame_write_timeout(2 * 1024 * 1024).as_secs(), 9);
+        assert_eq!(frame_write_timeout(MAX_COMMAND_BYTES).as_secs(), 79);
+        assert_eq!(
+            frame_write_timeout(usize::MAX).as_secs(),
+            FRAME_WRITE_TIMEOUT_CAP_SECS
+        );
     }
 }

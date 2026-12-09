@@ -148,3 +148,35 @@ async fn node_registration_delete_requires_admin_identity() {
     }
     assert_eq!(state.fleet.nodes().await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn non_admin_roles_cannot_toggle_infrastructure_nfs_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let state =
+        opencoder_control::new_state(dir.path().join("work"), dir.path().join("data"), None)
+            .await
+            .unwrap();
+    for path in [
+        "/api/agents/nfs",
+        "/api/dag/binaries/nfs",
+        "/api/dag/workspace/nfs",
+        "/api/ontology/nfs",
+        "/api/project/todos/nfs",
+    ] {
+        for role in [Role::Viewer, Role::Editor] {
+            let app = opencoder_control::build_app(state.clone(), None, false);
+            let mut request = Request::builder()
+                .method("POST")
+                .uri(path)
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"enabled":false}"#))
+                .unwrap();
+            request.extensions_mut().insert(Identity {
+                name: "user".into(),
+                role,
+            });
+            let status = app.oneshot(request).await.unwrap().status().as_u16();
+            assert_eq!(status, 403, "{role:?} POST {path} must be forbidden");
+        }
+    }
+}

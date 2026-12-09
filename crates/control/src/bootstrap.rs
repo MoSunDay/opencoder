@@ -276,13 +276,14 @@ pub async fn serve_release(
             url.scheme() == "http" && url.host_str() == Some("127.0.0.1"),
             "resource service must use loopback HTTP"
         );
-        reqwest::Client::builder()
-            .no_proxy()
-            .build()?
+        state
+            .http
+            .internal
             .get(format!(
                 "{}/api/health",
                 platform.resource_service.trim_end_matches('/')
             ))
+            .timeout(crate::release::http::BOUNDED_REQUEST_TIMEOUT)
             .bearer_auth(&token)
             .send()
             .await?

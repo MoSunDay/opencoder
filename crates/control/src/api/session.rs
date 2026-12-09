@@ -48,6 +48,11 @@ pub async fn create(State(state): State<Arc<AppState>>, Json(body): Json<Value>)
         Ok(kind) => kind,
         Err(error) => return error_400(error),
     };
+    // Validate attachments before creating an execution or writing to
+    // control.db / the node journal: matches opencoder_web's pre-write guard.
+    if let Err(error) = opencoder_core::image_input::validate_images_json(body.get("images")) {
+        return error_400(error);
+    }
     // A caller-supplied id keeps its verbatim prefix; the prefix/kind
     // mismatch is `CreateExecution::validate`'s job (same message as the
     // generic POST /api/executions route).
@@ -200,6 +205,14 @@ pub async fn relay(State(state): State<Arc<AppState>>, request: Request) -> Resp
             Err(error) => return error_400(error.to_string()),
         }
     };
+    // Reject invalid/oversized image attachments at the control plane before
+    // pushing up to 36 MiB across the fleet WebSocket to the node.
+    let route = tail.split('?').next().unwrap_or("");
+    if method == "POST" && matches!(route, "prompt" | "steer") {
+        if let Err(error) = opencoder_core::image_input::validate_images_json(body.get("images")) {
+            return error_400(error);
+        }
+    }
     let command = ExecutionCommand {
         action: "http".into(),
         input: json!({"method":method,"tail":tail,"body":body}),

@@ -368,3 +368,33 @@ async fn read_reply_accepts_image_sized_responses() {
         Some(3 * 1024 * 1024)
     );
 }
+
+#[tokio::test]
+async fn read_reply_returns_413_when_response_exceeds_reply_budget() {
+    use axum::response::IntoResponse;
+
+    let payload = "a".repeat(MAX_REPLY_BYTES);
+    let response = axum::Json(json!({"blob": payload})).into_response();
+    let reply = read_reply(response).await.unwrap();
+    assert_eq!(reply.status, 413);
+}
+
+#[test]
+fn pack_event_frames_delivers_single_large_image_event_and_splits_regular_pages() {
+    let small = json!({"seq": 1, "kind": "text_delta", "data": {"text": "hi"}});
+    let image_event = json!({
+        "seq": 2,
+        "kind": "tool_end",
+        "data": {"images": ["x".repeat(3 * 1024 * 1024)]}
+    });
+    // Small event first, followed by >2 MiB image event -> stops before image event.
+    assert_eq!(
+        pack_event_frames(&[small.clone(), image_event.clone()]).unwrap(),
+        1
+    );
+    // Image event at head -> delivered solo instead of failing with 413.
+    assert_eq!(pack_event_frames(&[image_event, small]).unwrap(), 1);
+    // Truly oversized event (> MAX_REPLY_BYTES) still reports 0 -> caller returns 413.
+    let huge = json!({"seq": 3, "kind": "tool_end", "data": {"blob": "x".repeat(MAX_REPLY_BYTES)}});
+    assert_eq!(pack_event_frames(&[huge]).unwrap(), 0);
+}

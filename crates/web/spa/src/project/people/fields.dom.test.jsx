@@ -62,3 +62,10 @@ it('keeps only the owner column in tables while retaining followers in detail su
   expect(screen.getByText('负责人：alice')).toBeTruthy();
   expect(screen.getByText('关注人：alice、bob')).toBeTruthy();
 });
+
+it('deduplicates concurrent /api/project/people fetches across owner and follower selectors', async () => {
+  render(<MdEditDrawer open initial={{ id: 'p', title: 'Release', owner_user_name: 'alice', follower_user_names: ['bob'] }} onOk={vi.fn()} onCancel={vi.fn()} />);
+  await waitFor(() => expect(screen.getByLabelText('负责人').disabled).toBe(false));
+  expect(screen.getByLabelText('关注人').disabled).toBe(false);
+  expect(api.apiGet.mock.calls.filter(([path]) => path === '/api/project/people')).toHaveLength(1);
+});

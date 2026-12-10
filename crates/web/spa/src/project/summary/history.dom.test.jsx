@@ -77,3 +77,24 @@ it('discards a history response after switching to another record', async () => 
   await screen.findByText('可恢复的现状');
   expect(apiGet.mock.calls.at(-1)[0]).toBe('/api/project/goals/other/summary-versions');
 });
+
+it('reloads summary history only once after restore when refresh updates summary_updated_at', async () => {
+  const restored = [{ version: 4, current_summary: '可恢复的现状', created_at: 1700000004000, restored_from: 2 }, ...versions];
+  apiGet
+    .mockResolvedValueOnce({ versions, limit: 10 })
+    .mockResolvedValueOnce({ versions: restored, limit: 10 });
+  apiPost.mockResolvedValueOnce({ version: 4, created_at: 1700000004000 });
+  let view;
+  const refresh = vi.fn(async () => {
+    view.rerender(<CurrentSummary collection="goals" record={{ id: 'p', current_summary: '可恢复的现状', summary_updated_at: 1700000004000 }} refresh={refresh} />);
+  });
+  view = render(<CurrentSummary collection="goals" record={{ id: 'p', current_summary: '最新现状', summary_updated_at: 1700000003000 }} refresh={refresh} />);
+  fireEvent.click(screen.getByRole('button', { name: '修改记录' }));
+  await screen.findByText('可恢复的现状');
+  expect(apiGet).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(screen.getAllByRole('button', { name: '恢复此版本' })[0]);
+  fireEvent.click(await screen.findByRole('button', { name: '确认恢复' }));
+  await waitFor(() => expect(screen.getByText('版本 4（当前）')).toBeTruthy());
+  expect(apiGet).toHaveBeenCalledTimes(2);
+});

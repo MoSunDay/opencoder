@@ -129,3 +129,50 @@ it('discards a polling response that predates a local mutation', async () => {
   await act(async () => resolve({ comments: [comment(1)], has_more: false }));
   expect(view.result.current.rows).toEqual([]);
 });
+
+it('does not flash loading during background polls for empty comments and keeps rows stable when unchanged', async () => {
+  vi.useFakeTimers();
+  let resolvePoll;
+  apiGet
+    .mockResolvedValueOnce({ comments: [], has_more: false })
+    .mockImplementationOnce(() => new Promise((done) => { resolvePoll = done; }));
+  const view = renderHook(() => useComments('t', true));
+  expect(view.result.current.loading).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(view.result.current.loading).toBe(false);
+
+  // Next 5s poll on 0 comments stays silent (no spinner flash).
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(apiGet).toHaveBeenCalledTimes(2);
+  expect(view.result.current.loading).toBe(false);
+  const initialRows = view.result.current.rows;
+  await act(async () => { resolvePoll({ comments: [], has_more: false }); });
+  expect(view.result.current.rows).toBe(initialRows);
+  expect(view.result.current.loading).toBe(false);
+});
+
+it('suspends comment polling while document is hidden and catches up on returning to foreground', async () => {
+  vi.useFakeTimers();
+  let hidden = false;
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  try {
+    apiGet.mockResolvedValue({ comments: [comment(1)], has_more: false });
+    renderHook(() => useComments('t', true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(apiGet).toHaveBeenCalledTimes(1);
+
+    hidden = true;
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(apiGet).toHaveBeenCalledTimes(1);
+
+    hidden = false;
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(apiGet).toHaveBeenCalledTimes(2);
+  } finally {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+  }
+});

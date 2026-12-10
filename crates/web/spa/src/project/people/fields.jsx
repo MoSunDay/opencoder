@@ -1,5 +1,6 @@
 import { Alert, Button, Form, Select, Space, Typography } from 'antd';
-import { useJsonQuery } from '../../ui/requests/query.js';
+import { useEffect, useState } from 'react';
+import { apiGet } from '../../api.js';
 import { useCanEdit } from '../../ui/permissions.jsx';
 
 function readPeople(body) {
@@ -7,9 +8,57 @@ function readPeople(body) {
   return body.people.map(({ name }) => ({ value: name, label: name }));
 }
 
+const INITIAL_PEOPLE = { data: null, loading: true, error: '' };
+const directory = { state: INITIAL_PEOPLE, subscribers: new Set(), controller: null, loaded: false };
+
+function publishPeople(next) {
+  directory.state = next;
+  directory.subscribers.forEach((listener) => listener(next));
+}
+
+async function loadPeople() {
+  directory.controller?.abort();
+  const controller = new AbortController();
+  directory.controller = controller;
+  publishPeople({ ...directory.state, loading: true, error: '' });
+  try {
+    const data = readPeople(await apiGet('/api/project/people', { signal: controller.signal }));
+    if (directory.controller === controller && !controller.signal.aborted) {
+      directory.controller = null;
+      directory.loaded = true;
+      publishPeople({ data, loading: false, error: '' });
+    }
+  } catch (failure) {
+    if (directory.controller === controller && !controller.signal.aborted) {
+      directory.controller = null;
+      directory.loaded = true;
+      publishPeople({ ...directory.state, loading: false, error: failure.message });
+    }
+  }
+}
+
+function usePeopleDirectory() {
+  const [state, setState] = useState(() => directory.state);
+  useEffect(() => {
+    directory.subscribers.add(setState);
+    if (!directory.controller && !directory.loaded) loadPeople();
+    else setState(directory.state);
+    return () => {
+      directory.subscribers.delete(setState);
+      if (directory.subscribers.size === 0) {
+        directory.controller?.abort();
+        directory.controller = null;
+        directory.loaded = false;
+        directory.state = INITIAL_PEOPLE;
+      }
+    };
+  }, []);
+  return { ...state, reload: loadPeople };
+}
+
 export function PeopleSelect({ value, onChange, multiple = false, label, id }) {
   const canEdit = useCanEdit();
-  const { data, loading, error, reload } = useJsonQuery('/api/project/people', readPeople);
+  const { data, loading, error, reload } = usePeopleDirectory();
   return <Space orientation="vertical" style={{ width: '100%' }}>
     {error && <Alert type="error" title={error} action={<Button onClick={reload}>重试人员列表</Button>} />}
     <Select id={id} aria-label={label} mode={multiple ? 'multiple' : undefined} value={value ?? (multiple ? [] : undefined)}

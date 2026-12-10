@@ -4,12 +4,14 @@ import { apiGet } from '../../api.js';
 export function useComments(todoId, active) {
   const path = `/api/project/todos/${encodeURIComponent(todoId)}/comments`;
   const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [older, setOlder] = useState(false);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const [added, setAdded] = useState(0);
   const records = useRef([]);
+  const rowsKey = useRef('[]');
+  const loaded = useRef(false);
   const mutation = useRef(0);
   const polling = useRef(false);
   const requests = useRef(new Set());
@@ -19,14 +21,24 @@ export function useComments(todoId, active) {
     const combined = new Map(records.current.map((row) => [row.seq, row]));
     items.forEach((row) => combined.set(row.seq, row));
     records.current = [...combined.values()].sort((a, b) => a.seq - b.seq);
+    rowsKey.current = JSON.stringify(records.current);
     setRows(records.current);
   }, []);
   const remove = useCallback((seq) => {
     mutation.current += 1;
     records.current = records.current.filter((row) => row.seq !== seq);
+    rowsKey.current = JSON.stringify(records.current);
     setRows(records.current);
   }, []);
-  useEffect(() => { records.current = []; setRows([]); setOlder(false); setAdded(0); }, [path]);
+  useEffect(() => {
+    records.current = [];
+    rowsKey.current = '[]';
+    loaded.current = false;
+    setRows([]);
+    setOlder(false);
+    setAdded(0);
+    setLoading(true);
+  }, [path]);
   const read = useCallback(async (query = '') => {
     const request = new AbortController(); requests.current.add(request);
     try {
@@ -52,10 +64,17 @@ export function useComments(todoId, active) {
     const epoch = ++generation.current;
     let disposed = false;
     let timer;
-    const poll = async () => {
-      if (polling.current) { timer = setTimeout(poll, 5000); return; }
+    const stop = () => {
+      if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+    };
+    const schedule = () => {
+      stop();
+      if (!disposed && !document.hidden) timer = setTimeout(() => poll(false), 5000);
+    };
+    const poll = async (loud = false) => {
+      if (polling.current) { schedule(); return; }
       polling.current = true;
-      if (!records.current.length) setLoading(true);
+      if (loud) setLoading(true);
       const version = mutation.current;
       const first = records.current[0]?.seq;
       const last = records.current.at(-1)?.seq;
@@ -71,18 +90,41 @@ export function useComments(todoId, active) {
           snapshot = [...page.comments, ...snapshot];
         }
         if (!disposed && version === mutation.current) {
+          loaded.current = true;
           const count = last ? snapshot.filter((row) => row.seq > last).length : 0;
-          records.current = snapshot; setRows(snapshot); setOlder(page.has_more);
+          const nextKey = JSON.stringify(snapshot);
+          if (nextKey !== rowsKey.current) {
+            records.current = snapshot;
+            rowsKey.current = nextKey;
+            setRows(snapshot);
+          }
+          setOlder(page.has_more);
           if (count) setAdded((old) => old + count);
         }
       } catch (failure) { if (!disposed) setError(failure.message); }
       finally {
         if (epoch === generation.current) polling.current = false;
-        if (!disposed) { setLoading(false); timer = setTimeout(poll, 5000); }
+        if (!disposed) { setLoading(false); schedule(); }
       }
     };
-    poll();
-    return () => { disposed = true; generation.current += 1; polling.current = false; clearTimeout(timer); requests.current.forEach((request) => request.abort()); };
+    const onVisibility = () => {
+      if (document.hidden) { stop(); return; }
+      poll(false);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    poll(!loaded.current);
+    return () => {
+      disposed = true;
+      generation.current += 1;
+      polling.current = false;
+      stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+      requests.current.forEach((request) => request.abort());
+    };
   }, [active, revision, read, merge]);
-  return { rows, loading, older, error, added, loadOlder, merge, remove, reload: () => setRevision((v) => v + 1) };
+  const reload = useCallback(() => {
+    loaded.current = false;
+    setRevision((v) => v + 1);
+  }, []);
+  return { rows, loading: active && loading, older, error, added, loadOlder, merge, remove, reload };
 }

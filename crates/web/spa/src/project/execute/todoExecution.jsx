@@ -16,8 +16,9 @@ export function TodoExecution({ todoId, active, save, source, onSourceOpened, on
   const capabilityId = Form.useWatch('capability_id', { form, preserve: true }) ?? form.getFieldValue('capability_id');
   const title = Form.useWatch('title', { form, preserve: true }) ?? form.getFieldValue('title');
   const draft = Form.useWatch('draft', { form, preserve: true }) ?? form.getFieldValue('draft');
-  const catalog = useCapabilities({ enabled: active });
   const [mode, setMode] = useState('records');
+  const showingDetail = mode === 'detail' || Boolean(source);
+  const catalog = useCapabilities({ enabled: active && !showingDetail });
   const [pendingId, setPendingId] = useState('');
   const [executionId, setExecutionId] = useState('');
   const [links, setLinks] = useState([]);
@@ -31,10 +32,18 @@ export function TodoExecution({ todoId, active, save, source, onSourceOpened, on
   const visible = useRef(active);
   visible.current = active;
   const sourceRef = useRef(source); sourceRef.current = source;
+  const linksKey = useRef('[]');
+  const indexesKey = useRef('{}');
+  const loadedRecords = useRef(false);
   const guidanceAttempt = useRef(null);
   const mutation = useRef(false);
   const path = `/api/project/todos/${encodeURIComponent(todoId)}/executions`;
   const navigate = (next) => { navigation.current += 1; setMode(next); };
+  useEffect(() => {
+    linksKey.current = '[]';
+    indexesKey.current = '{}';
+    loadedRecords.current = false;
+  }, [path, revision]);
   const loadLinks = useCallback(async (force = false) => {
     if (!visible.current || pendingRead.current && !force) return null;
     pendingRead.current?.abort();
@@ -48,25 +57,78 @@ export function TodoExecution({ todoId, active, save, source, onSourceOpened, on
         catch (failure) { return [record.execution_id, { id: record.execution_id, readError: failure.message }]; }
       })));
       if (request.signal.aborted) return null;
-      setLinks(assignments); setIndexes((old) => sourceRef.current && old[sourceRef.current]
-        ? { ...resolved, [sourceRef.current]: resolved[sourceRef.current] || old[sourceRef.current] } : resolved); setError('');
+      loadedRecords.current = true;
+      const nextLinksKey = JSON.stringify(assignments);
+      if (nextLinksKey !== linksKey.current) {
+        linksKey.current = nextLinksKey;
+        setLinks(assignments);
+      }
+      setIndexes((old) => {
+        const next = sourceRef.current && old[sourceRef.current]
+          ? { ...resolved, [sourceRef.current]: resolved[sourceRef.current] || old[sourceRef.current] } : resolved;
+        const nextKey = JSON.stringify(next);
+        if (nextKey === indexesKey.current) return old;
+        indexesKey.current = nextKey;
+        return next;
+      });
+      setError('');
       return resolved;
-    } catch (failure) { if (!request.signal.aborted) { setLinks([]); setIndexes({}); setError(failure.message); } return null; }
+    } catch (failure) {
+      if (!request.signal.aborted) {
+        linksKey.current = '[]';
+        indexesKey.current = '{}';
+        setLinks([]);
+        setIndexes({});
+        setError(failure.message);
+      }
+      return null;
+    }
     finally { if (pendingRead.current === request) { pendingRead.current = null; setLoading(false); } }
   }, [path]);
   useEffect(() => {
-    if (!active) return;
-    setLoading(true); loadLinks();
-    const timer = setInterval(() => loadLinks(), 5000);
-    return () => { clearInterval(timer); pendingRead.current?.abort(); pendingRead.current = null; navigation.current += 1; };
-  }, [active, loadLinks, revision]);
+    if (active) return undefined;
+    pendingRead.current?.abort();
+    pendingRead.current = null;
+    navigation.current += 1;
+    return undefined;
+  }, [active]);
+  useEffect(() => () => {
+    pendingRead.current?.abort();
+    pendingRead.current = null;
+    navigation.current += 1;
+  }, []);
+  useEffect(() => {
+    if (!active || mode !== 'records' || source) return undefined;
+    if (!loadedRecords.current) setLoading(true);
+    loadLinks();
+    let timer = null;
+    const stop = () => { if (timer !== null) { clearInterval(timer); timer = null; } };
+    const start = () => { stop(); timer = setInterval(() => loadLinks(), 5000); };
+    const onVisibility = () => {
+      if (document.hidden) { stop(); return; }
+      loadLinks();
+      start();
+    };
+    if (!document.hidden) start();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [active, mode, source, loadLinks, revision]);
   useEffect(() => {
     if (!active || !source) return;
     const request = new AbortController();
     const attempt = ++navigation.current;
     setMode('detail'); setExecutionId(source); setError('');
     apiGet(`/api/executions/${encodeURIComponent(source)}/index`, { signal: request.signal }).then((index) => {
-      if (!request.signal.aborted && navigation.current === attempt) setIndexes((old) => ({ ...old, [source]: index }));
+      if (!request.signal.aborted && navigation.current === attempt) {
+        setIndexes((old) => {
+          const next = { ...old, [source]: index };
+          indexesKey.current = JSON.stringify(next);
+          return next;
+        });
+      }
     }).catch((failure) => { if (!request.signal.aborted) setError(failure.message); });
     return () => request.abort();
   }, [active, source]);

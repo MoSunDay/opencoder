@@ -13,15 +13,32 @@ export function SummaryHistory({ collection, record, refresh, compact = false })
   const [saving, setSaving] = useState(null);
   const [reload, setReload] = useState(0);
   const restoring = useRef(null);
+  const fetchCount = useRef(0);
+  const loadedMeta = useRef({ path: '', reload: -1, latestAt: undefined });
   const path = `/api/project/${collection}/${encodeURIComponent(record.id)}/summary-versions`;
 
   useEffect(() => () => restoring.current?.abort(), []);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      loadedMeta.current = { path: '', reload: -1, latestAt: undefined };
+      return;
+    }
+    if (
+      loadedMeta.current.path === path
+      && loadedMeta.current.reload === reload
+      && record.summary_updated_at != null
+      && loadedMeta.current.latestAt === record.summary_updated_at
+    ) {
+      return;
+    }
     const controller = new AbortController();
+    fetchCount.current += 1;
     setLoading(true); setError(''); setData(null);
     apiGet(path, { signal: controller.signal }).then((value) => {
-      if (!controller.signal.aborted) setData({ path, versions: value.versions });
+      if (!controller.signal.aborted) {
+        loadedMeta.current = { path, reload, latestAt: value.versions?.[0]?.created_at };
+        setData({ path, versions: value.versions });
+      }
     }).catch((failure) => {
       if (!controller.signal.aborted) setError(failure.message);
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -32,12 +49,15 @@ export function SummaryHistory({ collection, record, refresh, compact = false })
     if (restoring.current) return;
     const controller = new AbortController();
     restoring.current = controller;
+    const beforeFetch = fetchCount.current;
     setSaving(version); setError('');
     try {
       await apiPost(`${path}/${version}/restore`, {}, { signal: controller.signal });
       if (!controller.signal.aborted) {
         await refresh?.();
-        if (!controller.signal.aborted) setReload((value) => value + 1);
+        if (!controller.signal.aborted && fetchCount.current === beforeFetch) {
+          setReload((value) => value + 1);
+        }
       }
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure.message);

@@ -216,6 +216,14 @@ describe('App shell landmarks (antd 6 under jsdom)', () => {
     expect(await screen.findByRole('menuitem', { name: /节点列表$/ })).toBeTruthy();
   });
 
+  it('probes /api/me only once on authenticated mount after /api/auth/status resolves', async () => {
+    setCredentials('smoke-token', '');
+    await mountApp();
+    await screen.findByText('smoke · 管理员');
+    const meCalls = fetch.mock.calls.filter(([url]) => String(url).includes('/api/me'));
+    expect(meCalls).toHaveLength(1);
+  });
+
   it('rejects malformed identity responses rather than waiting forever', async () => {
     vi.stubGlobal('fetch', vi.fn(() => jsonResponse({})));
     setCredentials('waiting-token', '');

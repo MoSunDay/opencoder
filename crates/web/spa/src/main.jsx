@@ -114,7 +114,7 @@ function PageBody({ page, onNotice }) {
 const SHEET_PAGES = new Set(['chat']);
 
 function FleetShell() {
-  const { token, page, identity } = useStore();
+  const { base, token, page, identity } = useStore();
   const authEnabled = useServerAuth();
   const canConnect = authEnabled === false || !!token;
   const draftGuard = useDraftGuard();
@@ -197,7 +197,7 @@ function FleetShell() {
     return () => {
       live = false;
     };
-  }, [token, canConnect, authEnabled, identityRevision]);
+  }, [base, token, canConnect, identityRevision]);
 
   return (
       <div className="fleet-root">

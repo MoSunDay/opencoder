@@ -109,3 +109,41 @@ it('keeps the task selected until the user opens the execution tab', async () =>
   expect(api.apiPatch).not.toHaveBeenCalled();
   expect(await screen.findByText('old-dag')).toBeTruthy();
 });
+
+it('pauses execution polling while launching or while document is hidden', async () => {
+  vi.useFakeTimers();
+  let hidden = false;
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  try {
+    drawer();
+    fireEvent.click(screen.getByRole('tab', { name: '执行', exact: true }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    const execCalls = () => api.apiGet.mock.calls.filter(([path]) => path.endsWith('/executions')).length;
+    expect(execCalls()).toBe(1);
+
+    // Hidden browser tab suspends execution polling.
+    hidden = true;
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(execCalls()).toBe(1);
+
+    // Returning to foreground catches up once.
+    hidden = false;
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(execCalls()).toBe(2);
+
+    // Switching to launch mode stops periodic list polling.
+    fireEvent.click(screen.getByRole('button', { name: '指派所选能力' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(screen.getByText('发起验收', { selector: 'button' })).toBeTruthy();
+    const beforeLaunchWait = execCalls();
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(execCalls()).toBe(beforeLaunchWait);
+  } finally {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    vi.useRealTimers();
+  }
+});

@@ -30,6 +30,7 @@ it('initiative table and create/edit forms have no state, and retain TODO progre
   // header's accessible name is "<title> 筛选<title>" (filter button), hence
   // the anchored regexes; the positive control proves the lookup resolves.
   expect(table.getByRole('columnheader', { name: /^进度/ })).toBeTruthy();
+  expect(table.getByRole('columnheader', { name: /^所属项目/ })).toBeTruthy();
   expect(table.queryByRole('columnheader', { name: /^关注人/ })).toBeNull();
   expect(table.queryByRole('columnheader', { name: /^现状(?!更新时间)/ })).toBeNull();
   expect(table.queryByRole('columnheader', { name: /^现状更新时间/ })).toBeNull();
@@ -75,7 +76,10 @@ it('initiative detail retains TODO board states and edits without initiative sta
 it('project detail creates initiatives without state', async () => {
   render(<ProjectDrawer {...props} projectId="p" />);
   fireEvent.click(screen.getByRole('tab', { name: '子项', exact: true }));
-  expect(within(screen.getByLabelText('项目内子项表格')).queryByText('状态')).toBeNull();
+  const projectInitiatives = within(screen.getByLabelText('项目内子项表格'));
+  expect(projectInitiatives.queryByText('状态')).toBeNull();
+  expect(projectInitiatives.queryByRole('columnheader', { name: /^所属项目/ })).toBeNull();
+  expect(projectInitiatives.getByRole('columnheader', { name: /^子项/ })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '新建子项' }));
   fireEvent.change(screen.getByLabelText('标题'), { target: { value: '项目内子项' } });
   fireEvent.click(screen.getByRole('button', { name: /^保\s*存$/ }));

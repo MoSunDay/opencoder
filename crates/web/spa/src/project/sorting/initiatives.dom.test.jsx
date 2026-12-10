@@ -68,6 +68,8 @@ it.each(['projects', 'initiatives', 'project-initiatives'])('opens history from 
   // the anchored regexes; the positive control proves the lookup resolves.
   expect(screen.getByRole('columnheader', { name: /^负责人/ })).toBeTruthy();
   expect(screen.queryByRole('columnheader', { name: /^关注人/ })).toBeNull();
+  if (kind === 'initiatives') expect(screen.getByRole('columnheader', { name: /^所属项目/ })).toBeTruthy();
+  if (kind === 'project-initiatives') expect(screen.queryByRole('columnheader', { name: /^所属项目/ })).toBeNull();
   expect(screen.queryByRole('columnheader', { name: /^现状(?!更新时间)/ })).toBeNull();
   expect(screen.queryByRole('columnheader', { name: /^现状更新时间/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '现状历史' }));

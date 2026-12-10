@@ -11,10 +11,10 @@ import { flattenInitiatives, projectOptions, searchSelect } from './model/relati
 import { progressOf } from './model/catalog.js';
 import { err, ok } from '../notice.js';
 
-export function initiativeColumns({ openInitiative }) {
+export function initiativeColumns({ openInitiative, includeProject = true }) {
   return [
-    { title: '子项', key: 'title', width: 300, searchValue: (r) => r.title, render: (_, r) => <Button type="link" className="project-name" onClick={(e) => { e.stopPropagation(); openInitiative(r.id); }}><span className="project-name-full">{r.title}</span></Button> },
-    { title: '所属项目', key: 'project', width: 380, kind: 'enum', searchValue: (r) => r.goal_title || '未关联', render: (_, r) => <TableText>{r.goal_title}</TableText> },
+    { title: '子项', key: 'title', ...(includeProject ? { width: 300 } : {}), searchValue: (r) => r.title, render: (_, r) => <Button type="link" className="project-name" onClick={(e) => { e.stopPropagation(); openInitiative(r.id); }}><span className="project-name-full">{r.title}</span></Button> },
+    ...(includeProject ? [{ title: '所属项目', key: 'project', width: 380, kind: 'enum', searchValue: (r) => r.goal_title || '未关联', render: (_, r) => <TableText>{r.goal_title}</TableText> }] : []),
     { title: 'TODO 数', key: 'todos', width: 100, kind: 'number', searchValue: (r) => r.progress.total, render: (_, r) => r.progress.total },
     ...peopleColumns(),
     { title: '进度', key: 'progress', width: 170, kind: 'number', searchValue: (r) => r.progress.percent, render: (_, r) => <TodoProgress progress={r.progress} /> },

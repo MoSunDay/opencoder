@@ -45,6 +45,9 @@ it('opens project progress, then the initiative board and TODO in full-width rig
   expect(within(project).getAllByText('50%').length).toBeGreaterThan(0);
   expect(within(project).getAllByText('1/2').length).toBeGreaterThan(0);
   fireEvent.click(within(project).getByRole('tab', { name: '子项', exact: true }));
+  const projectInitiatives = within(project).getByLabelText('项目内子项表格');
+  expect(within(projectInitiatives).queryByRole('columnheader', { name: /^所属项目/ })).toBeNull();
+  expect(within(projectInitiatives).getByRole('columnheader', { name: /^子项/ })).toBeTruthy();
   fireEvent.click(within(project).getByText('子项甲', { exact: true }).closest('button'));
   const initiative = (await screen.findByText('子项 · 子项甲', { exact: true })).closest('[role=dialog]');
   expect(initiative.closest('.ant-drawer-content-wrapper').style.width).toBe('100vw');

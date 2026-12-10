@@ -135,6 +135,9 @@ async function main() {
           const titleWidth = await table.getByRole('columnheader', { name: /^项目/ }).evaluate((el) => el.getBoundingClientRect().width);
           assert(titleWidth >= 430, `项目 column width ${titleWidth} at ${width}px must be widened`);
         }
+        if (tab === '子项') {
+          assert.equal(await table.getByRole('columnheader', { name: /^所属项目/ }).count(), 1, 'top-level 子项 table must keep 所属项目 column');
+        }
         if (tab === '项目' || tab === '子项') {
           // 现状 moved out of the tables: it stays in the detail drawer only.
           const head = await table.locator('thead').allInnerTexts();
@@ -167,6 +170,26 @@ async function main() {
     await projectHistory.waitFor({ state: 'hidden' });
     await project.getByLabel('现状', { exact: true }).getByText('初版现状：正在梳理任务', { exact: true }).waitFor();
     await project.getByRole('tab', { name: '子项', exact: true }).click();
+    const projectInitiatives = project.getByLabel('项目内子项表格', { exact: true });
+    await projectInitiatives.waitFor();
+    assert.equal(await projectInitiatives.getByRole('columnheader', { name: /^所属项目/ }).count(), 0, 'project-internal 子项 table must not list 所属项目 column');
+    assert.equal(await projectInitiatives.getByRole('columnheader', { name: /^子项/ }).count(), 1, 'project-internal 子项 table must list 子项 column');
+    assert.equal(await projectInitiatives.getByRole('columnheader', { name: /^负责人/ }).count(), 1, 'project-internal 子项 table must list 负责人 column');
+    assert.equal(await projectInitiatives.getByRole('columnheader', { name: /^关注人/ }).count(), 0, 'project-internal 子项 table must not list 关注人 column');
+    for (const width of [1920, 1280, 768, 390]) {
+      await page.setViewportSize({ width, height: 1000 });
+      const bounds = await projectInitiatives.evaluate((el) => {
+        const headers = [...el.querySelectorAll('thead th')].map((th) => ({ text: th.innerText.trim(), width: Math.round(th.getBoundingClientRect().width) }));
+        return { content: el.scrollWidth, width: el.clientWidth, headers };
+      });
+      assert(bounds.content <= bounds.width + 1, `project-internal initiatives overflow at ${width}: ${JSON.stringify(bounds)}`);
+      if (width >= 1280) {
+        const titleCol = bounds.headers.find((h) => h.text.startsWith('子项'));
+        assert(titleCol && titleCol.width >= 299, `project-internal 子项 column too narrow at ${width}: ${JSON.stringify(bounds)}`);
+      }
+      await page.screenshot({ path: path.join(out, `project-initiatives-${width}.png`), animations: 'disabled' });
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await project.getByRole('button', { name: '子项浏览器验收', exact: true }).click();
     board = page.getByRole('dialog', { name: '子项 · 子项浏览器验收' });
     await board.getByRole('button', { name: '展开现状', exact: true }).click();

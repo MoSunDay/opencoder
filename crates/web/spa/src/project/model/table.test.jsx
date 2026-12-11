@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import dayjs from 'dayjs';
-import { matchesColumn } from '../views/projectTable.jsx';
+import { applyFilterValue, hasFilterValue, matchesColumn } from '../views/projectTable.jsx';
 
 it('filters text, multiple tags, inclusive numeric ranges and complete date days', () => {
   const text = { searchValue: (r) => r.title };
@@ -16,4 +16,23 @@ it('filters text, multiple tags, inclusive numeric ranges and complete date days
   const day = dayjs('2026-09-30').valueOf();
   expect(matchesColumn(date, { updated: dayjs('2026-09-30T23:59:59').valueOf() }, [day, day])).toBe(true);
   expect(matchesColumn(date, { updated: dayjs('2026-10-01').valueOf() }, [day, day])).toBe(false);
+});
+
+it('detects empty filter values and removes cleared keys immutably', () => {
+  const status = { key: 'status', kind: 'enum' };
+  const title = { key: 'title' };
+  const count = { key: 'count', kind: 'number' };
+
+  expect(hasFilterValue(status, ['进行中'])).toBe(true);
+  expect(hasFilterValue(status, [])).toBe(false);
+  expect(hasFilterValue(title, '  ')).toBe(false);
+  expect(hasFilterValue(title, 'abc')).toBe(true);
+  expect(hasFilterValue(count, [null, null])).toBe(false);
+  expect(hasFilterValue(count, [1, null])).toBe(true);
+
+  const initial = { status: ['进行中'], title: '甲' };
+  const clearedStatus = applyFilterValue(initial, status, []);
+  expect(clearedStatus).toEqual({ title: '甲' });
+  expect(initial).toEqual({ status: ['进行中'], title: '甲' });
+  expect(applyFilterValue(clearedStatus, status, ['已归档'])).toEqual({ title: '甲', status: ['已归档'] });
 });

@@ -53,6 +53,7 @@
 .md-body img { max-width: 100%; }
 
 .project-table { width: 100%; min-width: 0; }
+.project-table-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .project-table .ant-table { width: 100%; }
 .project-table .ant-table-cell { overflow-wrap: anywhere; padding: 10px 8px; }
 .project-table .ant-table-column-title { min-width: 0; overflow-wrap: anywhere; }

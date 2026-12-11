@@ -2,7 +2,7 @@ import type { Graph } from "@antv/g6";
 import { EdgeEvent, GraphEvent, NodeEvent } from "@antv/g6";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { GraphData } from "../../../types";
-import { NODE_WIDTH, nodeHeight, focusNodeId } from "./presentation";
+import { NODE_WIDTH, focusNodeId, graphFrameKey, nodeHeight, resolveAutoFrame } from "./presentation";
 
 type Input = {
   container: RefObject<HTMLDivElement>;
@@ -23,6 +23,7 @@ export function useCanvasRuntime(input: Input) {
   current.current = input;
   const graphRef = useRef<Graph>();
   const focused = useRef("");
+  const framedAtVisibleSize = useRef(false);
   const handledFocus = useRef(0);
   const resizeFrame = useRef(0);
   const resizeObserver = useRef<ResizeObserver>();
@@ -47,62 +48,69 @@ export function useCanvasRuntime(input: Input) {
       await graph.translateBy([cx - x, cy - y], false);
     });
   }, [perform]);
-  const autoFrame = useCallback(async () => {
+  const autoFrame = useCallback(async (ensureRender = false) => {
     await perform(async (graph) => {
+      const container = current.current.container.current;
+      if (container && container.clientWidth > 0 && container.clientHeight > 0 && typeof graph.getSize === "function") {
+        const [width, height] = graph.getSize();
+        if (width !== container.clientWidth || height !== container.clientHeight) {
+          graph.setSize(container.clientWidth, container.clientHeight);
+        }
+      }
+      if (ensureRender) {
+        // FlowDirectionGraph keeps the G6 instance when data changes. Render
+        // first so fit and centering read committed layout coordinates.
+        if (typeof graph.render === "function") await graph.render();
+        else await graph.draw();
+        if (graph.destroyed) return;
+      }
       await graph.fitView(undefined, false);
       if (graph.destroyed) return;
-      const scale = graph.getZoom();
-      if (scale >= 0.8) { if (scale > 1) await graph.zoomTo(1, false); return; }
-      await graph.zoomTo(0.8, false);
-      if (graph.destroyed) return;
+      const decision = resolveAutoFrame(graph.getZoom());
+      if (decision.adjustZoom) {
+        await graph.zoomTo(decision.zoom, false);
+        if (graph.destroyed) return;
+      }
+      if (typeof graph.fitCenter === "function") {
+        await graph.fitCenter(false);
+        updateZoom();
+        return;
+      }
       const { data, centerIds } = current.current;
       const id = focusNodeId(data, centerIds);
-      if (!id) return;
-      const [x, y] = graph.getViewportByCanvas(graph.getElementPosition(id));
-      const [cx, cy] = graph.getCanvasCenter();
-      const incoming = data.edges.some((edge) => edge.target_entity_id === id);
-      const outgoing = data.edges.some((edge) => edge.source_entity_id === id);
-      const targetX = outgoing && !incoming ? Math.max(120, cx * 0.5) : incoming && !outgoing ? cx * 1.5 : cx;
-      await graph.translateBy([targetX - x, cy - y], false);
+      if (id && graph.getNodeData().some((node) => node.id === id)) {
+        const [x, y] = graph.getViewportByCanvas(graph.getElementPosition(id));
+        const [cx, cy] = graph.getCanvasCenter();
+        await graph.translateBy([cx - x, cy - y], false);
+      }
+      updateZoom();
     });
-  }, [perform]);
-  const focusCenter = useCallback(async () => {
-    await perform(async (graph) => {
-      // Aspect data can arrive before G6 has committed its new layout. Render
-      // the current graph first so fit and translation use final node positions.
-      // The fallback keeps the test double and older graph adapters usable.
-      if (typeof graph.render === "function") await graph.render();
-      else await graph.draw();
-      if (graph.destroyed) return;
-      await graph.fitView(undefined, false);
-      if (graph.destroyed) return;
-      await graph.zoomTo(1, false);
-      if (graph.destroyed) return;
-      const { data, centerIds } = current.current;
-      const id = focusNodeId(data, centerIds);
-      if (!id) return;
-      const [x, y] = graph.getViewportByCanvas(graph.getElementPosition(id));
-      const [cx, cy] = graph.getCanvasCenter();
-      await graph.translateBy([cx - x, cy - y], false);
-    });
-  }, [perform]);
+  }, [perform, updateZoom]);
   const applyRequestedFocus = useCallback(() => {
     const request = current.current.focusRequest;
     if (!request || handledFocus.current === request.sequence || !graphRef.current?.getNodeData().some((node) => node.id === request.id)) return;
     handledFocus.current = request.sequence;
     void focus(request.id);
   }, [focus]);
-  const applyFocus = useCallback(() => {
-    const { data, centerIds, focusKey, loading } = current.current;
-    const key = JSON.stringify([focusKey, centerIds]);
+  const applyFocus = useCallback((ensureRender = false) => {
+    const { data, centerIds, focusKey, loading, container } = current.current;
+    const key = graphFrameKey(focusKey, centerIds, data);
     if (loading || key === focused.current || !data.nodes.length) return;
     const id = focusNodeId(data, centerIds);
     const graph = graphRef.current;
     if (id && graph && !graph.destroyed && graph.getNodeData().some((node) => node.id === id)) {
       focused.current = key;
-      void (focusKey ? focusCenter : autoFrame)();
+      const el = container.current;
+      framedAtVisibleSize.current = Boolean(el && el.clientWidth > 0 && el.clientHeight > 0);
+      void autoFrame(ensureRender).then(() => {
+        const request = current.current.focusRequest;
+        if (request && handledFocus.current !== request.sequence && graphRef.current?.getNodeData().some((node) => node.id === request.id)) {
+          handledFocus.current = request.sequence;
+          void focus(request.id);
+        }
+      });
     }
-  }, [autoFrame, focusCenter]);
+  }, [autoFrame, focus]);
   const select = useCallback(() => {
     const graph = graphRef.current;
     if (!graph || graph.destroyed) return;
@@ -116,6 +124,7 @@ export function useCanvasRuntime(input: Input) {
     if (graphRef.current !== graph) {
       graphRef.current = graph;
       focused.current = "";
+      framedAtVisibleSize.current = false;
       graph.on(NodeEvent.CLICK, (event) => { if (!current.current.loading) current.current.onNodeClick(String((event as Click).target.id)); });
       graph.on(EdgeEvent.CLICK, (event) => { if (!current.current.loading) current.current.onEdgeClick(String((event as Click).target.id)); });
       graph.on(GraphEvent.AFTER_TRANSFORM, updateZoom);
@@ -151,7 +160,13 @@ export function useCanvasRuntime(input: Input) {
         resizeObserver.current = new ResizeObserver(() => {
           if (graph.destroyed || graphRef.current !== graph) return;
           const { clientWidth: width, clientHeight: height } = container;
-          if (width > 0 && height > 0) graph.setSize(width, height);
+          if (width > 0 && height > 0) {
+            graph.setSize(width, height);
+            if (!framedAtVisibleSize.current && current.current.data.nodes.length && !current.current.loading) {
+              focused.current = "";
+              applyFocus(false);
+            }
+          }
         });
         resizeObserver.current.observe(container);
       }
@@ -159,29 +174,33 @@ export function useCanvasRuntime(input: Input) {
     setRuntimeError("");
     updateZoom();
     select();
-    applyFocus();
+    applyFocus(false);
     applyRequestedFocus();
   }, [applyFocus, applyRequestedFocus, select, updateZoom, perform, focus]);
   useEffect(() => () => { cancelAnimationFrame(resizeFrame.current); resizeObserver.current?.disconnect(); }, []);
   useEffect(() => { select(); }, [input.selectedNodeId, input.selectedEdgeId, select]);
+  const frameKey = graphFrameKey(input.focusKey, input.centerIds, input.data);
   useEffect(() => {
-    if (!input.focusKey) return;
-    // FlowDirectionGraph keeps the G6 instance while an aspect replaces its
-    // data. Re-run the one-shot focus after the new data and loading state have
-    // settled instead of relying on onReady, which only fires for new graphs.
-    focused.current = "";
-    if (input.loading) return;
+    if (input.loading || !input.data.nodes.length || frameKey === focused.current) return;
     let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => applyFocus());
+      frame = requestAnimationFrame(() => applyFocus(true));
     });
     return () => cancelAnimationFrame(frame);
-  }, [input.focusKey, input.loading, input.data, input.centerIds, applyFocus]);
+  }, [frameKey, input.loading, input.data.nodes.length, applyFocus]);
   useEffect(applyRequestedFocus, [input.focusRequest, applyRequestedFocus]);
   const onZoom = (action: "in" | "out" | "reset" | "fit") => void perform(async (graph) => {
-    if (action === "fit") await graph.fitView(undefined, false);
+    if (action === "fit") {
+      await graph.fitView(undefined, false);
+      if (!graph.destroyed && typeof graph.fitCenter === "function") await graph.fitCenter(false);
+    }
     else if (action === "reset") await graph.zoomTo(1, false);
     else await graph.zoomBy(action === "in" ? 1.2 : 1 / 1.2, false);
   });
-  const onDestroy = useCallback(() => { cancelAnimationFrame(resizeFrame.current); resizeObserver.current?.disconnect(); graphRef.current = undefined; }, []);
-  return { onReady, onDestroy, onFocus: (id: string) => void focus(id), autoFrame: () => void autoFrame(), onZoom, zoom, runtimeError };
+  const onDestroy = useCallback(() => {
+    cancelAnimationFrame(resizeFrame.current);
+    resizeObserver.current?.disconnect();
+    graphRef.current = undefined;
+    framedAtVisibleSize.current = false;
+  }, []);
+  return { onReady, onDestroy, onFocus: (id: string) => void focus(id), autoFrame: () => void autoFrame(false), onZoom, zoom, runtimeError };
 }

@@ -5,7 +5,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { GraphData } from "../../types";
 import GraphNode from "./canvas/GraphNode";
 import GraphToolbar from "./canvas/GraphToolbar";
-import { NODE_WIDTH, nodeHeight } from "./canvas/presentation";
+import { AUTO_FRAME_PADDING, NODE_WIDTH, nodeHeight } from "./canvas/presentation";
 import { RELATIONSHIP_EDGE } from "./canvas/RelationshipEdge";
 import { relationshipLabel, RELATIONSHIP_FONT_FAMILY, RELATIONSHIP_FONT_SIZE, RELATIONSHIP_LINE_HEIGHT } from "./canvas/relationshipLabel";
 import { useCanvasRuntime } from "./canvas/useCanvasRuntime";
@@ -79,7 +79,7 @@ export default function GraphCanvas({ data, centerIds, entityTypeNames, relation
     const colors = { background: token.colorBgContainer, text: token.colorText, secondary: token.colorTextSecondary,
       border: token.colorBorder, primary: token.colorPrimary, selected: token.colorPrimaryBg };
     return {
-      data: graphData, animation: false, autoResize: false, zoomRange: [0.1, 3], padding: 24,
+      data: graphData, animation: false, autoResize: false, zoomRange: [0.1, 3], padding: AUTO_FRAME_PADDING,
       containerStyle: { width: "100%", height: "100%" },
       layout: { type: "dagre", rankdir: "LR", nodesep: 32, ranksep: 48, edgesep: 24, animation: false,
         edgeLabelSize: (edge: { id: string }) => {

@@ -6,6 +6,21 @@ import { useProjectView } from './viewState.jsx';
 import { RowDragHandle, SortableRow, SortableRows } from '../sorting/rows.jsx';
 import { tableLoading, tableRows } from '../../ui/tableLoading.js';
 
+const EMPTY_FILTERS = Object.freeze({});
+
+export function hasFilterValue(column, value) {
+  if (column?.kind === 'enum') return Array.isArray(value) && value.length > 0;
+  if (column?.kind === 'number' || column?.kind === 'date') return Array.isArray(value) && (value[0] != null || value[1] != null);
+  return String(value ?? '').trim().length > 0;
+}
+
+export function applyFilterValue(filters, column, value) {
+  const next = { ...filters };
+  if (column && hasFilterValue(column, value)) next[column.key] = value;
+  else if (column) delete next[column.key];
+  return next;
+}
+
 function Filter({ column, rows, value, onApply, onClear }) {
   const [draft, setDraft] = useState(value ?? (column.kind === 'enum' ? [] : column.kind === 'text' || !column.kind ? '' : [null, null]));
   const values = column.options || [...new Set(rows.flatMap((row) => {
@@ -25,27 +40,45 @@ export function matchesColumn(column, row, filter) {
   if (column.kind === 'number' || column.kind === 'date') return (filter?.[0] == null || value >= filter[0]) && (filter?.[1] == null || value <= (column.kind === 'date' ? dayjs(filter[1]).endOf('day').valueOf() : filter[1]));
   return String(value ?? '').toLocaleLowerCase().includes(String(filter ?? '').trim().toLocaleLowerCase());
 }
-export function ProjectTable({ columns, rows, label, onRowClick, pagination, viewKey, rowSorting, loading = false, ...rest }) {
-  const [view, setView] = useProjectView(`table:${viewKey || label}`, { filters: {}, page: 1 });
+export function ProjectTable({
+  columns, rows, label, onRowClick, pagination, viewKey, rowSorting,
+  loading = false, defaultFilters = EMPTY_FILTERS, renderToolbar, filteredEmptyText, locale, ...rest
+}) {
+  const [view, setView] = useProjectView(`table:${viewKey || label}`, { filters: defaultFilters, page: 1 });
   const { filters, page } = view;
-  const setFilters = (next) => setView((current) => ({ ...current, filters: typeof next === 'function' ? next(current.filters) : next }));
   const setPage = (page) => setView((current) => ({ ...current, page }));
+  const setFilter = (key, value) => {
+    const column = columns.find((item) => item.key === key);
+    if (!column) return;
+    setView((current) => ({ ...current, filters: applyFilterValue(current.filters, column, value), page: 1 }));
+  };
+  const clearFilters = () => setView((current) => ({ ...current, filters: {}, page: 1 }));
   const shown = rows.filter((row) => columns.every((column) => !Object.prototype.hasOwnProperty.call(filters, column.key) || matchesColumn(column, row, filters[column.key])));
-  const active = Object.keys(filters).length > 0;
+  const active = columns.some((column) => Object.prototype.hasOwnProperty.call(filters, column.key) && hasFilterValue(column, filters[column.key]));
   const mapped = columns.map(({ kind, searchValue, options, ...column }) => searchValue ? {
-    ...column, filteredValue: Object.prototype.hasOwnProperty.call(filters, column.key) ? [filters[column.key]] : null,
+    ...column,
+    filteredValue: Object.prototype.hasOwnProperty.call(filters, column.key) && hasFilterValue({ kind }, filters[column.key]) ? [filters[column.key]] : null,
     filterIcon: <SearchOutlined aria-label={`筛选${column.title}`} />,
     filterDropdown: ({ close }) => <Filter key={JSON.stringify(filters[column.key])} column={{ ...column, kind, searchValue, options }} rows={rows} value={filters[column.key]}
-      onApply={(value) => { setFilters({ ...filters, [column.key]: value }); setPage(1); close(); }}
-      onClear={() => { setFilters((current) => { const next = { ...current }; delete next[column.key]; return next; }); setPage(1); close(); }} />,
+      onApply={(value) => { setView((current) => ({ ...current, filters: applyFilterValue(current.filters, { ...column, kind }, value), page: 1 })); close(); }}
+      onClear={() => { setView((current) => { const next = { ...current.filters }; delete next[column.key]; return { ...current, filters: next, page: 1 }; }); close(); }} />,
   } : column);
   const displayedColumns = rowSorting ? [{ key: 'drag', width: 44, fixed: 'left', render: (_, row) => <RowDragHandle title={row.title} /> }, ...mapped] : mapped;
-  const table = <Table {...rest} rowKey="id" tableLayout="fixed" size="small" columns={displayedColumns} dataSource={tableRows(loading, shown)} loading={tableLoading(loading)}
+  const effectiveLocale = active && rows.length > 0 && shown.length === 0 && filteredEmptyText
+    ? { ...locale, emptyText: filteredEmptyText }
+    : locale;
+  const table = <Table {...rest} locale={effectiveLocale} rowKey="id" tableLayout="fixed" size="small" columns={displayedColumns} dataSource={tableRows(loading, shown)} loading={tableLoading(loading)}
       components={rowSorting ? { body: { row: SortableRow } } : undefined}
       pagination={pagination === false ? false : { current: page, pageSize: 20, showSizeChanger: false, onChange: setPage, hideOnSinglePage: true }}
       onRow={(row) => ({ onClick: () => onRowClick?.(row), className: onRowClick ? 'project-table-row' : '' })} />;
+  const toolbar = renderToolbar ? renderToolbar({ filters, setFilter, clearFilters, active }) : null;
   return <div className="project-table" aria-label={label}>
-    {active && <Button size="small" onClick={() => { setFilters({}); setPage(1); }}>清除全部列筛选</Button>}
+    {(toolbar || active) && (
+      <div className="project-table-toolbar">
+        {toolbar}
+        {active && <Button size="small" onClick={clearFilters}>清除全部列筛选</Button>}
+      </div>
+    )}
     {rowSorting ? <SortableRows rows={shown} {...rowSorting}>{table}</SortableRows> : table}
   </div>;
 }

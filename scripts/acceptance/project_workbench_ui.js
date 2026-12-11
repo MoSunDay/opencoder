@@ -9,7 +9,11 @@ const assert = require('node:assert/strict');
 const spa = path.resolve(__dirname, '../../crates/web/spa/dist');
 const out = process.env.PROJECT_UI_ARTIFACTS || '/tmp/opencoder-project-ui';
 const todo = (id, title, status, position, tags = []) => ({ id, title, draft: `${title}说明`, board_status: status, position, initiative_id: 'i', tag_ids: tags, created_at: 1000, updated_at: 2000 });
-const overview = { goals: [{ id: 'p', title: '项目浏览器验收', status: 'active', updated_at: 2000, initiatives: [{ id: 'i', title: '子项浏览器验收', goal_id: 'p', todos: [todo('a', '可拖动任务', 'todo', 1000, ['local', 'focus']), todo('hidden', '隐藏任务', 'done', 1000), todo('b', '目标任务', 'done', 2000, ['local'])] }] }], standalone_initiatives: [{ id: 'solo', title: '独立子项验收', todos: [] }], backlog: [todo('free', '未归属任务', 'backlog', 1000)], tags: [
+const overview = { goals: [
+  { id: 'p', title: '项目浏览器验收', status: 'active', created_at: 1000, updated_at: 2000, initiatives: [{ id: 'i', title: '子项浏览器验收', goal_id: 'p', todos: [todo('a', '可拖动任务', 'todo', 1000, ['local', 'focus']), todo('hidden', '隐藏任务', 'done', 1000), todo('b', '目标任务', 'done', 2000, ['local'])] }] },
+  { id: 'p-newer', title: '近期更新验收项目', status: 'active', created_at: 1200, updated_at: 2500, initiatives: [] },
+  { id: 'p-archived', title: '已归档验收项目', status: 'archived', created_at: 1500, updated_at: 3000, initiatives: [] },
+], standalone_initiatives: [{ id: 'solo', title: '独立子项验收', todos: [] }], backlog: [todo('free', '未归属任务', 'backlog', 1000)], tags: [
   { id: 'parent', scope_type: 'project', scope_id: 'p', name: '模块' }, { id: 'local', scope_type: 'initiative', scope_id: 'i', name: '模块' }, { id: 'focus', scope_type: 'project', scope_id: 'p', name: '重点' },
 ] };
 overview.goals[0].current_summary = '关键进展：全部子项已建立，核心工作：任务拆分完成，剩余卡点：等待子项验收';
@@ -112,6 +116,27 @@ async function main() {
     await page.getByRole('button', { name: '项目浏览器验收', exact: true }).waitFor();
     assert.deepEqual(await page.locator('#fleet-page-menu').getByRole('menuitem').allTextContents(), ['Overview', 'Tag']);
     assert.deepEqual(await page.locator('.fleet-content .ant-tabs').getByRole('tab').allTextContents(), ['项目', '子项', 'TODO']);
+    const projectsTable = page.getByLabel('项目表格', { exact: true });
+    const projectRowKeys = () => projectsTable.locator('tbody tr[data-row-key]').evaluateAll((rows) => rows.map((tr) => tr.dataset.rowKey));
+    assert.deepEqual(await projectRowKeys(), ['p-newer', 'p'], 'projects table must default to active rows sorted by updated_at desc');
+    const statusFilter = projectsTable.getByLabel('项目状态筛选', { exact: true });
+    await statusFilter.getByText('已归档', { exact: true }).click();
+    assert.deepEqual(await projectRowKeys(), ['p-archived'], 'archived status filter must show archived projects only');
+    await statusFilter.getByText('全部', { exact: true }).click();
+    assert.deepEqual(await projectRowKeys(), ['p-archived', 'p-newer', 'p'], 'all status filter must keep updated_at desc order');
+    await projectsTable.getByRole('img', { name: '筛选状态', exact: true }).click();
+    const statusDropdown = page.locator('.project-column-filter:visible');
+    await statusDropdown.locator('.ant-select').click();
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').getByText('已归档', { exact: true }).click();
+    await statusDropdown.locator('.ant-select input').press('Escape');
+    await page.locator('.ant-select-dropdown:visible').waitFor({ state: 'hidden' });
+    await statusDropdown.getByRole('button', { name: /搜\s*索/ }).click();
+    assert.deepEqual(await projectRowKeys(), ['p-archived'], 'status column search must filter rows and sync toolbar');
+    assert.equal(await statusFilter.getByRole('radio', { name: '已归档', exact: true }).isChecked(), true);
+    await projectsTable.getByRole('button', { name: '清除全部列筛选', exact: true }).click();
+    assert.deepEqual(await projectRowKeys(), ['p-archived', 'p-newer', 'p']);
+    await statusFilter.getByText('进行中', { exact: true }).click();
+    assert.deepEqual(await projectRowKeys(), ['p-newer', 'p']);
     let board, project;
     if (dragOnly) {
       await page.locator('.fleet-content .ant-tabs').getByRole('tab', { name: '子项', exact: true }).click();

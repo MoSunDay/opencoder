@@ -22,7 +22,7 @@ vi.mock('./api.js', () => ({
 }));
 
 import './test/setup-dom.js';
-import { QueuePanel, rowsFromInputs } from './queuePanel.jsx';
+import { QueuePanel, rowsFromInputs, swapQueueRows } from './queuePanel.jsx';
 
 const steerFixture = {
   inputs: [
@@ -214,5 +214,109 @@ describe('QueuePanel', () => {
     await act(async () => {});
     expect(screen.getByText('展开 ▸')).toBeTruthy();
     expect(screen.queryByText('steer one')).toBeNull();
+  });
+
+  it('swaps two rows immutably via swapQueueRows and ignores missing/identical seqs', () => {
+    const base = [{ seq: 5, prompt: 'A' }, { seq: 6, prompt: 'B' }];
+    const swapped = swapQueueRows(base, 5, 6);
+    expect(swapped.map((r) => r.seq)).toEqual([6, 5]);
+    expect(base.map((r) => r.seq)).toEqual([5, 6]);
+    expect(swapQueueRows(base, 5, 5)).toBe(base);
+    expect(swapQueueRows(base, 5, 999)).toBe(base);
+  });
+
+  it('surfaces actual error and resyncs from GET /inputs when delete fails (never silently drops)', async () => {
+    apiDelMock.mockRejectedValueOnce(new Error('HTTP 500: store locked'));
+    const onNotice = vi.fn();
+    render(<QueuePanel sessionId="s1" refreshSignal={0} onNotice={onNotice} />);
+    await screen.findByText('steer one');
+    const getsBefore = apiGetMock.mock.calls.length;
+
+    fireEvent.click(screen.getAllByLabelText('移除')[0]);
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith({
+      type: 'error', text: '删除待处理输入失败: HTTP 500: store locked',
+    }));
+    expect(await screen.findByText('删除待处理输入失败: HTTP 500: store locked')).toBeTruthy();
+    await waitFor(() => expect(apiGetMock.mock.calls.length).toBeGreaterThan(getsBefore));
+    expect(screen.getByText('steer one')).toBeTruthy();
+  });
+
+  it('surfaces actual error and resyncs server order when reorder fails', async () => {
+    apiPostMock.mockRejectedValueOnce(new Error('HTTP 409: already promoted'));
+    const onNotice = vi.fn();
+    render(<QueuePanel sessionId="s1" refreshSignal={0} onNotice={onNotice} />);
+    await screen.findByText('queue A');
+    const getsBefore = apiGetMock.mock.calls.length;
+
+    fireEvent.click(screen.getAllByLabelText('下移')[0]);
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith({
+      type: 'error', text: '调整队列顺序失败: HTTP 409: already promoted',
+    }));
+    await waitFor(() => expect(apiGetMock.mock.calls.length).toBeGreaterThan(getsBefore));
+    const labels = [...document.querySelectorAll('.oc-queue-row[data-delivery="queue"] .oc-queue-row-text')]
+      .map((el) => el.textContent);
+    expect(labels).toEqual(['queue A', 'queue B']);
+  });
+
+  it('deduplicates concurrent clicks while delete or reorder is in flight', async () => {
+    let finishDel;
+    apiDelMock.mockImplementationOnce(() => new Promise((resolve) => { finishDel = resolve; }));
+    render(<QueuePanel sessionId="s1" refreshSignal={0} />);
+    await screen.findByText('steer one');
+
+    const delBtn = screen.getAllByLabelText('移除')[0];
+    fireEvent.click(delBtn);
+    fireEvent.click(delBtn);
+    expect(apiDelMock).toHaveBeenCalledTimes(1);
+    expect(delBtn.disabled || delBtn.className.includes('ant-btn-loading')).toBe(true);
+
+    await act(async () => { finishDel({ ok: true }); });
+    await waitFor(() => expect(delBtn.disabled).toBe(false));
+  });
+
+  it('recalls prompt into composer via 编辑 only after DELETE succeeds and leaves composer untouched on error', async () => {
+    const onEditRow = vi.fn();
+    const onNotice = vi.fn();
+    render(<QueuePanel sessionId="s1" refreshSignal={0} onEditRow={onEditRow} onNotice={onNotice} />);
+    await screen.findByText('steer one');
+
+    fireEvent.click(screen.getAllByLabelText('编辑')[0]);
+    await waitFor(() => expect(apiDelMock).toHaveBeenCalledWith('/api/sessions/s1/inputs/1'));
+    expect(onEditRow).toHaveBeenCalledWith('steer one');
+
+    apiDelMock.mockRejectedValueOnce(new Error('HTTP 404: input 2 not pending'));
+    fireEvent.click(screen.getAllByLabelText('编辑')[1]);
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith({
+      type: 'error', text: '回填编辑失败: HTTP 404: input 2 not pending',
+    }));
+    expect(onEditRow).toHaveBeenCalledTimes(1);
+  });
+
+  it('isolates row and steer clicks via stopPropagation and attaches coarse-pointer action classes', async () => {
+    const outerClick = vi.fn();
+    const onEditRow = vi.fn();
+    render(
+      <div onClick={outerClick}>
+        <QueuePanel sessionId="s1" refreshSignal={0} onEditRow={onEditRow} />
+      </div>,
+    );
+    await screen.findByText('queue A');
+
+    const steerBtn = screen.getByLabelText('立即吸收');
+    const downBtn = screen.getAllByLabelText('下移')[0];
+    const editBtn = screen.getAllByLabelText('编辑')[0];
+    const delBtn = screen.getAllByLabelText('移除')[0];
+    expect(steerBtn.className).toContain('oc-queue-steer-btn');
+    expect(downBtn.className).toContain('oc-queue-action-btn');
+    expect(editBtn.className).toContain('oc-queue-action-btn');
+    expect(delBtn.className).toContain('oc-queue-action-btn');
+
+    fireEvent.click(steerBtn);
+    fireEvent.click(downBtn);
+    fireEvent.click(editBtn);
+    fireEvent.click(delBtn);
+    await act(async () => {});
+    expect(outerClick).not.toHaveBeenCalled();
+    expect(screen.getByText('收起 ▾')).toBeTruthy();
   });
 });

@@ -1,32 +1,27 @@
-import { EditButton } from './ui/permissions.jsx';
-// queuePanel.jsx — TUI queue-panel parity over HTTP: what is still pending
-// for the active LOCAL session, one row per admitted input, deletable and
-// (queue-only) reorderable before the drain consumes it. Endpoints
-// (crates/web/src/api_inputs.rs):
+// queuePanel.jsx — TUI queue-panel parity over HTTP (pure functional, no class):
+// pending steer + queue inputs for the active session, supporting:
 //   GET    /api/sessions/:id/inputs?delivery=steer|queue → {inputs}
 //   DELETE /api/sessions/:id/inputs/:seq                 → {ok}
 //   POST   /api/sessions/:id/inputs/reorder {a,b}        → {ok}
 //   POST   /api/sessions/:id/steer                       → {ok, action}
-// chat.jsx bumps `refreshSignal` on every queue_consumed/steer_consumed
-// frame — the refresh here is pull-only, never stream-coupled.
-// `›` (立即吸收, TUI steer-now parity) hits POST /steer: the response `action`
-// names what happened (started = a drain was spawned to consume the pending
-// input now; steered / cancelled_children / cancelled_children_and_steered =
-// the running turn was interrupted / its subagents cancelled so the steer is
-// absorbed at the next boundary; noop = nothing pending) — surfaced through
-// onNotice, then the panel refreshes. `planActive` folds the whole panel
-// away (TUI queue fold hides in plan mode, nothing gets absorbed there).
-// Auto-expand (TUI rearm_queue_fold parity): rows going 0 → N pop the panel
-// open, so a newly admitted row is never hidden behind a stale fold.
-
-import { Tag, Typography } from 'antd';
+// Plus optional edit-recall (`onEditRow`): deletes the pending row and loads
+// its prompt back into the composer only after DELETE succeeds.
+// Every mutation is guarded against duplicate concurrent clicks with local
+// loading feedback, surfaces real errors on failure, and always resyncs from
+// GET /inputs so entries are never silently dropped.
+import { Alert, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiDel, apiGet, apiPost } from './api.js';
 import { err, info, ok } from './notice.js';
+import { EditButton } from './ui/permissions.jsx';
+import './chat/queuePanel.css';
 
 const { Text } = Typography;
 
-const DELIVERY_LABEL = { steer: { text: 'steer', color: 'blue' }, queue: { text: 'queue', color: 'orange' } };
+const DELIVERY_LABEL = {
+  steer: { text: 'steer', color: 'blue' },
+  queue: { text: 'queue', color: 'orange' },
+};
 
 /// Raw inputs → normalized rows (stable field names, finite seq only).
 /// Missing/None payload degrades to [] so a {} router fallback never throws.
@@ -41,46 +36,137 @@ export function rowsFromInputs(inputs) {
     }));
 }
 
-function DeliveryTag({ delivery }) {
-  const meta = DELIVERY_LABEL[delivery] || DELIVERY_LABEL.steer;
-  return <Tag color={meta.color} style={{ marginRight: 8 }}>{meta.text}</Tag>;
+/// Pure helper: swap two queue rows by seq without mutating input array.
+export function swapQueueRows(rows, seqA, seqB) {
+  const list = Array.isArray(rows) ? rows : [];
+  const idxA = list.findIndex((r) => r.seq === seqA);
+  const idxB = list.findIndex((r) => r.seq === seqB);
+  if (idxA < 0 || idxB < 0 || idxA === idxB) return list;
+  const next = list.slice();
+  const tmp = next[idxA];
+  next[idxA] = next[idxB];
+  next[idxB] = tmp;
+  return next;
 }
 
-function Row({ row, index, rows, delivery, onDelete, onReorder }) {
+function DeliveryTag({ delivery }) {
+  const meta = DELIVERY_LABEL[delivery] || DELIVERY_LABEL.steer;
+  return <Tag color={meta.color} style={{ marginInlineEnd: 0, flexShrink: 0 }}>{meta.text}</Tag>;
+}
+
+function Row({ row, index, rows, delivery, pendingOps, onDelete, onReorder, onEdit }) {
   const loneQueue = delivery === 'queue' && rows.length < 2;
-  const move = (dir) => {
+  const prevRow = rows[index - 1];
+  const nextRow = rows[index + 1];
+  const upKey = prevRow ? `reorder:${row.seq}:${prevRow.seq}` : '';
+  const downKey = nextRow ? `reorder:${row.seq}:${nextRow.seq}` : '';
+  const delKey = `delete:${row.seq}`;
+  const editKey = `edit:${row.seq}`;
+  const rowBusy = pendingOps.has(delKey) || pendingOps.has(editKey)
+    || (upKey && pendingOps.has(upKey)) || (downKey && pendingOps.has(downKey));
+
+  const move = (event, dir) => {
+    event.stopPropagation();
     const other = rows[index + dir];
-    if (!other) {
-      return; // already at the edge — nothing to swap with
-    }
+    if (!other) return;
     onReorder(row.seq, other.seq);
   };
+
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 0' }}>
+    <div className="oc-queue-row" data-seq={row.seq} data-delivery={row.delivery}>
       <DeliveryTag delivery={row.delivery} />
-      <Text style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={row.prompt}>
+      <Text className="oc-queue-row-text" title={row.prompt}>
         {row.prompt}
       </Text>
-      {delivery === 'queue' ? (
-        <>
-          <EditButton size="small" type="text" aria-label="上移" disabled={loneQueue || index === 0} onClick={() => move(-1)}>↑</EditButton>
-          <EditButton size="small" type="text" aria-label="下移" disabled={loneQueue || index === rows.length - 1} onClick={() => move(1)}>↓</EditButton>
-        </>
-      ) : null}
-      <EditButton size="small" type="text" danger aria-label="移除" onClick={() => onDelete(row.seq)}>删除</EditButton>
+      <div className="oc-queue-row-actions" onClick={(e) => e.stopPropagation()}>
+        {onEdit ? (
+          <EditButton
+            size="small"
+            type="text"
+            className="oc-queue-action-btn"
+            aria-label="编辑"
+            loading={pendingOps.has(editKey)}
+            disabled={rowBusy}
+            onClick={(e) => { e.stopPropagation(); onEdit(row); }}
+          >
+            编辑
+          </EditButton>
+        ) : null}
+        {delivery === 'queue' ? (
+          <>
+            <EditButton
+              size="small"
+              type="text"
+              className="oc-queue-action-btn"
+              aria-label="上移"
+              loading={Boolean(upKey && pendingOps.has(upKey))}
+              disabled={loneQueue || index === 0 || rowBusy}
+              onClick={(e) => move(e, -1)}
+            >
+              ↑
+            </EditButton>
+            <EditButton
+              size="small"
+              type="text"
+              className="oc-queue-action-btn"
+              aria-label="下移"
+              loading={Boolean(downKey && pendingOps.has(downKey))}
+              disabled={loneQueue || index === rows.length - 1 || rowBusy}
+              onClick={(e) => move(e, 1)}
+            >
+              ↓
+            </EditButton>
+          </>
+        ) : null}
+        <EditButton
+          size="small"
+          type="text"
+          danger
+          className="oc-queue-action-btn"
+          aria-label="移除"
+          loading={pendingOps.has(delKey)}
+          disabled={rowBusy}
+          onClick={(e) => { e.stopPropagation(); onDelete(row.seq); }}
+        >
+          删除
+        </EditButton>
+      </div>
     </div>
   );
 }
 
-export function QueuePanel({ sessionId, refreshSignal, planActive, onNotice }) {
+export function QueuePanel({ sessionId, refreshSignal, planActive, onNotice, onEditRow }) {
   const [rows, setRows] = useState([]);
   const [open, setOpen] = useState(true);
-  // Previous row count for the 0 → N auto-expand (see the effect below).
+  const [opError, setOpError] = useState('');
+  const [pendingOps, setPendingOps] = useState(() => new Set());
+  const inFlightRef = useRef(new Set());
   const prevCount = useRef(0);
+  const refreshReqRef = useRef(0);
+  const aliveRef = useRef(true);
 
-  const refresh = useCallback(async () => {
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
+
+  const beginOp = (key) => {
+    if (inFlightRef.current.has(key)) return false;
+    inFlightRef.current.add(key);
+    setPendingOps(new Set(inFlightRef.current));
+    return true;
+  };
+
+  const endOp = (key) => {
+    inFlightRef.current.delete(key);
+    if (aliveRef.current) setPendingOps(new Set(inFlightRef.current));
+  };
+
+  const refresh = useCallback(async ({ clearError = false } = {}) => {
+    const reqId = ++refreshReqRef.current;
     if (!sessionId) {
       setRows([]);
+      setOpError('');
       return;
     }
     const base = '/api/sessions/' + encodeURIComponent(sessionId) + '/inputs';
@@ -89,14 +175,19 @@ export function QueuePanel({ sessionId, refreshSignal, planActive, onNotice }) {
         apiGet(base + '?delivery=steer'),
         apiGet(base + '?delivery=queue'),
       ]);
+      if (!aliveRef.current || refreshReqRef.current !== reqId) return;
       setRows(rowsFromInputs((steer && steer.inputs || []).concat((queue && queue.inputs) || [])));
+      if (clearError) setOpError('');
     } catch {
-      // Session gone / mid-drain 409 — keep the last known rows.
+      // Keep the last known rows rather than rendering a misleading empty list.
     }
   }, [sessionId]);
 
   useEffect(() => {
-    refresh();
+    inFlightRef.current.clear();
+    setPendingOps(new Set());
+    setOpError('');
+    refresh({ clearError: true });
   }, [refresh, refreshSignal]);
 
   // rearm_queue_fold parity: a newly admitted row (rows 0 → N) pops the
@@ -108,11 +199,9 @@ export function QueuePanel({ sessionId, refreshSignal, planActive, onNotice }) {
     prevCount.current = rows.length;
   }, [rows]);
 
-  /// `›` — absorb the pending input now (POST /steer). The `action` names
-  /// the outcome; a real action reads as success, noop as info. The refresh
-  /// below converges the rows (a started drain consumes them asynchronously).
   const steerNow = async () => {
-    if (!sessionId) return;
+    if (!sessionId || !beginOp('steer')) return;
+    setOpError('');
     try {
       const j = await apiPost('/api/sessions/' + encodeURIComponent(sessionId) + '/steer');
       const action = j && j.action;
@@ -121,70 +210,143 @@ export function QueuePanel({ sessionId, refreshSignal, planActive, onNotice }) {
         : action === 'cancelled_children' ? '已请求取消子代理，等待轮次边界吸收'
         : action === 'cancelled_children_and_steered' ? '已中断当前轮次并取消子代理'
         : '暂无可立即吸收的待处理输入';
-      if (onNotice) onNotice(action && action !== 'noop' ? ok(text) : info(text));
+      onNotice?.(action && action !== 'noop' ? ok(text) : info(text));
     } catch (e) {
-      if (onNotice) onNotice(err('立即吸收失败: ' + ((e && e.message) || '')));
+      const msg = '立即吸收失败: ' + ((e && e.message) || '未知错误');
+      setOpError(msg);
+      onNotice?.(err(msg));
+    } finally {
+      endOp('steer');
+      refresh();
     }
-    refresh();
   };
 
   const remove = async (seq) => {
-    if (!sessionId) {
-      return;
-    }
+    if (!sessionId) return;
+    const key = `delete:${seq}`;
+    if (!beginOp(key)) return;
+    setOpError('');
     try {
       await apiDel('/api/sessions/' + encodeURIComponent(sessionId) + '/inputs/' + seq);
-    } catch {
-      // 404 = already consumed — the refresh below converges the list.
+    } catch (e) {
+      const msg = '删除待处理输入失败: ' + ((e && e.message) || '未知错误');
+      setOpError(msg);
+      onNotice?.(err(msg));
+    } finally {
+      endOp(key);
+      refresh();
     }
-    refresh();
+  };
+
+  const editRow = async (row) => {
+    if (!sessionId || !onEditRow || !row) return;
+    const key = `edit:${row.seq}`;
+    if (!beginOp(key)) return;
+    setOpError('');
+    try {
+      await apiDel('/api/sessions/' + encodeURIComponent(sessionId) + '/inputs/' + row.seq);
+      onEditRow(row.prompt);
+    } catch (e) {
+      const msg = '回填编辑失败: ' + ((e && e.message) || '未知错误');
+      setOpError(msg);
+      onNotice?.(err(msg));
+    } finally {
+      endOp(key);
+      refresh();
+    }
   };
 
   const reorder = async (a, b) => {
-    if (!sessionId || a === b) {
-      return;
-    }
+    if (!sessionId || a === b) return;
+    const key = `reorder:${a}:${b}`;
+    if (!beginOp(key)) return;
+    setOpError('');
     try {
       await apiPost('/api/sessions/' + encodeURIComponent(sessionId) + '/inputs/reorder', { a, b });
-    } catch {
-      // Refusals surface on the next refresh; never block the panel.
+    } catch (e) {
+      const msg = '调整队列顺序失败: ' + ((e && e.message) || '未知错误');
+      setOpError(msg);
+      onNotice?.(err(msg));
+    } finally {
+      endOp(key);
+      refresh();
     }
-    refresh();
   };
 
-  if (!sessionId) {
+  if (!sessionId || planActive) {
     return null;
-  }
-  if (planActive) {
-    return null; // plan mode: the queue fold is hidden (TUI parity)
   }
   const steerRows = rows.filter((r) => r.delivery === 'steer');
   const queueRows = rows.filter((r) => r.delivery === 'queue');
+
   return (
-    <div style={{ marginTop: 12, border: '1px solid var(--oc-border)', borderRadius: 10, padding: '8px 12px' }}>
-      <div
-        style={{ display: 'flex', alignItems: 'center', cursor: 'pointer', userSelect: 'none' }}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <Text strong style={{ fontSize: 12 }}>待处理输入</Text>
-        <Tag style={{ marginLeft: 8 }} color={DELIVERY_LABEL.steer.color}>{'steer ' + steerRows.length}</Tag>
-        <Tag color={DELIVERY_LABEL.queue.color}>{'queue ' + queueRows.length}</Tag>
-        {rows.length > 0 ? (
-          // stopPropagation: absorb now, never toggle the fold underneath.
-          <EditButton size="small" type="text" aria-label="立即吸收" style={{ marginLeft: 'auto' }} onClick={(e) => { e.stopPropagation(); steerNow(); }}>›</EditButton>
-        ) : null}
-        <Text type="secondary" style={{ marginLeft: 'auto', fontSize: 12 }}>{open ? '收起 ▾' : '展开 ▸'}</Text>
+    <div className="oc-queue-panel">
+      <div className="oc-queue-header" onClick={() => setOpen((o) => !o)}>
+        <div className="oc-queue-header-meta">
+          <Text strong style={{ fontSize: 12 }}>待处理输入</Text>
+          <Tag style={{ marginInlineEnd: 0 }} color={DELIVERY_LABEL.steer.color}>{'steer ' + steerRows.length}</Tag>
+          <Tag style={{ marginInlineEnd: 0 }} color={DELIVERY_LABEL.queue.color}>{'queue ' + queueRows.length}</Tag>
+        </div>
+        <div className="oc-queue-header-actions">
+          {rows.length > 0 ? (
+            <span className="oc-queue-steer-wrap" onClick={(e) => e.stopPropagation()}>
+              <EditButton
+                size="small"
+                type="text"
+                className="oc-queue-steer-btn"
+                aria-label="立即吸收"
+                loading={pendingOps.has('steer')}
+                onClick={(e) => { e.stopPropagation(); steerNow(); }}
+              >
+                ›
+              </EditButton>
+            </span>
+          ) : null}
+          <Text type="secondary" className="oc-queue-toggle-btn" style={{ fontSize: 12 }}>
+            {open ? '收起 ▾' : '展开 ▸'}
+          </Text>
+        </div>
       </div>
+
+      {opError ? (
+        <Alert
+          className="oc-queue-error"
+          type="error"
+          showIcon
+          closable
+          title={opError}
+          onClose={() => setOpError('')}
+        />
+      ) : null}
+
       {open ? (
-        <div style={{ marginTop: 4 }}>
+        <div className="oc-queue-list">
           {rows.length === 0 ? <Text type="secondary">暂无待处理输入</Text> : null}
           {steerRows.map((row, i) => (
-            <Row key={'steer:' + row.seq} row={row} index={i} rows={steerRows} delivery="steer"
-              onDelete={remove} onReorder={reorder} />
+            <Row
+              key={'steer:' + row.seq}
+              row={row}
+              index={i}
+              rows={steerRows}
+              delivery="steer"
+              pendingOps={pendingOps}
+              onDelete={remove}
+              onReorder={reorder}
+              onEdit={onEditRow ? editRow : undefined}
+            />
           ))}
           {queueRows.map((row, i) => (
-            <Row key={'queue:' + row.seq} row={row} index={i} rows={queueRows} delivery="queue"
-              onDelete={remove} onReorder={reorder} />
+            <Row
+              key={'queue:' + row.seq}
+              row={row}
+              index={i}
+              rows={queueRows}
+              delivery="queue"
+              pendingOps={pendingOps}
+              onDelete={remove}
+              onReorder={reorder}
+              onEdit={onEditRow ? editRow : undefined}
+            />
           ))}
         </div>
       ) : null}

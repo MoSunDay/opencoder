@@ -1,0 +1,84 @@
+/* chat/queuePanel.css — QueuePanel 样式与触屏粗指针点击目标保障。 */
+.oc-queue-panel {
+  margin-top: 10px;
+  border: 1px solid var(--oc-border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  background: var(--oc-panel-bg);
+}
+.oc-queue-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  min-width: 0;
+}
+.oc-queue-header-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.oc-queue-header-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.oc-queue-list {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.oc-queue-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  min-width: 0;
+}
+.oc-queue-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.oc-queue-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.oc-queue-error {
+  margin-top: 6px;
+}
+
+/* 粗指针设备（手机/平板触屏）保障 ≥40 CSS px 点击目标，避免误触折叠头与立即吸收按钮。 */
+@media (pointer: coarse) {
+  .oc-queue-header {
+    min-height: 44px;
+  }
+  .oc-queue-header-actions {
+    gap: 10px;
+  }
+  .oc-queue-row {
+    padding: 4px 0;
+  }
+  .oc-queue-row-actions {
+    gap: 6px;
+  }
+  .oc-queue-steer-btn,
+  .oc-queue-action-btn,
+  .oc-queue-toggle-btn {
+    min-height: 40px;
+    min-width: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}

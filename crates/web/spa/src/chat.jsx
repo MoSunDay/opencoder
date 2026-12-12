@@ -706,7 +706,17 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         </div>
 
         <PendingModelNotice picks={pendingModelPicks} />
-        <QueuePanel sessionId={hasNode ? dialogSel : null} refreshSignal={queueVersion} planActive={sessionAgent === 'plan'} onNotice={notice} />
+        <QueuePanel
+          sessionId={hasNode ? dialogSel : null}
+          refreshSignal={queueVersion}
+          planActive={sessionAgent === 'plan'}
+          onNotice={notice}
+          onEditRow={(text) => {
+            setInput((prev) => (prev && prev.trim() ? `${prev}
+${text}` : text));
+            composerBoxRef.current?.querySelector('textarea')?.focus();
+          }}
+        />
 
         {/* Armed clear-context countdown (TUI clear_confirm.rs banner): the
             composer stays live — Enter / 确认 fire early with the typed text

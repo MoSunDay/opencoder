@@ -41,7 +41,7 @@ describe('catalog shape (TUI parity contract)', () => {
   it('carries the fixed slash entries with their kinds', () => {
     expect(COMMAND_CATALOG.map((e) => e.cmd)).toEqual([
       '/act', '/plan', '/agent', '/act_clear_context', '/clear_context', '/compact',
-      '/model', '/annotation', '/fork', '/config', '/env', '/envs', '/subtasks', '/skill', '/mcp',
+      '/model', '/annotation', '/fork', '/config', '/env', '/envs', '/subtasks', '/skill', '/mcp', '/review',
     ]);
     const byCmd = Object.fromEntries(COMMAND_CATALOG.map((e) => [e.cmd, e]));
     expect(byCmd['/act'].kind).toBe('agent');
@@ -222,5 +222,32 @@ describe('/skill and /mcp commands', () => {
     expect(LOCAL_DRAWER_COMMANDS['/skill']).toBe('skillmenu');
     expect(LOCAL_DRAWER_COMMANDS['/mcp']).toBe('mcp');
     expect(LOCAL_DRAWER_COMMANDS['/config']).toBe('config');
+  });
+});
+
+describe('# workspace file mention completion (without breaking @agent)', () => {
+  const FILES = [
+    'README.md',
+    'crates/web/src/lib.rs',
+    'crates/web/src/api_workspace.rs',
+    'crates/web/spa/src/chat.jsx',
+  ];
+
+  it('matches workspace files under # sigil and keeps @agent isolated', () => {
+    expect(commandsForInput('#work', SKILLS, AGENTS, FILES).map((e) => e.value))
+      .toEqual(['crates/web/src/api_workspace.rs']);
+    expect(commandsForInput('#ws', SKILLS, AGENTS, FILES).map((e) => e.value))
+      .toEqual(['crates/web/src/lib.rs', 'crates/web/src/api_workspace.rs', 'crates/web/spa/src/chat.jsx']);
+    expect(commandsForInput('#chat.jsx', SKILLS, AGENTS, FILES).map((e) => e.value))
+      .toEqual(['crates/web/spa/src/chat.jsx']);
+    // @agent matching remains strictly isolated from # files
+    expect(commandsForInput('@wr', SKILLS, AGENTS, FILES).map((e) => e.cmd)).toEqual(['@writer']);
+    expect(commandsForInput('#wr', SKILLS, AGENTS, FILES).every((e) => e.kind === 'file')).toBe(true);
+  });
+
+  it('replaces trailing #token with normalized relative path + space', () => {
+    expect(replaceToken('请检查 #lib', { cmd: '#crates/web/src/lib.rs', kind: 'file', value: 'crates/web/src/lib.rs' }))
+      .toBe('请检查 crates/web/src/lib.rs ');
+    expect(LOCAL_DRAWER_COMMANDS['/review']).toBe('review');
   });
 });

@@ -74,6 +74,10 @@ pub fn allowed(role: Role, method: &str, path: &str) -> bool {
     {
         return matches!(method, "GET" | "HEAD");
     }
+    // Workspace browser is strictly read-only across every non-admin role.
+    if family(path, "/api/workspace") {
+        return matches!(method, "GET" | "HEAD");
+    }
     let platform = [
         "/api/project",
         "/api/executions",
@@ -173,6 +177,19 @@ mod tests {
                 }
             }
             assert!(allowed(Role::Admin, "POST", path), "Admin POST {path}");
+        }
+    }
+
+    #[test]
+    fn workspace_routes_are_read_only_for_non_admins() {
+        for path in ["/api/workspace/files", "/api/workspace/file"] {
+            for role in [Role::Viewer, Role::Editor] {
+                assert!(allowed(role, "GET", path), "{role:?} GET {path}");
+                for method in ["POST", "PUT", "PATCH", "DELETE"] {
+                    assert!(!allowed(role, method, path), "{role:?} {method} {path}");
+                }
+            }
+            assert!(allowed(Role::Admin, "GET", path));
         }
     }
 }

@@ -42,6 +42,7 @@ export const COMMAND_CATALOG = [
   { cmd: '/subtasks', desc: '查看与管理当前会话的子任务（Steering / 取消 / 摘要）', kind: 'subtasks' },
   { cmd: '/skill', desc: '查看节点 Skill 目录、插入引用或切换默认注入', kind: 'skillmenu' },
   { cmd: '/mcp', desc: '查看与启停节点 MCP Server 配置', kind: 'mcp' },
+  { cmd: '/review', desc: '审阅当前 Plan 计划、修改摘要与工作区文件', kind: 'review' },
 ];
 
 /// Bare slash commands intercepted locally in the composer (no session POST).
@@ -52,6 +53,7 @@ export const LOCAL_DRAWER_COMMANDS = Object.freeze({
   '/subtasks': 'subtasks',
   '/skill': 'skillmenu',
   '/mcp': 'mcp',
+  '/review': 'review',
 });
 
 /// GET /api/skills items → `$` entries. Disabled skills still list (the TUI
@@ -79,13 +81,25 @@ export function agentsToCommands(agents) {
     .map((a) => ({ cmd: '@' + a.name, desc: String(a.description || ''), kind: 'agentpick', value: a.name }));
 }
 
+/// GET /api/workspace/files paths → `#` entries for workspace file mentions.
+/// Uses `#` so existing `@agent` fuzzy matching remains completely unaffected.
+export function filesToCommands(files) {
+  const list = Array.isArray(files) ? files : [];
+  return list
+    .filter((p) => typeof p === 'string' && p.trim())
+    .map((raw) => {
+      const clean = raw.trim().replace(/^\.\//, '');
+      return { cmd: '#' + clean, desc: '工作区文件', kind: 'file', value: clean };
+    });
+}
+
 /// The trailing `/word` | `$word` | `@word` token of the composer text, or
 /// null when the text does not end in one (whitespace-terminated or plain
 /// prose). `@` rides the same trailing-token rule as the TUI file-mention
 /// sigil — here it opens the agent picker side of the menu instead.
 export function lastCommandToken(text) {
   const t = typeof text === 'string' ? text : '';
-  const m = t.match(/(\/|\$|@)([^\s]*)$/);
+  const m = t.match(/(\/|\$|@|#)([^\s]*)$/);
   if (!m) {
     return null;
   }
@@ -110,7 +124,7 @@ export function filterCommands(catalog, text) {
   const needle = (token.sigil + token.query).toLowerCase();
   const entries = (Array.isArray(catalog) ? catalog : [])
     .filter((e) => e && typeof e.cmd === 'string');
-  const agentHits = [];
+  const fuzzyHits = [];
   const rest = [];
   entries.forEach((e) => {
     if (e.kind === 'agentpick') {
@@ -123,7 +137,18 @@ export function filterCommands(catalog, text) {
       const score = fuzzyScore(q, e.value.toLowerCase())
         ?? fuzzyScore(q, String(e.desc || '').toLowerCase());
       if (score !== null) {
-        agentHits.push([score, e]);
+        fuzzyHits.push([score, e]);
+      }
+      return;
+    }
+    if (e.kind === 'file') {
+      if (token.sigil !== '#') {
+        return;
+      }
+      const q = token.query.toLowerCase();
+      const score = fuzzyScore(q, e.value.toLowerCase());
+      if (score !== null) {
+        fuzzyHits.push([score, e]);
       }
       return;
     }
@@ -131,14 +156,18 @@ export function filterCommands(catalog, text) {
       rest.push(e);
     }
   });
-  agentHits.sort((a, b) => a[0] - b[0]);
-  return rest.concat(agentHits.map(([, e]) => e)).slice(0, MENU_CAP);
+  fuzzyHits.sort((a, b) => a[0] - b[0]);
+  return rest.concat(fuzzyHits.map(([, e]) => e)).slice(0, MENU_CAP);
 }
 
-/// Catalog + skills + agents in one call — chat.jsx's only filter entry point.
-export function commandsForInput(text, skills, agents) {
+/// Catalog + skills + agents + workspace files in one call.
+export function commandsForInput(text, skills, agents, files = []) {
   return filterCommands(
-    COMMAND_CATALOG.concat(skillsToCommands(skills), agentsToCommands(agents)),
+    COMMAND_CATALOG.concat(
+      skillsToCommands(skills),
+      agentsToCommands(agents),
+      filesToCommands(files),
+    ),
     text,
   );
 }
@@ -156,7 +185,9 @@ export function replaceToken(text, entry) {
   const head = t.slice(0, t.length - (token.sigil + token.query).length);
   const inserted = entry && entry.kind === 'skill'
     ? '$' + String((entry && entry.value) || '')
-    : String((entry && entry.cmd) || '');
+    : (entry && entry.kind === 'file'
+      ? String((entry && entry.value) || '')
+      : String((entry && entry.cmd) || ''));
   return head + inserted + ' ';
 }
 

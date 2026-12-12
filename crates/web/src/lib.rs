@@ -17,6 +17,7 @@ pub mod api_nodes;
 pub mod api_nodes_dag;
 pub mod api_nodes_ops;
 pub mod api_ops;
+pub mod api_workspace;
 pub mod api_project;
 pub mod api_project_initiatives;
 pub mod api_project_people;
@@ -304,6 +305,8 @@ pub fn build_app(state: Arc<AppState>, token: Option<String>, web: bool) -> axum
         .route("/api/config", get(api_ops::get_config))
         .route("/api/config", patch(api_ops::patch_config))
         .route("/api/config/envs", get(api_ops::get_config_envs))
+        .route("/api/workspace/files", get(api_workspace::list_files))
+        .route("/api/workspace/file", get(api_workspace::read_file))
         // ── custom agents：reference cards + shared pools（会话级 agent 切换
         //    走 /api/sessions/:id/agent，无全局激活端点）──
         .route(

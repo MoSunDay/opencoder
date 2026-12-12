@@ -124,6 +124,30 @@ async fn run_unscoped(worker: &Worker, command: ExecutionCommand) -> Result<RpcR
         }
         "models" => super::native(worker, "GET", "/api/models", Value::Null).await,
         "skills" => super::native(worker, "GET", "/api/skills", Value::Null).await,
+        "workspace_files" => {
+            let mut params: Vec<String> = Vec::new();
+            if let Some(q) = command.input.get("q").and_then(Value::as_str) {
+                if !q.is_empty() {
+                    params.push(format!("q={}", encode_query_component(q)));
+                }
+            }
+            if let Some(limit) = command.input.get("limit").and_then(Value::as_u64) {
+                params.push(format!("limit={limit}"));
+            }
+            let path = if params.is_empty() {
+                "/api/workspace/files".to_string()
+            } else {
+                format!("/api/workspace/files?{}", params.join("&"))
+            };
+            super::native(worker, "GET", &path, Value::Null).await
+        }
+        "workspace_file" => {
+            let Some(file_path) = command.input.get("path").and_then(Value::as_str) else {
+                return Ok(RpcReply::error(400, "path is required"));
+            };
+            let path = format!("/api/workspace/file?path={}", encode_query_component(file_path));
+            super::native(worker, "GET", &path, Value::Null).await
+        }
         "resources" => {
             crate::resources::check_mount(worker.configuration()?.agent.agents_dir.as_deref())?;
             Ok(RpcReply::ok(
@@ -262,4 +286,17 @@ fn parse_execution_ref(input: &Value) -> std::result::Result<ExecutionRef, RpcRe
     serde_json::from_value(input["execution"].clone()).map_err(|error| {
         RpcReply::error(400, format!("typed execution reference required: {error}"))
     })
+}
+
+fn encode_query_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                out.push(byte as char);
+            }
+            _ => out.push_str(&format!("%{:02X}", byte)),
+        }
+    }
+    out
 }

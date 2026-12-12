@@ -6,6 +6,7 @@ import { err } from '../notice.js';
 export function useChatCatalogs(nodeSel, onNotice) {
   const [skills, setSkills] = useState([]);
   const [agents, setAgents] = useState([]);
+  const [workspaceFiles, setWorkspaceFiles] = useState([]);
 
   useEffect(() => {
     let alive = true;
@@ -19,13 +20,25 @@ export function useChatCatalogs(nodeSel, onNotice) {
 
   useEffect(() => {
     let alive = true;
+    setWorkspaceFiles([]);
+    if (!nodeSel) return undefined;
+    apiGet('/api/workspace/files?node_id=' + encodeURIComponent(nodeSel) + '&limit=500').then((j) => {
+      if (alive) setWorkspaceFiles(Array.isArray(j && j.files) ? j.files : []);
+    }).catch(() => {
+      if (alive) setWorkspaceFiles([]);
+    });
+    return () => { alive = false; };
+  }, [nodeSel]);
+
+  useEffect(() => {
+    let alive = true;
     apiGet('/api/agents').then((j) => {
       if (alive) setAgents((j && j.agents) || []);
     }).catch((e) => { if (alive) onNotice?.(err('读取 agent 列表失败: ' + e.message)); });
     return () => { alive = false; };
   }, [onNotice]);
 
-  return { skills, agents };
+  return { skills, agents, workspaceFiles };
 }
 
 /// 加载指定节点与泳道模式下的会话列表（带请求代号防乱序覆盖）。

@@ -54,6 +54,7 @@ import { imageFingerprint } from './ui/imageSrc.js';
 import { QueuePanel } from './queuePanel.jsx';
 import { LOCAL_DRAWER_COMMANDS, commandsForInput } from './commandMenu.js';
 import { insertSkillToken } from './chat/extensionsModel.js';
+import { insertFilePathToken } from './chat/planReviewModel.js';
 import { mergeBuiltinPrimaryAgentCards } from './agents/builtins.js';
 import { parseEnvs } from './harness/fields.jsx';
 import { err, info, ok, warn } from './notice.js';
@@ -83,6 +84,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const [configDrawerTab, setConfigDrawerTab] = useState(null);
   const [subtasksOpen, setSubtasksOpen] = useState(false);
   const [extDrawerTab, setExtDrawerTab] = useState(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [annoText, setAnnoText] = useState('');
   const [drawerOpenSignal, setDrawerOpenSignal] = useState(0);
 
@@ -105,7 +107,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const modeKind = launchKind || (onCreated ? 'agent' : (mode === 'agent' ? 'agent' : 'operator'));
   const { nodeSel, handleNodeChange } = useChatNodeSelection(nodes, modeKind);
   const hasNode = !!nodeSel;
-  const { skills, agents } = useChatCatalogs(nodeSel, onNotice);
+  const { skills, agents, workspaceFiles } = useChatCatalogs(nodeSel, onNotice);
   const {
     activeModel, pendingModelPicks, elapsedMs,
     resetSessionStatus, syncSessionMeta, handleModelPicked, handleModelEvent,
@@ -571,7 +573,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   } = useSessionCommands({
     dialogSel, nodeSel, modeKind, busy, liveSubagents,
     selectionRef, aliveRef, dialogs, notice,
-    setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab, setDialogSel, setDialogs,
+    setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab, setReviewOpen, setDialogSel, setDialogs,
     setBusy, setConnecting, resetTranscript, loadDialogs, openDialog: (...a) => openDialog(...a), openSessionStream,
     execText: (...args) => send(...args),
     onInterrupted: (sid) => { markInterrupted(sid); setQueueVersion((v) => v + 1); },
@@ -633,6 +635,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           onOpenModel={() => setModelOpen(true)}
           onOpenSubtasks={() => setSubtasksOpen(true)}
           subtaskCount={subtaskCountsOf(stream.turns).total}
+          onOpenReview={() => setReviewOpen(true)}
           sessionId={dialogSel}
           busy={busy}
           onOpenLaunch={() => setLaunchOpen(true)}
@@ -768,11 +771,14 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         onAppendSubtaskSummary={(text) => { appendDraft(text); setSubtasksOpen(false); }}
         extDrawerTab={extDrawerTab}
         onCloseExtDrawer={() => setExtDrawerTab(null)}
-        onInsertSkill={(name) => {
-          setInput((prev) => insertSkillToken(prev, name));
-          setExtDrawerTab(null);
-          composerBoxRef.current?.querySelector('textarea')?.focus();
-        }}
+        onInsertSkill={(name) => { setInput((p) => insertSkillToken(p, name)); setExtDrawerTab(null); composerBoxRef.current?.querySelector('textarea')?.focus(); }}
+        reviewOpen={reviewOpen}
+        onCloseReview={() => setReviewOpen(false)}
+        sessionAgent={sessionAgent}
+        liveSubagents={liveSubagents}
+        workspaceFiles={workspaceFiles}
+        onInsertPath={(p) => { setInput((prev) => insertFilePathToken(prev, p)); setReviewOpen(false); composerBoxRef.current?.querySelector('textarea')?.focus(); }}
+        onConfirmPlanClear={() => execCommand({ kind: 'text', cmd: '/act_clear_context' })}
         questionSessionId={canEdit && hasNode ? dialogSel : null}
         questionActive={busy}
       />

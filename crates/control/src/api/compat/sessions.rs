@@ -82,6 +82,99 @@ pub async fn config_envs(
     metadata(state, query, "config_envs").await
 }
 
+#[derive(Deserialize)]
+pub struct WorkspaceFilesQuery {
+    node_id: Option<String>,
+    q: Option<String>,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+pub struct WorkspaceFileQuery {
+    node_id: Option<String>,
+    path: Option<String>,
+}
+
+async fn resolve_metadata_node(state: &Arc<AppState>, node_id: Option<String>) -> Option<String> {
+    if node_id.is_some() {
+        return node_id;
+    }
+    let nodes = state.hub.views().await;
+    select_node(
+        &nodes,
+        ExecutionKind::Operator,
+        None,
+        opencoder_core::message::now_ms(),
+        None,
+    )
+    .map(|n| n.registration.id.clone())
+}
+
+pub async fn workspace_files(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<WorkspaceFilesQuery>,
+) -> Response {
+    let Some(node) = resolve_metadata_node(&state, query.node_id).await else {
+        return response(RpcReply::error(
+            503,
+            "no online node for workspace query",
+        ));
+    };
+    let input = json!({
+        "q": query.q,
+        "limit": query.limit,
+    });
+    response(
+        state
+            .hub
+            .call(
+                &node,
+                NodeOperation::Maintenance {
+                    command: ExecutionCommand {
+                        action: "workspace_files".into(),
+                        input,
+                    },
+                },
+            )
+            .await,
+    )
+}
+
+pub async fn workspace_file(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<WorkspaceFileQuery>,
+) -> Response {
+    let raw = query.path.as_deref().unwrap_or("").trim();
+    if raw.is_empty()
+        || raw.starts_with('/')
+        || raw.contains('\\')
+        || raw.contains('\0')
+        || raw.split('/').any(|seg| seg == ".." || seg == ".git")
+    {
+        return response(RpcReply::error(400, "invalid workspace file path"));
+    }
+    let Some(node) = resolve_metadata_node(&state, query.node_id).await else {
+        return response(RpcReply::error(
+            503,
+            "no online node for workspace query",
+        ));
+    };
+    response(
+        state
+            .hub
+            .call(
+                &node,
+                NodeOperation::Maintenance {
+                    command: ExecutionCommand {
+                        action: "workspace_file".into(),
+                        input: json!({ "path": raw }),
+                    },
+                },
+            )
+            .await,
+    )
+}
+
 /// PATCH /api/config?node_id=<id>&scope=repo|global|env — relay a scoped
 /// config patch to the selected execution node. Validates `scope` before
 /// touching the fleet hub so typos fail fast with 400.

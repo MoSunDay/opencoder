@@ -18,7 +18,7 @@ import { err, ok, warn } from '../notice.js';
 export function useSessionCommands({
   dialogSel, nodeSel, modeKind, busy, liveSubagents,
   selectionRef, aliveRef, dialogs,
-  notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab,
+  notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab, setReviewOpen,
   setDialogSel, setDialogs, setBusy, setConnecting, resetTranscript, loadDialogs,
   openDialog, openSessionStream, execText, onInterrupted,
 }) {
@@ -129,6 +129,10 @@ export function useSessionCommands({
     }
     if (kind === 'mcp') {
       setExtDrawerTab?.('mcp');
+      return;
+    }
+    if (kind === 'review') {
+      setReviewOpen?.(true);
       return;
     }
     if (kind === 'fork') {
@@ -249,7 +253,7 @@ export function useSessionCommands({
     if (!entry) {
       return;
     }
-    if (entry.kind === 'skill' || entry.kind === 'agentcmd') {
+    if (entry.kind === 'skill' || entry.kind === 'agentcmd' || entry.kind === 'file') {
       setInput((t) => replaceToken(t, entry));
       return;
     }

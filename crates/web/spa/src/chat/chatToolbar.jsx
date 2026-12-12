@@ -33,6 +33,7 @@ export function ChatToolbar({
   onOpenModel,
   onOpenSubtasks,
   subtaskCount = 0,
+  onOpenReview,
   sessionId,
   busy,
   onOpenLaunch,
@@ -107,6 +108,11 @@ export function ChatToolbar({
           {onOpenSubtasks ? (
             <Button size="small" disabled={!sessionId} onClick={onOpenSubtasks}>
               {subtaskCount > 0 ? `子任务 ${subtaskCount}` : '子任务'}
+            </Button>
+          ) : null}
+          {onOpenReview ? (
+            <Button size="small" onClick={onOpenReview}>
+              {sessionAgent === 'plan' ? '审阅计划' : '审阅'}
             </Button>
           ) : null}
           {modeKind === 'operator' && <EditButton size="small" disabled={!!sessionId || busy} onClick={onOpenLaunch}>启动配置</EditButton>}

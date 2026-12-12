@@ -17,6 +17,8 @@ pub fn routes() -> Router<Arc<AppState>> {
             get(sessions::config).patch(sessions::patch_config),
         )
         .route("/api/config/envs", get(sessions::config_envs))
+        .route("/api/workspace/files", get(sessions::workspace_files))
+        .route("/api/workspace/file", get(sessions::workspace_file))
         .route("/api/nodes/:id/tasks", post(sessions::task))
         .route(
             "/api/nodes/:id/dialogs",

@@ -1,11 +1,14 @@
-// chat/CommandMenuPopover.jsx — Composer 上方 / $ @ 命令补全浮层（纯展示组件，无 class）。
+// chat/CommandMenuPopover.jsx — 桌面端 Composer 上方 / $ @ # 命令补全浮层（纯展示组件，无 class）。
+// 移动端（≤767px）由 chat/mobileComposerActions.jsx 升级为底部 ResponsiveSheet 选择器。
 import { Typography } from 'antd';
 import { MONO_VAR } from '../ui/mono.js';
+import { NARROW_SCREEN_QUERY, useMediaQuery } from '../ui/useMediaQuery.js';
 
 const { Text } = Typography;
 
 export function CommandMenuPopover({ entries = [], onPick }) {
-  if (!Array.isArray(entries) || entries.length === 0) return null;
+  const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
+  if (narrow || !Array.isArray(entries) || entries.length === 0) return null;
   return (
     <div
       className="oc-chat-command-menu"

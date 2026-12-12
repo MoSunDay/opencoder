@@ -233,3 +233,78 @@
     min-height: 44px !important;
   }
 }
+
+/* 04-2: Mobile touch quick action bar & Bottom Sheet command/skill/agent picker */
+.oc-mobile-quick-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding: 2px 0 6px;
+  max-width: 100%;
+}
+.oc-mobile-quick-bar::-webkit-scrollbar {
+  display: none;
+}
+.oc-mobile-quick-chip {
+  flex: 0 0 auto;
+  border-radius: 999px !important;
+  min-height: 34px;
+  padding-inline: 10px !important;
+  font-size: 12px;
+}
+.oc-mobile-quick-chip--active {
+  border-color: var(--oc-primary) !important;
+  color: var(--oc-primary) !important;
+  background: var(--oc-primary-bg) !important;
+}
+@media (pointer: coarse) {
+  .oc-mobile-quick-chip {
+    min-height: 40px;
+  }
+}
+
+.oc-chat-command-sheet-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.oc-chat-command-sheet-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.oc-chat-command-sheet-tabs::-webkit-scrollbar {
+  display: none;
+}
+.oc-chat-command-sheet-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 48dvh;
+  overflow-y: auto;
+  border: 1px solid var(--oc-border);
+  border-radius: 8px;
+}
+.oc-chat-command-sheet-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--oc-border);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.oc-chat-command-sheet-row:last-child {
+  border-bottom: 0;
+}
+.oc-chat-command-sheet-row:active {
+  background: var(--oc-fill-subtle, rgba(0, 0, 0, 0.04));
+}

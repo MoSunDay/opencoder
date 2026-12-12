@@ -8,9 +8,8 @@
 // compact / fork / interrupt) is lane-agnostic and reused verbatim. Selection
 // is required before creating or sending.
 // This panel is the console's chat entry (nav label「Agent」, page key `chat`).
-import { ConversationInput } from './chat/conversationInput.jsx';
 import { ChatDialogs } from './chat/ChatDialogs.jsx';
-import { ClearConfirmBar } from './chat/ClearConfirmBar.jsx';
+import { ChatComposerArea } from './chat/chatComposerArea.jsx';
 import { useClearConfirm } from './chat/useClearConfirm.js';
 import {
   CLEAR_MODE_FLASH,
@@ -42,19 +41,16 @@ import {
   describeNodeUnavailable,
   useChatNodeSelection,
 } from './chat/nodeMemory.js';
-import { PendingModelNotice } from './chat/sessionStatusBar.jsx';
 import { ChatTopControls, formatMobileTopSummary, isMobileContextCritical } from './chat/chatTopControls.jsx';
 import { useSessionStatus } from './chat/useSessionStatus.js';
 import { useChatCatalogs, useDialogsList } from './chat/useChatCatalogs.js';
 import { useRunLifecycle } from './chat/runLifecycle.js';
 import { subtaskCountsOf } from './chat/subtasksModel.js';
-import { CommandMenuPopover } from './chat/CommandMenuPopover.jsx';
 import { postSessionInput } from './chat/inputAttempt.js';
 import { attachmentDataUrls, describeSendError } from './chat/attachments.js';
 import { useChatAttachments } from './chat/useChatAttachments.js';
 import { useDraftPersistence } from './chat/useDraftStorage.js';
 import { imageFingerprint } from './ui/imageSrc.js';
-import { QueuePanel } from './queuePanel.jsx';
 import { LOCAL_DRAWER_COMMANDS, commandsForInput } from './commandMenu.js';
 import { insertSkillToken } from './chat/extensionsModel.js';
 import { insertFilePathToken } from './chat/planReviewModel.js';
@@ -690,54 +686,48 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           <TurnLiveRegion turns={stream.turns} sayStreaming={sayStreaming} />
         </div>
 
-        <PendingModelNotice picks={pendingModelPicks} />
-        <QueuePanel
-          sessionId={hasNode ? dialogSel : null}
-          refreshSignal={queueVersion}
-          planActive={sessionAgent === 'plan'}
+        <ChatComposerArea
+          pendingModelPicks={pendingModelPicks}
+          hasNode={hasNode}
+          dialogSel={dialogSel}
+          queueVersion={queueVersion}
+          sessionAgent={sessionAgent}
           interruptLatched={interruptLatched}
-          onSteerSubmitted={() => { if (dialogSel) clearInterrupted(dialogSel); }}
-          onNotice={notice}
+          onClearInterrupted={() => { if (dialogSel) clearInterrupted(dialogSel); }}
+          notice={notice}
           onEditRow={appendDraft}
+          armedClear={armedClear}
+          clearRemaining={clearRemaining}
+          onConfirmClear={() => fireClearEarly(input)}
+          onCancelClear={cancelArmClear}
+          menuEntries={menuEntries}
+          onPickCommand={pickCommand}
+          onInsertDirect={(entry) => {
+            if (entry.kind === 'skill') setInput((p) => insertSkillToken(p, entry.value));
+            else if (entry.kind === 'file') setInput((p) => insertFilePathToken(p, entry.value));
+            else if (entry.kind === 'agentcmd') setInput((p) => (p && !/\s$/.test(p) ? `${p} /agent ` : `${p || ''}/agent `));
+            composerBoxRef.current?.querySelector('textarea')?.focus();
+          }}
+          modeKind={modeKind}
+          nodeReady={nodeReady}
+          skills={skills}
+          agents={modeKind === 'agent' ? registeredAgents : agentCatalog}
+          workspaceFiles={workspaceFiles}
+          onToggleActPlan={() => switchAgent(sessionAgent === 'plan' ? 'act' : 'plan')}
+          onOpenModel={() => setModelOpen(true)}
+          composerBoxRef={composerBoxRef}
+          input={input}
+          onInputChange={setInput}
+          onSend={send}
+          onInterrupt={interrupt}
+          onKeyDown={composerKeyDown}
+          onQueue={(draft) => send(draft, 'queue')}
+          busy={busy}
+          liveSubagents={liveSubagents}
+          submitting={submitting}
+          viewportHeight={viewport.height}
+          attachments={attachments}
         />
-
-        {/* Armed clear-context countdown (TUI clear_confirm.rs banner): the
-            composer stays live — Enter / 确认 fire early with the typed text
-            merged, Esc / 取消 restore the swallowed draft. */}
-        {armedClear ? (
-          <ClearConfirmBar
-            remaining={clearRemaining}
-            onConfirm={() => fireClearEarly(input)}
-            onCancel={cancelArmClear}
-          />
-        ) : null}
-
-        <div style={{ marginTop: 12, position: 'relative' }}>
-          <CommandMenuPopover entries={menuEntries} onPick={pickCommand} />
-          <div ref={composerBoxRef} style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <ConversationInput
-                value={input}
-                onChange={setInput}
-                onSubmit={send}
-                onCancel={interrupt}
-                onKeyDown={composerKeyDown}
-                onQueue={(draft) => send((typeof draft === 'string' && draft.trim()) || input, 'queue')}
-                queueHotkey={busy || liveSubagents > 0}
-                loading={busy}
-                submitting={submitting}
-                viewportHeight={viewport.height}
-                disabled={!nodeReady}
-                placeholder="输入提示词，Enter 发送，Shift+Enter 换行"
-                attachments={attachments.list}
-                attachError={attachments.error}
-                onAttachFiles={attachments.addFiles}
-                onAttachText={attachments.addText}
-                onRemoveAttachment={attachments.remove}
-              />
-            </div>
-          </div>
-        </div>
       </div>
 
       <ChatDialogs

@@ -24,7 +24,7 @@ import {
 } from './chat/sessionGates.js';
 import { useSessionCommands } from './chat/useSessionCommands.js';
 import { useCanEdit } from './ui/permissions.jsx';
-import { Alert, Button, Spin, Typography } from 'antd';
+import { Alert, Button, Spin } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalStorage } from 'usehooks-ts';
 import { apiGet, apiPost } from './api.js';
@@ -38,11 +38,12 @@ import { ChatSidebar } from './chat/chatMobileNav.jsx';
 import {
   CHAT_NODE_STORAGE_KEY,
   describeNodeUnavailable,
-  readStoredNodeId,
-  resolveDefaultNodeId,
-  writeStoredNodeId,
+  useChatNodeSelection,
 } from './chat/nodeMemory.js';
+import { PendingModelNotice, SessionStatusBar } from './chat/sessionStatusBar.jsx';
+import { useSessionStatus } from './chat/useSessionStatus.js';
 import { ChatToolbar } from './chat/chatToolbar.jsx';
+import { CommandMenuPopover } from './chat/CommandMenuPopover.jsx';
 import { postSessionInput } from './chat/inputAttempt.js';
 import { attachmentDataUrls, describeSendError } from './chat/attachments.js';
 import { useChatAttachments } from './chat/useChatAttachments.js';
@@ -52,9 +53,6 @@ import { commandsForInput } from './commandMenu.js';
 import { mergeBuiltinPrimaryAgentCards } from './agents/builtins.js';
 import { parseEnvs } from './harness/fields.jsx';
 import { err, ok, warn } from './notice.js';
-import { MONO_VAR } from './ui/mono.js';
-
-const { Text } = Typography;
 
 /// chat 模式持久化键（usehooks-ts useLocalStorage，与 nav 的 oc_nav_page 同
 /// 约定）：'operator' | 'agent'，缺省 'operator'。陌生/损坏值在读取处收敛为
@@ -65,7 +63,7 @@ export { CHAT_NODE_STORAGE_KEY };
 export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind }) {
   const canEdit = useCanEdit();
   const { nodes, error: nodesError } = useNodes();
-  const [nodeSel, setNodeSel] = useState(null);
+  const [mode, setMode] = useLocalStorage(CHAT_MODE_STORAGE_KEY, 'operator');
   const [dialogs, setDialogs] = useState([]);
   const [dialogSel, setDialogSel] = useState(null);
   const [dialogsLoading, setDialogsLoading] = useState(false);
@@ -84,9 +82,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const [annoOpen, setAnnoOpen] = useState(false);
   const [annoText, setAnnoText] = useState('');
   const [drawerOpenSignal, setDrawerOpenSignal] = useState(0);
-  // 创建链路模式（Operator / Agent）。mode 经 useLocalStorage 持久化；
-  // Agent 首条 prompt 由 worker 自动写入选中的 Agent how。
-  const [mode, setMode] = useLocalStorage(CHAT_MODE_STORAGE_KEY, 'operator');
+
   // Pending image attachments (picker / clipboard / drag&drop). Kept
   // across a failed send so nothing is lost; cleared only on success.
   const attachments = useChatAttachments();
@@ -102,10 +98,15 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const nodeSelectRef = useRef(null);
   const composerBoxRef = useRef(null);
 
-  const hasNode = !!nodeSel;
   // 创建链路执行类型：Agent 模式用 agent（节点 kinds 过滤 + newId('agent') +
   // body.kind），其余一律收敛为 Operator 现状（含陌生持久化值）。
   const modeKind = launchKind || (onCreated ? 'agent' : (mode === 'agent' ? 'agent' : 'operator'));
+  const { nodeSel, handleNodeChange } = useChatNodeSelection(nodes, modeKind);
+  const hasNode = !!nodeSel;
+  const {
+    activeModel, pendingModelPicks, elapsedMs,
+    resetSessionStatus, syncSessionMeta, handleModelPicked, handleModelEvent,
+  } = useSessionStatus({ nodeSel, dialogSel, modeKind, busy });
   const laneRef = useRef({ node: nodeSel, kind: modeKind });
   if (laneRef.current.node !== nodeSel || laneRef.current.kind !== modeKind) {
     laneRef.current = { node: nodeSel, kind: modeKind };
@@ -192,19 +193,6 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     }
   }, [modeKind, onNotice]);
 
-  const handleNodeChange = useCallback((nextId) => {
-    const clean = nextId || null;
-    setNodeSel(clean);
-    writeStoredNodeId(clean);
-  }, []);
-
-  // 节点自动绑定：恢复上次在线可执行记忆节点；若无记忆且唯一在线可执行节点存在，自动选中。
-  useEffect(() => {
-    if (nodeSel || !nodes.length) return;
-    const autoNode = resolveDefaultNodeId(nodes, modeKind, readStoredNodeId());
-    if (autoNode) setNodeSel(autoNode);
-  }, [nodes, nodeSel, modeKind]);
-
   const resetTranscript = useCallback(() => {
     if (streamRef.current) {
       streamRef.current.abort();
@@ -237,7 +225,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   }, [agents, sessionAgent, modeKind]);
 
   // onAgentSwitched: a steer-admitted /agent switch echoed mid-run keeps the toolbar agent current.
-  const { reloadAfterDone, openSessionStream } = useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, onNotice, selectionRef, onAgentSwitched: (name) => setSessionAgent(name) });
+  const { reloadAfterDone, openSessionStream } = useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, onNotice, selectionRef, onAgentSwitched: (name) => setSessionAgent(name), onModelEvent: handleModelEvent, onMetaLoaded: syncSessionMeta });
 
   const sendSession = async (prompt, delivery, images = []) => {
     let sid = dialogSel;
@@ -523,6 +511,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       && selectionRef.current.kind === modeKind && selectionRef.current.dialog === sid;
     setDialogSel(sid);
     resetTranscript();
+    resetSessionStatus();
     if (!sid) {
       return;
     }
@@ -540,6 +529,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       const msgs = (j && j.messages) || [];
       const agent = j && j.meta && j.meta.agent;
       if (current()) {
+        syncSessionMeta(j && j.meta);
         const agentLane = modeKind === 'agent' ? registeredAgents : agentCatalog;
         setSessionAgent(agentLane.some((item) => item.name === agent) ? agent : agentLane[0]?.name || '');
         // A compacted session folds like the TUI resume (foldedMessages); the
@@ -568,6 +558,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     selectionRef.current = { node: nodeSel, kind: modeKind, dialog: null };
     setDialogSel(null);
     resetTranscript();
+    resetSessionStatus();
     setModelOpen(false);
     setAnnoOpen(false);
     createAttempt.current = null;
@@ -660,6 +651,23 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           onOpenLaunch={() => setLaunchOpen(true)}
         />
 
+        {hasNode ? (
+          <SessionStatusBar
+            modeKind={modeKind}
+            agent={sessionAgent}
+            model={activeModel}
+            usage={stream.usage}
+            busy={busy}
+            connecting={connecting}
+            elapsedMs={elapsedMs}
+            pendingModelPicks={pendingModelPicks}
+            canEdit={canEdit}
+            hasSession={Boolean(dialogSel)}
+            onOpenModel={() => setModelOpen(true)}
+            onSuggestCompact={() => execCommand('/compact')}
+          />
+        ) : null}
+
         {!nodeReady && (
           <Alert
             type={nodesError ? 'error' : (nodeSel ? 'warning' : 'info')}
@@ -697,6 +705,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           <TurnLiveRegion turns={stream.turns} sayStreaming={sayStreaming} />
         </div>
 
+        <PendingModelNotice picks={pendingModelPicks} />
         <QueuePanel sessionId={hasNode ? dialogSel : null} refreshSignal={queueVersion} planActive={sessionAgent === 'plan'} onNotice={notice} />
 
         {/* Armed clear-context countdown (TUI clear_confirm.rs banner): the
@@ -711,30 +720,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         ) : null}
 
         <div style={{ marginTop: 12, position: 'relative' }}>
-          {menuEntries.length > 0 ? (
-            <div
-              className="oc-chat-command-menu"
-              style={{
-                position: 'absolute', bottom: '100%', left: 0, right: 0, marginBottom: 4,
-                background: 'var(--oc-panel-bg)', border: '1px solid var(--oc-border)', borderRadius: 8,
-                boxShadow: '0 4px 16px rgba(0,0,0,0.08)', zIndex: 20,
-                maxHeight: 264, overflow: 'auto',
-              }}
-            >
-              {menuEntries.map((entry) => (
-                <div
-                  key={entry.cmd}
-                  className="oc-chat-command-row"
-                  data-cmd={entry.cmd}
-                  style={{ padding: '6px 12px', cursor: 'pointer', display: 'flex', gap: 8, alignItems: 'baseline' }}
-                  onClick={() => pickCommand(entry)}
-                >
-                  <Text strong style={{ fontFamily: MONO_VAR }}>{entry.cmd}</Text>
-                  <Text type="secondary" style={{ fontSize: 12 }}>{entry.desc}</Text>
-                </div>
-              ))}
-            </div>
-          ) : null}
+          <CommandMenuPopover entries={menuEntries} onPick={pickCommand} />
           <div ref={composerBoxRef} style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <ConversationInput
@@ -764,6 +750,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         sessionId={dialogSel}
         nodeId={nodeSel}
         onCloseModel={() => setModelOpen(false)}
+        onModelPicked={handleModelPicked}
         notice={notice}
         launchOpen={launchOpen}
         onCloseLaunch={() => setLaunchOpen(false)}

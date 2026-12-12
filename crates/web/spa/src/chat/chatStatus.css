@@ -1,0 +1,96 @@
+/* TUI-parity session status bar & transient pending model-switch banner. */
+.oc-chat-status-wrap { margin-bottom: 8px; }
+.oc-chat-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--oc-border);
+  border-radius: 8px;
+  background: var(--oc-panel-bg);
+  font-size: 12px;
+  min-width: 0;
+  overflow: hidden;
+}
+.oc-status-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.oc-status-group--primary { flex: 1 1 auto; overflow: hidden; }
+.oc-status-group--metrics { flex: 0 1 auto; flex-wrap: nowrap; overflow: hidden; }
+.oc-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--oc-accent, #1677ff);
+}
+.oc-status-dot--plan { background: #fa8c16; }
+.oc-status-dot--running { animation: oc-status-pulse 1s ease-in-out infinite; }
+@keyframes oc-status-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+.oc-status-chip { font-size: 11px; line-height: 18px; padding-inline: 6px; flex-shrink: 0; }
+.oc-status-model {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.oc-status-model--btn {
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.oc-status-model--btn:hover { color: var(--oc-accent, #1677ff); }
+.oc-status-compact-btn {
+  border: 1px solid #ffccc7;
+  background: #fff2f0;
+  color: #cf1322;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.oc-status-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--oc-text-secondary, #64748b);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.oc-status-run--busy { color: #d46b08; font-weight: 500; }
+.oc-chat-status-bar--narrow { padding: 3px 8px; gap: 6px; }
+.oc-chat-status-bar--narrow .oc-status-model { max-width: 36vw; }
+.oc-chat-pending-models {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border: 1px solid #b5f5ec;
+  border-radius: 8px;
+  background: #e6fffb;
+  color: #006d75;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.oc-chat-pending-model-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.oc-chat-pending-model-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

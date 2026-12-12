@@ -23,7 +23,7 @@ export async function subagentTasksOf(sid) {
   }
 }
 
-export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, onNotice, selectionRef, onAgentSwitched }) {
+export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, onNotice, selectionRef, onAgentSwitched, onModelEvent, onMetaLoaded }) {
   /// Normalize the transcript from the store once a run reaches `done` —
   /// mirrors the vanilla frontend's done → loadTranscript(). Kept best-effort:
   /// if the fetch fails or returns nothing we keep the streamed turns. The
@@ -41,6 +41,7 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
         apiGet('/api/sessions/' + encodeURIComponent(sid)),
         subagentTasksOf(sid),
       ]);
+      if (j && j.meta && current()) onMetaLoaded?.(j.meta);
       const msgs = (j && j.messages) || [];
       if (msgs.length && current()) {
         setStream((s) => {
@@ -63,7 +64,7 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
     } catch (e) {
       if (current()) onNotice?.(err('刷新会话记录失败: ' + e.message));
     }
-  }, [onNotice, selectionRef, aliveRef, setStream]);
+  }, [onNotice, onMetaLoaded, selectionRef, aliveRef, setStream]);
 
   const startStream = useCallback(({ path, sessionId, after, initialTurns, initialUsage }) => {
     const owner = selectionRef.current.node;
@@ -133,6 +134,9 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
         // never a transcript marker (reduce.js default arm keeps state untouched).
         const n = appliedNotice(f);
         if (n && onNotice) onNotice(n);
+        if (f && (f.event === 'model_override_applied' || f.event === 'model_switched')) {
+          onModelEvent?.(f);
+        }
         // A steer-admitted /agent switch echoes agent_switched mid-run — keep the
         // toolbar's agent readout current (QueuePanel plan hiding reads it).
         if (f && f.event === 'agent_switched' && f.data && f.data.agent && onAgentSwitched) {
@@ -186,6 +190,7 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
           if (!current()) {
             return null;
           }
+          if (j && j.meta) onMetaLoaded?.(j.meta);
           setStream((s) => {
             const next = resyncState({
               messages: (j && j.messages) || [],
@@ -208,7 +213,7 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
     // Cancelling a subscription also invalidates its pending snapshot reads,
     // including when a newer stream belongs to the same session and node.
     streamRef.current = controller;
-  }, [onNotice, onAgentSwitched, reloadAfterDone, selectionRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, streamRef]);
+  }, [onNotice, onAgentSwitched, onModelEvent, onMetaLoaded, reloadAfterDone, selectionRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, streamRef]);
 
   /// seq head → authenticated /events stream (prompt + 压缩 share the open path).
   /// `after` is the pre-POST seq head owned by the caller; when omitted we

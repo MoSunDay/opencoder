@@ -17,7 +17,7 @@ import { err, ok } from './notice.js';
 
 const { Text } = Typography;
 
-export function ModelModal({ open, sessionId, nodeId, onClose, onNotice }) {
+export function ModelModal({ open, sessionId, nodeId, onClose, onNotice, onPicked }) {
   const [models, setModels] = useState([]);
   const [sel, setSel] = useState('');
   const [busy, setBusy] = useState(false);
@@ -51,9 +51,11 @@ export function ModelModal({ open, sessionId, nodeId, onClose, onNotice }) {
     setBusy(true);
     try {
       const j = await apiPost('/api/sessions/' + encodeURIComponent(sessionId) + '/model', { value: sel });
+      const queued = Boolean(j && j.queued);
+      onPicked?.({ model: (j && j.model) || sel, queued });
       if (onNotice) {
         // Running → queued for the next request (TUI parity); idle → applied now.
-        onNotice(ok(j && j.queued ? '模型将在下一次请求生效: ' + sel : '模型已切换: ' + sel));
+        onNotice(ok(queued ? '模型将在下一次请求生效: ' + sel : '模型已切换: ' + sel));
       }
       onClose();
     } catch (e) {

@@ -8,7 +8,7 @@ import { QuestionModal } from '../questionModal.jsx';
 // question modal. Presentational only — every piece of state stays owned by
 // ChatPanel, passed through props.
 export function ChatDialogs({
-  modelOpen, sessionId, nodeId, onCloseModel, notice,
+  modelOpen, sessionId, nodeId, onCloseModel, onModelPicked, notice,
   launchOpen, onCloseLaunch, onOkLaunch,
   operatorHarness, setOperatorHarness, operatorEnvs, setOperatorEnvs,
   annoOpen, onCloseAnno, annoText, setAnnoText, onSaveAnnotation,
@@ -16,7 +16,7 @@ export function ChatDialogs({
 }) {
   return (
     <>
-      <ModelModal open={modelOpen} sessionId={sessionId} nodeId={nodeId} onClose={onCloseModel} onNotice={notice} />
+      <ModelModal open={modelOpen} sessionId={sessionId} nodeId={nodeId} onClose={onCloseModel} onPicked={onModelPicked} onNotice={notice} />
 
       <Modal title="Operator 启动配置" open={launchOpen} onCancel={onCloseLaunch} onOk={onOkLaunch}>
         <Space orientation="vertical" style={{ width: '100%' }}>

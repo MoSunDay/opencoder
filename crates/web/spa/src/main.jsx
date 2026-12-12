@@ -45,6 +45,8 @@ import {
 import { PANELS } from './shell/panels.jsx';
 import { BrandNavMenu } from './shell/brandNav.jsx';
 import { CategoryTabs } from './shell/categoryTabs.jsx';
+import { ShellNavContext } from './shell/shellNavContext.jsx';
+import { NARROW_SCREEN_QUERY, useMediaQuery } from './ui/useMediaQuery.js';
 import { clearCredentials, setState, setIdentity, useStore } from './store.js';
 import { normalizeNotice } from './notice.js';
 import { theme } from './theme.js';
@@ -113,7 +115,7 @@ function PageBody({ page, onNotice }) {
 /// inside the padded pane.
 const SHEET_PAGES = new Set(['chat']);
 
-function FleetShell() {
+export function FleetShell() {
   const { base, token, page, identity } = useStore();
   const authEnabled = useServerAuth();
   const canConnect = authEnabled === false || !!token;
@@ -139,6 +141,7 @@ function FleetShell() {
       setState({ page: linkedRoutePage });
     }
   }, [linkedRoutePage, linkedLocation.execution?.id, linkedLocation.project, page]);
+  const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
   const [navCollapsed, setNavCollapsed] = useState(false);
   // Panel→shell notices carry {type, text} (notice.js); normalizeNotice
   // keeps legacy bare-string call sites safe. Empty text (the onNotice('')
@@ -199,18 +202,29 @@ function FleetShell() {
     };
   }, [base, token, canConnect, identityRevision]);
 
+  const immersiveChat = Boolean(narrow && shownPage === 'chat' && canConnect && identity);
+  const shellNavValue = {
+    categories: visible,
+    shownPage,
+    onNavigate: goPage,
+    authEnabled,
+    onLogout: () => draftGuard.run(clearCredentials),
+  };
+
   return (
-      <div className="fleet-root">
+      <div className={immersiveChat ? 'fleet-root fleet-root--chat-immersive' : 'fleet-root'}>
         <Layout className="fleet-layout">
-          <Header className="fleet-header">
-            <BrandNavMenu categories={visible} selectedPage={shownPage} onNavigate={goPage} />
-            <div className="fleet-header-side">
-              <ConnectionBadge />
-              <ServerBase />
-              <IdentityBadge />
-              {authEnabled !== false && <Button size="small" type="text" onClick={() => draftGuard.run(clearCredentials)}>退出</Button>}
-            </div>
-          </Header>
+          {!immersiveChat ? (
+            <Header className="fleet-header">
+              <BrandNavMenu categories={visible} selectedPage={shownPage} onNavigate={goPage} />
+              <div className="fleet-header-side">
+                <ConnectionBadge />
+                <ServerBase />
+                <IdentityBadge />
+                {authEnabled !== false && <Button size="small" type="text" onClick={() => draftGuard.run(clearCredentials)}>退出</Button>}
+              </div>
+            </Header>
+          ) : null}
           <Layout style={{ minHeight: 0 }}>
             {identity && <Sider
               className="fleet-sidebar"
@@ -246,13 +260,13 @@ function FleetShell() {
               </Button>
             </Sider>}
             <Content className={SHEET_PAGES.has(shownPage) ? 'fleet-content fleet-content--flush' : 'fleet-content'}>
-              {identity && <CategoryTabs
+              {identity && !immersiveChat && <CategoryTabs
                 className="fleet-mobile-nav"
                 value={category.key}
                 options={categoryOptions}
                 onChange={(v) => goPage(categoryHome(v))}
               />}
-              {identity && <Select
+              {identity && !immersiveChat && <Select
                 className="fleet-mobile-nav"
                 aria-label="页面导航"
                 value={shownPage}
@@ -273,7 +287,9 @@ function FleetShell() {
                 action={identityError ? <Button onClick={() => { setIdentityError(''); setIdentityRevision((value) => value + 1); }}>重试身份确认</Button> : null} />}
               {canConnect && identity ? (
                 <div className={SHEET_PAGES.has(shownPage) ? 'fleet-sheet' : undefined}>
-                  <PageBody page={shownPage} onNotice={notify} />
+                  <ShellNavContext.Provider value={shellNavValue}>
+                    <PageBody page={shownPage} onNotice={notify} />
+                  </ShellNavContext.Provider>
                 </div>
               ) : null}
             </Content>
@@ -297,4 +313,5 @@ bootUrlCredential();
 
 // Mount the app — without this the shell serves an empty #root in every
 // browser (caught by real-browser acceptance, guarded by an html.rs test).
-createRoot(document.getElementById('root')).render(<App />);
+const rootEl = document.getElementById('root');
+if (rootEl) createRoot(rootEl).render(<App />);

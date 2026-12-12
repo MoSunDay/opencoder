@@ -24,6 +24,7 @@ import {
 } from './chat/sessionGates.js';
 import { useSessionCommands } from './chat/useSessionCommands.js';
 import { useCanEdit } from './ui/permissions.jsx';
+import { NARROW_SCREEN_QUERY, useMediaQuery } from './ui/useMediaQuery.js';
 import { Alert, Button, Spin } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalStorage } from 'usehooks-ts';
@@ -40,12 +41,12 @@ import {
   describeNodeUnavailable,
   useChatNodeSelection,
 } from './chat/nodeMemory.js';
-import { PendingModelNotice, SessionStatusBar } from './chat/sessionStatusBar.jsx';
+import { PendingModelNotice } from './chat/sessionStatusBar.jsx';
+import { ChatTopControls, formatMobileTopSummary, isMobileContextCritical } from './chat/chatTopControls.jsx';
 import { useSessionStatus } from './chat/useSessionStatus.js';
 import { useChatCatalogs, useDialogsList } from './chat/useChatCatalogs.js';
 import { useRunLifecycle } from './chat/runLifecycle.js';
 import { subtaskCountsOf } from './chat/subtasksModel.js';
-import { ChatToolbar } from './chat/chatToolbar.jsx';
 import { CommandMenuPopover } from './chat/CommandMenuPopover.jsx';
 import { postSessionInput } from './chat/inputAttempt.js';
 import { attachmentDataUrls, describeSendError } from './chat/attachments.js';
@@ -67,6 +68,7 @@ export { CHAT_NODE_STORAGE_KEY };
 
 export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind }) {
   const canEdit = useCanEdit();
+  const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
   const { nodes, error: nodesError } = useNodes();
   const [mode, setMode] = useLocalStorage(CHAT_MODE_STORAGE_KEY, 'operator');
   const [dialogSel, setDialogSel] = useState(null);
@@ -593,6 +595,17 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   // live region retire with it until the Say seals (TUI parity).
   const sayStreaming = (stream.pendingSay || '').trim().length > 0;
 
+  const topControlProps = {
+    showMode: !onCreated, modeKind, onModeChange: setMode, sessionAgent, agents: registeredAgents,
+    selectedAgent, canEdit, onAgentChange: switchAgent, hasNode, activeModel, usage: stream.usage,
+    busy, connecting, elapsedMs, pendingModelPicks, sessionId: dialogSel,
+    subtaskCount: subtaskCountsOf(stream.turns).total,
+    onOpenModel: () => setModelOpen(true), onOpenSubtasks: () => setSubtasksOpen(true),
+    onOpenReview: () => setReviewOpen(true), onOpenLaunch: () => setLaunchOpen(true),
+    onSuggestCompact: () => execCommand('/compact'),
+  };
+  const renderTopControls = (closeSheet) => <ChatTopControls {...topControlProps} closeSheet={closeSheet} />;
+
   return (
     <div className="oc-chat-layout" style={{ display: 'flex', flexDirection: 'row', height: '100%', minHeight: 0, gap: 16 }}>
       {/* Sidebar shell: inline list on desktop, a trigger + Drawer below
@@ -613,50 +626,14 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         onDelete={canEdit ? deleteDialog : undefined}
         onDeleteAll={canEdit ? deleteAllDialogs : undefined}
         loading={dialogsLoading}
+        mobileTopSummary={formatMobileTopSummary({ nodes, nodeSel, modeKind, sessionAgent, activeModel })}
+        mobileBusy={busy || connecting}
+        mobileCtxWarn={isMobileContextCritical(stream.usage)}
+        renderQuickSettings={renderTopControls}
       />
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-        {/* 页头操作区：模式与执行目标分开（chat/chatToolbar.jsx）。Agent 模式
-            必须明确选择一个 concrete Agent，候选只来自 Agent 配置
-            （GET /api/agents）的 primary 注册卡——内置 act/plan/command 是
-            operator 宿主循环的角色，不进入该下拉；配置为空时发送被拦截并提示
-            先去配置。首条需求会自动进入该 Agent 的 how，并沿用同一
-            transcript/Say 渲染。 */}
-        <ChatToolbar
-          showMode={!onCreated}
-          modeKind={modeKind}
-          onModeChange={setMode}
-          sessionAgent={sessionAgent}
-          agents={registeredAgents}
-          selectedAgent={selectedAgent}
-          canEdit={canEdit}
-          onAgentChange={switchAgent}
-          hasNode={hasNode}
-          onOpenModel={() => setModelOpen(true)}
-          onOpenSubtasks={() => setSubtasksOpen(true)}
-          subtaskCount={subtaskCountsOf(stream.turns).total}
-          onOpenReview={() => setReviewOpen(true)}
-          sessionId={dialogSel}
-          busy={busy}
-          onOpenLaunch={() => setLaunchOpen(true)}
-        />
-
-        {hasNode ? (
-          <SessionStatusBar
-            modeKind={modeKind}
-            agent={sessionAgent}
-            model={activeModel}
-            usage={stream.usage}
-            busy={busy}
-            connecting={connecting}
-            elapsedMs={elapsedMs}
-            pendingModelPicks={pendingModelPicks}
-            canEdit={canEdit}
-            hasSession={Boolean(dialogSel)}
-            onOpenModel={() => setModelOpen(true)}
-            onSuggestCompact={() => execCommand('/compact')}
-          />
-        ) : null}
+        {!narrow ? renderTopControls() : null}
 
         {!nodeReady && (
           <Alert

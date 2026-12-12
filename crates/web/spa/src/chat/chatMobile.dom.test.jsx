@@ -174,49 +174,62 @@ describe('narrow-screen chat toolbar', () => {
     fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   };
-  const switchToAgent = async () => {
-    await act(async () => {
-      fireEvent.click(screen.getByText('Agent 模式'));
-    });
-    expect(await screen.findByLabelText('执行 Agent')).toBeTruthy();
+  const openQuickSettings = async () => {
+    fireEvent.click(screen.getByRole('button', { name: '会话快捷设置' }));
+    return screen.findByRole('dialog');
   };
-  const pickAndGoAgent = async () => {
-    await pickInDrawer();
-    await switchToAgent();
+  const switchToAgent = async (scope = document.body) => {
+    await act(async () => {
+      fireEvent.click(within(scope).getByText('Agent 模式'));
+    });
+    expect(await within(scope).findByLabelText('执行 Agent')).toBeTruthy();
   };
 
   it('desktop: Agent mode shows the run-mode Tag and the description text', async () => {
     media = installMatchMedia(false);
     render(<ChatPanel />);
     await pickNodeIn(document.body);
-    await switchToAgent();
+    await switchToAgent(document.body);
     expect((await screen.findByLabelText('selected-agent-run-mode')).textContent).toBe('远端宿主机');
     expect(screen.getByText('Writer soul: small diffs.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '运行说明' })).toBeNull();
     expect(screen.getByRole('button', { name: '模 型' })).toBeTruthy();
   });
 
-  it('mobile: the Tag and description collapse into one tooltip button', async () => {
-    render(<ChatPanel />);
-    await pickAndGoAgent();
-    const info = await screen.findByRole('button', { name: '运行说明' });
+  it('mobile: collapses toolbar and status bar into single-row top bar pill + bottom quick settings sheet', async () => {
+    const { container } = render(<ChatPanel />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '会话快捷设置' }).textContent).toContain('n1 · act'));
+    // Inline toolbar and status bar are absent on mobile to keep top chrome single-row (<=52px).
+    expect(container.querySelector('.oc-chat-mobile-topbar')).toBeTruthy();
+    expect(container.querySelector('.oc-chat-toolbar')).toBeNull();
+    expect(container.querySelector('.oc-session-status')).toBeNull();
+
+    const sheet = await openQuickSettings();
+    expect(sheet.closest('.ant-drawer').className).toContain('oc-chat-bottom-sheet');
+    await switchToAgent(sheet);
+    const info = await within(sheet).findByRole('button', { name: '运行说明' });
     expect(info.className).toContain('oc-chat-toolbar-info');
-    expect(screen.queryByLabelText('selected-agent-run-mode')).toBeNull();
-    expect(screen.queryByText(RUN_MODE_TEXT)).toBeNull();
-    expect(screen.queryByText('Writer soul: small diffs.')).toBeNull();
-    expect(screen.getByRole('button', { name: '模 型' })).toBeTruthy();
+    expect(within(sheet).queryByLabelText('selected-agent-run-mode')).toBeNull();
+    expect(within(sheet).queryByText(RUN_MODE_TEXT)).toBeNull();
+    expect(within(sheet).getByRole('button', { name: '模 型' })).toBeTruthy();
     // Touch-friendly: the tooltip opens on click, not on hover.
     fireEvent.click(info);
     const tip = await screen.findByRole('tooltip');
     expect(tip.textContent).toBe(RUN_MODE_TEXT + '\nWriter soul: small diffs.');
+
+    // Crossing back to desktop width closes the quick settings sheet and restores inline chrome.
+    media.setNarrow(false);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(container.querySelector('.oc-chat-toolbar')).toBeTruthy());
   });
 
-  it('mobile: Operator mode keeps the act/plan switch and the launch entry', async () => {
+  it('mobile: Operator mode keeps the act/plan switch and the launch entry inside the quick settings sheet', async () => {
     render(<ChatPanel />);
     await pickInDrawer();
-    await waitFor(() => expect(document.querySelector('.ant-segmented[aria-label="agent 切换"]')).toBeTruthy());
-    expect(screen.getByRole('button', { name: '启动配置' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '运行说明' })).toBeNull();
+    const sheet = await openQuickSettings();
+    await waitFor(() => expect(sheet.querySelector('.ant-segmented[aria-label="agent 切换"]')).toBeTruthy());
+    expect(within(sheet).getByRole('button', { name: '启动配置' })).toBeTruthy();
+    expect(within(sheet).queryByRole('button', { name: '运行说明' })).toBeNull();
   });
 
   it('mobile: auto-selects the sole online node for 1-step input and submit without opening the drawer', async () => {

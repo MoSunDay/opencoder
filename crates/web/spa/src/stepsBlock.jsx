@@ -141,14 +141,14 @@ export function ToolContent({ turn }) {
         children: (
           <>
             {turn.input ? (
-              <Paragraph style={{ fontFamily: MONO_VAR, fontSize: 12, whiteSpace: 'pre-wrap', marginBottom: 4 }}>
+              <Paragraph className="oc-tool-block-pre" style={{ fontFamily: MONO_VAR, fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginBottom: 4 }}>
                 <Text type="secondary">input:</Text>
                 {'\n'}
                 {turn.input}
               </Paragraph>
             ) : null}
             {turn.output ? (
-              <Paragraph style={{ fontFamily: MONO_VAR, fontSize: 12, whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+              <Paragraph className="oc-tool-block-pre" style={{ fontFamily: MONO_VAR, fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginBottom: 0 }}>
                 <Text type="secondary">output:</Text>
                 {'\n'}
                 {turn.output}
@@ -436,7 +436,7 @@ export function StepsContent({ turn, preview }) {
   // survives streaming rerenders, and Ctrl+L / ⤒ 收起 remounts the bubble
   // (epoch key in transcript.jsx) to reset. No auto effects, no overrides.
   const errored = calls.some((c) => c && c.isError);
-  const headingPreview = preview ?? sayPresentation(say, turn.sayActive === true).preview;
+  const headingPreview = preview ?? sayPresentation(turn.say, turn.sayActive === true).preview;
   return (
     <>
       <Collapse

@@ -1,0 +1,182 @@
+/* transcript/transcriptMobile.css — 转录防横向溢出、代码块一键复制、消息复制与移动端 Step 触屏折叠样式。 */
+
+.oc-transcript-root {
+  max-width: 100%;
+  min-width: 0;
+}
+.oc-transcript-root .ant-bubble,
+.oc-transcript-root .ant-bubble-content,
+.oc-transcript-root .ant-collapse,
+.oc-transcript-root .ant-collapse-item,
+.oc-transcript-root .ant-collapse-content,
+.oc-transcript-root .ant-collapse-content-box,
+.oc-transcript-root .ant-typography {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.oc-tool-block-pre {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Markdown code block header + horizontal scroll */
+.oc-md-code-block {
+  margin: 0.45em 0;
+  border: 1px solid var(--oc-border);
+  border-radius: 8px;
+  overflow: hidden;
+  max-width: 100%;
+  background: #f6f8fa;
+}
+.oc-md-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--oc-border);
+  background: var(--oc-fill-subtle, rgba(0, 0, 0, 0.025));
+  font-family: var(--oc-mono, monospace);
+  font-size: 11px;
+  color: var(--oc-text-secondary);
+}
+.oc-md-code-lang {
+  text-transform: lowercase;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.oc-md-code-block pre {
+  margin: 0 !important;
+  border-radius: 0 !important;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  box-sizing: border-box;
+}
+.oc-md-code-block pre code {
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+/* Markdown table horizontal scroll wrapper */
+.oc-md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 0.45em 0;
+}
+.oc-md-table-wrap table {
+  margin: 0 !important;
+}
+
+/* Lightweight copy buttons (code block & Assistant Say) */
+.oc-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  min-height: 26px;
+  border: 1px solid var(--oc-border-strong, #d9d9d9);
+  border-radius: 6px;
+  background: var(--oc-bg-container, #fff);
+  color: var(--oc-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.oc-copy-btn:hover {
+  color: var(--oc-primary);
+  border-color: var(--oc-primary);
+}
+.oc-copy-btn--copied {
+  color: var(--oc-success, #52c41a) !important;
+  border-color: var(--oc-success, #52c41a) !important;
+}
+.oc-assistant-say {
+  max-width: 100%;
+  min-width: 0;
+}
+.oc-msg-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
+/* Mobile reading comfort: wide content (>=88% viewport), compact role stack, >=40px collapse touch targets */
+@media (max-width: 767px) {
+  .oc-chat-transcript {
+    padding: 8px 8px !important;
+  }
+  .oc-transcript-root .ant-bubble {
+    flex-direction: column !important;
+    gap: 4px !important;
+  }
+  .oc-transcript-root .ant-bubble-start {
+    align-items: flex-start !important;
+  }
+  .oc-transcript-root .ant-bubble-end {
+    align-items: flex-end !important;
+  }
+  .oc-transcript-root .ant-bubble-avatar {
+    margin-inline: 0 !important;
+  }
+  .oc-transcript-root .ant-bubble-avatar .ant-avatar {
+    width: 24px !important;
+    height: 24px !important;
+    line-height: 24px !important;
+    font-size: 12px !important;
+  }
+  .oc-transcript-root .ant-bubble-content-wrapper {
+    width: 100%;
+    max-width: 100% !important;
+    min-width: 0;
+  }
+  .oc-transcript-root .ant-bubble-content {
+    max-width: 100% !important;
+    padding: 8px 10px !important;
+  }
+  .oc-transcript-root .md-body {
+    font-size: 14px;
+    line-height: 1.65;
+  }
+  .oc-transcript-root .md-body pre,
+  .oc-transcript-root .md-body code {
+    font-size: 12.5px;
+  }
+  .oc-transcript-collapse-all {
+    display: inline-flex !important;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 10px;
+  }
+  .oc-transcript-root .ant-collapse-header {
+    min-height: 40px;
+    align-items: center !important;
+  }
+  .oc-copy-btn {
+    min-height: 34px;
+    padding: 4px 10px;
+    font-size: 12px;
+  }
+}
+
+@media (pointer: coarse) {
+  .oc-transcript-collapse-all {
+    display: inline-flex !important;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 10px;
+  }
+  .oc-transcript-root .ant-collapse-header {
+    min-height: 40px;
+    align-items: center !important;
+  }
+}

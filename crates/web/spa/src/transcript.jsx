@@ -60,6 +60,7 @@ import { SubagentFoldContext } from './subagentFold.js';
 import { MONO_VAR } from './ui/mono.js';
 import { safeImageSrc } from './ui/imageSrc.js';
 import { ImageLightbox } from './ui/imageLightbox.jsx';
+import './transcript/transcriptMobile.css';
 
 const { Text, Paragraph } = Typography;
 
@@ -386,13 +387,14 @@ export function TranscriptView({ turns, usage, status, error, emptyText, active 
   // Cancel context pass-through (header): null without a session → no link.
   return (
     <SubagentCancelContext.Provider value={sessionId ? { sessionId, onNotice } : null}>
-      <div>
+      <div className="oc-transcript-root">
         {empty ? (
           <EmptyHint text={emptyText || '暂无消息'} />
         ) : (
           <>
             <div style={{ textAlign: 'right' }}>
               <Typography.Link
+                className="oc-transcript-collapse-all"
                 onClick={collapseAll}
                 type="secondary"
                 style={{ fontFamily: MONO_VAR, fontSize: 12 }}

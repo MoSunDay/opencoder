@@ -18,12 +18,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { useTranscriptStream } from './useTranscriptStream.js';
 import { emptyStream, reduceFrame } from '../reduce.js';
-import { apiGet } from '../api.js';
+import { apiGet, apiPost } from '../api.js';
 import { TranscriptView } from '../transcript.jsx';
 
 const { openStreamMock, abortMock } = vi.hoisted(() => ({ openStreamMock: vi.fn(), abortMock: vi.fn() }));
 vi.mock('../sse.js', () => ({ openStream: openStreamMock }));
-vi.mock('../api.js', () => ({ apiGet: vi.fn(), authFetch: vi.fn() }));
+vi.mock('../api.js', () => ({ apiGet: vi.fn(), apiPost: vi.fn().mockResolvedValue({ ok: true }), authFetch: vi.fn() }));
 
 // Store shape: the `task` call, its result in a `tool` message, the Say.
 const MESSAGES = [
@@ -164,4 +164,34 @@ it('the live → done rebuild keeps the block\'s child events / usage — an exp
   const cold = renderHook(() => useChatStream());
   await act(async () => { await cold.result.current.reloadAfterDone('s1'); });
   expect(cold.result.current.stream.turns[1]).toMatchObject({ kind: 'subagent', events: [], usage: null });
+});
+
+it('restored running subagent block opens SubagentViewModal with active steering after reload', async () => {
+  const runningRecords = [{
+    id: 'task-1',
+    kind: 'explore',
+    name: 'swift-fox',
+    status: 'running',
+    child_session_id: 'child-9',
+    prompt: 'scan the tree',
+    result: null,
+    ok: null,
+    created_at: 1700000000123,
+  }];
+  routeApi({ tasks: runningRecords });
+  const { result } = renderHook(useChatStream);
+  await act(async () => { await result.current.reloadAfterDone('s1'); });
+  expect(result.current.stream.turns[1]).toMatchObject({ kind: 'subagent', id: 'task-1', childSessionId: 'child-9', status: 'running' });
+
+  const { findByText, findByPlaceholderText } = render(
+    <TranscriptView turns={result.current.stream.turns} sessionId="s1" onNotice={onNotice} />,
+  );
+  fireEvent.click(await findByText('[→ view]'));
+  const steerInput = await findByPlaceholderText(/向运行中的子代理发送转向指令/);
+  fireEvent.change(steerInput, { target: { value: '刷新后继续转向' } });
+  fireEvent.keyDown(steerInput, { key: 'Enter', keyCode: 13 });
+  await waitFor(() => expect(apiPost).toHaveBeenCalledWith(
+    '/api/sessions/s1/subagents/task-1/steer',
+    { prompt: '刷新后继续转向' },
+  ));
 });

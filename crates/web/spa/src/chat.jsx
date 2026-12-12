@@ -42,8 +42,9 @@ import {
 } from './chat/nodeMemory.js';
 import { PendingModelNotice, SessionStatusBar } from './chat/sessionStatusBar.jsx';
 import { useSessionStatus } from './chat/useSessionStatus.js';
-import { useChatCatalogs } from './chat/useChatCatalogs.js';
+import { useChatCatalogs, useDialogsList } from './chat/useChatCatalogs.js';
 import { useRunLifecycle } from './chat/runLifecycle.js';
+import { subtaskCountsOf } from './chat/subtasksModel.js';
 import { ChatToolbar } from './chat/chatToolbar.jsx';
 import { CommandMenuPopover } from './chat/CommandMenuPopover.jsx';
 import { postSessionInput } from './chat/inputAttempt.js';
@@ -66,9 +67,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const canEdit = useCanEdit();
   const { nodes, error: nodesError } = useNodes();
   const [mode, setMode] = useLocalStorage(CHAT_MODE_STORAGE_KEY, 'operator');
-  const [dialogs, setDialogs] = useState([]);
   const [dialogSel, setDialogSel] = useState(null);
-  const [dialogsLoading, setDialogsLoading] = useState(false);
   const [stream, setStream] = useState(emptyStream);
   const [busy, setBusy] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -81,6 +80,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const [operatorEnvs, setOperatorEnvs] = useState('');
   const [annoOpen, setAnnoOpen] = useState(false);
   const [configDrawerTab, setConfigDrawerTab] = useState(null);
+  const [subtasksOpen, setSubtasksOpen] = useState(false);
   const [annoText, setAnnoText] = useState('');
   const [drawerOpenSignal, setDrawerOpenSignal] = useState(0);
 
@@ -95,7 +95,6 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const inputAttempt = useRef(null);
   const sendingRef = useRef(false);
   const aliveRef = useRef(true);
-  const dialogsRequestRef = useRef(0);
   const nodeSelectRef = useRef(null);
   const composerBoxRef = useRef(null);
 
@@ -109,10 +108,6 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     activeModel, pendingModelPicks, elapsedMs,
     resetSessionStatus, syncSessionMeta, handleModelPicked, handleModelEvent,
   } = useSessionStatus({ nodeSel, dialogSel, modeKind, busy });
-  const {
-    interruptLatched, runningDialogIds,
-    markInterrupted, clearInterrupted, markBackgroundRunning, clearBackgroundRunning,
-  } = useRunLifecycle({ nodeSel, modeKind, dialogSel, busy, streamStatus: stream.status, dialogs });
   const laneRef = useRef({ node: nodeSel, kind: modeKind });
   if (laneRef.current.node !== nodeSel || laneRef.current.kind !== modeKind) {
     laneRef.current = { node: nodeSel, kind: modeKind };
@@ -130,6 +125,11 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
 
   const selectionRef = useRef({ node: nodeSel, kind: modeKind, dialog: dialogSel });
   selectionRef.current = { node: nodeSel, kind: modeKind, dialog: dialogSel };
+  const { dialogs, setDialogs, dialogsLoading, loadDialogs } = useDialogsList({ modeKind, selectionRef, aliveRef, onNotice });
+  const {
+    interruptLatched, runningDialogIds,
+    markInterrupted, clearInterrupted, markBackgroundRunning, clearBackgroundRunning,
+  } = useRunLifecycle({ nodeSel, modeKind, dialogSel, busy, streamStatus: stream.status, dialogs });
 
   // Fire-time gate snapshot (busy + agent) — the armed clear-confirm can
   // outlive the render that armed it, and its expiry callback must re-check
@@ -147,25 +147,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     };
   }, []);
 
-  const loadDialogs = useCallback(async (nodeId, kind = modeKind) => {
-    if (selectionRef.current.node !== nodeId || selectionRef.current.kind !== kind) return;
-    const request = ++dialogsRequestRef.current;
-    const current = () => aliveRef.current && dialogsRequestRef.current === request
-      && selectionRef.current.node === nodeId && selectionRef.current.kind === kind;
-    setDialogs([]);
-    if (!nodeId) { setDialogsLoading(false); return; }
-    setDialogsLoading(true);
-    try {
-      const j = await apiGet('/api/nodes/' + encodeURIComponent(nodeId) + '/dialogs?kind=' + encodeURIComponent(kind));
-      if (current()) setDialogs(j?.dialogs || []);
-    } catch (e) {
-      if (current()) {
-        onNotice?.(err('获取会话失败: ' + e.message));
-      }
-    } finally {
-      if (current()) setDialogsLoading(false);
-    }
-  }, [modeKind, onNotice]);
+
 
   const resetTranscript = useCallback(() => {
     if (streamRef.current) {
@@ -180,7 +162,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   useEffect(() => {
     resetTranscript();
     setDialogSel(null);
-    setModelOpen(false); setAnnoOpen(false);
+    setModelOpen(false); setAnnoOpen(false); setSubtasksOpen(false);
     setSessionAgent(modeKind === 'agent' ? (registeredAgents[0]?.name || '') : 'act');
     createAttempt.current = null;
     loadDialogs(nodeSel, modeKind);
@@ -417,10 +399,11 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       onNotice?.(warn(nodeSel ? '所选节点当前不可执行，请选择可用节点' : '请先选择执行节点'));
       return;
     }
-    if (images.length === 0 && /^\/(config|envs?)$/i.test(prompt)) {
+    if (images.length === 0 && /^\/(config|envs?|subtasks)$/i.test(prompt)) {
       const cmd = prompt.toLowerCase();
       setInput('');
-      execCommand({ kind: cmd === '/config' ? 'config' : 'env', cmd });
+      const kind = cmd === '/config' ? 'config' : (cmd === '/subtasks' ? 'subtasks' : 'env');
+      execCommand({ kind, cmd });
       return;
     }
     // Agent 模式的执行目标必须落在一张配置的注册卡上：内置角色不是该泳道
@@ -566,6 +549,11 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     nodeSelectRef.current?.focus?.();
   };
 
+  const appendDraft = (text) => {
+    setInput((prev) => (prev && prev.trim() ? `${prev}\n${text}` : text));
+    composerBoxRef.current?.querySelector('textarea')?.focus();
+  };
+
   const notice = (msg) => {
     if (onNotice) {
       onNotice(msg);
@@ -582,7 +570,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   } = useSessionCommands({
     dialogSel, nodeSel, modeKind, busy, liveSubagents,
     selectionRef, aliveRef, dialogs, notice,
-    setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setDialogSel, setDialogs,
+    setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setDialogSel, setDialogs,
     setBusy, setConnecting, resetTranscript, loadDialogs, openDialog: (...a) => openDialog(...a), openSessionStream,
     execText: (...args) => send(...args),
     onInterrupted: (sid) => { markInterrupted(sid); setQueueVersion((v) => v + 1); },
@@ -642,6 +630,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           onAgentChange={switchAgent}
           hasNode={hasNode}
           onOpenModel={() => setModelOpen(true)}
+          onOpenSubtasks={() => setSubtasksOpen(true)}
+          subtaskCount={subtaskCountsOf(stream.turns).total}
           sessionId={dialogSel}
           busy={busy}
           onOpenLaunch={() => setLaunchOpen(true)}
@@ -660,6 +650,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
             canEdit={canEdit}
             hasSession={Boolean(dialogSel)}
             onOpenModel={() => setModelOpen(true)}
+          onOpenSubtasks={() => setSubtasksOpen(true)}
+          subtaskCount={subtaskCountsOf(stream.turns).total}
             onSuggestCompact={() => execCommand('/compact')}
           />
         ) : null}
@@ -709,11 +701,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           interruptLatched={interruptLatched}
           onSteerSubmitted={() => { if (dialogSel) clearInterrupted(dialogSel); }}
           onNotice={notice}
-          onEditRow={(text) => {
-            setInput((prev) => (prev && prev.trim() ? `${prev}
-${text}` : text));
-            composerBoxRef.current?.querySelector('textarea')?.focus();
-          }}
+          onEditRow={appendDraft}
         />
 
         {/* Armed clear-context countdown (TUI clear_confirm.rs banner): the
@@ -775,6 +763,10 @@ ${text}` : text));
         configDrawerTab={configDrawerTab}
         onCloseConfigDrawer={() => setConfigDrawerTab(null)}
         configBusy={busy}
+        subtasksOpen={subtasksOpen}
+        onCloseSubtasks={() => setSubtasksOpen(false)}
+        liveTurns={stream.turns}
+        onAppendSubtaskSummary={(text) => { appendDraft(text); setSubtasksOpen(false); }}
         questionSessionId={canEdit && hasNode ? dialogSel : null}
         questionActive={busy}
       />

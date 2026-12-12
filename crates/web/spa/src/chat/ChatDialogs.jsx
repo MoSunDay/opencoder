@@ -3,6 +3,7 @@ import { EditButton } from '../ui/permissions.jsx';
 import { ModelModal } from '../modelModal.jsx';
 import { QuestionModal } from '../questionModal.jsx';
 import { ConfigEnvDrawer } from './configEnvDrawer.jsx';
+import { SubtasksDrawer } from './subtasksDrawer.jsx';
 
 // The chat console's modal layer, moved out of chat.jsx verbatim: the model
 // picker, the Operator launch configuration, the annotation input and the
@@ -14,6 +15,7 @@ export function ChatDialogs({
   operatorHarness, setOperatorHarness, operatorEnvs, setOperatorEnvs,
   annoOpen, onCloseAnno, annoText, setAnnoText, onSaveAnnotation,
   configDrawerTab, onCloseConfigDrawer, configBusy,
+  subtasksOpen, onCloseSubtasks, liveTurns, onAppendSubtaskSummary,
   questionSessionId, questionActive,
 }) {
   return (
@@ -52,6 +54,15 @@ export function ChatDialogs({
         busy={Boolean(configBusy)}
         onClose={onCloseConfigDrawer}
         onNotice={notice}
+      />
+
+      <SubtasksDrawer
+        open={Boolean(subtasksOpen)}
+        sessionId={sessionId}
+        liveTurns={liveTurns}
+        onClose={onCloseSubtasks}
+        onNotice={notice}
+        onAppendSummary={onAppendSubtaskSummary}
       />
 
       <QuestionModal sessionId={questionSessionId} active={questionActive} />

@@ -1,5 +1,5 @@
 // chat/useChatCatalogs.js — 读取当前节点技能与全局注册 Agent 目录。
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet } from '../api.js';
 import { err } from '../notice.js';
 
@@ -26,4 +26,31 @@ export function useChatCatalogs(nodeSel, onNotice) {
   }, [onNotice]);
 
   return { skills, agents };
+}
+
+/// 加载指定节点与泳道模式下的会话列表（带请求代号防乱序覆盖）。
+export function useDialogsList({ modeKind, selectionRef, aliveRef, onNotice }) {
+  const [dialogs, setDialogs] = useState([]);
+  const [dialogsLoading, setDialogsLoading] = useState(false);
+  const requestRef = useRef(0);
+
+  const loadDialogs = useCallback(async (nodeId, kind = modeKind) => {
+    if (selectionRef.current.node !== nodeId || selectionRef.current.kind !== kind) return;
+    const request = ++requestRef.current;
+    const current = () => aliveRef.current && requestRef.current === request
+      && selectionRef.current.node === nodeId && selectionRef.current.kind === kind;
+    setDialogs([]);
+    if (!nodeId) { setDialogsLoading(false); return; }
+    setDialogsLoading(true);
+    try {
+      const j = await apiGet('/api/nodes/' + encodeURIComponent(nodeId) + '/dialogs?kind=' + encodeURIComponent(kind));
+      if (current()) setDialogs(j?.dialogs || []);
+    } catch (e) {
+      if (current()) onNotice?.(err('获取会话失败: ' + e.message));
+    } finally {
+      if (current()) setDialogsLoading(false);
+    }
+  }, [modeKind, selectionRef, aliveRef, onNotice]);
+
+  return { dialogs, setDialogs, dialogsLoading, loadDialogs };
 }

@@ -31,6 +31,8 @@ export function ChatToolbar({
   onAgentChange,
   hasNode,
   onOpenModel,
+  onOpenSubtasks,
+  subtaskCount = 0,
   sessionId,
   busy,
   onOpenLaunch,
@@ -102,6 +104,11 @@ export function ChatToolbar({
             </Text>
           ) : null}
           <Button size="small" disabled={!canEdit || !sessionId} onClick={onOpenModel}>模型</Button>
+          {onOpenSubtasks ? (
+            <Button size="small" disabled={!sessionId} onClick={onOpenSubtasks}>
+              {subtaskCount > 0 ? `子任务 ${subtaskCount}` : '子任务'}
+            </Button>
+          ) : null}
           {modeKind === 'operator' && <EditButton size="small" disabled={!!sessionId || busy} onClick={onOpenLaunch}>启动配置</EditButton>}
         </>
       ) : null}

@@ -259,6 +259,7 @@ export function SubagentContent({ turn }) {
   // Transcript-wide disclosure (subagentFold.js): `open` drives this block's
   // glyph AND body, `toggle` flips every subagent block of the transcript.
   const { open, toggle } = useSubagentFold();
+  const cancelCtx = useContext(SubagentCancelContext);
   // The drill-in flag is block-local: the view itself (replay stream, reset
   // rebuild) lives in subagentView.jsx.
   const [viewing, setViewing] = useState(false);
@@ -280,7 +281,7 @@ export function SubagentContent({ turn }) {
           children: <SubagentBody turn={turn} lines={lines} onView={openView} />,
         }]}
       />
-      <SubagentViewModal turn={turn} open={viewing} onClose={() => setViewing(false)} />
+      <SubagentViewModal turn={turn} open={viewing} sessionId={cancelCtx?.sessionId} onNotice={cancelCtx?.onNotice} onClose={() => setViewing(false)} />
     </div>
   );
 }

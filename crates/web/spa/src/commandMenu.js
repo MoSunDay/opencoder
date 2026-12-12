@@ -39,6 +39,7 @@ export const COMMAND_CATALOG = [
   { cmd: '/config', desc: '查看/编辑 Act/Plan 生成参数配置', kind: 'config' },
   { cmd: '/env', desc: '切换命名配置环境（Env）', kind: 'env' },
   { cmd: '/envs', desc: '切换命名配置环境（/env 别名）', kind: 'env' },
+  { cmd: '/subtasks', desc: '查看与管理当前会话的子任务（Steering / 取消 / 摘要）', kind: 'subtasks' },
 ];
 
 /// GET /api/skills items → `$` entries. Disabled skills still list (the TUI

@@ -18,7 +18,7 @@ import { err, ok, warn } from '../notice.js';
 export function useSessionCommands({
   dialogSel, nodeSel, modeKind, busy, liveSubagents,
   selectionRef, aliveRef, dialogs,
-  notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab,
+  notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen,
   setDialogSel, setDialogs, setBusy, setConnecting, resetTranscript, loadDialogs,
   openDialog, openSessionStream, execText, onInterrupted,
 }) {
@@ -113,6 +113,14 @@ export function useSessionCommands({
         return;
       }
       setConfigDrawerTab?.('env');
+      return;
+    }
+    if (kind === 'subtasks') {
+      if (!sid) {
+        notice?.(warn('先发送一条提示词新建对话'));
+        return;
+      }
+      setSubtasksOpen?.(true);
       return;
     }
     if (kind === 'fork') {

@@ -271,4 +271,23 @@ describe('Conversations sidebar (T5 two-column chat)', () => {
       expect(hits.some((h) => h.url.includes('/api/nodes/n1/dialogs'))).toBe(true);
     });
   });
+
+  it('resets active highlight to draft state when clicking sidebar 新建对话', async () => {
+    fixtures.localSessions = localSessionsFixture();
+    fixtures.snapshot = snapshotFixture();
+    const { container } = await mountChat();
+
+    await act(async () => {
+      fireEvent.click(conversationsItem('修复登录页'));
+    });
+    await waitFor(() => {
+      expect(container.querySelector('li.ant-conversations-item-active')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /新建对话/ }));
+    await waitFor(() => {
+      expect(container.querySelector('li.ant-conversations-item-active')).toBeNull();
+    });
+    expect(screen.getByText('选中节点后输入提示词，即新建对话')).toBeTruthy();
+  });
 });

@@ -594,7 +594,7 @@ body {
      layout stacks, the trigger row keeps its height and the console column
      takes the rest. */
   .oc-chat-layout { flex-direction: column !important; gap: 8px !important; }
-  .oc-chat-sidebar-mobile { flex: 0 0 auto; }
+  .oc-chat-sidebar-mobile { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
   .oc-chat-drawer .ant-drawer-content-wrapper { height: 100dvh; }
   .oc-chat-drawer .ant-drawer-body { padding: 0; padding-bottom: env(safe-area-inset-bottom); }
   .oc-chat-drawer-body { height: 100%; display: flex; flex-direction: column; padding: 0 12px; }
@@ -649,6 +649,7 @@ body {
 @media (pointer: coarse) {
   .oc-chat-toolbar .ant-btn,
   .oc-chat-sidebar-trigger,
+  .oc-chat-new-btn-mobile,
   .oc-chat-queue-btn,
   .oc-chat-attach-btn,
   .oc-chat-send-btn { min-height: 40px; }

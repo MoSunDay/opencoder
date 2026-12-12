@@ -1,5 +1,5 @@
 import { EditButton } from './ui/permissions.jsx';
-import { ClearOutlined, DeleteOutlined } from '@ant-design/icons';
+import { ClearOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { Conversations } from '@ant-design/x';
 import { Select, Spin } from 'antd';
 import { dialogsToItems } from './conversationItems.js';
@@ -13,6 +13,8 @@ export function DialogSidebar({
   nodeSel,
   nodeKind,
   onNodeChange,
+  onNewDialog,
+  nodeSelectRef,
   dialogs,
   activeKey,
   onActiveChange,
@@ -40,10 +42,11 @@ export function DialogSidebar({
   return (
     <div className="oc-chat-sidebar" style={shellStyle}>
       <Select
+        ref={nodeSelectRef}
         aria-label="执行节点"
         placeholder="请选择执行节点"
         disabled={disabled}
-        style={{ width: '100%', marginBottom: 12 }}
+        style={{ width: '100%', marginBottom: 8 }}
         size="small"
         value={nodeSel || undefined}
         onChange={onNodeChange}
@@ -51,6 +54,18 @@ export function DialogSidebar({
         showSearch
         optionFilterProp="label"
       />
+      <EditButton
+        type="primary"
+        block
+        size="small"
+        className="oc-chat-new-btn"
+        icon={<PlusOutlined aria-hidden="true" />}
+        disabled={!onNewDialog || disabled || !nodeSel}
+        onClick={onNewDialog}
+        style={{ marginBottom: 12 }}
+      >
+        新建对话
+      </EditButton>
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
         <Spin spinning={loading}>
           <Conversations

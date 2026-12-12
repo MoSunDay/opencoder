@@ -2,7 +2,7 @@
 import '../test/setup-dom.js';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ChatPanel } from '../chat.jsx';
+import { CHAT_NODE_STORAGE_KEY, ChatPanel } from '../chat.jsx';
 import { setState } from '../store.js';
 import { apiGet, apiPost } from '../api.js';
 vi.mock('../api.js', () => ({ apiGet: vi.fn(), apiPost: vi.fn(), apiDel: vi.fn(), authFetch: vi.fn() }));
@@ -20,6 +20,7 @@ const send = async (container, prompt) => {
 };
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.clear();
   setState({ nodes: [] });
   apiGet.mockImplementation(async (path) => path === '/api/nodes' ? { nodes } : path.endsWith('/seq') ? { seq: 0 } : { dialogs: [] });
   apiPost.mockImplementation(async (path) => path === '/api/sessions' ? { id: 'operator-created' } : { ok: true });
@@ -125,5 +126,105 @@ describe('explicit conversation node selection', () => {
     fireEvent.click(screen.getByRole('button', { name: /模\s*型/ }));
     expect(await screen.findByText('node-two-model')).toBeTruthy();
     expect(apiGet).not.toHaveBeenCalledWith('/api/models');
+  });
+
+  it('persists the chosen node in localStorage and auto-restores it on remount when online', async () => {
+    const first = render(<ChatPanel />);
+    await pick('n2');
+    expect(localStorage.getItem(CHAT_NODE_STORAGE_KEY)).toBe('n2');
+    first.unmount();
+
+    const second = render(<ChatPanel />);
+    const input = second.container.querySelector('textarea.ant-sender-input');
+    await waitFor(() => expect(input.disabled).toBe(false));
+    await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/api/nodes/n2/dialogs?kind=operator'));
+    await send(second.container, 'from remembered node');
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/sessions', {
+      id: expect.stringMatching(/^operator-/), node_id: 'n2', agent: 'act', prompt: 'from remembered node',
+    }));
+  });
+
+  it('does not auto-restore a remembered node when it is offline', async () => {
+    localStorage.setItem(CHAT_NODE_STORAGE_KEY, 'n2');
+    apiGet.mockImplementation(async (path) => {
+      if (path === '/api/nodes') return { nodes: [nodes[0], { ...nodes[1], online: false }] };
+      return { dialogs: [] };
+    });
+    const { container } = render(<ChatPanel />);
+    await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/api/nodes'));
+    expect(container.querySelector('textarea.ant-sender-input').disabled).toBe(true);
+    expect(apiGet.mock.calls.some(([path]) => path.includes('/dialogs'))).toBe(false);
+  });
+
+  it('auto-selects the sole online executable node when no remembered node exists', async () => {
+    apiGet.mockImplementation(async (path) => {
+      if (path === '/api/nodes') return { nodes: [nodes[0], { ...nodes[1], online: false }] };
+      if (path.endsWith('/seq')) return { seq: 0 };
+      return { dialogs: [] };
+    });
+    const { container } = render(<ChatPanel />);
+    await send(container, 'sole online submit');
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/sessions', {
+      id: expect.stringMatching(/^operator-/), node_id: 'n1', agent: 'act', prompt: 'sole online submit',
+    }));
+    // Auto-selection alone does not overwrite localStorage until the user picks explicitly.
+    expect(localStorage.getItem(CHAT_NODE_STORAGE_KEY)).toBeNull();
+  });
+
+  it('keeps the unsent draft and guides node switch when the selected node goes offline', async () => {
+    let currentNodes = nodes;
+    apiGet.mockImplementation(async (path) => {
+      if (path === '/api/nodes') return { nodes: currentNodes };
+      if (path.endsWith('/seq')) return { seq: 0 };
+      return { dialogs: [] };
+    });
+    const { container } = render(<ChatPanel />);
+    await pick('n1');
+    const input = container.querySelector('textarea.ant-sender-input');
+    await waitFor(() => expect(input.disabled).toBe(false));
+    fireEvent.change(input, { target: { value: 'unsent important draft' } });
+
+    currentNodes = [{ ...nodes[0], online: false }, nodes[1]];
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+
+    expect(await screen.findByText('所选节点当前不可执行，请选择可用节点')).toBeTruthy();
+    expect(screen.getByText(/节点「n1」当前已离线.*输入草稿已保留/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '切换节点' })).toBeTruthy();
+    expect(input.disabled).toBe(true);
+    expect(input.value).toBe('unsent important draft');
+
+    await pick('n2');
+    await waitFor(() => expect(input.disabled).toBe(false));
+    expect(input.value).toBe('unsent important draft');
+  });
+
+  it('resets an open historical dialog back to draft state via 新建对话 while preserving node and lane', async () => {
+    apiGet.mockImplementation(async (path) => {
+      if (path === '/api/nodes') return { nodes };
+      if (path.startsWith('/api/nodes/n1/dialogs')) return { dialogs: [{ session_id: 's-old', title: '历史会话' }] };
+      if (path === '/api/sessions/s-old') {
+        return {
+          meta: { agent: 'plan' },
+          messages: [{ role: 'user', blocks: [{ kind: 'text', text: '旧会话消息' }] }],
+        };
+      }
+      if (path.endsWith('/seq')) return { seq: 0 };
+      return {};
+    });
+    const { container } = render(<ChatPanel />);
+    await pick('n1');
+    fireEvent.click(await screen.findByText('历史会话'));
+    expect(await screen.findByText('旧会话消息')).toBeTruthy();
+    await waitFor(() => expect(container.querySelector('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-selected')?.textContent).toBe('plan'));
+
+    fireEvent.click(screen.getByRole('button', { name: /新建对话/ }));
+    expect(screen.queryByText('旧会话消息')).toBeNull();
+    expect(screen.getByText('选中节点后输入提示词，即新建对话')).toBeTruthy();
+    expect(container.querySelector('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-selected')?.textContent).toBe('act');
+
+    await send(container, 'fresh conversation prompt');
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/sessions', {
+      id: expect.stringMatching(/^operator-/), node_id: 'n1', agent: 'act', prompt: 'fresh conversation prompt',
+    }));
   });
 });

@@ -3,18 +3,25 @@
 // ≥768px：原样输出内联侧栏 DialogSidebar——DOM、className 与内联样式同拆分前
 //         的 chat.jsx 逐字一致（桌面渲染不变）。
 // ≤767px（ui/useMediaQuery.js::NARROW_SCREEN_QUERY，与 app.css 断点同源）：
-//         内联侧栏退场，页首留一枚「会话 N」触发按钮（N = 当前节点的会话数），
+//         内联侧栏退场，页首留「会话 N」触发按钮与显式「新建对话」入口，
 //         点开左侧 Drawer（宽 min(86vw, 340px)、高 100dvh、body 零内边距）装
-//         同一份 DialogSidebar（节点选择 + 会话列表 + 删除全部）；选中会话即
-//         关抽屉并照常走 onActiveChange。宽度回到桌面时抽屉自动收起，下次
-//         窄屏从关闭态重新开始。
+//         同一份 DialogSidebar（节点选择 + 新建对话 + 会话列表 + 删除全部）；
+//         选中会话或新建对话即关抽屉并照常走回调。宽度回到桌面时抽屉自动收起，
+//         下次窄屏从关闭态重新开始。
 import { useEffect, useState } from 'react';
 import { Button, Drawer } from 'antd';
-import { MessageOutlined } from '@ant-design/icons';
+import { MessageOutlined, PlusOutlined } from '@ant-design/icons';
 import { DialogSidebar } from '../chatSidebar.jsx';
+import { EditButton } from '../ui/permissions.jsx';
 import { NARROW_SCREEN_QUERY, useMediaQuery } from '../ui/useMediaQuery.js';
 
-export function ChatSidebar({ onActiveChange, dialogs, ...rest }) {
+export function ChatSidebar({
+  onActiveChange,
+  onNewDialog,
+  openDrawerSignal = 0,
+  dialogs,
+  ...rest
+}) {
   const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
   const [open, setOpen] = useState(false);
   // Back on a desktop width the drawer must not linger: the next narrow
@@ -22,13 +29,28 @@ export function ChatSidebar({ onActiveChange, dialogs, ...rest }) {
   useEffect(() => {
     if (!narrow) setOpen(false);
   }, [narrow]);
+  // External request to open the node/session drawer (e.g. offline node switch CTA).
+  useEffect(() => {
+    if (narrow && openDrawerSignal > 0) setOpen(true);
+  }, [narrow, openDrawerSignal]);
   if (!narrow) {
-    return <DialogSidebar dialogs={dialogs} onActiveChange={onActiveChange} {...rest} />;
+    return (
+      <DialogSidebar
+        dialogs={dialogs}
+        onActiveChange={onActiveChange}
+        onNewDialog={onNewDialog}
+        {...rest}
+      />
+    );
   }
   const count = Array.isArray(dialogs) ? dialogs.length : 0;
   const pick = (sid) => {
     setOpen(false);
     onActiveChange?.(sid);
+  };
+  const startNew = () => {
+    setOpen(false);
+    onNewDialog?.();
   };
   return (
     <div className="oc-chat-sidebar-mobile">
@@ -39,6 +61,15 @@ export function ChatSidebar({ onActiveChange, dialogs, ...rest }) {
       >
         会话 {count}
       </Button>
+      <EditButton
+        type="primary"
+        className="oc-chat-new-btn oc-chat-new-btn-mobile"
+        icon={<PlusOutlined aria-hidden="true" />}
+        disabled={!onNewDialog || rest.disabled || !rest.nodeSel}
+        onClick={startNew}
+      >
+        新建对话
+      </EditButton>
       <Drawer
         rootClassName="oc-chat-drawer"
         placement="left"
@@ -49,7 +80,13 @@ export function ChatSidebar({ onActiveChange, dialogs, ...rest }) {
         destroyOnHidden
       >
         <div className="oc-chat-drawer-body">
-          <DialogSidebar embedded dialogs={dialogs} onActiveChange={pick} {...rest} />
+          <DialogSidebar
+            embedded
+            dialogs={dialogs}
+            onActiveChange={pick}
+            onNewDialog={startNew}
+            {...rest}
+          />
         </div>
       </Drawer>
     </div>

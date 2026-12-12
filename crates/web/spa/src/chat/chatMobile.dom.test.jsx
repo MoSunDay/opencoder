@@ -158,7 +158,7 @@ describe('narrow-screen chat sidebar shell', () => {
     expect(screen.queryByRole('button', { name: /^会话 \d+$/ })).toBeNull();
     media.setNarrow(true);
     await waitFor(() => expect(inlineSidebar()).toBeNull());
-    expect(trigger().textContent).toBe('会话 0');
+    expect(trigger().textContent).toBe('会话 1');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
@@ -216,5 +216,65 @@ describe('narrow-screen chat toolbar', () => {
     await waitFor(() => expect(document.querySelector('.ant-segmented[aria-label="agent 切换"]')).toBeTruthy());
     expect(screen.getByRole('button', { name: '启动配置' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '运行说明' })).toBeNull();
+  });
+
+  it('mobile: auto-selects the sole online node for 1-step input and submit without opening the drawer', async () => {
+    const { container } = render(<ChatPanel />);
+    const input = container.querySelector('textarea.ant-sender-input');
+    await waitFor(() => expect(input.disabled).toBe(false));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.change(input, { target: { value: '手机直接提需求' } });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/sessions', {
+      id: expect.stringMatching(/^operator-/), node_id: 'n1', agent: 'act', prompt: '手机直接提需求',
+    }));
+  });
+
+  it('mobile: renders explicit 新建对话 in top bar and drawer to reset an active session', async () => {
+    apiGet.mockImplementation(async (path) => {
+      if (path === '/api/nodes') return { nodes };
+      if (path.startsWith('/api/nodes/n1/dialogs')) return { dialogs };
+      if (path === '/api/sessions/s1') {
+        return { meta: { agent: 'act' }, messages: [{ role: 'user', blocks: [{ kind: 'text', text: '旧手机消息' }] }] };
+      }
+      if (path === '/api/agents') return { agents };
+      if (path.endsWith('/seq')) return { seq: 0 };
+      return {};
+    });
+    render(<ChatPanel />);
+    await waitFor(() => expect(trigger().textContent).toBe('会话 1'));
+    fireEvent.click(trigger());
+    const drawer = await screen.findByRole('dialog');
+    expect(within(drawer).getByRole('button', { name: /新建对话/ })).toBeTruthy();
+    fireEvent.click(await within(drawer).findByText('已有会话'));
+    expect(await screen.findByText('旧手机消息')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: /新建对话/ }));
+    expect(screen.queryByText('旧手机消息')).toBeNull();
+    expect(screen.getByText('选中节点后输入提示词，即新建对话')).toBeTruthy();
+  });
+
+  it('mobile: offline node alert opens the node drawer while preserving the unsent draft', async () => {
+    let currentNodes = nodes;
+    apiGet.mockImplementation(async (path) => {
+      if (path === '/api/nodes') return { nodes: currentNodes };
+      if (path.startsWith('/api/nodes/n1/dialogs')) return { dialogs };
+      if (path === '/api/agents') return { agents };
+      return {};
+    });
+    const { container } = render(<ChatPanel />);
+    const input = container.querySelector('textarea.ant-sender-input');
+    await waitFor(() => expect(input.disabled).toBe(false));
+    fireEvent.change(input, { target: { value: '草稿不能丢' } });
+
+    currentNodes = [{ ...nodes[0], online: false }];
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+
+    const switchBtn = await screen.findByRole('button', { name: '切换节点' });
+    expect(input.value).toBe('草稿不能丢');
+    fireEvent.click(switchBtn);
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    expect(input.value).toBe('草稿不能丢');
   });
 });

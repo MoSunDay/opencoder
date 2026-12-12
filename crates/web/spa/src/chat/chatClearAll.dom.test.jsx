@@ -50,6 +50,7 @@ const confirmModal = async () => {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.clear();
   remaining = allDialogs.map((d) => d.session_id);
   emptyNode = false;
   setState({ nodes: [] });

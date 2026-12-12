@@ -24,7 +24,7 @@ import {
 } from './chat/sessionGates.js';
 import { useSessionCommands } from './chat/useSessionCommands.js';
 import { useCanEdit } from './ui/permissions.jsx';
-import { Alert, Spin, Typography } from 'antd';
+import { Alert, Button, Spin, Typography } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalStorage } from 'usehooks-ts';
 import { apiGet, apiPost } from './api.js';
@@ -35,6 +35,13 @@ import { consumedEchoText, emptyStream, foldedMessages, turnsFromMessages, usage
 import { TranscriptView } from './transcript.jsx';
 import { StreamingSay, TurnLiveRegion } from './stepsBlock.jsx';
 import { ChatSidebar } from './chat/chatMobileNav.jsx';
+import {
+  CHAT_NODE_STORAGE_KEY,
+  describeNodeUnavailable,
+  readStoredNodeId,
+  resolveDefaultNodeId,
+  writeStoredNodeId,
+} from './chat/nodeMemory.js';
 import { ChatToolbar } from './chat/chatToolbar.jsx';
 import { postSessionInput } from './chat/inputAttempt.js';
 import { attachmentDataUrls, describeSendError } from './chat/attachments.js';
@@ -53,6 +60,7 @@ const { Text } = Typography;
 /// 约定）：'operator' | 'agent'，缺省 'operator'。陌生/损坏值在读取处收敛为
 /// operator（modeKind），不写回覆盖。
 export const CHAT_MODE_STORAGE_KEY = 'oc_chat_mode';
+export { CHAT_NODE_STORAGE_KEY };
 
 export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind }) {
   const canEdit = useCanEdit();
@@ -75,6 +83,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const [operatorEnvs, setOperatorEnvs] = useState('');
   const [annoOpen, setAnnoOpen] = useState(false);
   const [annoText, setAnnoText] = useState('');
+  const [drawerOpenSignal, setDrawerOpenSignal] = useState(0);
   // 创建链路模式（Operator / Agent）。mode 经 useLocalStorage 持久化；
   // Agent 首条 prompt 由 worker 自动写入选中的 Agent how。
   const [mode, setMode] = useLocalStorage(CHAT_MODE_STORAGE_KEY, 'operator');
@@ -90,6 +99,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const sendingRef = useRef(false);
   const aliveRef = useRef(true);
   const dialogsRequestRef = useRef(0);
+  const nodeSelectRef = useRef(null);
+  const composerBoxRef = useRef(null);
 
   const hasNode = !!nodeSel;
   // 创建链路执行类型：Agent 模式用 agent（节点 kinds 过滤 + newId('agent') +
@@ -180,6 +191,19 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       if (current()) setDialogsLoading(false);
     }
   }, [modeKind, onNotice]);
+
+  const handleNodeChange = useCallback((nextId) => {
+    const clean = nextId || null;
+    setNodeSel(clean);
+    writeStoredNodeId(clean);
+  }, []);
+
+  // 节点自动绑定：恢复上次在线可执行记忆节点；若无记忆且唯一在线可执行节点存在，自动选中。
+  useEffect(() => {
+    if (nodeSel || !nodes.length) return;
+    const autoNode = resolveDefaultNodeId(nodes, modeKind, readStoredNodeId());
+    if (autoNode) setNodeSel(autoNode);
+  }, [nodes, nodeSel, modeKind]);
 
   const resetTranscript = useCallback(() => {
     if (streamRef.current) {
@@ -536,6 +560,27 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     }
   };
 
+  // 显式「新建对话」：复位为新会话草稿态，保留当前节点、当前泳道模式，
+  // 并将执行 Agent 复位为该泳道的默认角色。
+  const startNewDialog = () => {
+    if (busy || !nodeSel) return;
+    cancelClear();
+    selectionRef.current = { node: nodeSel, kind: modeKind, dialog: null };
+    setDialogSel(null);
+    resetTranscript();
+    setModelOpen(false);
+    setAnnoOpen(false);
+    createAttempt.current = null;
+    inputAttempt.current = null;
+    setSessionAgent(modeKind === 'agent' ? (registeredAgents[0]?.name || '') : 'act');
+    composerBoxRef.current?.querySelector('textarea')?.focus();
+  };
+
+  const openNodePicker = () => {
+    setDrawerOpenSignal((v) => v + 1);
+    nodeSelectRef.current?.focus?.();
+  };
+
   const notice = (msg) => {
     if (onNotice) {
       onNotice(msg);
@@ -579,7 +624,10 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         nodes={nodes}
         nodeSel={nodeSel}
         nodeKind={modeKind}
-        onNodeChange={setNodeSel}
+        onNodeChange={handleNodeChange}
+        onNewDialog={startNewDialog}
+        nodeSelectRef={nodeSelectRef}
+        openDrawerSignal={drawerOpenSignal}
         disabled={busy}
         dialogs={dialogs}
         activeKey={dialogSel}
@@ -612,7 +660,18 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           onOpenLaunch={() => setLaunchOpen(true)}
         />
 
-        {!nodeReady && <Alert type="info" showIcon style={{ marginBottom: 12 }} title={nodesError || (nodeSel ? '所选节点当前不可执行，请选择可用节点' : '请先选择执行节点')} />}
+        {!nodeReady && (
+          <Alert
+            type={nodesError ? 'error' : (nodeSel ? 'warning' : 'info')}
+            showIcon
+            style={{ marginBottom: 12 }}
+            title={nodesError || (nodeSel ? '所选节点当前不可执行，请选择可用节点' : '请先选择执行节点')}
+            description={describeNodeUnavailable(nodes, nodeSel, modeKind, nodesError)}
+            action={!nodesError && nodeSel ? (
+              <Button size="small" onClick={openNodePicker}>切换节点</Button>
+            ) : undefined}
+          />
+        )}
         {/* Transcript scroll container: the STREAMING Say (raw text, no marker)
             and the TURN LIVE REGION (running step only) render below the list
             in this same flow — they scroll WITH the messages (TUI parity). */}
@@ -676,7 +735,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
               ))}
             </div>
           ) : null}
-          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+          <div ref={composerBoxRef} style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <ConversationInput
                 value={input}

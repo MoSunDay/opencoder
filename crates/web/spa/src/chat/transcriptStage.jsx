@@ -1,8 +1,37 @@
-// chat/transcriptStage.jsx — 转录滚动舞台与「回到底部 / 新消息」悬浮按钮（纯函数组件，无 class）。
+// chat/transcriptStage.jsx — 转录滚动舞台、连接态提示条与「回到底部 / 新消息」悬浮按钮（纯函数组件，无 class）。
 import { Spin } from 'antd';
 import { ArrowDownOutlined } from '@ant-design/icons';
 import { TranscriptView } from '../transcript.jsx';
 import { StreamingSay, TurnLiveRegion } from '../stepsBlock.jsx';
+
+export function StreamLinkBar({ status, onRetry }) {
+  if (status !== 'reconnecting' && status !== 'synced' && status !== 'offline') return null;
+  if (status === 'offline') {
+    return (
+      <div className="oc-stream-link-bar oc-stream-link-bar--offline" role="status" aria-live="assertive">
+        <span className="oc-stream-link-dot" aria-hidden="true" />
+        <button
+          type="button"
+          className="oc-stream-link-retry"
+          onClick={onRetry}
+        >
+          网络已断开，点击重试
+        </button>
+      </div>
+    );
+  }
+  const synced = status === 'synced';
+  return (
+    <div
+      className={`oc-stream-link-bar ${synced ? 'oc-stream-link-bar--synced' : 'oc-stream-link-bar--reconnecting'}`}
+      role="status"
+      aria-live="polite"
+    >
+      <span className="oc-stream-link-dot" aria-hidden="true" />
+      <span>{synced ? '已同步最新进度' : '重连中…'}</span>
+    </div>
+  );
+}
 
 export function ScrollToBottomFab({ visible, hasUnread, onClick }) {
   if (!visible) return null;
@@ -29,6 +58,8 @@ export function TranscriptStage({
   sayStreaming,
   dialogSel,
   onNotice,
+  streamLink = 'idle',
+  onRetryConnection,
 }) {
   const handleScroll = (e) => {
     autoStick.onScroll(e);
@@ -37,6 +68,7 @@ export function TranscriptStage({
 
   return (
     <div className="oc-chat-transcript-stage">
+      <StreamLinkBar status={streamLink} onRetry={onRetryConnection} />
       <div
         ref={scrollRef}
         className={`oc-chat-transcript${autoStick.showFab ? ' oc-chat-transcript--with-fab' : ''}`}

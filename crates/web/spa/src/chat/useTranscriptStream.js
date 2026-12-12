@@ -1,11 +1,22 @@
 // Session event subscription shared by prompt submission and compaction.
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet } from '../api.js';
 import { openStream } from '../sse.js';
 import { carrySubagentLive, emptyStream, ensurePendingEcho, reduceFrame, resyncState, snapshotTurns, usageFromMessages } from '../reduce.js';
 import { err } from '../notice.js';
 import { appliedNotice } from './modelNotice.js';
 import { completionState } from './stream/completion.js';
+
+const SYNCED_BANNER_MS = 2500;
+
+/// Pure check: whether a GET /api/sessions/:id snapshot represents a run still
+/// in progress (`draining` or `initializing`/`running`).
+export function isSessionRunning(detail) {
+  if (!detail || typeof detail !== 'object') return false;
+  if (detail.draining === true) return true;
+  const st = detail.status || detail.meta?.status || '';
+  return st === 'draining' || st === 'initializing' || st === 'running';
+}
 
 /// Best-effort read of a session's subagent task records (GET
 /// /api/sessions/:id/subagents, api_subagents.rs task_json) — the durable
@@ -23,7 +34,60 @@ export async function subagentTasksOf(sid) {
   }
 }
 
-export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, onNotice, selectionRef, onAgentSwitched, onModelEvent, onMetaLoaded }) {
+export function useTranscriptStream({
+  streamRef,
+  aliveRef,
+  setStream,
+  setBusy,
+  setConnecting,
+  setQueueVersion,
+  onNotice,
+  selectionRef,
+  onAgentSwitched,
+  onModelEvent,
+  onMetaLoaded,
+  busy = false,
+  onForegroundSync,
+}) {
+  // Non-intrusive link state surfaced at the top edge of the transcript pane:
+  // 'idle' | 'live' | 'reconnecting' | 'synced' | 'offline'
+  const [streamLink, setStreamLink] = useState('idle');
+  const streamLinkRef = useRef('idle');
+  const busyRef = useRef(busy);
+  const needsResumeRef = useRef(false);
+  const reconcilingRef = useRef(false);
+  const syncedTimerRef = useRef(null);
+  const onForegroundSyncRef = useRef(onForegroundSync);
+
+  busyRef.current = busy;
+  onForegroundSyncRef.current = onForegroundSync;
+
+  const updateStreamLink = useCallback((next) => {
+    streamLinkRef.current = next;
+    setStreamLink(next);
+  }, []);
+
+  const clearSyncedTimer = useCallback(() => {
+    if (syncedTimerRef.current) {
+      clearTimeout(syncedTimerRef.current);
+      syncedTimerRef.current = null;
+    }
+  }, []);
+
+  const flashSynced = useCallback((afterState = 'idle') => {
+    clearSyncedTimer();
+    updateStreamLink('synced');
+    syncedTimerRef.current = setTimeout(() => {
+      syncedTimerRef.current = null;
+      if (!aliveRef.current) return;
+      if (streamLinkRef.current === 'synced') {
+        updateStreamLink(afterState);
+      }
+    }, SYNCED_BANNER_MS);
+  }, [aliveRef, clearSyncedTimer, updateStreamLink]);
+
+  useEffect(() => () => { clearSyncedTimer(); }, [clearSyncedTimer]);
+
   /// Normalize the transcript from the store once a run reaches `done` —
   /// mirrors the vanilla frontend's done → loadTranscript(). Kept best-effort:
   /// if the fetch fails or returns nothing we keep the streamed turns. The
@@ -66,7 +130,7 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
     }
   }, [onNotice, onMetaLoaded, selectionRef, aliveRef, setStream]);
 
-  const startStream = useCallback(({ path, sessionId, after, initialTurns, initialUsage }) => {
+  const startStream = useCallback(({ path, sessionId, after, initialTurns, initialUsage, preserveState = false }) => {
     const owner = selectionRef.current.node;
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && aliveRef.current
@@ -74,33 +138,41 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
     if (streamRef.current) {
       streamRef.current.abort();
     }
-    // startStream RESETS the whole stream state, so a caller's optimistic
-    // user echo must ride IN via initialTurns (pushing it before this call is
-    // a guaranteed wipe). A fresh run never sees a steer/queue echo frame
-    // first, so the optimistic turn is the run's ONLY user anchor — mirror
-    // the TUI push_user + pending_turn_echo pair: seed pendingEcho from the
-    // last initial turn when it is a user text turn (bare control commands
-    // echo nothing → empty initialTurns → null), so a transcript_reset
-    // rebuild (reloadAfterDone → ensurePendingEcho) re-pushes the boundary.
-    const initialList = Array.isArray(initialTurns) ? initialTurns : [];
-    const lastInitial = initialList[initialList.length - 1];
-    const initialPendingEcho = lastInitial && lastInitial.kind === 'text' && lastInitial.role === 'user'
-      ? lastInitial.text
-      : null;
-    setStream({
-      ...emptyStream(),
-      turns: initialTurns || [],
-      usage: initialUsage || null,
-      pendingEcho: initialPendingEcho,
-      status: 'streaming',
-    });
-    openStream({
+    needsResumeRef.current = true;
+    if (!preserveState) {
+      clearSyncedTimer();
+      updateStreamLink('idle');
+      // startStream RESETS the whole stream state, so a caller's optimistic
+      // user echo must ride IN via initialTurns (pushing it before this call is
+      // a guaranteed wipe). A fresh run never sees a steer/queue echo frame
+      // first, so the optimistic turn is the run's ONLY user anchor — mirror
+      // the TUI push_user + pending_turn_echo pair: seed pendingEcho from the
+      // last initial turn when it is a user text turn (bare control commands
+      // echo nothing → empty initialTurns → null), so a transcript_reset
+      // rebuild (reloadAfterDone → ensurePendingEcho) re-pushes the boundary.
+      const initialList = Array.isArray(initialTurns) ? initialTurns : [];
+      const lastInitial = initialList[initialList.length - 1];
+      const initialPendingEcho = lastInitial && lastInitial.kind === 'text' && lastInitial.role === 'user'
+        ? lastInitial.text
+        : null;
+      setStream({
+        ...emptyStream(),
+        turns: initialTurns || [],
+        usage: initialUsage || null,
+        pendingEcho: initialPendingEcho,
+        status: 'streaming',
+      });
+    } else {
+      setStream((s) => ({ ...s, status: 'streaming' }));
+    }
+    const handle = openStream({
       path,
       sessionId,
       signal: controller.signal,
       after: after || 0,
       onEnd: async () => {
         if (!current()) return;
+        needsResumeRef.current = false;
         setConnecting(false);
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
         try {
@@ -123,13 +195,24 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
         } catch (error) {
           if (current()) setStream((s) => ({ ...s, status: 'error', error: '读取执行结果失败: ' + error.message }));
         } finally {
-          if (current()) setBusy(false);
+          if (current()) {
+            setBusy(false);
+            if (streamLinkRef.current === 'reconnecting' || streamLinkRef.current === 'live') {
+              updateStreamLink('idle');
+            }
+          }
         }
       },
       onFrame: (f) => {
         if (!current()) return;
         setConnecting(false);
         setStream((s) => reduceFrame(s, f, Date.now()));
+        if (f && (f.event === 'done' || (f.event === 'error' && !(f.data && Number.isFinite(f.data.lag))))) {
+          needsResumeRef.current = false;
+          if (streamLinkRef.current === 'reconnecting' || streamLinkRef.current === 'live') {
+            updateStreamLink('idle');
+          }
+        }
         // Live-only applied receipts (runner model_switch.rs): transient toast,
         // never a transcript marker (reduce.js default arm keeps state untouched).
         const n = appliedNotice(f);
@@ -154,7 +237,20 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
       },
       onStatus: (st) => {
         if (!current()) return;
-        if (st === 'failed') {
+        if (st === 'reconnecting') {
+          needsResumeRef.current = true;
+          clearSyncedTimer();
+          updateStreamLink('reconnecting');
+        } else if (st === 'open' || st === 'live') {
+          if (streamLinkRef.current === 'reconnecting' || streamLinkRef.current === 'offline') {
+            flashSynced('live');
+          } else if (streamLinkRef.current !== 'synced') {
+            updateStreamLink('live');
+          }
+        } else if (st === 'failed') {
+          needsResumeRef.current = true;
+          clearSyncedTimer();
+          updateStreamLink('offline');
           setConnecting(false);
           setBusy(false);
           if (onNotice) {
@@ -164,17 +260,7 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
       },
       // Round-2 #5 resync: every reconnect (lag re-sync or retry) rebuilds
       // the fold state from the store snapshot at the /seq watermark instead
-      // of folding the replay tail into the dirty live state — live frames
-      // carry no seq, so replaying after=lastSeq would re-fold every frame
-      // consumed since the last id'd one (doubled text, duplicated tool
-      // rows, re-pushed echo turns). The snapshot's `draining` flag also
-      // closes the finished-while-disconnected gap: a run that ended during
-      // the outage has its terminal frame at seq ≤ head (never replayed), so
-      // a non-draining rebuild lands status 'done' and releases busy instead
-      // of latching 'streaming' forever. Returns null on failure → sse.js
-      // falls back to the capped legacy cursor (today's behavior). The
-      // subagent records (best-effort, same read as reloadAfterDone) restore
-      // the 🤖 blocks in the rebuilt state.
+      // of folding the replay tail into the dirty live state.
       onResync: async () => {
         if (!sessionId) {
           return null;
@@ -191,11 +277,12 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
             return null;
           }
           if (j && j.meta) onMetaLoaded?.(j.meta);
+          const running = isSessionRunning(j);
           setStream((s) => {
             const next = resyncState({
               messages: (j && j.messages) || [],
               meta: j && j.meta,
-              draining: !!(j && j.draining),
+              draining: running,
               headSeq: head,
               pendingEcho: s.pendingEcho,
               subagents,
@@ -204,6 +291,11 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
             // fold already filled keeps its child events across the rebuild.
             return { ...next, turns: carrySubagentLive(next.turns, s.turns) };
           });
+          if (!running) {
+            needsResumeRef.current = false;
+            setConnecting(false);
+            setBusy(false);
+          }
           return head;
         } catch {
           return null;
@@ -212,15 +304,19 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
     });
     // Cancelling a subscription also invalidates its pending snapshot reads,
     // including when a newer stream belongs to the same session and node.
-    streamRef.current = controller;
-  }, [onNotice, onAgentSwitched, onModelEvent, onMetaLoaded, reloadAfterDone, selectionRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, streamRef]);
+    streamRef.current = {
+      abort: () => {
+        controller.abort();
+        handle?.abort?.();
+      },
+      resume: (overrideAfter) => (typeof handle?.resume === 'function' ? handle.resume(overrideAfter) : false),
+      isStopped: () => (typeof handle?.isStopped === 'function' ? handle.isStopped() : controller.signal.aborted),
+      sessionId,
+      path,
+    };
+  }, [onNotice, onAgentSwitched, onModelEvent, onMetaLoaded, reloadAfterDone, selectionRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, streamRef, clearSyncedTimer, updateStreamLink, flashSynced]);
 
   /// seq head → authenticated /events stream (prompt + 压缩 share the open path).
-  /// `after` is the pre-POST seq head owned by the caller; when omitted we
-  /// fetch /seq here (no ordering guarantee —
-  /// callers that need only-this-turn's events must snapshot BEFORE posting).
-  /// `initialTurns` threads the caller's optimistic echo turns into
-  /// startStream's reset state (see startStream's comment).
   const openSessionStream = useCallback(async (sid, after, initialTurns) => {
     let head = after;
     if (head === undefined) {
@@ -235,5 +331,133 @@ export function useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, s
     });
   }, [startStream]);
 
-  return { reloadAfterDone, startStream, openSessionStream };
+  /// Foreground / network recovery: probes GET /api/sessions/:id + /seq,
+  /// resumes SSE from the latest watermark when still running, or runs
+  /// reloadAfterDone + subagentTasksOf to converge when already finished.
+  const reconcileForeground = useCallback(async (reason = 'visibility') => {
+    if (!aliveRef.current) return;
+    onForegroundSyncRef.current?.();
+    const sid = selectionRef.current?.dialog;
+    const shouldReconcile = Boolean(
+      sid && (
+        reason === 'manual'
+        || busyRef.current
+        || needsResumeRef.current
+        || streamLinkRef.current === 'reconnecting'
+        || streamLinkRef.current === 'offline'
+      ),
+    );
+    if (!shouldReconcile) {
+      if (streamLinkRef.current === 'offline' && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        updateStreamLink('idle');
+      }
+      return;
+    }
+    if (reconcilingRef.current) return;
+    reconcilingRef.current = true;
+    const owner = selectionRef.current?.node;
+    const stillCurrent = () => aliveRef.current
+      && selectionRef.current?.node === owner
+      && selectionRef.current?.dialog === sid;
+
+    clearSyncedTimer();
+    updateStreamLink('reconnecting');
+    try {
+      const [q, detail] = await Promise.all([
+        apiGet('/api/sessions/' + encodeURIComponent(sid) + '/seq'),
+        apiGet('/api/sessions/' + encodeURIComponent(sid)),
+      ]);
+      if (!stillCurrent()) return;
+      const head = q && typeof q.seq === 'number' ? q.seq : 0;
+      if (detail && detail.meta) onMetaLoaded?.(detail.meta);
+
+      if (isSessionRunning(detail)) {
+        const subagents = await subagentTasksOf(sid);
+        if (!stillCurrent()) return;
+        setStream((s) => {
+          const next = resyncState({
+            messages: (detail && detail.messages) || [],
+            meta: detail && detail.meta,
+            draining: true,
+            headSeq: head,
+            pendingEcho: s.pendingEcho,
+            subagents,
+          });
+          return { ...next, turns: carrySubagentLive(next.turns, s.turns) };
+        });
+        setConnecting(false);
+        setBusy(true);
+        needsResumeRef.current = true;
+        const active = streamRef.current;
+        const resumed = Boolean(
+          active && active.sessionId === sid && !active.isStopped?.() && active.resume?.(head),
+        );
+        if (!resumed) {
+          startStream({
+            path: '/api/sessions/' + encodeURIComponent(sid) + '/events',
+            sessionId: sid,
+            after: head,
+            preserveState: true,
+          });
+        }
+        flashSynced('live');
+      } else {
+        if (streamRef.current) {
+          streamRef.current.abort();
+          streamRef.current = null;
+        }
+        await reloadAfterDone(sid);
+        if (!stillCurrent()) return;
+        setStream((s) => (s.status === 'streaming'
+          ? { ...s, status: detail?.error ? 'error' : 'done', error: detail?.error || s.error }
+          : s));
+        setConnecting(false);
+        setBusy(false);
+        needsResumeRef.current = false;
+        flashSynced('idle');
+      }
+    } catch {
+      if (stillCurrent()) {
+        needsResumeRef.current = true;
+        setConnecting(false);
+        updateStreamLink('offline');
+      }
+    } finally {
+      reconcilingRef.current = false;
+    }
+  }, [aliveRef, selectionRef, streamRef, onMetaLoaded, setStream, setConnecting, setBusy, startStream, reloadAfterDone, clearSyncedTimer, updateStreamLink, flashSynced]);
+
+  const retryConnection = useCallback(() => {
+    reconcileForeground('manual');
+  }, [reconcileForeground]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return undefined;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        reconcileForeground('visibility');
+      }
+    };
+    const onOnline = () => {
+      reconcileForeground('online');
+    };
+    const onOffline = () => {
+      if (!aliveRef.current) return;
+      if (busyRef.current || needsResumeRef.current || selectionRef.current?.dialog) {
+        if (busyRef.current) needsResumeRef.current = true;
+        clearSyncedTimer();
+        updateStreamLink('offline');
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [aliveRef, selectionRef, reconcileForeground, clearSyncedTimer, updateStreamLink]);
+
+  return { reloadAfterDone, startStream, openSessionStream, streamLink, retryConnection };
 }

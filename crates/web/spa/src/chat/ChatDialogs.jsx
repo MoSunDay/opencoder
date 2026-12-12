@@ -23,7 +23,7 @@ export function ChatDialogs({
   extDrawerTab, onCloseExtDrawer, onInsertSkill,
   reviewOpen, onCloseReview, sessionAgent, liveSubagents, workspaceFiles, onInsertPath, onConfirmPlanClear,
   promoteTodoOpen, onClosePromoteTodo, modeKind, draftText,
-  questionSessionId, questionActive,
+  questionSessionId, questionActive, questionRefreshSignal, onQuestionChange,
 }) {
   return (
     <>
@@ -116,7 +116,7 @@ export function ChatDialogs({
         onNotice={notice}
       />
 
-      <QuestionModal sessionId={questionSessionId} active={questionActive} />
+      <QuestionModal sessionId={questionSessionId} active={questionActive} refreshSignal={questionRefreshSignal} onQuestionChange={onQuestionChange} />
     </>
   );
 }

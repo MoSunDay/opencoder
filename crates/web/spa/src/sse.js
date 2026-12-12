@@ -41,6 +41,7 @@ export function openStream({ path, sessionId, after, onFrame, onStatus, onResync
   let lastSeq = Number.isFinite(after) ? after : 0;
   let timer = null;
   let releaseReconnect = false;
+  let connectGen = 0;
 
   const report = (status, info) => {
     if (typeof onStatus === 'function') {
@@ -61,7 +62,9 @@ export function openStream({ path, sessionId, after, onFrame, onStatus, onResync
       return;
     }
     stopped = true;
+    connectGen += 1;
     clearTimeout(timer);
+    timer = null;
     ctrl.abort();
     if (signal) {
       signal.removeEventListener('abort', externalAbort);
@@ -225,6 +228,7 @@ export function openStream({ path, sessionId, after, onFrame, onStatus, onResync
       return;
     }
     retired = true;
+    connectGen += 1;
     ctrl.abort();
     ctrl = new AbortController();
     scheduleReconnect();
@@ -246,13 +250,20 @@ export function openStream({ path, sessionId, after, onFrame, onStatus, onResync
     const delay = Math.min(backoff, BACKOFF_CAP_MS);
     backoff *= 2;
     attempts += 1;
+    const gen = connectGen;
     report('reconnecting', { attempt: attempts, delay });
     timer = setTimeout(async () => {
-      if (stopped) {
+      timer = null;
+      if (stopped || gen !== connectGen) {
         return;
       }
-      const after = await reconnectCursor();
-      connect(after);
+      const resolved = await reconnectCursor();
+      if (stopped || gen !== connectGen) return;
+      if (resolved && typeof resolved === 'object' && resolved.done) {
+        stop();
+        return;
+      }
+      connect(resolved);
     }, delay);
   }
 
@@ -275,9 +286,16 @@ export function openStream({ path, sessionId, after, onFrame, onStatus, onResync
     // Never regress below the last seq actually delivered.
     if (typeof onResync === 'function') {
       try {
-        const floor = await onResync(lastSeq);
-        if (Number.isFinite(floor) && floor >= 0) {
-          return Math.max(lastSeq, floor);
+        const res = await onResync(lastSeq);
+        if (res && typeof res === 'object') {
+          if (res.done) {
+            return { done: true, cursor: Number.isFinite(res.floor) ? Math.max(lastSeq, res.floor) : lastSeq };
+          }
+          if (Number.isFinite(res.floor) && res.floor >= 0) {
+            return Math.max(lastSeq, res.floor);
+          }
+        } else if (Number.isFinite(res) && res >= 0) {
+          return Math.max(lastSeq, res);
         }
       } catch {
         /* snapshot unavailable: fall through to the capped legacy cursor */
@@ -299,11 +317,12 @@ export function openStream({ path, sessionId, after, onFrame, onStatus, onResync
     if (stopped) {
       return;
     }
+    const myCtrl = ctrl;
     retired = false; // this connection owns the stream until the next restart()
     const pathAndQuery = path + (path.includes('?') ? '&' : '?') + 'after=' + after;
     try {
-      const resp = await authFetch('GET', pathAndQuery, undefined, { signal: ctrl.signal });
-      if (stopped || retired) {
+      const resp = await authFetch('GET', pathAndQuery, undefined, { signal: myCtrl.signal });
+      if (stopped || retired || myCtrl.signal.aborted) {
         return;
       }
       if (!resp.ok || !resp.body) {
@@ -312,15 +331,47 @@ export function openStream({ path, sessionId, after, onFrame, onStatus, onResync
       report('open');
       await readLoop(resp);
     } catch (e) {
-      if (stopped || (e && e.name === 'AbortError')) {
+      if (stopped || myCtrl.signal.aborted || (e && e.name === 'AbortError')) {
         return;
       }
       scheduleReconnect();
     }
   }
 
+  /// Immediate foreground/online resume: cancels any backoff wait, retires
+  /// a potentially half-open socket, resyncs via onResync (or uses an
+  /// explicit caller-verified `overrideAfter` watermark), and reconnects now.
+  function resume(overrideAfter) {
+    if (stopped) return false;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    attempts = 0;
+    backoff = BACKOFF_START_MS;
+    retired = true;
+    const gen = ++connectGen;
+    ctrl.abort();
+    ctrl = new AbortController();
+    report('reconnecting', { attempt: 0, delay: 0 });
+    if (Number.isFinite(overrideAfter) && overrideAfter >= 0) {
+      const nextAfter = Math.max(lastSeq, overrideAfter);
+      lastSeq = nextAfter;
+      connect(nextAfter);
+      return true;
+    }
+    Promise.resolve(reconnectCursor()).then((resolved) => {
+      if (stopped || gen !== connectGen) return;
+      if (resolved && typeof resolved === 'object' && resolved.done) {
+        stop();
+        return;
+      }
+      connect(resolved);
+    });
+    return true;
+  }
 
   connect(Number.isFinite(after) ? after : 0);
 
-  return { abort: stop };
+  return { abort: stop, resume, isStopped: () => stopped };
 }

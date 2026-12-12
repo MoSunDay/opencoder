@@ -28,7 +28,7 @@ export function openQuestionOf(pollState) {
   return list.find((q) => q && (q.question || q.id)) || null;
 }
 
-export function QuestionModal({ sessionId, active }) {
+export function QuestionModal({ sessionId, active, refreshSignal = 0, onQuestionChange }) {
   const [question, setQuestion] = useState(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -63,10 +63,33 @@ export function QuestionModal({ sessionId, active }) {
     }
     poll();
     const timer = setInterval(poll, POLL_MS);
+    const onResume = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        poll();
+      }
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onResume);
+    if (typeof window !== 'undefined') window.addEventListener('online', onResume);
     return () => {
       clearInterval(timer);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onResume);
+      if (typeof window !== 'undefined') window.removeEventListener('online', onResume);
     };
   }, [active, sessionId, poll]);
+
+  useEffect(() => {
+    if (active && sessionId && refreshSignal > 0) {
+      poll();
+    }
+  }, [active, sessionId, refreshSignal, poll]);
+
+  useEffect(() => {
+    onQuestionChange?.(Boolean(question));
+  }, [question, onQuestionChange]);
+
+  useEffect(() => () => {
+    onQuestionChange?.(false);
+  }, [onQuestionChange]);
 
   const resolve = useCallback(async (action, body) => {
     if (!question || !sessionId) {

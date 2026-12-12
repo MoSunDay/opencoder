@@ -11,6 +11,7 @@
 import { ChatDialogs } from './chat/ChatDialogs.jsx';
 import { ChatComposerArea } from './chat/chatComposerArea.jsx';
 import { TranscriptStage } from './chat/transcriptStage.jsx';
+import { useRunAttention } from './chat/useRunAttention.js';
 import { useAutoStickScroll } from './chat/useAutoStickScroll.js';
 import { useClearConfirm } from './chat/useClearConfirm.js';
 import {
@@ -93,6 +94,9 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const [promoteTodoOpen, setPromoteTodoOpen] = useState(false);
   const [annoText, setAnnoText] = useState('');
   const [drawerOpenSignal, setDrawerOpenSignal] = useState(0);
+  const [questionRefreshSignal, setQuestionRefreshSignal] = useState(0);
+  const [hasPendingQuestion, setHasPendingQuestion] = useState(false);
+  useRunAttention({ busy, hasPendingQuestion });
 
   // Pending image attachments (picker / clipboard / drag&drop). Kept
   // across a failed send so nothing is lost; cleared only on success.
@@ -201,7 +205,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   }, [agents, sessionAgent, modeKind]);
 
   // onAgentSwitched: a steer-admitted /agent switch echoed mid-run keeps the toolbar agent current.
-  const { reloadAfterDone, openSessionStream } = useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, onNotice, selectionRef, onAgentSwitched: (name) => setSessionAgent(name), onModelEvent: handleModelEvent, onMetaLoaded: syncSessionMeta });
+  const { reloadAfterDone, openSessionStream, streamLink, retryConnection } = useTranscriptStream({ streamRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, onNotice, selectionRef, onAgentSwitched: (name) => setSessionAgent(name), onModelEvent: handleModelEvent, onMetaLoaded: syncSessionMeta, busy, onForegroundSync: () => setQuestionRefreshSignal((n) => n + 1) });
 
   const sendSession = async (prompt, delivery, images = []) => {
     let sid = dialogSel;
@@ -675,6 +679,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           sayStreaming={sayStreaming}
           dialogSel={dialogSel}
           onNotice={notice}
+          streamLink={streamLink}
+          onRetryConnection={retryConnection}
         />
 
         <ChatComposerArea
@@ -764,6 +770,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         draftText={input}
         questionSessionId={canEdit && hasNode ? dialogSel : null}
         questionActive={busy}
+        questionRefreshSignal={questionRefreshSignal}
+        onQuestionChange={setHasPendingQuestion}
       />
 
     </div>

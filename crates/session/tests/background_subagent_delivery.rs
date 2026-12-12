@@ -62,12 +62,7 @@ async fn background_subagent_result_is_delivered_before_the_run_ends() {
     });
     let release = Arc::new(Notify::new());
     let mut registry: HashMap<String, ToolArc> = opencoder_session::tools::registry();
-    registry.insert(
-        "gate".into(),
-        Arc::new(Gate {
-            release: release.clone(),
-        }) as ToolArc,
-    );
+    registry.insert("gate".into(), gate_tool(release.clone()).0);
 
     let mut session = SessionState::new(
         "bg-delivery",
@@ -242,12 +237,7 @@ async fn queued_mode_switch_is_held_until_background_results_delivered() {
     });
     let release = Arc::new(Notify::new());
     let mut registry: HashMap<String, ToolArc> = opencoder_session::tools::registry();
-    registry.insert(
-        "gate".into(),
-        Arc::new(Gate {
-            release: release.clone(),
-        }) as ToolArc,
-    );
+    registry.insert("gate".into(), gate_tool(release.clone()).0);
     let mut session = SessionState::new(
         "bg-delivery-queued",
         resolve_agent("act").unwrap(),

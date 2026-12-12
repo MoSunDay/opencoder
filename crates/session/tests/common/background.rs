@@ -7,7 +7,7 @@
 //! budget without duplicating fixtures.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -32,8 +32,21 @@ pub const CHILD_FINDINGS: &str = "child findings: the gate opened";
 
 /// The child's only tool: blocks until the test releases it, so the parent
 /// provably reaches its idle boundary while the child is still running.
+/// `entered` flips to `true` once `execute` is entered so interrupt tests
+/// synchronize on the child actually blocking in `gate` rather than still
+/// running DB setup or its first LLM round.
 pub struct Gate {
     pub release: Arc<Notify>,
+    pub entered: Arc<AtomicBool>,
+}
+
+pub fn gate_tool(release: Arc<Notify>) -> (ToolArc, Arc<AtomicBool>) {
+    let entered = Arc::new(AtomicBool::new(false));
+    let tool = Arc::new(Gate {
+        release,
+        entered: entered.clone(),
+    }) as ToolArc;
+    (tool, entered)
 }
 
 #[async_trait]
@@ -48,6 +61,7 @@ impl Tool for Gate {
         json!({"type": "object", "properties": {}})
     }
     async fn execute(&self, _input: Value, _ctx: &ToolContext) -> anyhow::Result<ToolOutput> {
+        self.entered.store(true, Ordering::SeqCst);
         self.release.notified().await;
         Ok(ToolOutput::ok("gate opened"))
     }
@@ -225,12 +239,8 @@ pub async fn run_interrupted_background(
         child_fails: false,
     });
     let mut registry: HashMap<String, ToolArc> = opencoder_session::tools::registry();
-    registry.insert(
-        "gate".into(),
-        Arc::new(Gate {
-            release: Arc::new(Notify::new()),
-        }) as ToolArc,
-    );
+    let (gate, gate_entered) = gate_tool(Arc::new(Notify::new()));
+    registry.insert("gate".into(), gate);
 
     let cancel = CancellationToken::new();
     let mut session = SessionState::new(
@@ -253,14 +263,19 @@ pub async fn run_interrupted_background(
     let events_for_run = events.clone();
     let events_for_firer = events.clone();
     let firer = tokio::spawn(async move {
-        // The child body registers its tokens right before it starts running
-        // (and blocks on the gate): an interrupt fired earlier would miss it.
-        wait_until(|| match interrupt {
-            Interrupt::ChildCancel => child_cancels.lock().unwrap().contains_key(TASK_CALL_ID),
-            Interrupt::TurnCancel => child_turn_cancels
-                .lock()
-                .unwrap()
-                .contains_key(TASK_CALL_ID),
+        // Wait until the child registered its tokens AND actually entered the
+        // blocking `gate` tool: registration happens before DB setup and the
+        // child's first LLM round, so firing `TurnCancel` earlier can interrupt
+        // that LLM round instead of `gate` (never emitting `ToolEnd`).
+        wait_until(|| {
+            let registered = match interrupt {
+                Interrupt::ChildCancel => child_cancels.lock().unwrap().contains_key(TASK_CALL_ID),
+                Interrupt::TurnCancel => child_turn_cancels
+                    .lock()
+                    .unwrap()
+                    .contains_key(TASK_CALL_ID),
+            };
+            registered && gate_entered.load(Ordering::SeqCst)
         })
         .await;
         // Let the parent park first so the interrupt lands on the background

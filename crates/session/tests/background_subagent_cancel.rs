@@ -116,7 +116,7 @@ async fn parent_turn_cancel_terminates_a_background_subagent_with_turn_interrupt
 #[tokio::test]
 async fn parent_turn_cancel_within_the_grace_window_lets_the_child_finish() {
     let (events, messages, tasks, cancel) =
-        run_interrupted_background(wedged_child_config(), false, Interrupt::TurnCancel).await;
+        run_interrupted_background(config(), false, Interrupt::TurnCancel).await;
 
     assert_terminal_frame_then_injection_then_done(&events);
     // The interrupt reached the child: its gate call ended with the

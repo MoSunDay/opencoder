@@ -59,10 +59,20 @@
   .fleet-root--chat-immersive .fleet-content--flush {
     padding: 0 !important;
   }
+  .fleet-root--chat-immersive {
+    transform: translateY(var(--oc-vv-offset-top, 0px));
+  }
   .fleet-root--chat-immersive .fleet-content--flush .fleet-sheet {
     padding: 4px 10px calc(10px + env(safe-area-inset-bottom)) !important;
     border-radius: 0;
     border: 0;
+  }
+  html.oc-keyboard-open .fleet-root--chat-immersive .fleet-content--flush .fleet-sheet {
+    padding-bottom: 6px !important;
+  }
+  .oc-chat-layout {
+    height: 100%;
+    min-height: 0;
   }
 
   .oc-chat-mobile-topbar {

@@ -25,6 +25,7 @@ import {
 import { useSessionCommands } from './chat/useSessionCommands.js';
 import { useCanEdit } from './ui/permissions.jsx';
 import { NARROW_SCREEN_QUERY, useMediaQuery } from './ui/useMediaQuery.js';
+import { useTranscriptKeyboardLink, useVisualViewport } from './ui/useVisualViewport.js';
 import { Alert, Button, Spin } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalStorage } from 'usehooks-ts';
@@ -69,6 +70,7 @@ export { CHAT_NODE_STORAGE_KEY };
 export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind }) {
   const canEdit = useCanEdit();
   const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
+  const viewport = useVisualViewport({ enabled: narrow });
   const { nodes, error: nodesError } = useNodes();
   const [mode, setMode] = useLocalStorage(CHAT_MODE_STORAGE_KEY, 'operator');
   const [dialogSel, setDialogSel] = useState(null);
@@ -97,6 +99,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const streamRef = useRef(null);
   // Transcript scroll container (streaming Say + live region ride below the list).
   const transcriptScrollRef = useRef(null);
+  const kbLink = useTranscriptKeyboardLink({ enabled: narrow, viewport, scrollRef: transcriptScrollRef });
   const createAttempt = useRef(null);
   const inputAttempt = useRef(null);
   const sendingRef = useRef(false);
@@ -653,6 +656,10 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         <div
           ref={transcriptScrollRef}
           className="oc-chat-transcript"
+          onScroll={kbLink.onTranscriptScroll}
+          onTouchStart={kbLink.onTranscriptTouchStart}
+          onTouchEnd={kbLink.onTranscriptTouchEnd}
+          onClick={kbLink.onTranscriptClick}
           style={{ flex: 1, minHeight: 0, overflow: 'auto', border: '1px solid var(--oc-border)', borderRadius: 10, padding: '12px 16px' }}
         >
           <Spin spinning={connecting} description="等待首个事件…">

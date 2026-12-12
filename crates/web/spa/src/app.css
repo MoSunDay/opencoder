@@ -587,6 +587,10 @@ body {
 .fleet-category-tab:focus-visible { outline: 2px solid var(--oc-primary); outline-offset: -2px; }
 .fleet-content > .fleet-mobile-nav { display: none; }
 @media (max-width: 767px) {
+  .fleet-root {
+    height: var(--oc-vvh, 100dvh);
+    max-height: var(--oc-vvh, 100dvh);
+  }
   .fleet-sidebar { display: none; }
   .fleet-content > .fleet-mobile-nav { display: inline-flex; width: 100%; margin-bottom: 8px; }
   /* Chat IA: the inline session list (264px column) has no room here — a
@@ -602,6 +606,7 @@ body {
      indicator / gesture bar: the chat sheet (composer at its bottom) and
      the session drawer (delete-all button at its bottom). */
   .fleet-content--flush .fleet-sheet { padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+  html.oc-keyboard-open .fleet-content--flush .fleet-sheet { padding-bottom: 8px !important; }
   /* Sheet pages (chat): the category tabs + page Select sit above the sheet
      here, so the sheet's `height: 100%` overflowed the pane by exactly their
      height and pushed the composer below the fold. Stack the pane and let

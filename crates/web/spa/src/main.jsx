@@ -47,6 +47,7 @@ import { BrandNavMenu } from './shell/brandNav.jsx';
 import { CategoryTabs } from './shell/categoryTabs.jsx';
 import { ShellNavContext } from './shell/shellNavContext.jsx';
 import { NARROW_SCREEN_QUERY, useMediaQuery } from './ui/useMediaQuery.js';
+import { useVisualViewport } from './ui/useVisualViewport.js';
 import { clearCredentials, setState, setIdentity, useStore } from './store.js';
 import { normalizeNotice } from './notice.js';
 import { theme } from './theme.js';
@@ -142,6 +143,7 @@ export function FleetShell() {
     }
   }, [linkedRoutePage, linkedLocation.execution?.id, linkedLocation.project, page]);
   const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
+  useVisualViewport({ enabled: narrow });
   const [navCollapsed, setNavCollapsed] = useState(false);
   // Panel→shell notices carry {type, text} (notice.js); normalizeNotice
   // keeps legacy bare-string call sites safe. Empty text (the onNotice('')

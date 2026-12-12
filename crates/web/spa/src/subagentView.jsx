@@ -3,7 +3,7 @@
 // modal showing the child session as a REAL sub-transcript, plus a bottom
 // Steering bar for `running` subagents (`POST /api/sessions/:id/subagents/:task_id/steer`,
 // supporting text + validated image attachments up to 6 / 4 MiB each / 36 MiB body).
-import { Alert, Modal, Tag, Typography } from 'antd';
+import { Alert, Tag, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { apiGet, apiPost } from './api.js';
 import { attachmentDataUrls, describeSendError } from './chat/attachments.js';
@@ -16,6 +16,8 @@ import { statusColorOf } from './subagentBlock.jsx';
 import { LiveTranscriptFlow } from './transcript.jsx';
 import { MONO_VAR } from './ui/mono.js';
 import { useCanEdit } from './ui/permissions.jsx';
+import { ResponsiveSheet } from './ui/responsiveSheet.jsx';
+import { NARROW_SCREEN_QUERY, useMediaQuery } from './ui/useMediaQuery.js';
 
 function consoleStatusOf(status) {
   if (status === 'running') {
@@ -26,6 +28,7 @@ function consoleStatusOf(status) {
 
 export function SubagentViewModal({ turn, open, onClose, sessionId, onNotice, onSteered }) {
   const canEdit = useCanEdit();
+  const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
   const t = turn || {};
   const childSessionId = t.childSessionId || null;
   const taskId = t.id || null;
@@ -123,12 +126,14 @@ export function SubagentViewModal({ turn, open, onClose, sessionId, onNotice, on
     };
 
   return (
-    <Modal
+    <ResponsiveSheet
       open={open}
+      variant="fullscreen"
       footer={null}
       width="min(96vw, 1100px)"
-      onCancel={onClose}
+      onClose={onClose}
       destroyOnHidden
+      bodyStyle={narrow ? { display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%', padding: 12 } : undefined}
       title={(
         <span style={{ fontFamily: MONO_VAR, fontSize: 12 }}>
           <Typography.Link onClick={onClose}>← back</Typography.Link>
@@ -137,13 +142,13 @@ export function SubagentViewModal({ turn, open, onClose, sessionId, onNotice, on
         </span>
       )}
     >
-      <div style={{ maxHeight: canSteer ? '56vh' : '70vh', overflowY: 'auto' }}>
+      <div style={narrow ? { flex: 1, minHeight: 0, overflowY: 'auto' } : { maxHeight: canSteer ? '56vh' : '70vh', overflowY: 'auto' }}>
         <LiveTranscriptFlow {...flow} emptyText="暂无子会话事件" />
       </div>
       {canSteer ? (
         <div
           className="oc-subagent-steer-bar"
-          style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--oc-border)' }}
+          style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--oc-border)', flexShrink: 0 }}
         >
           {steerError ? (
             <Alert type="error" showIcon closable title={steerError} onClose={() => setSteerError('')} style={{ marginBottom: 8 }} />
@@ -163,6 +168,6 @@ export function SubagentViewModal({ turn, open, onClose, sessionId, onNotice, on
           />
         </div>
       ) : null}
-    </Modal>
+    </ResponsiveSheet>
   );
 }

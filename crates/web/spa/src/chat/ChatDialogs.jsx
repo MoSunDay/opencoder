@@ -1,4 +1,5 @@
-import { Button, Input, Modal, Select, Space } from 'antd';
+import { Button, Input, Select, Space } from 'antd';
+import { ResponsiveSheet } from '../ui/responsiveSheet.jsx';
 import { EditButton } from '../ui/permissions.jsx';
 import { ModelModal } from '../modelModal.jsx';
 import { QuestionModal } from '../questionModal.jsx';
@@ -26,18 +27,28 @@ export function ChatDialogs({
     <>
       <ModelModal open={modelOpen} sessionId={sessionId} nodeId={nodeId} onClose={onCloseModel} onPicked={onModelPicked} onNotice={notice} />
 
-      <Modal title="Operator 启动配置" open={launchOpen} onCancel={onCloseLaunch} onOk={onOkLaunch}>
+      <ResponsiveSheet
+        title="Operator 启动配置"
+        open={launchOpen}
+        onClose={onCloseLaunch}
+        footer={(
+          <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
+            <Button onClick={onCloseLaunch}>取消</Button>
+            <Button type="primary" onClick={onOkLaunch}>确定</Button>
+          </Space>
+        )}
+      >
         <Space orientation="vertical" style={{ width: '100%' }}>
           <Select aria-label="Operator Harness" value={operatorHarness} options={[{ value: 'opencoder', label: 'OpenCoder' }, { value: 'codex', label: 'Codex' }]} onChange={setOperatorHarness} popupMatchSelectWidth={180} style={{ width: '100%' }} />
           <Input.TextArea aria-label="Operator 环境变量" value={operatorEnvs} onChange={(e) => setOperatorEnvs(e.target.value)} rows={5} placeholder="每行一个 KEY=VALUE；仅在创建会话时注入" autoComplete="off" spellCheck={false} />
         </Space>
-      </Modal>
+      </ResponsiveSheet>
 
-      <Modal
+      <ResponsiveSheet
         title="设置批注"
         open={annoOpen}
         footer={null}
-        onCancel={onCloseAnno}
+        onClose={onCloseAnno}
       >
         <Input
           value={annoText}
@@ -49,7 +60,7 @@ export function ChatDialogs({
           <EditButton type="primary" onClick={() => onSaveAnnotation(annoText.trim())}>保存</EditButton>
           <Button onClick={() => setAnnoText('')}>清除</Button>
         </Space>
-      </Modal>
+      </ResponsiveSheet>
 
       <ConfigEnvDrawer
         open={Boolean(configDrawerTab)}

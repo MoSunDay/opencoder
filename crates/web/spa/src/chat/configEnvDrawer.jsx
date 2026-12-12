@@ -4,6 +4,7 @@ import { Alert, Button, Drawer, Input, Segmented, Select, Space, Spin, Tabs, Tag
 import { apiGet, apiPatch } from '../api.js';
 import { err, ok, warn } from '../notice.js';
 import { EditButton, useCanEdit } from '../ui/permissions.jsx';
+import { NARROW_SCREEN_QUERY, useMediaQuery } from '../ui/useMediaQuery.js';
 import {
   CONFIG_SCOPES,
   REASONING_OPTIONS,
@@ -32,6 +33,7 @@ export function ConfigEnvDrawer({
   onNotice,
 }) {
   const canEdit = useCanEdit();
+  const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
   const [tab, setTab] = useState(initialTab);
   const [mode, setMode] = useState('act');
   const [scope, setScope] = useState('repo');
@@ -317,9 +319,10 @@ export function ConfigEnvDrawer({
 
   return (
     <Drawer
+      rootClassName={narrow ? 'oc-chat-bottom-sheet' : undefined}
       title="会话配置与命名环境"
-      placement="right"
-      size="min(92vw, 440px)"
+      placement={narrow ? 'bottom' : 'right'}
+      size={narrow ? '82dvh' : 'min(92vw, 440px)'}
       open={open}
       onClose={onClose}
       destroyOnHidden

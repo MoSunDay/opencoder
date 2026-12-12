@@ -11,6 +11,7 @@ export function ClearConfirmBar({ remaining, onConfirm, onCancel }) {
   const { Text } = Typography;
   return (
     <Alert
+      className="oc-clear-confirm-bar"
       role="status"
       aria-label="clear-confirm"
       type="warning"

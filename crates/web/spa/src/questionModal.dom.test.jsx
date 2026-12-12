@@ -18,6 +18,7 @@ vi.mock('./api.js', () => ({
 
 import './test/setup-dom.js';
 import { openQuestionOf, QuestionModal } from './questionModal.jsx';
+import { NARROW_SCREEN_QUERY } from './ui/useMediaQuery.js';
 
 const QUESTION = { id: 'call-1', question: '继续执行吗？', options: ['继续', '停下'] };
 
@@ -133,5 +134,34 @@ describe('QuestionModal', () => {
     // assert the leave phase instead of unmount.
     expect(apiGetMock.mock.calls.length).toBe(2);
     expect(document.querySelector('.ant-modal.ant-zoom-leave')).toBeTruthy();
+  });
+
+  it('renders an un-dismissable bottom sheet on narrow screens with >=44px wrapping option buttons', async () => {
+    const spy = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query === NARROW_SCREEN_QUERY,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+    }));
+    const longOpt = '选项一：保留现有数据结构并在迁移后自动验证所有历史记录完整性';
+    apiGetMock.mockResolvedValue({ questions: [{ id: 'call-m', question: '请选择迁移策略', options: [longOpt] }] });
+    render(<QuestionModal sessionId="s1" active={true} />);
+    await flush();
+
+    expect(document.querySelector('.oc-chat-bottom-sheet.oc-question-sheet.ant-drawer')).toBeTruthy();
+    expect(document.querySelector('.ant-drawer-close')).toBeNull();
+    const optBtn = screen.getByRole('button', { name: longOpt });
+    expect(optBtn.style.whiteSpace).toBe('normal');
+    expect(optBtn.style.minHeight).toBe('44px');
+    // Esc must still be refused on mobile bottom sheet.
+    fireEvent.keyDown(document, { key: 'Escape', keyCode: 27 });
+    expect(screen.getByText('请选择迁移策略')).toBeTruthy();
+
+    fireEvent.click(optBtn);
+    await flush();
+    expect(apiPostMock).toHaveBeenCalledWith('/api/sessions/s1/questions/call-m/answer', { answer: longOpt });
+    spy.mockRestore();
   });
 });

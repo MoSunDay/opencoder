@@ -10,26 +10,29 @@
 // like the TUI's /model. The endpoint broadcasts `model_switched`, so the
 // transcript reflects the change by itself.
 
-import { Alert, Button, Modal, Radio, Typography } from 'antd';
-import { useEffect, useState } from 'react';
+import { Alert, Button, Input, Radio, Space, Typography } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
 import { apiGet, apiPost } from './api.js';
 import { err, ok } from './notice.js';
+import { ResponsiveSheet } from './ui/responsiveSheet.jsx';
 
 const { Text } = Typography;
 
 export function ModelModal({ open, sessionId, nodeId, onClose, onNotice, onPicked }) {
   const [models, setModels] = useState([]);
   const [sel, setSel] = useState('');
+  const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!open) {
-      return;
+      return undefined;
     }
     let alive = true;
     setModels([]);
     setSel('');
+    setQuery('');
     setError('');
     apiGet('/api/models' + (nodeId ? '?node_id=' + encodeURIComponent(nodeId) : '')).then((j) => {
       if (!alive) {
@@ -43,6 +46,12 @@ export function ModelModal({ open, sessionId, nodeId, onClose, onNotice, onPicke
       alive = false;
     };
   }, [open, nodeId]);
+
+  const filteredModels = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return models;
+    return models.filter((m) => String(m).toLowerCase().includes(q));
+  }, [models, query]);
 
   const submit = async () => {
     if (!sessionId || !sel) {
@@ -67,23 +76,49 @@ export function ModelModal({ open, sessionId, nodeId, onClose, onNotice, onPicke
   };
 
   return (
-    <Modal
+    <ResponsiveSheet
       title="切换模型"
       open={open}
-      onCancel={onClose}
-      footer={[
-        <Button key="cancel" onClick={onClose}>取消</Button>,
-        <Button key="ok" type="primary" disabled={!sel || busy} onClick={submit}>确定</Button>,
-      ]}
+      onClose={onClose}
+      footer={(
+        <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
+          <Button key="cancel" onClick={onClose}>取消</Button>
+          <Button key="ok" type="primary" disabled={!sel || busy} onClick={submit}>确定</Button>
+        </Space>
+      )}
     >
       {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} />}
-      {!error && models.length === 0 ? <Text type="secondary">暂无可用模型</Text> : (
-        <Radio.Group orientation="vertical" value={sel} onChange={(e) => setSel(e.target.value)}>
-          {models.map((m) => (
-            <Radio key={m} value={m} style={{ padding: '2px 0' }} styles={{ label: { minWidth: 0, overflowWrap: 'anywhere' } }}>{m}</Radio>
-          ))}
-        </Radio.Group>
+      {!error && models.length > 0 ? (
+        <Input
+          aria-label="搜索模型"
+          allowClear
+          value={query}
+          placeholder="搜索模型名称…"
+          onChange={(e) => setQuery(e.target.value)}
+          style={{ marginBottom: 10 }}
+        />
+      ) : null}
+      {!error && models.length === 0 ? (
+        <Text type="secondary">暂无可用模型</Text>
+      ) : !error && filteredModels.length === 0 ? (
+        <Text type="secondary">无匹配模型</Text>
+      ) : (
+        <div className="oc-model-picker-list">
+          <Radio.Group orientation="vertical" value={sel} onChange={(e) => setSel(e.target.value)} style={{ width: '100%' }}>
+            {filteredModels.map((m) => (
+              <Radio
+                key={m}
+                value={m}
+                className="oc-model-picker-radio"
+                style={{ padding: '4px 0' }}
+                styles={{ label: { minWidth: 0, overflowWrap: 'anywhere' } }}
+              >
+                {m}
+              </Radio>
+            ))}
+          </Radio.Group>
+        </div>
       )}
-    </Modal>
+    </ResponsiveSheet>
   );
 }

@@ -17,6 +17,7 @@ vi.mock('./api.js', () => ({ apiGet: apiGetMock, apiPost: apiPostMock }));
 
 import './test/setup-dom.js';
 import { ModelModal } from './modelModal.jsx';
+import { NARROW_SCREEN_QUERY } from './ui/useMediaQuery.js';
 
 const MODELS = { models: ['m1', 'm2'], default: 'm1' };
 
@@ -86,5 +87,35 @@ describe('ModelModal', () => {
     expect(notice.text).toContain('切换模型失败');
     expect(notice.text).toContain('409');
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('renders as a bottom Drawer on narrow screens and filters models via the search input', async () => {
+    const spy = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query === NARROW_SCREEN_QUERY,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+    }));
+    apiGetMock.mockResolvedValue({ models: ['openai/gpt-5', 'anthropic/claude-sonnet', 'deepseek/r1'], default: 'openai/gpt-5' });
+    apiPostMock.mockResolvedValue({ ok: true, model: 'anthropic/claude-sonnet' });
+    const onNotice = vi.fn();
+    const onClose = vi.fn();
+    render(<ModelModal open sessionId="s1" onClose={onClose} onNotice={onNotice} />);
+
+    expect(await screen.findByRole('radio', { name: 'anthropic/claude-sonnet' })).toBeTruthy();
+    expect(document.querySelector('.oc-chat-bottom-sheet.ant-drawer')).toBeTruthy();
+    expect(document.querySelector('.ant-modal')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('搜索模型'), { target: { value: 'claude' } });
+    expect(screen.getByRole('radio', { name: 'anthropic/claude-sonnet' })).toBeTruthy();
+    expect(screen.queryByRole('radio', { name: 'openai/gpt-5' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'anthropic/claude-sonnet' }));
+    await submit();
+    expect(apiPostMock).toHaveBeenCalledWith('/api/sessions/s1/model', { value: 'anthropic/claude-sonnet' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
   });
 });

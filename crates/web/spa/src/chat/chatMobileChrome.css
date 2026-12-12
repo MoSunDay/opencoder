@@ -145,3 +145,70 @@
     height: 40px;
   }
 }
+
+/* 03-3: Responsive Bottom Sheet / Fullscreen Sheet / Question & ClearConfirmBar mobile ergonomics */
+.oc-chat-fullscreen-sheet .ant-drawer-content-wrapper {
+  border-radius: 0;
+  height: var(--oc-vvh, 100dvh) !important;
+}
+.oc-chat-fullscreen-sheet .ant-drawer-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--oc-bg-container, #fff);
+  padding: 10px 14px;
+}
+.oc-chat-fullscreen-sheet .ant-drawer-body {
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+}
+
+.oc-model-picker-list {
+  max-height: 52vh;
+  overflow-y: auto;
+}
+.oc-question-custom-bar {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  margin-bottom: 6px;
+}
+
+@media (max-width: 767px) {
+  .oc-model-picker-radio {
+    min-height: 44px;
+    align-items: center;
+  }
+  .oc-question-custom-bar {
+    position: sticky;
+    bottom: 0;
+    background: var(--oc-bg-container, #fff);
+    padding-top: 8px;
+    flex-wrap: wrap;
+  }
+  .oc-question-custom-bar .ant-input {
+    flex: 1 1 160px;
+    min-height: 44px;
+  }
+  .oc-question-custom-bar .ant-btn {
+    min-height: 44px;
+  }
+  .oc-clear-confirm-bar {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .oc-clear-confirm-bar .ant-alert-action {
+    width: 100%;
+    margin-inline-start: 0;
+  }
+  .oc-clear-confirm-bar .ant-alert-action .ant-space {
+    width: 100%;
+    display: flex;
+  }
+  .oc-clear-confirm-bar .ant-alert-action .ant-space-item {
+    flex: 1 1 0;
+  }
+  .oc-clear-confirm-bar .ant-alert-action .ant-btn {
+    width: 100%;
+    min-height: 44px;
+  }
+}

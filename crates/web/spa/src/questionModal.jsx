@@ -1,17 +1,19 @@
-// questionModal.jsx — poll bridge for the `question` tool (TUI parity for
-// non-SSE-driven flows: the tool blocks on a hub the poll itself attaches,
-// crates/web/src/api_questions.rs). Polling runs ONLY while `active` — chat.jsx
-// passes busy (the live stream is running) — so a transcript replay never
-// resurrects a stale question. Endpoints:
-//   GET  /api/sessions/:id/questions            → {questions:[{id,question,options}]}
-//   POST /api/sessions/:id/questions/:id/answer {answer}
-//   POST /api/sessions/:id/questions/:id/skip
-// The modal is deliberately un-dismissable (no ✕, no mask click, no Esc):
-// the only exits are answering or skipping, exactly like the TUI prompt.
+// questionModal.jsx — model-asked question dialog (TUI ask_user parity).
+// Polls GET /api/sessions/:id/questions while a run is active; when the agent
+// blocks on an open question, opens an un-dismissable dialog (desktop Modal /
+// mobile Bottom Sheet) with the preset options + a free-text input + Skip.
+// Resolving posts /answer or /skip and re-polls immediately in case the model
+// queued a second question in the same turn.
+//
+// There is intentionally NO close ✕, NO backdrop click, NO Esc close: the
+// agent is literally parked on this promise until the user answers or skips,
+// so closing the dialog without resolving would strand the run. Unmounting or
+// ending the run clears the dialog.
 
-import { Button, Input, Modal, Typography } from 'antd';
+import { Button, Input, Typography } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet, apiPost } from './api.js';
+import { ResponsiveSheet } from './ui/responsiveSheet.jsx';
 
 const { Text, Paragraph } = Typography;
 
@@ -53,9 +55,6 @@ export function QuestionModal({ sessionId, active }) {
     }
   }, [sessionId]);
 
-  // Poll immediately on activation, then every POLL_MS while active. The
-  // interval closure reads the latest `poll` (sessionId change re-arms it);
-  // deactivation clears the timer AND any rendered question.
   useEffect(() => {
     if (!active || !sessionId) {
       setQuestion(null);
@@ -86,37 +85,49 @@ export function QuestionModal({ sessionId, active }) {
     setBusy(false);
     setText('');
     setQuestion(null);
-    poll(); // another question may be waiting behind this one
+    poll();
   }, [question, sessionId, poll]);
 
   const answer = (value) => resolve('answer', { answer: String(value || '') });
   const skip = () => resolve('skip', {});
 
   return (
-    <Modal
+    <ResponsiveSheet
       title="模型提问"
       open={!!question}
       closable={false}
-      mask={{ closable: false }}
+      maskClosable={false}
       keyboard={false}
       footer={null}
       destroyOnHidden
+      rootClassName="oc-question-sheet"
     >
       {question ? (
-        <div>
+        <div className="oc-question-body">
           <Paragraph style={{ marginBottom: 12, whiteSpace: 'pre-wrap' }}>{question.question || ''}</Paragraph>
-          {(question.options || []).map((opt) => (
-            <Button
-              key={opt}
-              block
-              disabled={busy}
-              style={{ marginBottom: 8, textAlign: 'left' }}
-              onClick={() => answer(opt)}
-            >
-              {opt}
-            </Button>
-          ))}
-          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          <div className="oc-question-options">
+            {(question.options || []).map((opt) => (
+              <Button
+                key={opt}
+                block
+                disabled={busy}
+                className="oc-question-option-btn"
+                style={{
+                  marginBottom: 8,
+                  textAlign: 'left',
+                  whiteSpace: 'normal',
+                  height: 'auto',
+                  minHeight: 44,
+                  lineHeight: 1.4,
+                  padding: '10px 12px',
+                }}
+                onClick={() => answer(opt)}
+              >
+                {opt}
+              </Button>
+            ))}
+          </div>
+          <div className="oc-question-custom-bar">
             <Input
               value={text}
               disabled={busy}
@@ -130,6 +141,6 @@ export function QuestionModal({ sessionId, active }) {
           <Text type="secondary" style={{ fontSize: 12 }}>回答或跳过后才会继续执行</Text>
         </div>
       ) : null}
-    </Modal>
+    </ResponsiveSheet>
   );
 }

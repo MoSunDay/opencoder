@@ -14,6 +14,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatPanel } from '../chat.jsx';
 import { ChatSidebar } from './chatMobileNav.jsx';
+import { ClearConfirmBar } from './ClearConfirmBar.jsx';
+import { SubagentViewModal } from '../subagentView.jsx';
 import { RUN_MODE_TEXT } from './chatToolbar.jsx';
 import { setState } from '../store.js';
 import { apiGet, apiPost } from '../api.js';
@@ -338,5 +340,31 @@ describe('narrow-screen chat toolbar', () => {
     fireEvent.click(within(d3).getByText('手机运行中会话'));
     await waitFor(() => expect(openStream).toHaveBeenCalledTimes(2));
     expect(openStream.mock.calls[1][0]).toMatchObject({ sessionId: 's1', after: 15 });
+  });
+
+  it('mobile: Operator launch config opens as Bottom Sheet, SubagentViewModal as fullscreen Drawer, and ClearConfirmBar carries mobile wrapping class', async () => {
+    render(<ChatPanel />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '会话快捷设置' }).textContent).toContain('n1 · act'));
+    fireEvent.click(screen.getByRole('button', { name: '会话快捷设置' }));
+    const sheet = await screen.findByRole('dialog');
+    fireEvent.click(within(sheet).getByRole('button', { name: '启动配置' }));
+
+    await waitFor(() => expect(screen.getByLabelText('Operator Harness')).toBeTruthy());
+    expect(document.querySelector('.oc-chat-bottom-sheet.ant-drawer')).toBeTruthy();
+    expect(document.querySelector('.ant-modal')).toBeNull();
+
+    const subView = render(
+      <SubagentViewModal
+        open
+        sessionId="s1"
+        turn={{ id: 't1', agent: 'explore', status: 'running', events: [{ kind: 'text', role: 'assistant', text: '子代理输出' }] }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(document.querySelector('.oc-chat-fullscreen-sheet.ant-drawer')).toBeTruthy();
+    expect(subView.getByText('← back')).toBeTruthy();
+
+    const clearView = render(<ClearConfirmBar remaining={4} onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    expect(clearView.container.querySelector('.oc-clear-confirm-bar')).toBeTruthy();
   });
 });

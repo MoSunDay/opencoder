@@ -14,6 +14,7 @@ import { armTimeLeft, nextCancelClick } from '../subagentCancel.js';
 import { SubagentViewModal } from '../subagentView.jsx';
 import { MONO_VAR } from '../ui/mono.js';
 import { EditButton, useCanEdit } from '../ui/permissions.jsx';
+import { NARROW_SCREEN_QUERY, useMediaQuery } from '../ui/useMediaQuery.js';
 import { formatSubtaskSummaryAppend, mergeSubtasks, subtaskToTurn } from './subtasksModel.js';
 
 const { Paragraph, Text } = Typography;
@@ -132,6 +133,7 @@ export function SubtasksDrawer({
   onAppendSummary,
 }) {
   const canEdit = useCanEdit();
+  const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -170,9 +172,10 @@ export function SubtasksDrawer({
   return (
     <>
       <Drawer
+        rootClassName={narrow ? 'oc-chat-bottom-sheet' : undefined}
         title={`子任务管理（${items.length}${runningCount > 0 ? ` · ${runningCount} 运行中` : ''}）`}
-        placement="right"
-        size="min(92vw, 520px)"
+        placement={narrow ? 'bottom' : 'right'}
+        size={narrow ? '80dvh' : 'min(92vw, 520px)'}
         open={open}
         onClose={onClose}
         destroyOnHidden

@@ -1,4 +1,4 @@
-Commit: d0e87cbca
+Commit: b46a0b2f1
 
 # web 模块
 
@@ -44,7 +44,8 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。细节以代码为准；历史
 - [handle.rs](../../../crates/web/src/handle.rs)、`src/handle/` — `SessionHandle`（`model_switch_queue`、
   `active_agent`、drain 栈）与 drain 生命周期；
   [handle_lifecycle.rs](../../../crates/web/src/handle_lifecycle.rs) SSE 订阅清零后的 handle 回收
-- `src/auth_mw.rs` — Bearer → Identity；`src/html.rs` 编译期内嵌 `spa/dist`
+- [api_workspace.rs](../../../crates/web/src/api_workspace.rs) — 只读工作区索引/预览（`GET /api/workspace/files`、`GET /api/workspace/file`），拒绝 `..`/绝对路径/`.git`/符号链接越界；Control 中继对非 Admin 仅放行 GET/HEAD
+- `src/auth_mw.rs` — Bearer → Identity；`src/html.rs` 编译期内嵌 `spa/dist` 与 PWA `static/manifest.webmanifest`
 - `spa/src/` — React SPA（vitest）；修改页面后须重建产物；
   [check-spa-drift.sh](../../../scripts/check-spa-drift.sh) SPA 产物漂移检查
 - [stepsBlock.jsx](../../../crates/web/spa/src/stepsBlock.jsx) — Step 阶梯三级展开：纯用户控制、默认折叠
@@ -95,16 +96,12 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。细节以代码为准；历史
   即恢复。块名与弹窗标题显示存储别名（`reduce/snapshot.js::subagentTurnOf` 读
   `record.name || record.kind || 'subagent'`，`/subagents` 的 `task_json` 携带 `name`；见
   [changelog](../../../features/changelog/2026-12-02/spa-subagent-full-view-and-refresh-restore.md)、
-  [changelog](../../../features/changelog/2026-12-03/subagent-result-readback-and-random-name.md)）
-- [queuePanel.jsx](../../../crates/web/spa/src/queuePanel.jsx) — 队列面板（pending 行 + `›`「立即吸收」接
-  `POST /api/sessions/:id/steer`，按 action 映射 toast 并刷新；`stopPropagation` 防头部折叠误触；0→N 自动展开）
+  [changelog](../../../features/changelog/2026-12-03/subagent-result-readback-and-random-name.md)）；running 子代理底部提供实时 Steering 栏（`POST /api/sessions/:id/subagents/:task_id/steer`），窄屏以全屏 Drawer 承载；[chat/subtasksDrawer.jsx](../../../crates/web/spa/src/chat/subtasksDrawer.jsx) 承载 `/subtasks` 列表
+- [queuePanel.jsx](../../../crates/web/spa/src/queuePanel.jsx) — 队列面板（pending 行支持编辑回填、↑/↓ 重排、移除与 `›`「立即吸收」`POST /api/sessions/:id/steer`，并发操作防重、错误自纠重拉与硬取消锁存横幅；0→N 自动展开）
 - [modelModal.jsx](../../../crates/web/spa/src/modelModal.jsx) — 模型选择弹窗（idle `{ok,model}` →
   「模型已切换」；running `{queued:true}` → 「模型将在下一次请求生效」；拒绝 → 错误 toast 且弹窗不关）
 - [chat/useTranscriptStream.js](../../../crates/web/spa/src/chat/useTranscriptStream.js) — 转录流 hook：
-  流结束后合并执行结果与会话快照；`onFrame` 帧分发——applied 帧 toast
-  （[chat/modelNotice.js](../../../crates/web/spa/src/chat/modelNotice.js) 纯函数 `appliedNotice`：
-  `model_override_applied` ok/err、`config_reload_applied` err 提示 / ok 静默）、`agent_switched` 经可选
-  `onAgentSwitched` 外呼、`queue_consumed` 帧驱动队列面板刷新
+  流结束后合并执行结果与会话快照；`onFrame` 分发 `appliedNotice` / `agent_switched` / `queue_consumed`；监听 `visibilitychange`（切前台）与 `online`/`offline`，并发探活 `/api/sessions/:id` 与 `/seq` 决定 `sse.js::resume` 或 `reloadAfterDone` 收敛并同步唤醒 `QuestionModal` 轮询；[chat/useRunAttention.js](../../../crates/web/spa/src/chat/useRunAttention.js) 提供标题提醒与显式授权 Web Notification
 - [chat/inputAttempt.js](../../../crates/web/spa/src/chat/inputAttempt.js) — 人工输入 ID 的生成与重试规则
 - [access/useServerAuth.js](../../../crates/web/spa/src/access/useServerAuth.js) — 公开鉴权状态读取
 - `admin/` — 后台管理页（用户；节点面板在 `fleet/nodes.jsx`）；
@@ -127,12 +124,7 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。细节以代码为准；历史
   （校验 / 读取 / 载荷 / 错误文案）、[chat/useChatAttachments.js](../../../crates/web/spa/src/chat/useChatAttachments.js)
   状态 hook、[ui/imageSrc.js](../../../crates/web/spa/src/ui/imageSrc.js) 安全 src 与指纹
   （见 [changelog](../../../features/changelog/2026-12-07/web-image-attach.md)）
-  响应式外壳：[ui/useMediaQuery.js](../../../crates/web/spa/src/ui/useMediaQuery.js) 的 `NARROW_SCREEN_QUERY`
-  （≤767px，与 `app.css` 断点同源）驱动 [chat/chatMobileNav.jsx](../../../crates/web/spa/src/chat/chatMobileNav.jsx)
-  （窄屏以「会话 N」触发按钮 + 左侧 Drawer 承载同一份 `DialogSidebar`，桌面原样内联）与
-  [chat/chatToolbar.jsx](../../../crates/web/spa/src/chat/chatToolbar.jsx)（页头工具条纯展示组件；窄屏把 Agent
-  模式的运行说明 Tag + 描述收进点击式 Tooltip）；触屏最小点击高度由 `app.css` 的 `(pointer: coarse)` 规则负责
-  （见 [changelog](../../../features/changelog/2026-12-06/chat-mobile-adaptation.md)）
+  TUI 扩展面板与移动端沉浸壳：新增 [chat/sessionStatusBar.jsx](../../../crates/web/spa/src/chat/sessionStatusBar.jsx)、[chat/configEnvDrawer.jsx](../../../crates/web/spa/src/chat/configEnvDrawer.jsx)（`/config`/`/env`）、[chat/extensionsDrawer.jsx](../../../crates/web/spa/src/chat/extensionsDrawer.jsx)（`/skill`/`/mcp`）、[chat/planReviewDrawer.jsx](../../../crates/web/spa/src/chat/planReviewDrawer.jsx)（`/review` + `#file`）、[chat/promoteTodoSheet.jsx](../../../crates/web/spa/src/chat/promoteTodoSheet.jsx)（`/todo` + `chat/chatDeepLink.js`）。窄屏（`NARROW_SCREEN_QUERY` ≤767px）由 [shell/shellNavContext.jsx](../../../crates/web/spa/src/shell/shellNavContext.jsx) 隐藏平台头并折叠进左侧 Drawer，[chat/chatMobileNav.jsx](../../../crates/web/spa/src/chat/chatMobileNav.jsx) 呈现 ≤52px 单行顶栏（会话抽屉 + 快捷设置胶囊 + 新建）；[ui/useVisualViewport.js](../../../crates/web/spa/src/ui/useVisualViewport.js) 联动软键盘视口（`--oc-vvh`/`--oc-vv-offset-top`），[ui/responsiveSheet.jsx](../../../crates/web/spa/src/ui/responsiveSheet.jsx) 统一移动端 Bottom Sheet/全屏抽屉，[chat/mobileComposerActions.jsx](../../../crates/web/spa/src/chat/mobileComposerActions.jsx) 提供触屏快捷动作条与底部命令选择器，[chat/useDraftStorage.js](../../../crates/web/spa/src/chat/useDraftStorage.js) 按节点/会话持久化草稿，[chat/imageCompress.js](../../../crates/web/spa/src/chat/imageCompress.js) + [ui/imageLightbox.jsx](../../../crates/web/spa/src/ui/imageLightbox.jsx) 实现 >3.2 MiB 大图自适应压缩与全屏缩放预览，[chat/transcriptStage.jsx](../../../crates/web/spa/src/chat/transcriptStage.jsx) + [chat/useAutoStickScroll.js](../../../crates/web/spa/src/chat/useAutoStickScroll.js) 提供智能吸底、悬浮回到底部/新消息 FAB 与轻量连接态条（见 [里程碑 changelog](../../../features/changelog/2026-12-12/web-agent-tui-parity-and-mobile-milestone.md)）
 - [nav.js](../../../crates/web/spa/src/nav.js)、
   [shell/brandNav.jsx](../../../crates/web/spa/src/shell/brandNav.jsx)、
   [shell/categoryTabs.jsx](../../../crates/web/spa/src/shell/categoryTabs.jsx) — 平台导航分类；头部品牌菜单
@@ -162,8 +154,7 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。细节以代码为准；历史
   [brain/ui/](../../../scripts/acceptance/brain/ui/history.js)、
   [conversations](../../../scripts/acceptance/conversations/README.md)（会话 e2e：`browser.js` 身份 / 工具 /
   续聊；`transcript.js` 转录渲染对齐 TUI——阶梯、模型切换、Compaction；`gates.js` 会话门控对齐——忙时裸切换
-  拒绝、空闲清空拒绝、武装 5s 自动折叠；`mobile.js` 会话页 390×844 触屏外壳——抽屉选节点、无横向溢出、
-  40px 点击高度、端到端发送与重开、768/767 实时换壳；`attachments.js` 附图链路——选择器缩略图、纯图片
+  拒绝、空闲清空拒绝、武装 5s 自动折叠；`mobile.js` + `mobile/{viewportMatrix,composerFlows,interactiveFlows}.js` 多机型移动端全链路——覆盖 375×667 / 390×844 / 412×915 / 390×460（软键盘）/ 844×390（横屏）/ 768×900 / 1280×800 及 767 切回，验证顶栏 ≤52px、0 横向溢出、节点自动绑定、Enter 换行与草稿恢复、快捷 Bottom Sheet、>4 MiB 大图压缩与 Lightbox、队列/提问/子代理 Steering 与断网切后台收敛；`attachments.js` 附图链路——选择器缩略图、纯图片
   Enter 的创建载荷、既有会话 prompt+images、条带清空；真实浏览器 + 脚本化回环 LLM，页面范围 `ui/scope.js` 的
   `chat-transcript`、`chat-gates`、`chat-attachments` 与 `chat-mobile`）
 

@@ -6,11 +6,12 @@
 //   field); with an idle session it POSTs /agent. Sidebar rows expose a hover
 //   删除 menu confirmed via Modal.confirm.
 import '../test/setup-dom.js';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatPanel } from '../chat.jsx';
 import { setState } from '../store.js';
 import { apiDel, apiGet, apiPost } from '../api.js';
+import { openStream } from '../sse.js';
 vi.mock('../api.js', () => ({ apiGet: vi.fn(), apiPost: vi.fn(), apiDel: vi.fn(), authFetch: vi.fn() }));
 vi.mock('../sse.js', () => ({ openStream: vi.fn(() => ({ abort: vi.fn() })) }));
 
@@ -36,6 +37,7 @@ const send = async (container, prompt) => {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.clear();
   setState({ nodes: [] });
   apiGet.mockImplementation(async (path) => {
     if (path === '/api/nodes') return { nodes };
@@ -164,5 +166,105 @@ describe('sidebar session deletion', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 120)); });
     expect(apiDel).not.toHaveBeenCalled();
     expect(await screen.findByText('已有会话')).toBeTruthy();
+  });
+});
+
+describe('running switch guard and hard-cancel latch', () => {
+  it('switches away from a running session without calling /interrupt, shows running badge, and resumes streaming on switch-back', async () => {
+    openStream.mockReturnValue({ abort: vi.fn() });
+    const twoDialogs = [
+      { session_id: 's1', title: '运行任务一', first_created_at: 1, last_created_at: 2 },
+      { session_id: 's2', title: '历史任务二', first_created_at: 3, last_created_at: 4 },
+    ];
+    apiGet.mockImplementation(async (path) => {
+      if (path === '/api/nodes') return { nodes };
+      if (path.startsWith('/api/nodes/n1/dialogs')) return { dialogs: twoDialogs };
+      if (path === '/api/sessions/s1') {
+        return {
+          draining: true,
+          meta: { agent: 'act' },
+          messages: [{ role: 'user', blocks: [{ kind: 'text', text: '任务一运行中' }] }],
+        };
+      }
+      if (path === '/api/sessions/s2') {
+        return {
+          draining: false,
+          meta: { agent: 'act' },
+          messages: [{ role: 'user', blocks: [{ kind: 'text', text: '任务二历史记录' }] }],
+        };
+      }
+      if (path === '/api/sessions/s1/seq') return { seq: 11 };
+      if (path === '/api/sessions/s2/seq') return { seq: 4 };
+      if (path.endsWith('/inputs') || path.includes('/inputs?')) return { inputs: [] };
+      if (path.endsWith('/subagents')) return { tasks: [] };
+      if (path.endsWith('/questions')) return { questions: [] };
+      return {};
+    });
+    const onNotice = vi.fn();
+    render(<ChatPanel onNotice={onNotice} />);
+    fireEvent.click(await screen.findByText('运行任务一'));
+    await waitFor(() => expect(openStream).toHaveBeenCalledTimes(1));
+
+    // Switch to idle s2 while s1 is actively streaming.
+    fireEvent.click(screen.getByText('历史任务二'));
+    expect(await screen.findByText('任务二历史记录')).toBeTruthy();
+    expect(openStream.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(apiPost.mock.calls.some(([path]) => path.includes('/interrupt'))).toBe(false);
+    expect(onNotice).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'info',
+      text: expect.stringContaining('远端后台运行'),
+    }));
+    // Background running badge remains visible on s1 in the sidebar list.
+    expect(screen.getByText('运行中')).toBeTruthy();
+
+    // Switch back to s1 → reconnects live SSE stream automatically.
+    fireEvent.click(screen.getByText('运行任务一'));
+    await waitFor(() => expect(openStream).toHaveBeenCalledTimes(2));
+    expect(openStream.mock.calls[1][0]).toMatchObject({ sessionId: 's1', after: 11 });
+  });
+
+  it('shows hard-cancel latch banner after /interrupt with pending inputs and clears it after 立即吸收', async () => {
+    openStream.mockReturnValue({ abort: vi.fn() });
+    apiGet.mockImplementation(async (path) => {
+      if (path === '/api/nodes') return { nodes };
+      if (path.startsWith('/api/nodes/n1/dialogs')) return { dialogs };
+      if (path === '/api/sessions/s1') {
+        return {
+          draining: true,
+          meta: { agent: 'act' },
+          messages: [{ role: 'user', blocks: [{ kind: 'text', text: '正在执行' }] }],
+        };
+      }
+      if (path.includes('/inputs?delivery=queue')) {
+        return { inputs: [{ seq: 9, delivery: 'queue', prompt: '下一条待发需求' }] };
+      }
+      if (path.includes('/inputs?delivery=steer')) return { inputs: [] };
+      if (path.endsWith('/seq')) return { seq: 3 };
+      if (path.endsWith('/subagents')) return { tasks: [] };
+      if (path.endsWith('/questions')) return { questions: [] };
+      return {};
+    });
+    apiPost.mockImplementation(async (path) => {
+      if (path === '/api/sessions/s1/steer') return { ok: true, action: 'started' };
+      return { ok: true };
+    });
+
+    const { container } = render(<ChatPanel />);
+    fireEvent.click(await screen.findByText('已有会话'));
+    await waitFor(() => expect(openStream).toHaveBeenCalledOnce());
+    expect(await screen.findByText('下一条待发需求')).toBeTruthy();
+    expect(screen.queryByRole('status', { name: '硬取消锁存提示' })).toBeNull();
+
+    // Click Sender stop/cancel button → POST /interrupt → latch banner appears.
+    const stopBtn = container.querySelector('button.oc-chat-send-btn');
+    fireEvent.click(stopBtn);
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/sessions/s1/interrupt'));
+    const banner = await screen.findByRole('status', { name: '硬取消锁存提示' });
+    expect(screen.getByText('已硬取消，已暂停自动续跑')).toBeTruthy();
+
+    // Explicit 立即吸收 clears the hard-cancel latch banner.
+    fireEvent.click(within(banner).getByRole('button', { name: '立即吸收' }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/sessions/s1/steer'));
+    await waitFor(() => expect(screen.queryByRole('status', { name: '硬取消锁存提示' })).toBeNull());
   });
 });

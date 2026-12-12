@@ -20,12 +20,14 @@ export function useSessionCommands({
   selectionRef, aliveRef, dialogs,
   notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen,
   setDialogSel, setDialogs, setBusy, setConnecting, resetTranscript, loadDialogs,
-  openDialog, openSessionStream, execText,
+  openDialog, openSessionStream, execText, onInterrupted,
 }) {
   const interrupt = async () => {
     if (!dialogSel) return;
-    try { await apiPost('/api/sessions/' + encodeURIComponent(dialogSel) + '/interrupt'); }
-    catch (e) { notice?.(err('中断失败: ' + e.message)); }
+    try {
+      await apiPost('/api/sessions/' + encodeURIComponent(dialogSel) + '/interrupt');
+      onInterrupted?.(dialogSel);
+    } catch (e) { notice?.(err('中断失败: ' + e.message)); }
   };
 
   /// Session commands are relayed to the selected conversation owner. agent/

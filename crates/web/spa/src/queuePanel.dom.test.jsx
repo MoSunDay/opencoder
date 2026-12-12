@@ -8,7 +8,7 @@
 // sse.test.js) — no signing, no network.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const { apiGetMock, apiPostMock, apiDelMock } = vi.hoisted(() => ({
   apiGetMock: vi.fn(),
@@ -318,5 +318,28 @@ describe('QueuePanel', () => {
     await act(async () => {});
     expect(outerClick).not.toHaveBeenCalled();
     expect(screen.getByText('收起 ▾')).toBeTruthy();
+  });
+
+  it('renders hard-cancel latch banner when interruptLatched with pending rows and notifies onSteerSubmitted', async () => {
+    apiPostMock.mockResolvedValueOnce({ ok: true, action: 'started' });
+    const onSteerSubmitted = vi.fn();
+    const { rerender } = render(
+      <QueuePanel sessionId="s1" refreshSignal={0} interruptLatched onSteerSubmitted={onSteerSubmitted} />,
+    );
+    const banner = await screen.findByRole('status', { name: '硬取消锁存提示' });
+    expect(banner.textContent).toContain('已硬取消，已暂停自动续跑');
+    expect(banner.textContent).toContain('点击「立即吸收」或发送新消息即可恢复运行');
+
+    // Inline 立即吸收 button inside the banner triggers POST /steer and clears latch via callback.
+    const inlineBtn = within(banner).getByRole('button', { name: '立即吸收' });
+    fireEvent.click(inlineBtn);
+    await waitFor(() => expect(apiPostMock).toHaveBeenCalledWith('/api/sessions/s1/steer'));
+    expect(onSteerSubmitted).toHaveBeenCalledWith('started');
+
+    // Without pending rows, no latch banner renders.
+    apiGetMock.mockResolvedValue({});
+    rerender(<QueuePanel sessionId="s1" refreshSignal={1} interruptLatched onSteerSubmitted={onSteerSubmitted} />);
+    await screen.findByText('暂无待处理输入');
+    expect(screen.queryByRole('status', { name: '硬取消锁存提示' })).toBeNull();
   });
 });

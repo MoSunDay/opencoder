@@ -135,7 +135,7 @@ function Row({ row, index, rows, delivery, pendingOps, onDelete, onReorder, onEd
   );
 }
 
-export function QueuePanel({ sessionId, refreshSignal, planActive, onNotice, onEditRow }) {
+export function QueuePanel({ sessionId, refreshSignal, planActive, onNotice, onEditRow, interruptLatched = false, onSteerSubmitted }) {
   const [rows, setRows] = useState([]);
   const [open, setOpen] = useState(true);
   const [opError, setOpError] = useState('');
@@ -193,11 +193,11 @@ export function QueuePanel({ sessionId, refreshSignal, planActive, onNotice, onE
   // rearm_queue_fold parity: a newly admitted row (rows 0 → N) pops the
   // panel open; while rows stay pending the user's fold choice stands.
   useEffect(() => {
-    if (prevCount.current === 0 && rows.length > 0) {
+    if ((prevCount.current === 0 && rows.length > 0) || (interruptLatched && rows.length > 0)) {
       setOpen(true);
     }
     prevCount.current = rows.length;
-  }, [rows]);
+  }, [rows, interruptLatched]);
 
   const steerNow = async () => {
     if (!sessionId || !beginOp('steer')) return;
@@ -210,6 +210,9 @@ export function QueuePanel({ sessionId, refreshSignal, planActive, onNotice, onE
         : action === 'cancelled_children' ? '已请求取消子代理，等待轮次边界吸收'
         : action === 'cancelled_children_and_steered' ? '已中断当前轮次并取消子代理'
         : '暂无可立即吸收的待处理输入';
+      if (action && action !== 'noop') {
+        onSteerSubmitted?.(action);
+      }
       onNotice?.(action && action !== 'noop' ? ok(text) : info(text));
     } catch (e) {
       const msg = '立即吸收失败: ' + ((e && e.message) || '未知错误');
@@ -307,6 +310,31 @@ export function QueuePanel({ sessionId, refreshSignal, planActive, onNotice, onE
           </Text>
         </div>
       </div>
+
+      {interruptLatched && rows.length > 0 ? (
+        <Alert
+          className="oc-queue-latch-banner"
+          type="warning"
+          showIcon
+          role="status"
+          aria-label="硬取消锁存提示"
+          title="已硬取消，已暂停自动续跑"
+          description="待处理输入已保留且不会自动提交；点击「立即吸收」或发送新消息即可恢复运行。"
+          action={(
+            <span onClick={(e) => e.stopPropagation()}>
+              <EditButton
+                size="small"
+                type="primary"
+                className="oc-queue-action-btn"
+                loading={pendingOps.has('steer')}
+                onClick={(e) => { e.stopPropagation(); steerNow(); }}
+              >
+                立即吸收
+              </EditButton>
+            </span>
+          )}
+        />
+      ) : null}
 
       {opError ? (
         <Alert

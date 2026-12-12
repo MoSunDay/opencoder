@@ -17,6 +17,7 @@ import { ChatSidebar } from './chatMobileNav.jsx';
 import { RUN_MODE_TEXT } from './chatToolbar.jsx';
 import { setState } from '../store.js';
 import { apiGet, apiPost } from '../api.js';
+import { openStream } from '../sse.js';
 import { NARROW_SCREEN_QUERY } from '../ui/useMediaQuery.js';
 
 vi.mock('../api.js', () => ({ apiGet: vi.fn(), apiPost: vi.fn(), apiDel: vi.fn(), authFetch: vi.fn() }));
@@ -276,5 +277,53 @@ describe('narrow-screen chat toolbar', () => {
     fireEvent.click(switchBtn);
     expect(await screen.findByRole('dialog')).toBeTruthy();
     expect(input.value).toBe('草稿不能丢');
+  });
+
+  it('mobile: switching sessions in the drawer while running detaches SSE without interrupting remote execution and resumes on return', async () => {
+    openStream.mockReturnValue({ abort: vi.fn() });
+    const twoDialogs = [
+      { session_id: 's1', title: '手机运行中会话', first_created_at: 1, last_created_at: 2 },
+      { session_id: 's2', title: '手机空闲会话', first_created_at: 3, last_created_at: 4 },
+    ];
+    apiGet.mockImplementation(async (path) => {
+      if (path === '/api/nodes') return { nodes };
+      if (path.startsWith('/api/nodes/n1/dialogs')) return { dialogs: twoDialogs };
+      if (path === '/api/sessions/s1') {
+        return { draining: true, meta: { agent: 'act' }, messages: [{ role: 'user', blocks: [{ kind: 'text', text: 's1 执行中' }] }] };
+      }
+      if (path === '/api/sessions/s2') {
+        return { draining: false, meta: { agent: 'act' }, messages: [{ role: 'user', blocks: [{ kind: 'text', text: 's2 历史内容' }] }] };
+      }
+      if (path === '/api/sessions/s1/seq') return { seq: 15 };
+      if (path === '/api/sessions/s2/seq') return { seq: 2 };
+      if (path === '/api/agents') return { agents };
+      if (path.includes('/inputs')) return { inputs: [] };
+      if (path.endsWith('/subagents')) return { tasks: [] };
+      if (path.endsWith('/questions')) return { questions: [] };
+      return {};
+    });
+
+    render(<ChatPanel />);
+    await waitFor(() => expect(trigger().textContent).toBe('会话 2'));
+    fireEvent.click(trigger());
+    const d1 = await screen.findByRole('dialog');
+    fireEvent.click(await within(d1).findByText('手机运行中会话'));
+    await waitFor(() => expect(openStream).toHaveBeenCalledTimes(1));
+
+    // Reopen drawer while running and switch to s2.
+    fireEvent.click(trigger());
+    const d2 = await screen.findByRole('dialog');
+    fireEvent.click(await within(d2).findByText('手机空闲会话'));
+    expect(await screen.findByText('s2 历史内容')).toBeTruthy();
+    expect(openStream.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(apiPost.mock.calls.some(([path]) => path.includes('/interrupt'))).toBe(false);
+
+    // Reopen drawer: s1 carries the running badge and clicking it resumes SSE.
+    fireEvent.click(trigger());
+    const d3 = await screen.findByRole('dialog');
+    expect(within(d3).getByText('运行中')).toBeTruthy();
+    fireEvent.click(within(d3).getByText('手机运行中会话'));
+    await waitFor(() => expect(openStream).toHaveBeenCalledTimes(2));
+    expect(openStream.mock.calls[1][0]).toMatchObject({ sessionId: 's1', after: 15 });
   });
 });

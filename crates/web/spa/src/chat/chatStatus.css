@@ -94,3 +94,38 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 后台/前台运行中会话的侧栏与移动端触发条徽标。 */
+.oc-dialog-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+.oc-dialog-item-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.oc-dialog-running-tag {
+  font-size: 11px;
+  line-height: 16px;
+  padding-inline: 5px;
+  flex-shrink: 0;
+}
+.oc-dialog-running-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--oc-accent, #1677ff);
+  margin-left: 6px;
+  flex-shrink: 0;
+  animation: oc-status-pulse 1s ease-in-out infinite;
+}
+.oc-chat-sidebar .oc-dialog-running-dot {
+  margin-left: 0;
+}

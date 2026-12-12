@@ -42,6 +42,8 @@ import {
 } from './chat/nodeMemory.js';
 import { PendingModelNotice, SessionStatusBar } from './chat/sessionStatusBar.jsx';
 import { useSessionStatus } from './chat/useSessionStatus.js';
+import { useChatCatalogs } from './chat/useChatCatalogs.js';
+import { useRunLifecycle } from './chat/runLifecycle.js';
 import { ChatToolbar } from './chat/chatToolbar.jsx';
 import { CommandMenuPopover } from './chat/CommandMenuPopover.jsx';
 import { postSessionInput } from './chat/inputAttempt.js';
@@ -52,7 +54,7 @@ import { QueuePanel } from './queuePanel.jsx';
 import { commandsForInput } from './commandMenu.js';
 import { mergeBuiltinPrimaryAgentCards } from './agents/builtins.js';
 import { parseEnvs } from './harness/fields.jsx';
-import { err, ok, warn } from './notice.js';
+import { err, info, ok, warn } from './notice.js';
 
 /// chat 模式持久化键（usehooks-ts useLocalStorage，与 nav 的 oc_nav_page 同
 /// 约定）：'operator' | 'agent'，缺省 'operator'。陌生/损坏值在读取处收敛为
@@ -72,8 +74,6 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const [connecting, setConnecting] = useState(false);
   const [input, setInput] = useState(initialPrompt);
   const [queueVersion, setQueueVersion] = useState(0);
-  const [skills, setSkills] = useState([]);
-  const [agents, setAgents] = useState([]);
   const [sessionAgent, setSessionAgent] = useState('act');
   const [modelOpen, setModelOpen] = useState(false);
   const [launchOpen, setLaunchOpen] = useState(false);
@@ -103,10 +103,15 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const modeKind = launchKind || (onCreated ? 'agent' : (mode === 'agent' ? 'agent' : 'operator'));
   const { nodeSel, handleNodeChange } = useChatNodeSelection(nodes, modeKind);
   const hasNode = !!nodeSel;
+  const { skills, agents } = useChatCatalogs(nodeSel, onNotice);
   const {
     activeModel, pendingModelPicks, elapsedMs,
     resetSessionStatus, syncSessionMeta, handleModelPicked, handleModelEvent,
   } = useSessionStatus({ nodeSel, dialogSel, modeKind, busy });
+  const {
+    interruptLatched, runningDialogIds,
+    markInterrupted, clearInterrupted, markBackgroundRunning, clearBackgroundRunning,
+  } = useRunLifecycle({ nodeSel, modeKind, dialogSel, busy, streamStatus: stream.status, dialogs });
   const laneRef = useRef({ node: nodeSel, kind: modeKind });
   if (laneRef.current.node !== nodeSel || laneRef.current.kind !== modeKind) {
     laneRef.current = { node: nodeSel, kind: modeKind };
@@ -140,38 +145,6 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       }
     };
   }, []);
-
-  // Refresh command completions whenever the selected execution node changes.
-  useEffect(() => {
-    let alive = true;
-    setSkills([]);
-    if (!nodeSel) return undefined;
-    apiGet('/api/skills?node_id=' + encodeURIComponent(nodeSel)).then((j) => {
-      if (alive) {
-        setSkills((j && j.skills) || []);
-      }
-    }).catch((e) => { if (alive) onNotice?.(err('读取节点技能失败: ' + e.message)); });
-    return () => {
-      alive = false;
-    };
-  }, [nodeSel, onNotice]);
-
-  // Agent picker catalog source: GET /api/agents reference cards with the
-  // server-computed one-line description (prompt-pool soul.md first line).
-  // Cards are server-global (not node-scoped like skills), so one fetch per
-  // mount. The Agent-mode picker consumes this list as-is; only Operator-mode
-  // switch surfaces merge the builtin trio in (agents/builtins.js).
-  useEffect(() => {
-    let alive = true;
-    apiGet('/api/agents').then((j) => {
-      if (alive) {
-        setAgents((j && j.agents) || []);
-      }
-    }).catch((e) => { if (alive) onNotice?.(err('读取 agent 列表失败: ' + e.message)); });
-    return () => {
-      alive = false;
-    };
-  }, [onNotice]);
 
   const loadDialogs = useCallback(async (nodeId, kind = modeKind) => {
     if (selectionRef.current.node !== nodeId || selectionRef.current.kind !== kind) return;
@@ -302,6 +275,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   /// sendSession. The clear-confirm fire path calls this DIRECTLY so a fire
   /// can never re-arm.
   const dispatchSubmit = async (prompt, delivery, keepDraft, images = []) => {
+    if (dialogSel) clearInterrupted(dialogSel);
     if (busy && dialogSel) {
       // A drain is already streaming: admit the prompt on the live session —
       // the runner takes it at the next boundary and the OPEN stream carries
@@ -503,8 +477,14 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 80) el.scrollTop = el.scrollHeight;
   }, [stream.pendingSay, stream.turns]);
 
+  // 支持运行中安全切换会话：仅中止前端 SSE 订阅（绝不取消远端执行），
+  // 为原会话挂上后台运行徽标并提示用户可随时切回继续观看流式进度。
   const openDialog = async (sid) => {
-    if (busy) return;
+    if (busy && sid && sid === dialogSel) return;
+    if (busy && dialogSel && sid !== dialogSel) {
+      markBackgroundRunning(dialogSel);
+      notice(info('已切换会话；原会话仍在远端后台运行，可随时切回查看进度'));
+    }
     selectionRef.current = { node: nodeSel, kind: modeKind, dialog: sid };
     const owner = nodeSel;
     const current = () => aliveRef.current && selectionRef.current.node === owner
@@ -538,9 +518,12 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         setStream({ ...emptyStream(), turns: folded, usage: usageFromMessages(msgs) });
         if (j.initializing || j.draining) {
           if (cursorError) throw cursorError;
+          clearBackgroundRunning(sid);
           setBusy(true);
           setConnecting(true);
           await openSessionStream(sid, j.initializing ? 0 : q?.seq || 0, folded);
+        } else {
+          clearBackgroundRunning(sid);
         }
       }
     } catch (e) {
@@ -553,7 +536,11 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   // 显式「新建对话」：复位为新会话草稿态，保留当前节点、当前泳道模式，
   // 并将执行 Agent 复位为该泳道的默认角色。
   const startNewDialog = () => {
-    if (busy || !nodeSel) return;
+    if (!nodeSel) return;
+    if (busy && dialogSel) {
+      markBackgroundRunning(dialogSel);
+      notice(info('已新建草稿；原会话仍在远端后台运行，可随时切回查看进度'));
+    }
     cancelClear();
     selectionRef.current = { node: nodeSel, kind: modeKind, dialog: null };
     setDialogSel(null);
@@ -591,6 +578,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     setInput, setSessionAgent, setModelOpen, setAnnoOpen, setDialogSel, setDialogs,
     setBusy, setConnecting, resetTranscript, loadDialogs, openDialog: (...a) => openDialog(...a), openSessionStream,
     execText: (...args) => send(...args),
+    onInterrupted: (sid) => { markInterrupted(sid); setQueueVersion((v) => v + 1); },
   });
 
 
@@ -621,6 +609,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         openDrawerSignal={drawerOpenSignal}
         disabled={busy}
         dialogs={dialogs}
+        runningIds={runningDialogIds}
         activeKey={dialogSel}
         onActiveChange={openDialog}
         onDelete={canEdit ? deleteDialog : undefined}
@@ -710,6 +699,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           sessionId={hasNode ? dialogSel : null}
           refreshSignal={queueVersion}
           planActive={sessionAgent === 'plan'}
+          interruptLatched={interruptLatched}
+          onSteerSubmitted={() => { if (dialogSel) clearInterrupted(dialogSel); }}
           onNotice={notice}
           onEditRow={(text) => {
             setInput((prev) => (prev && prev.trim() ? `${prev}

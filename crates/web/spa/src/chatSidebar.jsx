@@ -1,7 +1,7 @@
 import { EditButton } from './ui/permissions.jsx';
 import { ClearOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { Conversations } from '@ant-design/x';
-import { Select, Spin } from 'antd';
+import { Select, Spin, Tag } from 'antd';
 import { dialogsToItems } from './conversationItems.js';
 import { explicitNodeOptions } from './fleet/model.js';
 
@@ -20,6 +20,7 @@ export function DialogSidebar({
   onActiveChange,
   onDelete,
   onDeleteAll,
+  runningIds,
   loading,
   disabled,
   embedded = false,
@@ -27,6 +28,19 @@ export function DialogSidebar({
   // 节点下拉按创建模式过滤可执行节点（Operator 模式 'operator'，Agent 模式
   // 'agent'）；未传 kind 时保持旧缺省，兼容既有调用。
   const nodeOptions = explicitNodeOptions(nodes, nodeKind || 'operator');
+  const baseItems = dialogsToItems(dialogs);
+  const items = runningIds && runningIds.size > 0
+    ? baseItems.map((item) => (runningIds.has(item.key) ? {
+      ...item,
+      icon: <span className="oc-dialog-running-dot" aria-hidden="true" />,
+      label: (
+        <span className="oc-dialog-item-label">
+          <span className="oc-dialog-item-title">{item.label}</span>
+          <Tag color="processing" className="oc-dialog-running-tag" style={{ marginInlineEnd: 0 }}>运行中</Tag>
+        </span>
+      ),
+    } : item))
+    : baseItems;
   const shellStyle = embedded
     ? { width: '100%', flex: '1 1 auto', display: 'flex', flexDirection: 'column', minHeight: 0 }
     : {
@@ -60,7 +74,7 @@ export function DialogSidebar({
         size="small"
         className="oc-chat-new-btn"
         icon={<PlusOutlined aria-hidden="true" />}
-        disabled={!onNewDialog || disabled || !nodeSel}
+        disabled={!onNewDialog || !nodeSel}
         onClick={onNewDialog}
         style={{ marginBottom: 12 }}
       >
@@ -69,7 +83,7 @@ export function DialogSidebar({
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
         <Spin spinning={loading}>
           <Conversations
-            items={dialogsToItems(dialogs)}
+            items={items}
             activeKey={activeKey}
             onActiveChange={onActiveChange}
             menu={onDelete ? (item) => ({

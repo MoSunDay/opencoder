@@ -19,6 +19,7 @@ export function ChatSidebar({
   onActiveChange,
   onNewDialog,
   openDrawerSignal = 0,
+  runningIds,
   dialogs,
   ...rest
 }) {
@@ -37,6 +38,7 @@ export function ChatSidebar({
     return (
       <DialogSidebar
         dialogs={dialogs}
+        runningIds={runningIds}
         onActiveChange={onActiveChange}
         onNewDialog={onNewDialog}
         {...rest}
@@ -55,17 +57,18 @@ export function ChatSidebar({
   return (
     <div className="oc-chat-sidebar-mobile">
       <Button
-        className="oc-chat-sidebar-trigger"
+        className={`oc-chat-sidebar-trigger${runningIds && runningIds.size > 0 ? ' oc-chat-sidebar-trigger--running' : ''}`}
         icon={<MessageOutlined aria-hidden="true" />}
         onClick={() => setOpen(true)}
       >
         会话 {count}
+        {runningIds && runningIds.size > 0 ? <span className="oc-dialog-running-dot" aria-hidden="true" /> : null}
       </Button>
       <EditButton
         type="primary"
         className="oc-chat-new-btn oc-chat-new-btn-mobile"
         icon={<PlusOutlined aria-hidden="true" />}
-        disabled={!onNewDialog || rest.disabled || !rest.nodeSel}
+        disabled={!onNewDialog || !rest.nodeSel}
         onClick={startNew}
       >
         新建对话
@@ -83,6 +86,7 @@ export function ChatSidebar({
           <DialogSidebar
             embedded
             dialogs={dialogs}
+            runningIds={runningIds}
             onActiveChange={pick}
             onNewDialog={startNew}
             {...rest}

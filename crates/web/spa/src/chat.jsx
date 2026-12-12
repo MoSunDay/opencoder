@@ -10,6 +10,8 @@
 // This panel is the console's chat entry (nav label「Agent」, page key `chat`).
 import { ChatDialogs } from './chat/ChatDialogs.jsx';
 import { ChatComposerArea } from './chat/chatComposerArea.jsx';
+import { TranscriptStage } from './chat/transcriptStage.jsx';
+import { useAutoStickScroll } from './chat/useAutoStickScroll.js';
 import { useClearConfirm } from './chat/useClearConfirm.js';
 import {
   CLEAR_MODE_FLASH,
@@ -25,7 +27,7 @@ import { useSessionCommands } from './chat/useSessionCommands.js';
 import { useCanEdit } from './ui/permissions.jsx';
 import { COARSE_POINTER_QUERY, NARROW_SCREEN_QUERY, useMediaQuery } from './ui/useMediaQuery.js';
 import { useTranscriptKeyboardLink, useVisualViewport } from './ui/useVisualViewport.js';
-import { Alert, Button, Spin } from 'antd';
+import { Alert, Button } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocalStorage } from 'usehooks-ts';
 import { apiGet, apiPost } from './api.js';
@@ -33,8 +35,6 @@ import { canUseNode, newId } from './fleet/model.js';
 import { useNodes } from './fleet/useNodes.js';
 import { subagentTasksOf, useTranscriptStream } from './chat/useTranscriptStream.js';
 import { consumedEchoText, emptyStream, foldedMessages, turnsFromMessages, usageFromMessages } from './reduce.js';
-import { TranscriptView } from './transcript.jsx';
-import { StreamingSay, TurnLiveRegion } from './stepsBlock.jsx';
 import { ChatSidebar } from './chat/chatMobileNav.jsx';
 import {
   CHAT_NODE_STORAGE_KEY,
@@ -484,13 +484,12 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stream.status]);
 
-  // Auto-stick: Bubble.List autoScroll only covers the list itself — follow
-  // the container bottom while the streaming Say / running turn grow below
-  // it, but ONLY near the bottom (< 80px slack) so scroll-up always wins.
-  useEffect(() => {
-    const el = transcriptScrollRef.current;
-    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 80) el.scrollTop = el.scrollHeight;
-  }, [stream.pendingSay, stream.turns]);
+  const autoStick = useAutoStickScroll({
+    scrollRef: transcriptScrollRef,
+    turns: stream.turns,
+    pendingSay: stream.pendingSay,
+    resetKey: `${nodeSel || ''}:${modeKind}:${dialogSel || 'new'}`,
+  });
 
   // 支持运行中安全切换会话：仅中止前端 SSE 订阅（绝不取消远端执行），
   // 为原会话挂上后台运行徽标并提示用户可随时切回继续观看流式进度。
@@ -667,34 +666,16 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
             ) : undefined}
           />
         )}
-        {/* Transcript scroll container: the STREAMING Say (raw text, no marker)
-            and the TURN LIVE REGION (running step only) render below the list
-            in this same flow — they scroll WITH the messages (TUI parity). */}
-        <div
-          ref={transcriptScrollRef}
-          className="oc-chat-transcript"
-          onScroll={kbLink.onTranscriptScroll}
-          onTouchStart={kbLink.onTranscriptTouchStart}
-          onTouchEnd={kbLink.onTranscriptTouchEnd}
-          onClick={kbLink.onTranscriptClick}
-          style={{ flex: 1, minHeight: 0, overflow: 'auto', border: '1px solid var(--oc-border)', borderRadius: 10, padding: '12px 16px' }}
-        >
-          <Spin spinning={connecting} description="等待首个事件…">
-            <TranscriptView
-              turns={stream.turns}
-              usage={stream.usage}
-              status={stream.status}
-              error={stream.error}
-              sayStreaming={sayStreaming}
-              emptyText={dialogSel ? '该对话暂无消息，输入提示词开始' : '选中节点后输入提示词，即新建对话'}
-              sessionId={dialogSel}
-              onNotice={notice}
-            />
-          </Spin>
-          {/* STREAMING SAY → live region — both ride the transcript scroll. */}
-          <StreamingSay text={stream.pendingSay} />
-          <TurnLiveRegion turns={stream.turns} sayStreaming={sayStreaming} />
-        </div>
+        <TranscriptStage
+          scrollRef={transcriptScrollRef}
+          autoStick={autoStick}
+          kbLink={kbLink}
+          connecting={connecting}
+          stream={stream}
+          sayStreaming={sayStreaming}
+          dialogSel={dialogSel}
+          onNotice={notice}
+        />
 
         <ChatComposerArea
           pendingModelPicks={pendingModelPicks}

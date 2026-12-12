@@ -180,3 +180,66 @@
     align-items: center !important;
   }
 }
+
+/* 05-2: Smart auto-stick stage & floating scroll-to-bottom / new-message FAB */
+.oc-chat-transcript-stage {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.oc-chat-transcript--with-fab {
+  padding-bottom: 56px !important;
+}
+.oc-scroll-bottom-fab {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--oc-border-strong, #d9d9d9);
+  border-radius: 999px;
+  background: var(--oc-bg-container, #fff);
+  color: var(--oc-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+}
+.oc-scroll-bottom-fab:hover {
+  border-color: var(--oc-primary);
+  color: var(--oc-primary);
+}
+.oc-scroll-bottom-fab--unread {
+  border-color: var(--oc-primary);
+  background: var(--oc-primary);
+  color: #fff;
+}
+.oc-scroll-bottom-fab--unread:hover {
+  color: #fff;
+  opacity: 0.92;
+}
+.oc-scroll-fab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fff;
+  animation: oc-scroll-fab-pulse 1.4s ease-in-out infinite;
+}
+@keyframes oc-scroll-fab-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.45); opacity: 0.55; }
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .oc-scroll-bottom-fab {
+    min-height: 42px;
+    padding: 8px 14px;
+    font-size: 13px;
+  }
+}

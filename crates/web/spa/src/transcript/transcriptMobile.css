@@ -258,8 +258,8 @@
   font-size: 12px;
   line-height: 1.3;
   border: 1px solid var(--oc-border);
-  background: var(--oc-bg-subtle, rgba(0, 0, 0, 0.03));
-  color: var(--oc-text-muted);
+  background: var(--oc-fill-subtle, rgba(0, 0, 0, 0.03));
+  color: var(--oc-text-secondary);
   flex-shrink: 0;
 }
 .oc-stream-link-dot {

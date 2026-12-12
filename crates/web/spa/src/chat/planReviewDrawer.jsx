@@ -131,7 +131,7 @@ export function PlanReviewDrawer({
               lineHeight: 1.5,
               padding: 8,
               borderRadius: 6,
-              background: 'var(--oc-bg-subtle, rgba(0,0,0,0.03))',
+              background: 'var(--oc-fill-subtle, rgba(0,0,0,0.03))',
             }}
           >
             {previewContent || '（空文件）'}

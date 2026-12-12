@@ -26,7 +26,7 @@
   height: 7px;
   border-radius: 999px;
   flex-shrink: 0;
-  background: var(--oc-accent, #1677ff);
+  background: var(--oc-primary, #1677ff);
 }
 .oc-status-dot--plan { background: #fa8c16; }
 .oc-status-dot--running { animation: oc-status-pulse 1s ease-in-out infinite; }
@@ -47,7 +47,7 @@
   cursor: pointer;
   border-radius: 4px;
 }
-.oc-status-model--btn:hover { color: var(--oc-accent, #1677ff); }
+.oc-status-model--btn:hover { color: var(--oc-primary, #1677ff); }
 .oc-status-compact-btn {
   border: 1px solid #ffccc7;
   background: #fff2f0;
@@ -121,7 +121,7 @@
   width: 7px;
   height: 7px;
   border-radius: 999px;
-  background: var(--oc-accent, #1677ff);
+  background: var(--oc-primary, #1677ff);
   margin-left: 6px;
   flex-shrink: 0;
   animation: oc-status-pulse 1s ease-in-out infinite;

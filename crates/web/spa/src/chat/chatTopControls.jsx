@@ -107,7 +107,7 @@ function NotificationOptInControl() {
   };
   return (
     <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--oc-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-      <span style={{ fontSize: 12, color: 'var(--oc-text-muted)' }}>
+      <span style={{ fontSize: 12, color: 'var(--oc-text-secondary)' }}>
         <BellOutlined style={{ marginRight: 6 }} />
         后台完成 / 提问系统通知
       </span>

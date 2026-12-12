@@ -1,9 +1,21 @@
+const MOBILE_VIEWPORTS = ['375x667', '390x844', '412x915', '390x460', '844x390', '768x900', '1280x800'];
+
 const CASES = [
   { name: 'platform', script: 'platform.js', native: true, pages: ['nodes', 'users', 'topics', 'schedules', 'dag', 'team', 'chat', 'agents'] },
   { name: 'chat-transcript', script: 'conversations/transcript.js', pages: ['chat'] },
   { name: 'chat-gates', script: 'conversations/gates.js', pages: ['chat'] },
   { name: 'chat-attachments', script: 'conversations/attachments.js', pages: ['chat'] },
-  { name: 'chat-mobile', script: 'conversations/mobile.js', pages: ['chat'] },
+  {
+    name: 'chat-mobile',
+    script: 'conversations/mobile.js',
+    modules: [
+      'conversations/mobile/viewportMatrix.js',
+      'conversations/mobile/composerFlows.js',
+      'conversations/mobile/interactiveFlows.js',
+    ],
+    viewports: MOBILE_VIEWPORTS,
+    pages: ['chat'],
+  },
   { name: 'project', script: 'project/main.js', args: ['--workbench-only'], pages: ['project'] },
   { name: 'project-capabilities', script: 'project/capabilities/main.js', native: true, pages: ['project', 'chat', 'dag', 'brain', 'topics'] },
   { name: 'project-board', script: 'project_workbench_ui.js', pages: ['project', 'projectTags'] },
@@ -27,4 +39,4 @@ function verifyCoverage(pages, cases = CASES) {
   return Object.fromEntries(pages.map((page) => [page, cases.filter((item) => item.pages.includes(page)).map((item) => item.name)]));
 }
 
-module.exports = { CASES, verifyCoverage };
+module.exports = { CASES, MOBILE_VIEWPORTS, verifyCoverage };

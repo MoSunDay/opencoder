@@ -1,125 +1,179 @@
-// conversations/llmScript.js — scripted loopback LLM for transcript.js.
-// OpenAI-compatible `POST /chat/completions` SSE (what crates/llm sends:
-// stream + include_usage, tools with `bash`), whose answer is derived from the
-// conversation itself so the node drives a REAL session:
-//   * summarization requests (system prompt of the compaction pipeline) → a
-//     summary streamed in chunks;
-//   * otherwise the scenario is read from the latest user text marker
-//     (`e2e-<scenario>`) and the round from the number of `tool` results.
-// Named gates let the browser script hold the model mid-stream, observe the
-// transcript, then release it (`reached` / `release`). Tool calls run `bash`
-// on the node and block until a release FILE exists, so in-flight states are
-// observable deterministically (release files live in `gatesDir`). `/embeddings`
-// is answered like platform.js.
+// conversations/llmScript.js — deterministic loopback OpenAI-compatible SSE
+// server for conversations/{transcript,gates,attachments,mobile}.js.
+// Routes every request by inspecting the user prompts (a scenario marker in
+// the user message, plus message-history shape for round/summary/title/steer):
+//   ladder         round 0 → bash tool (release-1); round 1 → thinking + bash
+//                  (release-2); round 2 → Say split across gate `ladder:say`
+//   switch         turn `first` holds at `switch:round` (mid-run model pick
+//                  must refuse); turn `second` answers directly
+//   compaction     round 0 → Say + bash + BIG_USAGE (over compaction budget);
+//                  summary request → splits across `compaction:summary`;
+//                  post-summary round → `e2e-after-compaction`
+//   hold           user prompt carrying `e2e-hold-<tag>` holds once on
+//                  `hold:<tag>` (aborts cleanly on turn_cancel / steer);
+//                  follow-up turns answer immediately with `e2e-followup-ok`
+//   question       round 0 → calls `question` tool with preset options;
+//                  round 1 → echoes `e2e-question-resolved:<tool-output>`
+//   subagent       round 0 → calls `task` tool (`explore`, prompt
+//                  `e2e-subagent-child`); round 1 → `e2e-subagent-parent-done`
+//   subagent-child initial child turn streams a status prefix and holds at
+//                  `subagent:child`; steered retry (containing `e2e-steer-child`)
+//                  replies immediately with `e2e-subagent-steered-ok`
+//   title          max_tokens === 64, no tools → `e2e-title`
+//   default        `e2e-unscripted-answer`
 const http = require('node:http');
 const path = require('node:path');
 
 const SUMMARY_SYSTEM = 'You are an anchored context summarization assistant';
 const SUMMARY_PREFIX = '[Conversation summary so far';
-const MARKERS = ['ladder', 'switch', 'compaction'];
+const MARKERS = ['ladder', 'switch', 'compaction', 'subagent-child', 'subagent', 'question', 'hold'];
 const USAGE = { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 };
 const BIG_USAGE = { prompt_tokens: 100000, completion_tokens: 4, total_tokens: 100004 };
 
 const contentText = (content) => (typeof content === 'string' ? content
-  : Array.isArray(content) ? content.map((part) => part && part.text || '').join('\n') : '');
+  : Array.isArray(content) ? content.map((part) => (part && part.text) || '').join('\n') : '');
 
 function classify(request) {
   const messages = Array.isArray(request.messages) ? request.messages : [];
-  // title generation: the whole transcript, no tools, max_tokens 64
   if (request.max_tokens === 64 && !(request.tools || []).length) {
-    return { kind: 'title', round: 0, hasSummary: false, turn: '', marker: 'title' };
+    return { kind: 'title', round: 0, hasSummary: false, turn: '', marker: 'title', texts: [], lastUser: '', lastTool: '' };
   }
   const system = messages.find((m) => m && m.role === 'system');
   if (typeof system?.content === 'string' && system.content.startsWith(SUMMARY_SYSTEM)) {
-    return { kind: 'summary', round: 0, hasSummary: false, marker: 'summary' };
+    return { kind: 'summary', round: 0, hasSummary: false, turn: '', marker: 'summary', texts: [], lastUser: '', lastTool: '' };
   }
   const users = messages.filter((m) => m && m.role === 'user');
   const texts = users.map((m) => contentText(m.content));
   const text = texts.join('\n');
+  const lastUser = texts.at(-1) || '';
+  const tools = messages.filter((m) => m && m.role === 'tool');
+  const lastTool = tools.length ? contentText(tools.at(-1).content) : '';
   const hasSummary = texts.some((t) => t.startsWith(SUMMARY_PREFIX));
-  // The summarized head takes the scenario marker with it; a continuation
-  // request carries only the synthetic summary + the retained tail, so it
-  // continues the compaction scenario (the only one that yields a summary).
   const marker = hasSummary ? 'compaction' : MARKERS.find((name) => text.includes('e2e-' + name)) || 'default';
+  const holdTag = /e2e-hold-([a-z0-9_-]+)/.exec(lastUser)?.[1] || /e2e-hold-([a-z0-9_-]+)/.exec(text)?.[1] || 'default';
   return {
     kind: marker,
-    round: messages.filter((m) => m && m.role === 'tool').length,
+    round: tools.length,
     hasSummary,
-    // latest user text: tells the turns of one scenario apart
-    turn: /-(first|second)\b/.exec(texts.at(-1) || '')?.[1] || '',
+    turn: /-(first|second)\b/.exec(lastUser)?.[1] || '',
     marker,
+    holdTag,
+    texts,
+    lastUser,
+    lastTool,
   };
 }
 
-// `gatesDir` must be traversable by the node's unprivileged workload
-// identity (the agent drops bash tools to a dedicated uid): 0o755, outside
-// the 0o700 evidence root.
 function createScriptedLlm({ gatesDir }) {
   const requests = [];
   const gates = new Map();
+  const heldOnce = new Set();
   const releaseFile = (name) => path.join(gatesDir, name);
   const server = http.createServer((req, res) => {
     handle(req, res).catch((error) => {
       requests.push({ error: error.message });
       if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: { message: error.message } }));
+      if (!res.writableEnded) res.end(JSON.stringify({ error: { message: error.message } }));
     });
   });
-  const write = (res, payload) => res.write(`data: ${JSON.stringify(payload)}\n\n`);
-  const hold = (name) => new Promise((resolve) => {
+  const write = (res, payload) => {
+    if (!res.writableEnded && !res.destroyed) res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+  const hold = (name, res) => new Promise((resolve) => {
     if (gates.has(name)) throw new Error(`gate reached twice: ${name}`);
-    gates.set(name, resolve);
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      gates.delete(name);
+      resolve();
+    };
+    gates.set(name, finish);
+    if (res) res.once('close', finish);
   });
-  // Text answers stream as content deltas. The node persists TextDelta
-  // frames in batches (crates/session/src/event_sink.rs: DELTA_BATCH /
-  // DELTA_BYTES) and the web SSE reads persisted events, so a held stream is
-  // only VISIBLE in the browser once a batch flushed: `before` therefore
-  // carries ≥ DELTA_BYTES of 1-char deltas (≈49 B each) ahead of the gate,
-  // then the stream holds, then `after` streams after the release.
   const SAY_FILL = 200;
   const text = async (res, ctx, before, after, usage, gate) => {
     const chunks = (list) => list.map((chunk) => ({ choices: [{ index: 0, delta: { role: 'assistant', content: chunk }, finish_reason: null }] }));
     for (const frame of chunks(before)) write(res, frame);
-    if (gate) await hold(gate);
+    if (gate) await hold(gate, res);
+    if (res.writableEnded || res.destroyed) return;
     for (const [index, frame] of chunks(after).entries()) {
       write(res, frame);
       if (index < after.length - 1) await new Promise((r) => setTimeout(r, 120));
     }
     write(res, { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage });
-    res.end('data: [DONE]\n\n');
+    if (!res.writableEnded && !res.destroyed) res.end('data: [DONE]\n\n');
   };
   const plain = (res, ctx, chunks, usage) => text(res, ctx, chunks, [], usage);
-  // A tool-call round: optional reasoning (opens a NEW ladder step — TUI
-  // chat_steps.rs: calls append to the current step until a later thinking
-  // run opens the next one, so two rounds → `Step(1)` / `Step(2)`) and an
-  // optional Say ahead of the call. The bash command blocks until the
-  // release FILE exists, so the in-flight state is observable.
-  const tool = (res, ctx, release, marker, { thinking, say = [], usage = USAGE } = {}) => {
-    const command = `while [ ! -f ${releaseFile(release)} ]; do sleep 0.2; done; echo ${marker}`;
-    const call = { index: 0, id: 'call_' + release, type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command }) } };
+  const toolCall = (res, id, name, argsObj, { thinking, say = [], usage = USAGE } = {}) => {
+    const call = { index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(argsObj) } };
     const content = (delta) => write(res, { choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: null }] });
     if (thinking) content({ reasoning_content: thinking });
     for (const chunk of say) content({ content: chunk });
     content({ tool_calls: [call] });
     write(res, { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }], usage });
-    res.end('data: [DONE]\n\n');
+    if (!res.writableEnded && !res.destroyed) res.end('data: [DONE]\n\n');
+  };
+  const tool = (res, ctx, release, marker, { thinking, say = [], usage = USAGE } = {}) => {
+    const command = `while [ ! -f ${releaseFile(release)} ]; do sleep 0.2; done; echo ${marker}`;
+    toolCall(res, 'call_' + release, 'bash', { command }, { thinking, say, usage });
   };
   const plans = {
     summary: (res, ctx) => text(res, ctx, ['e2e-summary-line-1\n'], ['## Important Details\n', '- e2e-summary-line-3\n'], USAGE, 'compaction:summary'),
     ladder: (res, ctx) => (ctx.round === 0 ? tool(res, ctx, 'release-1', 'E2E_TOOL_ONE')
       : ctx.round === 1 ? tool(res, ctx, 'release-2', 'E2E_TOOL_TWO', { thinking: 'e2e-think-step-2' })
         : text(res, ctx, ['e2e-say-part-1\n', ...Array(SAY_FILL).fill('x')], ['\ne2e-say-part-2 ', 'e2e-say-part-3'], USAGE, 'ladder:say')),
-    // turn 1 holds before its first frame (the browser provokes the refused
-    // mid-run pick), turn 2 answers on whatever model the session now uses.
     switch: async (res, ctx) => {
-      if (ctx.turn === 'first') await hold('switch:round');
+      if (ctx.turn === 'first') await hold('switch:round', res);
+      if (res.writableEnded || res.destroyed) return;
       return plain(res, ctx, [`e2e-switch-${ctx.turn || 'first'}-answer`], USAGE);
     },
-    // round 1 reports a usage over the compaction budget → the runner
-    // summarizes before round 2 (crates/session/src/runner/mod.rs should_compact)
     compaction: (res, ctx) => (ctx.hasSummary
       ? plain(res, ctx, ['e2e-after-compaction'], USAGE)
       : tool(res, ctx, 'release-compaction', 'E2E_COMPACTION_TOOL', { say: ['e2e-before-compaction\n'], usage: BIG_USAGE })),
+    hold: async (res, ctx) => {
+      const gateName = `hold:${ctx.holdTag}`;
+      if (ctx.lastUser.includes('e2e-hold-') && !heldOnce.has(gateName)) {
+        heldOnce.add(gateName);
+        await hold(gateName, res);
+        if (res.writableEnded || res.destroyed) return;
+        return plain(res, ctx, [`e2e-hold-${ctx.holdTag}-answer`], USAGE);
+      }
+      return plain(res, ctx, [`e2e-followup-ok:${ctx.lastUser.trim()}`], USAGE);
+    },
+    question: (res, ctx) => {
+      if (ctx.round === 0) {
+        return toolCall(res, 'call_mobile_question', 'question', {
+          question: '请选择移动端部署确认策略？',
+          options: ['立即发布并校验', '仅预检不发布'],
+        });
+      }
+      return plain(res, ctx, [`e2e-question-resolved:${ctx.lastTool.trim()}`], USAGE);
+    },
+    subagent: (res, ctx) => {
+      if (ctx.round === 0) {
+        return toolCall(res, 'call_mobile_task', 'task', {
+          description: '移动端验收巡检',
+          prompt: 'e2e-subagent-child',
+          subagent_type: 'explore',
+        });
+      }
+      return plain(res, ctx, ['e2e-subagent-parent-done'], USAGE);
+    },
+    'subagent-child': async (res, ctx) => {
+      if (ctx.texts.some((t) => t.includes('e2e-steer-child'))) {
+        return plain(res, ctx, ['e2e-subagent-steered-ok'], USAGE);
+      }
+      if (ctx.round === 0) {
+        return toolCall(res, 'call_child_read', 'read', { path: 'README.md' });
+      }
+      if (!heldOnce.has('subagent:child')) {
+        heldOnce.add('subagent:child');
+        await hold('subagent:child', res);
+        if (res.writableEnded || res.destroyed) return;
+      }
+      return plain(res, ctx, ['e2e-subagent-child-done'], USAGE);
+    },
     title: (res, ctx) => plain(res, ctx, ['e2e-title'], USAGE),
     default: (res, ctx) => plain(res, ctx, ['e2e-unscripted-answer'], USAGE),
   };

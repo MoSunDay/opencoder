@@ -354,3 +354,30 @@
   transition: transform 0.12s ease-out;
   user-select: none;
 }
+
+/* Compact phone landscape (e.g. 844x390): keep controls single-row and fit composer inside short viewport */
+@media (min-width: 768px) and (max-height: 500px) {
+  .fleet-sidebar { display: none !important; }
+  .fleet-header { height: 42px !important; line-height: 42px !important; padding: 0 12px !important; }
+  .fleet-content--flush { padding: 4px 8px 0 !important; }
+  .fleet-content--flush .fleet-sheet { padding: 6px 10px !important; }
+  .oc-chat-layout { gap: 10px !important; }
+  .oc-chat-sidebar { width: 200px !important; }
+  .oc-chat-toolbar {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    margin-bottom: 4px !important;
+    gap: 6px !important;
+    scrollbar-width: none;
+  }
+  .oc-chat-toolbar::-webkit-scrollbar { display: none; }
+  .oc-chat-toolbar > * { flex-shrink: 0; }
+  .oc-session-status-bar {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    margin-bottom: 4px !important;
+    padding: 2px 6px !important;
+  }
+  .oc-queue-panel { margin-bottom: 4px !important; }
+  .oc-chat-composer-wrap { padding-top: 4px !important; }
+}

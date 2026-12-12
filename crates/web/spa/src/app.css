@@ -263,8 +263,13 @@ body {
    the panel (chat today — SHEET_PAGES in main.jsx owns the pairing). */
 .fleet-content--flush {
   padding-bottom: 0;
+  display: flex;
+  flex-direction: column;
 }
 .fleet-content--flush .fleet-sheet {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }

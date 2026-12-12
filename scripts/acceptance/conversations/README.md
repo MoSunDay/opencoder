@@ -45,9 +45,12 @@ node scripts/acceptance/conversations/attachments.js --output /absolute/new-dire
   `attachments-*.txt/.png` 保存在其中。
 - 由 `scripts/acceptance/ui/scope.js` 的 `chat-attachments` 用例统一调度（同一 chat 页，紧跟 `chat-gates`）。
 
-## 移动端外壳 e2e（`mobile.js`）
+## 移动端真机模拟全链路 e2e（`mobile.js` + `mobile/*`）
 
-同一套真实浏览器 × 真实 server/agent × 脚本化回环 LLM 的骨架，视口 390×844 并开启触屏模拟（`isMobile` + `hasTouch`，与 `spa_responsive.js` 同参，`(pointer: coarse)` 生效）。逐项核对：页首只留「会话 N」触发按钮、无内联会话列表、文档与会话布局均无横向溢出、composer 完整落在视口内且位于转录之下、工具条按钮 / 触发按钮 / 发送按钮 ≥ 40 CSS px；触发按钮打开左侧 Drawer（`min(86vw, 340px)` × `100dvh`、body 零内边距）承载同一份 `.oc-chat-sidebar`（节点选择 + 会话列表），关闭后 DOM 移除；抽屉选节点 → 关闭 → 发送一条提示 → 转录出现脚本回复；触发按钮变为「会话 1」，在抽屉里选中该会话即关抽屉、快照重载且回复仍在；视口实时改为 768px 换回内联侧栏（无触发按钮、无抽屉），767px 回到触屏外壳。
+同一套真实浏览器 × 真实 server/agent × 脚本化回环 LLM（`llmScript.js`）的骨架，开启触屏模拟（`isMobile` + `hasTouch` → `(pointer: coarse)`），按模块拆分在 `mobile/viewportMatrix.js`、`mobile/composerFlows.js`、`mobile/interactiveFlows.js`：
+- **多机型视口矩阵**：覆盖 `375×667`（iPhone SE）、`390×844`（iPhone 14）、`412×915`（Android 主流）、`390×460`（软键盘弹起模拟）、`844×390`（横屏）、`768×900` / `1280×800`（桌面零回归）及 `767px` 边缘切回；核对沉浸式单行顶栏高度 ≤52px、隐藏平台顶栏、0 横向溢出与触屏热区 ≥40–44px。
+- **提需求与快捷交互闭环**：唯一在线节点自动绑定、左侧 Drawer（`min(86vw, 340px)` × `100dvh`、零内边距、「切换页面」折叠区）、`Enter` 换行不误发与刷新草稿恢复、点击发送与「新建对话」/抽屉重开、触屏快捷动作条与 Bottom Sheet（`/config`、`$mobile-demo`、`@plan`↔`@act`、`ModelModal` 搜索切换）、以及 >4 MiB 大图客户端自动压缩上传与 `ImageLightbox` 全屏预览。
+- **队列 / 提问 / 子代理 / 弱网恢复**：队列新增/上移重排/删除/立即吸收、`QuestionModal` 不可误关 Bottom Sheet（≥44px 选项 + Esc 拒关）、`SubagentViewModal` 全屏下钻与 Steering、以及模拟断网/切后台远端完工后切回前台自动补齐快照与流式收敛。
 
 ```sh
 PLATFORM_BIN_DIR=<含 opencoder-server 与 opencoder-agent 的目录> \
@@ -56,21 +59,5 @@ node scripts/acceptance/conversations/mobile.js --output /absolute/new-directory
 ```
 
 - 构建要求与 `transcript.js` 相同（`--build-info` × `dist/` 摘要核对）。
-- 输出目录须不存在；`result.json`（构建信息、`shell` / `drawer` / `send` / `reopen` / `desktop` 每场景的实测尺寸与结论、LLM 请求）与逐步证据 `mobile-*.txt/.png` 保存在其中。
-- 由 `scripts/acceptance/ui/scope.js` 的 `chat-mobile` 用例统一调度（同一 chat 页，紧跟 `chat-gates`）。
-
-## 转录渲染 e2e（`transcript.js`）
-
-真实浏览器 × 真实 `opencoder-server` + `opencoder-agent`，模型由脚本化回环 LLM（`llmScript.js`）扮演：脚本用命名闸门把模型卡在流中，逐个核对 TUI 对齐的中间态——阶梯（首个 in-flight step 零行 → `1 Step` → Say 退役阶梯与实时区 → 封口 `2 Steps` 可下钻）、运行中切换模型被拒（409 + 提示、无标记）与空闲切换后下一轮走新模型、Compaction（摘要流式为单个展开块 → 快照重建折叠为 `📝 Compaction (N lines)`、被概括的头部消失）。
-
-```sh
-PLATFORM_BIN_DIR=<含 opencoder-server 与 opencoder-agent 的目录> \
-CHROME_PATH=/usr/bin/google-chrome \
-node scripts/acceptance/conversations/transcript.js --output /absolute/new-directory
-```
-
-- 二进制须按 `scripts/platform/release/build.sh` 的方式从当前检出构建（注入 `OPENCODER_BUILD_COMMIT` 与 `OPENCODER_SPA_SHA256`）；脚本核对 `--build-info` 与当前 `dist/` 摘要。
-- `CHROME_PATH` 仅在 Playwright 自带 Chromium 未安装时需要（`rules/05-ui-acceptance.md`）。
-- 输出目录须不存在；`result.json`（构建信息、每场景事件计数、LLM 请求、页面重建所用的会话快照）与逐步证据 `.txt/.html/.png` 保存在其中；失败时附 `failure.*` 与 `failure-events.json`。
-- 闸门目录是输出目录的 0o755 同级目录（节点 bash 工具以非特权 uid 运行，需可遍历）。
-- 已登记为 `scripts/acceptance/ui/scope.js` 的 `chat-transcript` 用例，由 `ui/main.js` 统一调度。
+- 输出目录须不存在；`result.json`（构建信息、分视口实测数据与每场景结论、LLM 请求）与分视口/分场景截图 `mobile-*.png/.txt` 保存在其中。
+- 由 `scripts/acceptance/ui/scope.js` 的 `chat-mobile` 用例统一调度并在 `scope.test.js` 校验子模块与视口矩阵登记完整。

@@ -7,6 +7,7 @@ import { ConfigEnvDrawer } from './configEnvDrawer.jsx';
 import { SubtasksDrawer } from './subtasksDrawer.jsx';
 import { ExtensionsDrawer } from './extensionsDrawer.jsx';
 import { PlanReviewDrawer } from './planReviewDrawer.jsx';
+import { PromoteTodoSheet } from './promoteTodoSheet.jsx';
 
 // The chat console's modal layer, moved out of chat.jsx verbatim: the model
 // picker, the Operator launch configuration, the annotation input and the
@@ -21,6 +22,7 @@ export function ChatDialogs({
   subtasksOpen, onCloseSubtasks, liveTurns, onAppendSubtaskSummary,
   extDrawerTab, onCloseExtDrawer, onInsertSkill,
   reviewOpen, onCloseReview, sessionAgent, liveSubagents, workspaceFiles, onInsertPath, onConfirmPlanClear,
+  promoteTodoOpen, onClosePromoteTodo, modeKind, draftText,
   questionSessionId, questionActive,
 }) {
   return (
@@ -101,6 +103,17 @@ export function ChatDialogs({
         onClose={onCloseReview}
         onInsertPath={onInsertPath}
         onConfirmPlanClear={onConfirmPlanClear}
+      />
+
+      <PromoteTodoSheet
+        open={Boolean(promoteTodoOpen)}
+        nodeId={nodeId}
+        modeKind={modeKind}
+        sessionAgent={sessionAgent}
+        draftText={draftText}
+        turns={liveTurns}
+        onClose={onClosePromoteTodo}
+        onNotice={notice}
       />
 
       <QuestionModal sessionId={questionSessionId} active={questionActive} />

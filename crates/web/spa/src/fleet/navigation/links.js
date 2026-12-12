@@ -1,4 +1,5 @@
 import { projectLink } from '../../project/navigation/links.js';
+import { parseChatDeepLink } from '../../chat/chatDeepLink.js';
 
 export function executionHref(id, kind) {
   const query = new URLSearchParams({ execution: id });
@@ -19,7 +20,9 @@ export function executionLink(search, hash = '') {
 export function linkedPage(search, hash = '') {
   if (executionLink(search, hash)) return 'topics';
   if (projectLink(search, hash)) return 'project';
-  return new URLSearchParams(search).has('brain_run') ? 'brain' : null;
+  if (new URLSearchParams(search).has('brain_run')) return 'brain';
+  if (parseChatDeepLink(search, hash)) return 'chat';
+  return null;
 }
 
 export function withoutExecutionLink(href) {

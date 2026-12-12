@@ -18,7 +18,7 @@ import { err, ok, warn } from '../notice.js';
 export function useSessionCommands({
   dialogSel, nodeSel, modeKind, busy, liveSubagents,
   selectionRef, aliveRef, dialogs,
-  notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab, setReviewOpen,
+  notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab, setReviewOpen, setPromoteTodoOpen,
   setDialogSel, setDialogs, setBusy, setConnecting, resetTranscript, loadDialogs,
   openDialog, openSessionStream, execText, onInterrupted,
 }) {
@@ -133,6 +133,10 @@ export function useSessionCommands({
     }
     if (kind === 'review') {
       setReviewOpen?.(true);
+      return;
+    }
+    if (kind === 'promote_todo') {
+      setPromoteTodoOpen?.(true);
       return;
     }
     if (kind === 'fork') {

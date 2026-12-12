@@ -36,6 +36,7 @@ export function MobileComposerActions({
   menuEntries = [],
   onToggleActPlan,
   onOpenModel,
+  onOpenPromoteTodo,
   onQueue,
   onPickCommand,
   onInsertDirect,
@@ -148,6 +149,11 @@ export function MobileComposerActions({
         <Button size="small" className="oc-mobile-quick-chip" aria-label="排队发送" disabled={!nodeReady || !canQueue} onClick={onQueue}>
           排队
         </Button>
+        {onOpenPromoteTodo ? (
+          <Button size="small" className="oc-mobile-quick-chip" aria-label="沉淀为项目 TODO" onClick={onOpenPromoteTodo}>
+            转 TODO
+          </Button>
+        ) : null}
       </div>
 
       <ResponsiveSheet

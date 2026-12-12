@@ -54,6 +54,7 @@ import { theme } from './theme.js';
 import { bootUrlCredential } from './boot.js';
 import { DraftGuardProvider, useDraftGuard } from './ontology/navigation/DraftGuard';
 import { linkedPage, withoutExecutionLink } from './fleet/navigation/links.js';
+import { parseChatDeepLink, stripChatDeepLink } from './chat/chatDeepLink.js';
 import { useLinkedLocation } from './fleet/navigation/location.js';
 import { projectLocation } from './project/navigation/links.js';
 import { replaceLocation } from './fleet/navigation/history.js';
@@ -170,9 +171,10 @@ export function FleetShell() {
   // the store-only semantics they already had.
   const goPage = (key) => {
     if (key !== shownPage) draftGuard.run(() => {
-      if (linkedLocation.execution || linkedLocation.project) {
+      if (linkedLocation.execution || linkedLocation.project || parseChatDeepLink(window.location.search, window.location.hash)) {
         const cleared = new URL(withoutExecutionLink(window.location.href), window.location.href);
-        replaceLocation(projectLocation(cleared.href));
+        const withoutProj = new URL(projectLocation(cleared.href), window.location.href);
+        replaceLocation(stripChatDeepLink(withoutProj.href));
       }
       setStoredPage(key);
       setState({ page: key });

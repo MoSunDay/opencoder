@@ -43,6 +43,7 @@ export const COMMAND_CATALOG = [
   { cmd: '/skill', desc: '查看节点 Skill 目录、插入引用或切换默认注入', kind: 'skillmenu' },
   { cmd: '/mcp', desc: '查看与启停节点 MCP Server 配置', kind: 'mcp' },
   { cmd: '/review', desc: '审阅当前 Plan 计划、修改摘要与工作区文件', kind: 'review' },
+  { cmd: '/todo', desc: '将当前需求草稿沉淀为项目 TODO 并复制深链', kind: 'promote_todo' },
 ];
 
 /// Bare slash commands intercepted locally in the composer (no session POST).
@@ -54,6 +55,7 @@ export const LOCAL_DRAWER_COMMANDS = Object.freeze({
   '/skill': 'skillmenu',
   '/mcp': 'mcp',
   '/review': 'review',
+  '/todo': 'promote_todo',
 });
 
 /// GET /api/skills items → `$` entries. Disabled skills still list (the TUI

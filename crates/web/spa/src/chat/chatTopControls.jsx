@@ -28,6 +28,7 @@ export function ChatTopControls({
   onOpenSubtasks,
   subtaskCount,
   onOpenReview,
+  onOpenPromoteTodo,
   sessionId,
   busy,
   connecting,
@@ -59,6 +60,7 @@ export function ChatTopControls({
         onOpenSubtasks={wrap(onOpenSubtasks)}
         subtaskCount={subtaskCount}
         onOpenReview={wrap(onOpenReview)}
+        onOpenPromoteTodo={wrap(onOpenPromoteTodo)}
         sessionId={sessionId}
         busy={busy}
         onOpenLaunch={wrap(onOpenLaunch)}

@@ -217,4 +217,13 @@ describe('App shell navigation and layout', () => {
     fireEvent.click(sider.getByRole('menuitem', { name: /Tag$/ }));
     expect(getState().page).toBe('projectTags');
   });
+
+  it('routes ?page=chat&node=n2&mode=operator&new=1 deep link straight to Agent chat without clobbering project/execution links', async () => {
+    window.history.replaceState({}, '', '/?page=chat&node=n2&mode=operator&new=1');
+    setCredentials('smoke-token', '');
+    await mountApp();
+    await screen.findByText('smoke · 管理员');
+    expect(getState().page).toBe('chat');
+    window.history.replaceState({}, '', '/');
+  });
 });

@@ -78,7 +78,7 @@ export function describeNodeUnavailable(nodes = [], nodeSel = null, kind = null,
 }
 
 /// 管理当前选中的执行节点：显式切换时落盘，初始为空且节点列表到达时按记忆/唯一在线规则自动绑定。
-export function useChatNodeSelection(nodes, modeKind) {
+export function useChatNodeSelection(nodes, modeKind, preferredNodeId = null) {
   const [nodeSel, setNodeSel] = useState(null);
   const handleNodeChange = useCallback((nextId) => {
     const clean = nextId || null;
@@ -87,8 +87,13 @@ export function useChatNodeSelection(nodes, modeKind) {
   }, []);
   useEffect(() => {
     if (nodeSel || !nodes.length) return;
+    if (preferredNodeId && canUseNode(nodes, preferredNodeId, modeKind)) {
+      setNodeSel(preferredNodeId);
+      writeStoredNodeId(preferredNodeId);
+      return;
+    }
     const autoNode = resolveDefaultNodeId(nodes, modeKind, readStoredNodeId());
     if (autoNode) setNodeSel(autoNode);
-  }, [nodes, nodeSel, modeKind]);
+  }, [nodes, nodeSel, modeKind, preferredNodeId]);
   return { nodeSel, handleNodeChange };
 }

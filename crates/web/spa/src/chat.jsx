@@ -26,7 +26,7 @@ import { useCanEdit } from './ui/permissions.jsx';
 import { COARSE_POINTER_QUERY, NARROW_SCREEN_QUERY, useMediaQuery } from './ui/useMediaQuery.js';
 import { useTranscriptKeyboardLink, useVisualViewport } from './ui/useVisualViewport.js';
 import { Alert, Button, Spin } from 'antd';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocalStorage } from 'usehooks-ts';
 import { apiGet, apiPost } from './api.js';
 import { canUseNode, newId } from './fleet/model.js';
@@ -54,6 +54,7 @@ import { imageFingerprint } from './ui/imageSrc.js';
 import { LOCAL_DRAWER_COMMANDS, commandsForInput } from './commandMenu.js';
 import { insertSkillToken } from './chat/extensionsModel.js';
 import { insertFilePathToken } from './chat/planReviewModel.js';
+import { parseChatDeepLink } from './chat/chatDeepLink.js';
 import { mergeBuiltinPrimaryAgentCards } from './agents/builtins.js';
 import { parseEnvs } from './harness/fields.jsx';
 import { err, info, ok, warn } from './notice.js';
@@ -89,6 +90,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const [subtasksOpen, setSubtasksOpen] = useState(false);
   const [extDrawerTab, setExtDrawerTab] = useState(null);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [promoteTodoOpen, setPromoteTodoOpen] = useState(false);
   const [annoText, setAnnoText] = useState('');
   const [drawerOpenSignal, setDrawerOpenSignal] = useState(0);
 
@@ -109,8 +111,16 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
 
   // 创建链路执行类型：Agent 模式用 agent（节点 kinds 过滤 + newId('agent') +
   // body.kind），其余一律收敛为 Operator 现状（含陌生持久化值）。
-  const modeKind = launchKind || (onCreated ? 'agent' : (mode === 'agent' ? 'agent' : 'operator'));
-  const { nodeSel, handleNodeChange } = useChatNodeSelection(nodes, modeKind);
+  const initialDeepLink = useMemo(() => (
+    typeof window !== 'undefined' ? parseChatDeepLink(window.location.search, window.location.hash) : null
+  ), []);
+  useEffect(() => {
+    if (initialDeepLink?.mode && !launchKind && !onCreated && mode !== initialDeepLink.mode) {
+      setMode(initialDeepLink.mode);
+    }
+  }, [initialDeepLink, launchKind, onCreated]);
+  const modeKind = launchKind || (onCreated ? 'agent' : ((initialDeepLink?.mode || mode) === 'agent' ? 'agent' : 'operator'));
+  const { nodeSel, handleNodeChange } = useChatNodeSelection(nodes, modeKind, initialDeepLink?.node || null);
   const { clearCurrentDraft } = useDraftPersistence({ nodeSel, modeKind, dialogSel, input, setInput, initialPrompt });
   const hasNode = !!nodeSel;
   const { skills, agents, workspaceFiles } = useChatCatalogs(nodeSel, onNotice);
@@ -585,7 +595,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   } = useSessionCommands({
     dialogSel, nodeSel, modeKind, busy, liveSubagents,
     selectionRef, aliveRef, dialogs, notice,
-    setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab, setReviewOpen, setDialogSel, setDialogs,
+    setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab, setReviewOpen, setPromoteTodoOpen, setDialogSel, setDialogs,
     setBusy, setConnecting, resetTranscript, loadDialogs, openDialog: (...a) => openDialog(...a), openSessionStream,
     execText: (...args) => send(...args),
     onInterrupted: (sid) => { markInterrupted(sid); setQueueVersion((v) => v + 1); },
@@ -611,7 +621,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     busy, connecting, elapsedMs, pendingModelPicks, sessionId: dialogSel,
     subtaskCount: subtaskCountsOf(stream.turns).total,
     onOpenModel: () => setModelOpen(true), onOpenSubtasks: () => setSubtasksOpen(true),
-    onOpenReview: () => setReviewOpen(true), onOpenLaunch: () => setLaunchOpen(true),
+    onOpenReview: () => setReviewOpen(true), onOpenPromoteTodo: () => setPromoteTodoOpen(true), onOpenLaunch: () => setLaunchOpen(true),
     onSuggestCompact: () => execCommand('/compact'),
   };
   const renderTopControls = (closeSheet) => <ChatTopControls {...topControlProps} closeSheet={closeSheet} />;
@@ -715,6 +725,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           workspaceFiles={workspaceFiles}
           onToggleActPlan={() => switchAgent(sessionAgent === 'plan' ? 'act' : 'plan')}
           onOpenModel={() => setModelOpen(true)}
+          onOpenPromoteTodo={() => setPromoteTodoOpen(true)}
           composerBoxRef={composerBoxRef}
           input={input}
           onInputChange={setInput}
@@ -766,6 +777,10 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         workspaceFiles={workspaceFiles}
         onInsertPath={(p) => { setInput((prev) => insertFilePathToken(prev, p)); setReviewOpen(false); composerBoxRef.current?.querySelector('textarea')?.focus(); }}
         onConfirmPlanClear={() => execCommand({ kind: 'text', cmd: '/act_clear_context' })}
+        promoteTodoOpen={promoteTodoOpen}
+        onClosePromoteTodo={() => setPromoteTodoOpen(false)}
+        modeKind={modeKind}
+        draftText={input}
         questionSessionId={canEdit && hasNode ? dialogSel : null}
         questionActive={busy}
       />

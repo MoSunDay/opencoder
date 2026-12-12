@@ -25,6 +25,7 @@ const APP_JS: &[u8] = include_bytes!("../spa/dist/static/app.js");
 const APP_CSS: &[u8] = include_bytes!("../spa/dist/static/app.css");
 const DOWNLOAD_SW: &[u8] = include_bytes!("../spa/dist/static/download-sw.js");
 const FAVICON_PNG: &[u8] = include_bytes!("../spa/dist/static/favicon.png");
+const MANIFEST_WEBMANIFEST: &[u8] = include_bytes!("../spa/dist/static/manifest.webmanifest");
 
 /// SPA shell: the compile-time-embedded `spa/dist/index.html`.
 pub async fn index(State(_state): State<Arc<AppState>>) -> Html<&'static str> {
@@ -47,6 +48,7 @@ pub async fn static_asset(Path(name): Path<String>) -> Response {
         )
             .into_response(),
         "favicon.png" => asset_response(FAVICON_PNG, "image/png"),
+        "manifest.webmanifest" => asset_response(MANIFEST_WEBMANIFEST, "application/manifest+json"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -113,6 +115,18 @@ mod tests {
 
         let ico = static_asset(Path("favicon.png".to_string())).await;
         assert_eq!(ico.status(), StatusCode::OK);
+
+        let manifest = static_asset(Path("manifest.webmanifest".to_string())).await;
+        assert_eq!(manifest.status(), StatusCode::OK);
+        assert_eq!(
+            manifest.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/manifest+json"
+        );
+        let manifest_body = axum::body::to_bytes(manifest.into_body(), 1 << 16)
+            .await
+            .unwrap();
+        let manifest_text = std::str::from_utf8(&manifest_body).unwrap();
+        assert!(manifest_text.contains("\"display\": \"standalone\""));
         assert_eq!(
             ico.headers()
                 .get(header::CONTENT_TYPE)

@@ -30,6 +30,7 @@ export function ChatComposerArea({
   workspaceFiles,
   onToggleActPlan,
   onOpenModel,
+  onOpenPromoteTodo,
   composerBoxRef,
   input,
   onInputChange,
@@ -80,6 +81,7 @@ export function ChatComposerArea({
           menuEntries={menuEntries}
           onToggleActPlan={onToggleActPlan}
           onOpenModel={onOpenModel}
+          onOpenPromoteTodo={onOpenPromoteTodo}
           onQueue={() => onQueue(input)}
           onPickCommand={onPickCommand}
           onInsertDirect={onInsertDirect}

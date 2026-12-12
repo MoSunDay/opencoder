@@ -101,12 +101,26 @@ async fn run_unscoped(worker: &Worker, command: ExecutionCommand) -> Result<RpcR
             super::command::command(worker, &execution, control).await
         }
         "config" => super::native(worker, "GET", "/api/config", Value::Null).await,
+        "config_envs" => super::native(worker, "GET", "/api/config/envs", Value::Null).await,
         "configure" => {
             let _gate = worker.inner.admission.clone().lock_owned().await;
             if let Some(error) = worker.admission_error() {
                 return Ok(RpcReply::error(503, error));
             }
             super::native(worker, "PATCH", "/api/config", command.input).await
+        }
+        "configure_scoped" => {
+            let _gate = worker.inner.admission.clone().lock_owned().await;
+            if let Some(error) = worker.admission_error() {
+                return Ok(RpcReply::error(503, error));
+            }
+            let scope = command.input.get("scope").and_then(Value::as_str);
+            let patch = command.input.get("patch").cloned().unwrap_or(Value::Null);
+            let path = match scope {
+                Some(s) if !s.is_empty() => format!("/api/config?scope={s}"),
+                _ => "/api/config".to_string(),
+            };
+            super::native(worker, "PATCH", &path, patch).await
         }
         "models" => super::native(worker, "GET", "/api/models", Value::Null).await,
         "skills" => super::native(worker, "GET", "/api/skills", Value::Null).await,

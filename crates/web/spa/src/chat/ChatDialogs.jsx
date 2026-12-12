@@ -2,6 +2,7 @@ import { Button, Input, Modal, Select, Space } from 'antd';
 import { EditButton } from '../ui/permissions.jsx';
 import { ModelModal } from '../modelModal.jsx';
 import { QuestionModal } from '../questionModal.jsx';
+import { ConfigEnvDrawer } from './configEnvDrawer.jsx';
 
 // The chat console's modal layer, moved out of chat.jsx verbatim: the model
 // picker, the Operator launch configuration, the annotation input and the
@@ -12,6 +13,7 @@ export function ChatDialogs({
   launchOpen, onCloseLaunch, onOkLaunch,
   operatorHarness, setOperatorHarness, operatorEnvs, setOperatorEnvs,
   annoOpen, onCloseAnno, annoText, setAnnoText, onSaveAnnotation,
+  configDrawerTab, onCloseConfigDrawer, configBusy,
   questionSessionId, questionActive,
 }) {
   return (
@@ -42,6 +44,15 @@ export function ChatDialogs({
           <Button onClick={() => setAnnoText('')}>清除</Button>
         </Space>
       </Modal>
+
+      <ConfigEnvDrawer
+        open={Boolean(configDrawerTab)}
+        initialTab={configDrawerTab || 'config'}
+        nodeId={nodeId}
+        busy={Boolean(configBusy)}
+        onClose={onCloseConfigDrawer}
+        onNotice={notice}
+      />
 
       <QuestionModal sessionId={questionSessionId} active={questionActive} />
     </>

@@ -32,6 +32,9 @@ export const CLEAR_MODE_FLASH = '⚠ 清空上下文仅 plan 模式空闲时可�
 /// compaction boundary and a concurrent POST would restart the transcript.
 export const COMPACT_BUSY_FLASH = '[compact] busy — retry when idle';
 
+/// TUI config_menu_busy_flash parity: /env switch is refused while a turn runs.
+export const ENV_BUSY_FLASH = '⚠ 任务运行中不可切换配置 Env，请在任务结束后重试';
+
 /// Trimmed tail after `consumed` — `null` when nothing follows (a BARE
 /// command). Mirrors control_cmd.rs: the tail may only be empty or
 /// whitespace-led.
@@ -159,6 +162,11 @@ export function switchGate({ busy, liveSubagents }) {
 
 /// /compact admission: a drain in flight refuses (no POST, no stream reset).
 export function compactGate(busy) {
+  return busy ? 'skip' : 'run';
+}
+
+/// /env switch admission: a drain in flight refuses (TUI config_menu_busy_flash parity).
+export function envSwitchGate(busy) {
   return busy ? 'skip' : 'run';
 }
 

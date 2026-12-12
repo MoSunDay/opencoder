@@ -12,13 +12,13 @@
 import { apiDel, apiGet, apiPost } from '../api.js';
 import { Modal } from 'antd';
 import { replaceToken, stripLastToken } from '../commandMenu.js';
-import { COMPACT_BUSY_FLASH, MODE_BUSY_FLASH, compactGate, switchGate } from './sessionGates.js';
+import { COMPACT_BUSY_FLASH, ENV_BUSY_FLASH, MODE_BUSY_FLASH, compactGate, envSwitchGate, switchGate } from './sessionGates.js';
 import { err, ok, warn } from '../notice.js';
 
 export function useSessionCommands({
   dialogSel, nodeSel, modeKind, busy, liveSubagents,
   selectionRef, aliveRef, dialogs,
-  notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen,
+  notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab,
   setDialogSel, setDialogs, setBusy, setConnecting, resetTranscript, loadDialogs,
   openDialog, openSessionStream, execText, onInterrupted,
 }) {
@@ -101,6 +101,18 @@ export function useSessionCommands({
     }
     if (kind === 'annotation') {
       setAnnoOpen(true);
+      return;
+    }
+    if (kind === 'config') {
+      setConfigDrawerTab?.('config');
+      return;
+    }
+    if (kind === 'env') {
+      if (envSwitchGate(busy) === 'skip') {
+        notice?.(warn(ENV_BUSY_FLASH));
+        return;
+      }
+      setConfigDrawerTab?.('env');
       return;
     }
     if (kind === 'fork') {
@@ -227,6 +239,10 @@ export function useSessionCommands({
     }
     if (entry.kind === 'agentpick' && dialogSel && switchGate({ busy, liveSubagents }) === 'skip') {
       notice?.(warn(MODE_BUSY_FLASH));
+      return;
+    }
+    if (entry.kind === 'env' && envSwitchGate(busy) === 'skip') {
+      notice?.(warn(ENV_BUSY_FLASH));
       return;
     }
     setInput((t) => stripLastToken(t));

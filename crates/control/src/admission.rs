@@ -217,7 +217,7 @@ pub fn command_requires_admission(command: &ExecutionCommand) -> bool {
 }
 
 pub fn maintenance_requires_admission(command: &ExecutionCommand) -> bool {
-    matches!(command.action.as_str(), "ask" | "configure")
+    matches!(command.action.as_str(), "ask" | "configure" | "configure_scoped")
 }
 
 fn session_http_requires_admission(method: &str, tail: &str) -> bool {

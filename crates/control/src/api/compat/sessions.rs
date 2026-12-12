@@ -61,6 +61,76 @@ pub async fn skills(
 ) -> Response {
     metadata(state, query, "skills").await
 }
+
+#[derive(Deserialize)]
+pub struct ConfigPatchQuery {
+    node_id: Option<String>,
+    scope: Option<String>,
+}
+
+pub async fn config(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<NodeQuery>,
+) -> Response {
+    metadata(state, query, "config").await
+}
+
+pub async fn config_envs(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<NodeQuery>,
+) -> Response {
+    metadata(state, query, "config_envs").await
+}
+
+/// PATCH /api/config?node_id=<id>&scope=repo|global|env — relay a scoped
+/// config patch to the selected execution node. Validates `scope` before
+/// touching the fleet hub so typos fail fast with 400.
+pub async fn patch_config(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<ConfigPatchQuery>,
+    Json(patch): Json<Value>,
+) -> Response {
+    if let Some(other) = query
+        .scope
+        .as_deref()
+        .filter(|scope| !matches!(*scope, "repo" | "global" | "env"))
+    {
+        return super::super::error_400(format!(
+            "invalid scope `{other}`: expected repo, global or env"
+        ));
+    }
+    let nodes = state.hub.views().await;
+    let node = query.node_id.or_else(|| {
+        select_node(
+            &nodes,
+            ExecutionKind::Operator,
+            None,
+            opencoder_core::message::now_ms(),
+            None,
+        )
+        .map(|n| n.registration.id.clone())
+    });
+    let Some(node) = node else {
+        return response(RpcReply::error(
+            503,
+            "no online node for configuration update",
+        ));
+    };
+    response(
+        state
+            .hub
+            .call(
+                &node,
+                NodeOperation::Maintenance {
+                    command: ExecutionCommand {
+                        action: "configure_scoped".into(),
+                        input: json!({ "scope": query.scope, "patch": patch }),
+                    },
+                },
+            )
+            .await,
+    )
+}
 pub async fn task(
     State(state): State<Arc<AppState>>,
     Path(node): Path<String>,

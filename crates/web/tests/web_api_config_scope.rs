@@ -18,6 +18,7 @@ fn app(state: Arc<opencoder_web::AppState>) -> Router {
     Router::new()
         .route("/api/config", get(opencoder_web::api_ops::get_config))
         .route("/api/config", patch(opencoder_web::api_ops::patch_config))
+        .route("/api/config/envs", get(opencoder_web::api_ops::get_config_envs))
         .with_state(state)
 }
 
@@ -273,4 +274,51 @@ async fn patch_config_invalid_scope_returns_400() {
     assert!(err.contains("bogus"), "{body}");
     assert_no_project_files(&fx, "an invalid scope must not write the repo");
     assert!(!fx.global_config().exists());
+}
+
+#[tokio::test]
+async fn get_config_envs_reports_available_envs_and_repo_selection() {
+    let fx = fixture().await;
+    let app = app(fx.state.clone());
+    opencoder_core::create_config_env("dev").unwrap();
+    opencoder_core::create_config_env("prod").unwrap();
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/config/envs")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+    let initial: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(initial["source"], serde_json::json!("none"));
+    assert!(initial["active"].is_null());
+    assert_eq!(initial["envs"].as_array().unwrap().len(), 2);
+
+    let (status, _) = patch_request(&app, "scope=repo", r#"{"project":{"env":"prod"}}"#).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let resp2 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/config/envs")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp2.status(), StatusCode::OK);
+    let bytes2 = axum::body::to_bytes(resp2.into_body(), 1 << 20).await.unwrap();
+    let switched: serde_json::Value = serde_json::from_slice(&bytes2).unwrap();
+    assert_eq!(switched["source"], serde_json::json!("repo"));
+    assert_eq!(switched["active"], serde_json::json!("prod"));
+    assert_eq!(switched["repo_env"], serde_json::json!("prod"));
 }

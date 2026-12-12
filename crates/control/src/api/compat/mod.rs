@@ -12,6 +12,11 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/models", get(sessions::models))
         .route("/api/skills", get(sessions::skills))
+        .route(
+            "/api/config",
+            get(sessions::config).patch(sessions::patch_config),
+        )
+        .route("/api/config/envs", get(sessions::config_envs))
         .route("/api/nodes/:id/tasks", post(sessions::task))
         .route(
             "/api/nodes/:id/dialogs",

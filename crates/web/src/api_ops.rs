@@ -176,6 +176,44 @@ pub(crate) fn apply_prompt_model(config: &mut Config, model: Option<String>) -> 
     None
 }
 
+/// GET /api/config/envs — list local named configuration Envs and the active
+/// Env selection for this workdir (names and origin only; no filesystem paths
+/// or secret values leave the process).
+pub async fn get_config_envs(State(state): State<Arc<AppState>>) -> Response {
+    let envs = match opencoder_core::list_config_envs() {
+        Ok(list) => list,
+        Err(e) => return error_500(format!("list config envs: {e:#}")),
+    };
+    let status = match opencoder_core::config_env_status_for(&state.workdir) {
+        Ok(status) => status,
+        Err(e) => return error_500(format!("config env status: {e:#}")),
+    };
+    let source = match status.source {
+        opencoder_core::ConfigEnvSource::Repo => "repo",
+        opencoder_core::ConfigEnvSource::Global => "global",
+        opencoder_core::ConfigEnvSource::None => "none",
+    };
+    let items: Vec<serde_json::Value> = envs
+        .into_iter()
+        .map(|item| {
+            json!({
+                "name": item.name,
+                "active": status.active.as_deref() == Some(item.name.as_str()),
+                "global_active": item.active,
+            })
+        })
+        .collect();
+    Json(json!({
+        "envs": items,
+        "active": status.active,
+        "source": source,
+        "repo_env": status.repo_env,
+        "global_env": status.global_env,
+        "stale_marker": status.stale_marker,
+    }))
+    .into_response()
+}
+
 /// GET /api/config — return the current on-disk config as JSON.
 pub async fn get_config(State(state): State<Arc<AppState>>) -> Response {
     match Config::load_with_home(&state.workdir, state.config_home.as_deref()) {

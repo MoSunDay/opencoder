@@ -80,6 +80,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const [operatorHarness, setOperatorHarness] = useState('opencoder');
   const [operatorEnvs, setOperatorEnvs] = useState('');
   const [annoOpen, setAnnoOpen] = useState(false);
+  const [configDrawerTab, setConfigDrawerTab] = useState(null);
   const [annoText, setAnnoText] = useState('');
   const [drawerOpenSignal, setDrawerOpenSignal] = useState(0);
 
@@ -416,6 +417,12 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       onNotice?.(warn(nodeSel ? '所选节点当前不可执行，请选择可用节点' : '请先选择执行节点'));
       return;
     }
+    if (images.length === 0 && /^\/(config|envs?)$/i.test(prompt)) {
+      const cmd = prompt.toLowerCase();
+      setInput('');
+      execCommand({ kind: cmd === '/config' ? 'config' : 'env', cmd });
+      return;
+    }
     // Agent 模式的执行目标必须落在一张配置的注册卡上：内置角色不是该泳道
     // 的可选目标，配置为空时给出去配置的指引，而不是静默回落到内置 act。
     if (modeKind === 'agent' && !registeredAgents.some((agent) => agent.name === sessionAgent)) {
@@ -575,7 +582,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   } = useSessionCommands({
     dialogSel, nodeSel, modeKind, busy, liveSubagents,
     selectionRef, aliveRef, dialogs, notice,
-    setInput, setSessionAgent, setModelOpen, setAnnoOpen, setDialogSel, setDialogs,
+    setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setDialogSel, setDialogs,
     setBusy, setConnecting, resetTranscript, loadDialogs, openDialog: (...a) => openDialog(...a), openSessionStream,
     execText: (...args) => send(...args),
     onInterrupted: (sid) => { markInterrupted(sid); setQueueVersion((v) => v + 1); },
@@ -765,6 +772,9 @@ ${text}` : text));
         annoText={annoText}
         setAnnoText={setAnnoText}
         onSaveAnnotation={setAnnotation}
+        configDrawerTab={configDrawerTab}
+        onCloseConfigDrawer={() => setConfigDrawerTab(null)}
+        configBusy={busy}
         questionSessionId={canEdit && hasNode ? dialogSel : null}
         questionActive={busy}
       />

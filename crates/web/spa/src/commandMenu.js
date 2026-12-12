@@ -40,7 +40,19 @@ export const COMMAND_CATALOG = [
   { cmd: '/env', desc: '切换命名配置环境（Env）', kind: 'env' },
   { cmd: '/envs', desc: '切换命名配置环境（/env 别名）', kind: 'env' },
   { cmd: '/subtasks', desc: '查看与管理当前会话的子任务（Steering / 取消 / 摘要）', kind: 'subtasks' },
+  { cmd: '/skill', desc: '查看节点 Skill 目录、插入引用或切换默认注入', kind: 'skillmenu' },
+  { cmd: '/mcp', desc: '查看与启停节点 MCP Server 配置', kind: 'mcp' },
 ];
+
+/// Bare slash commands intercepted locally in the composer (no session POST).
+export const LOCAL_DRAWER_COMMANDS = Object.freeze({
+  '/config': 'config',
+  '/env': 'env',
+  '/envs': 'env',
+  '/subtasks': 'subtasks',
+  '/skill': 'skillmenu',
+  '/mcp': 'mcp',
+});
 
 /// GET /api/skills items → `$` entries. Disabled skills still list (the TUI
 /// completes them too; the runner rejects at admission with its own error).

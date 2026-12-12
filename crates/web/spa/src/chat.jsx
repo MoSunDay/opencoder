@@ -52,7 +52,8 @@ import { attachmentDataUrls, describeSendError } from './chat/attachments.js';
 import { useChatAttachments } from './chat/useChatAttachments.js';
 import { imageFingerprint } from './ui/imageSrc.js';
 import { QueuePanel } from './queuePanel.jsx';
-import { commandsForInput } from './commandMenu.js';
+import { LOCAL_DRAWER_COMMANDS, commandsForInput } from './commandMenu.js';
+import { insertSkillToken } from './chat/extensionsModel.js';
 import { mergeBuiltinPrimaryAgentCards } from './agents/builtins.js';
 import { parseEnvs } from './harness/fields.jsx';
 import { err, info, ok, warn } from './notice.js';
@@ -81,6 +82,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const [annoOpen, setAnnoOpen] = useState(false);
   const [configDrawerTab, setConfigDrawerTab] = useState(null);
   const [subtasksOpen, setSubtasksOpen] = useState(false);
+  const [extDrawerTab, setExtDrawerTab] = useState(null);
   const [annoText, setAnnoText] = useState('');
   const [drawerOpenSignal, setDrawerOpenSignal] = useState(0);
 
@@ -399,11 +401,10 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       onNotice?.(warn(nodeSel ? '所选节点当前不可执行，请选择可用节点' : '请先选择执行节点'));
       return;
     }
-    if (images.length === 0 && /^\/(config|envs?|subtasks)$/i.test(prompt)) {
-      const cmd = prompt.toLowerCase();
+    const localKind = images.length === 0 ? LOCAL_DRAWER_COMMANDS[prompt.toLowerCase()] : null;
+    if (localKind) {
       setInput('');
-      const kind = cmd === '/config' ? 'config' : (cmd === '/subtasks' ? 'subtasks' : 'env');
-      execCommand({ kind, cmd });
+      execCommand({ kind: localKind, cmd: prompt.toLowerCase() });
       return;
     }
     // Agent 模式的执行目标必须落在一张配置的注册卡上：内置角色不是该泳道
@@ -570,7 +571,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   } = useSessionCommands({
     dialogSel, nodeSel, modeKind, busy, liveSubagents,
     selectionRef, aliveRef, dialogs, notice,
-    setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setDialogSel, setDialogs,
+    setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab, setDialogSel, setDialogs,
     setBusy, setConnecting, resetTranscript, loadDialogs, openDialog: (...a) => openDialog(...a), openSessionStream,
     execText: (...args) => send(...args),
     onInterrupted: (sid) => { markInterrupted(sid); setQueueVersion((v) => v + 1); },
@@ -650,8 +651,6 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
             canEdit={canEdit}
             hasSession={Boolean(dialogSel)}
             onOpenModel={() => setModelOpen(true)}
-          onOpenSubtasks={() => setSubtasksOpen(true)}
-          subtaskCount={subtaskCountsOf(stream.turns).total}
             onSuggestCompact={() => execCommand('/compact')}
           />
         ) : null}
@@ -767,6 +766,13 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         onCloseSubtasks={() => setSubtasksOpen(false)}
         liveTurns={stream.turns}
         onAppendSubtaskSummary={(text) => { appendDraft(text); setSubtasksOpen(false); }}
+        extDrawerTab={extDrawerTab}
+        onCloseExtDrawer={() => setExtDrawerTab(null)}
+        onInsertSkill={(name) => {
+          setInput((prev) => insertSkillToken(prev, name));
+          setExtDrawerTab(null);
+          composerBoxRef.current?.querySelector('textarea')?.focus();
+        }}
         questionSessionId={canEdit && hasNode ? dialogSel : null}
         questionActive={busy}
       />

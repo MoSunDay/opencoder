@@ -18,7 +18,7 @@ import { err, ok, warn } from '../notice.js';
 export function useSessionCommands({
   dialogSel, nodeSel, modeKind, busy, liveSubagents,
   selectionRef, aliveRef, dialogs,
-  notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen,
+  notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab,
   setDialogSel, setDialogs, setBusy, setConnecting, resetTranscript, loadDialogs,
   openDialog, openSessionStream, execText, onInterrupted,
 }) {
@@ -121,6 +121,14 @@ export function useSessionCommands({
         return;
       }
       setSubtasksOpen?.(true);
+      return;
+    }
+    if (kind === 'skillmenu') {
+      setExtDrawerTab?.('skill');
+      return;
+    }
+    if (kind === 'mcp') {
+      setExtDrawerTab?.('mcp');
       return;
     }
     if (kind === 'fork') {

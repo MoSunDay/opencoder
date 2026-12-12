@@ -3,7 +3,8 @@
 // renders from.
 import { describe, expect, it } from 'vitest';
 import {
-  COMMAND_CATALOG, MENU_CAP, agentsToCommands, commandsForInput, filterCommands,
+  COMMAND_CATALOG,
+  LOCAL_DRAWER_COMMANDS, MENU_CAP, agentsToCommands, commandsForInput, filterCommands,
   lastCommandToken, replaceToken, skillsToCommands, stripLastToken,
 } from './commandMenu.js';
 
@@ -40,7 +41,7 @@ describe('catalog shape (TUI parity contract)', () => {
   it('carries the fixed slash entries with their kinds', () => {
     expect(COMMAND_CATALOG.map((e) => e.cmd)).toEqual([
       '/act', '/plan', '/agent', '/act_clear_context', '/clear_context', '/compact',
-      '/model', '/annotation', '/fork', '/config', '/env', '/envs', '/subtasks',
+      '/model', '/annotation', '/fork', '/config', '/env', '/envs', '/subtasks', '/skill', '/mcp',
     ]);
     const byCmd = Object.fromEntries(COMMAND_CATALOG.map((e) => [e.cmd, e]));
     expect(byCmd['/act'].kind).toBe('agent');
@@ -211,5 +212,15 @@ describe('replaceToken / stripLastToken', () => {
     expect(stripLastToken('/mo')).toBe('');
     expect(stripLastToken('plain')).toBe('plain');
     expect(stripLastToken(undefined)).toBe('');
+  });
+});
+
+describe('/skill and /mcp commands', () => {
+  it('exposes /skill and /mcp in catalog and local drawer interception map', () => {
+    expect(commandsForInput('/sk', SKILLS).map((e) => [e.cmd, e.kind])).toEqual([['/skill', 'skillmenu']]);
+    expect(commandsForInput('/mc', SKILLS).map((e) => [e.cmd, e.kind])).toEqual([['/mcp', 'mcp']]);
+    expect(LOCAL_DRAWER_COMMANDS['/skill']).toBe('skillmenu');
+    expect(LOCAL_DRAWER_COMMANDS['/mcp']).toBe('mcp');
+    expect(LOCAL_DRAWER_COMMANDS['/config']).toBe('config');
   });
 });

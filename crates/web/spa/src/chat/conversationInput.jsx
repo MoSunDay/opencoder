@@ -3,45 +3,33 @@ import { Sender } from '@ant-design/x';
 import { Alert } from 'antd';
 import { CloseOutlined, PaperClipOutlined } from '@ant-design/icons';
 import { EditButton, useCanEdit } from '../ui/permissions.jsx';
+import { COARSE_POINTER_QUERY, NARROW_SCREEN_QUERY, useMediaQuery } from '../ui/useMediaQuery.js';
 import { IMAGE_ACCEPT } from './attachments.js';
+import { computeMobileMaxRows } from './useDraftStorage.js';
 import { safeImageSrc } from '../ui/imageSrc.js';
 
 // Shared by the Agent page and embedded project conversations.
 //
-// Session-lane entries live here (chat.jsx owns the gate logic, this wrapper
-// only routes):
-//   - `onQueue` + the「排队」suffix button: POST delivery='queue' — safe at any
-//     time (busy: the runner takes it at the next boundary; idle: any delivery
-//     admits). `queueHotkey` additionally captures Tab (default browser focus
-//     change otherwise) into the same queue path — TUI Tab parity, only while
-//     a run is in flight and a draft exists;
-//   - `onKeyDown` passes through to the caller FIRST: it may preventDefault
-//     (Esc cancelling an armed clear-confirm, Tab queueing) and this wrapper
-//     then steps aside; every other key keeps Sender's own Enter/Shift+Enter
-//     contract (a `false` return still vetoes the send);
-//   - attachments (optional): paperclip picker, clipboard files, pasted data
-//     URI / http(s) image URLs and drag&drop. Sender disables its send button
-//     on empty text, so an image-only draft clones the send button enabled and
-//     submits `('' , 'steer')` itself.
-//
-// Touch targets: the queue button (`oc-chat-queue-btn`), the attach button
-// (`oc-chat-attach-btn`) and Sender's own send / loading button
-// (`oc-chat-send-btn`) carry stable classes so app.css
-// `@media (pointer: coarse)` can grow them to 40px without touching the
-// desktop size.
+// Desktop (fine pointer & >=768px): Enter submits, Shift+Enter inserts newline.
+// Mobile (narrow screen or coarse pointer): Enter inserts newline to avoid
+// accidental half-sentence sends on virtual keyboards; tapping the Send button
+// submits, textarea auto-grows up to ~38% of the visible viewport, and touch
+// buttons keep >=44x44 CSS px targets with duplicate-tap protection.
 const SEND_BUTTON_CLASS = 'oc-chat-send-btn';
+export const DEFAULT_DESKTOP_PLACEHOLDER = '输入提示词，Enter 发送，Shift+Enter 换行';
+export const DEFAULT_MOBILE_PLACEHOLDER = '描述你的需求…（点击右侧按钮发送）';
 
-/// Tag every action button Sender rendered (send, or the loading/stop button
-/// it swaps in) with the class; anything else in the presets flex stays as is.
-/// With attachments present the send button is also re-enabled (Sender ties it
-/// to non-empty text) — only when the composer itself is not disabled.
-function withSendClass(actionNode, { components, forceSend }) {
+function withSendClass(actionNode, { components, forceSend, disableSend }) {
   if (!isValidElement(actionNode)) return actionNode;
   const children = Children.map(actionNode.props.children, (child) => {
     if (!isValidElement(child)) return child;
-    const extra = forceSend && components && child.type === components.SendButton
-      ? { disabled: false }
-      : {};
+    const isSend = Boolean(components && child.type === components.SendButton);
+    const extra = {};
+    if (isSend && disableSend) {
+      extra.disabled = true;
+    } else if (isSend && forceSend) {
+      extra.disabled = false;
+    }
     return cloneElement(child, {
       ...extra,
       className: [SEND_BUTTON_CLASS, child.props.className].filter(Boolean).join(' '),
@@ -50,7 +38,6 @@ function withSendClass(actionNode, { components, forceSend }) {
   return cloneElement(actionNode, {}, children);
 }
 
-/// Thumbnail strip for the pending attachments + the last attach error.
 function AttachmentsBar({ attachments, onRemove, error }) {
   if (!(attachments && attachments.length) && !error) return null;
   return (
@@ -82,30 +69,53 @@ export function ConversationInput({
   onAttachText,
   onRemoveAttachment,
   attachError,
+  viewportHeight,
+  submitting = false,
+  mobilePlaceholder,
   ...props
 }) {
   const canEdit = useCanEdit();
+  const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
+  const coarse = useMediaQuery(COARSE_POINTER_QUERY);
+  const mobileInput = narrow || coarse;
+
   const fileRef = useRef(null);
+  const submitLockRef = useRef(false);
   const [dropActive, setDropActive] = useState(false);
+
   if (!canEdit) return <Alert type="info" title="只读模式：可以查看对话和执行过程。" />;
+
   const imageCount = attachments?.length || 0;
   const hasText = !!String(props.value || '').trim();
+  const locked = Boolean(submitting);
+
+  const safeSubmit = (...args) => {
+    if (props.disabled || locked || submitLockRef.current) return;
+    submitLockRef.current = true;
+    Promise.resolve(props.onSubmit?.(...args)).finally(() => {
+      submitLockRef.current = false;
+    });
+  };
+
   const handleKeyDown = (event) => {
     onKeyDown?.(event);
-    if (event.defaultPrevented) return; // handled: armed-cancel / queued via Tab
-    // Image-only Enter: Sender refuses to submit empty text, so the wrapper
+    if (event.defaultPrevented) return undefined; // handled: armed-cancel / queued via Tab
+    // Mobile: Enter inserts newline by default; never triggers send.
+    if (mobileInput && event.key === 'Enter') {
+      return undefined;
+    }
+    // Desktop image-only Enter: Sender refuses to submit empty text, so the wrapper
     // dispatches the send itself and returns false to veto Sender's own path.
     if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey
       && !event.metaKey && !event.nativeEvent.isComposing && imageCount > 0 && !hasText
-      && !props.disabled && !props.loading) {
+      && !props.disabled && !props.loading && !locked) {
       event.preventDefault();
-      props.onSubmit?.('', 'steer');
+      safeSubmit('', 'steer');
       return false;
     }
     return undefined;
   };
-  // NodeRender form: prepend the queue entry while KEEPING Sender's default
-  // suffix (send/stop button) — a plain element would REPLACE the actions.
+
   const renderSuffix = (actionNode, info) => (onQueue
     ? (
       <>
@@ -114,6 +124,7 @@ export function ConversationInput({
           title="运行中排队，空闲时等同发送"
           className="oc-chat-queue-btn"
           size="small"
+          disabled={props.disabled || locked}
           style={{ marginRight: 8 }}
           onClick={() => onQueue()}
         >
@@ -121,14 +132,17 @@ export function ConversationInput({
         </EditButton>
         {withSendClass(actionNode, {
           components: info?.components,
-          forceSend: imageCount > 0 && !props.disabled,
+          forceSend: imageCount > 0 && !props.disabled && !locked,
+          disableSend: locked,
         })}
       </>
     )
     : withSendClass(actionNode, {
       components: info?.components,
-      forceSend: imageCount > 0 && !props.disabled,
+      forceSend: imageCount > 0 && !props.disabled && !locked,
+      disableSend: locked,
     }));
+
   const renderPrefix = onAttachFiles ? (
     <>
       <input
@@ -155,6 +169,7 @@ export function ConversationInput({
       />
     </>
   ) : null;
+
   const dragProps = onAttachFiles
     ? {
       onDragOver: (event) => {
@@ -162,33 +177,54 @@ export function ConversationInput({
         event.preventDefault();
         setDropActive(true);
       },
-      onDragLeave: () => setDropActive(false),
+      onDragLeave: (event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setDropActive(false);
+      },
       onDrop: (event) => {
-        if (!event.dataTransfer?.files?.length) return;
-        event.preventDefault();
         setDropActive(false);
-        onAttachFiles(event.dataTransfer.files);
+        const files = event.dataTransfer?.files;
+        if (!files || !files.length) return;
+        event.preventDefault();
+        onAttachFiles(files);
       },
     }
     : {};
+
+  const handlePaste = onAttachText
+    ? (event) => {
+      const text = event.clipboardData?.getData?.('text/plain');
+      if (text && onAttachText(text)) event.preventDefault();
+    }
+    : undefined;
+
+  const resolvedPlaceholder = mobileInput
+    ? (mobilePlaceholder || (props.placeholder === DEFAULT_DESKTOP_PLACEHOLDER || !props.placeholder ? DEFAULT_MOBILE_PLACEHOLDER : props.placeholder))
+    : props.placeholder;
+
+  const resolvedAutoSize = props.autoSize || (
+    mobileInput
+      ? { minRows: 1, maxRows: computeMobileMaxRows(viewportHeight) }
+      : { minRows: 1, maxRows: 6 }
+  );
+
+  const rootClass = [
+    mobileInput ? 'oc-composer-mobile' : '',
+    dropActive ? 'oc-chat-drop-active' : '',
+  ].filter(Boolean).join(' ') || undefined;
+
   return (
-    <div className={dropActive ? 'oc-chat-drop-active' : undefined} {...dragProps}>
+    <div {...dragProps} className={rootClass}>
       <Sender
         {...props}
-        onKeyDown={handleKeyDown}
-        onPasteFile={onAttachFiles ? (files) => onAttachFiles(files) : undefined}
-        onPaste={(event) => {
-          const text = event.clipboardData?.getData('text/plain') || '';
-          if (text && onAttachText?.(text)) event.preventDefault();
-        }}
+        placeholder={resolvedPlaceholder}
+        submitType={mobileInput ? false : (props.submitType || 'enter')}
+        autoSize={resolvedAutoSize}
+        onSubmit={safeSubmit}
+        header={<AttachmentsBar attachments={attachments} onRemove={onRemoveAttachment} error={attachError} />}
         prefix={props.prefix !== undefined ? props.prefix : renderPrefix}
-        header={props.header !== undefined ? props.header : (
-          <AttachmentsBar
-            attachments={attachments}
-            onRemove={onRemoveAttachment}
-            error={attachError}
-          />
-        )}
+        onKeyDown={handleKeyDown}
+        onPaste={handlePaste}
+        onPasteFile={onAttachFiles ? (files) => onAttachFiles(files) : undefined}
         suffix={props.suffix !== undefined ? props.suffix : renderSuffix}
       />
     </div>

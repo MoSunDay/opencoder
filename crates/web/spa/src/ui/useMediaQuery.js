@@ -12,6 +12,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 /// 布局，JS 侧的结构切换（抽屉 vs 内联侧栏）必须与之同源，否则 768px 两侧会
 /// 出现 CSS 与 DOM 不一致的窗口。
 export const NARROW_SCREEN_QUERY = '(max-width: 767px)';
+export const COARSE_POINTER_QUERY = '(pointer: coarse)';
 
 function matchMediaList(query) {
   try {

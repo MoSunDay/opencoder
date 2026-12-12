@@ -240,7 +240,10 @@ describe('narrow-screen chat toolbar', () => {
     await waitFor(() => expect(input.disabled).toBe(false));
     expect(screen.queryByRole('dialog')).toBeNull();
     fireEvent.change(input, { target: { value: '手机直接提需求' } });
+    // Mobile Enter inserts newline and must NOT accidentally trigger submit.
     fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
+    expect(apiPost).not.toHaveBeenCalled();
+    fireEvent.click(container.querySelector('.oc-chat-send-btn'));
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/sessions', {
       id: expect.stringMatching(/^operator-/), node_id: 'n1', agent: 'act', prompt: '手机直接提需求',
     }));

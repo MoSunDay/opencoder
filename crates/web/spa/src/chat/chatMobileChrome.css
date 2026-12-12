@@ -212,3 +212,24 @@
     min-height: 44px;
   }
 }
+
+/* 04-1: Mobile Composer auto-grow viewport cap (~38% vvh) & >=44x44px touch targets */
+.oc-composer-mobile textarea.ant-sender-input {
+  max-height: calc(var(--oc-vvh, 100dvh) * 0.38);
+  overflow-y: auto !important;
+  line-height: 1.45;
+}
+.oc-composer-mobile .oc-chat-send-btn,
+.oc-composer-mobile .oc-chat-attach-btn,
+.oc-composer-mobile .oc-chat-queue-btn {
+  min-width: 44px !important;
+  min-height: 44px !important;
+}
+@media (pointer: coarse) {
+  .oc-chat-send-btn,
+  .oc-chat-attach-btn,
+  .oc-chat-queue-btn {
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+}

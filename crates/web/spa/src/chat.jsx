@@ -24,7 +24,7 @@ import {
 } from './chat/sessionGates.js';
 import { useSessionCommands } from './chat/useSessionCommands.js';
 import { useCanEdit } from './ui/permissions.jsx';
-import { NARROW_SCREEN_QUERY, useMediaQuery } from './ui/useMediaQuery.js';
+import { COARSE_POINTER_QUERY, NARROW_SCREEN_QUERY, useMediaQuery } from './ui/useMediaQuery.js';
 import { useTranscriptKeyboardLink, useVisualViewport } from './ui/useVisualViewport.js';
 import { Alert, Button, Spin } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -52,6 +52,7 @@ import { CommandMenuPopover } from './chat/CommandMenuPopover.jsx';
 import { postSessionInput } from './chat/inputAttempt.js';
 import { attachmentDataUrls, describeSendError } from './chat/attachments.js';
 import { useChatAttachments } from './chat/useChatAttachments.js';
+import { useDraftPersistence } from './chat/useDraftStorage.js';
 import { imageFingerprint } from './ui/imageSrc.js';
 import { QueuePanel } from './queuePanel.jsx';
 import { LOCAL_DRAWER_COMMANDS, commandsForInput } from './commandMenu.js';
@@ -70,6 +71,8 @@ export { CHAT_NODE_STORAGE_KEY };
 export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind }) {
   const canEdit = useCanEdit();
   const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
+  const coarse = useMediaQuery(COARSE_POINTER_QUERY);
+  const mobileInput = narrow || coarse;
   const viewport = useVisualViewport({ enabled: narrow });
   const { nodes, error: nodesError } = useNodes();
   const [mode, setMode] = useLocalStorage(CHAT_MODE_STORAGE_KEY, 'operator');
@@ -77,6 +80,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const [stream, setStream] = useState(emptyStream);
   const [busy, setBusy] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [input, setInput] = useState(initialPrompt);
   const [queueVersion, setQueueVersion] = useState(0);
   const [sessionAgent, setSessionAgent] = useState('act');
@@ -111,6 +115,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   // body.kind），其余一律收敛为 Operator 现状（含陌生持久化值）。
   const modeKind = launchKind || (onCreated ? 'agent' : (mode === 'agent' ? 'agent' : 'operator'));
   const { nodeSel, handleNodeChange } = useChatNodeSelection(nodes, modeKind);
+  const { clearCurrentDraft } = useDraftPersistence({ nodeSel, modeKind, dialogSel, input, setInput, initialPrompt });
   const hasNode = !!nodeSel;
   const { skills, agents, workspaceFiles } = useChatCatalogs(nodeSel, onNotice);
   const {
@@ -276,9 +281,11 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       // re-reads its endpoints right after a successful POST so the new row
       // shows up without waiting for its own poll.
       setInput('');
+      setSubmitting(true);
       try {
         await postSessionInput(apiPost, inputAttempt, dialogSel,
           { prompt, delivery: delivery === 'queue' ? 'queue' : 'steer', images });
+        clearCurrentDraft();
         setQueueVersion((v) => v + 1);
         attachments.clear();
       } catch (e) {
@@ -289,6 +296,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           onNotice(err(images.length ? describeSendError(e) : '发送失败: ' + ((e && e.message) || '')));
         }
         setInput(prompt);
+      } finally {
+        setSubmitting(false);
       }
       return;
     }
@@ -299,6 +308,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       return;
     }
     sendingRef.current = true;
+    setSubmitting(true);
     // keepDraft: the clear-confirm expiry fires WITHOUT merging composer
     // text (TUI app_loop_confirm.rs fires command_text of the armed rest
     // only) — whatever was typed during the window stays in the composer.
@@ -307,6 +317,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     setConnecting(true);
     try {
       await sendSession(prompt, delivery, images);
+      if (!keepDraft) clearCurrentDraft();
       attachments.clear();
     } catch (e) {
       if (!isCurrentLane()) return;
@@ -314,7 +325,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       setBusy(false);
       setInput(prompt);
       setStream((s) => ({ ...s, status: 'error', error: images.length ? describeSendError(e) : ((e && e.message) || '发送失败') }));
-    } finally { sendingRef.current = false; }
+    } finally { sendingRef.current = false; setSubmitting(false); }
   };
 
   /// Fire of the armed clear-context confirm (manual Enter / 确认 button /
@@ -384,7 +395,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       send(input, 'queue');
       return;
     }
-    if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
+    if (!mobileInput && event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
         && !event.nativeEvent.isComposing && busy && draftOrImages) {
       event.preventDefault();
       send(input, 'steer');
@@ -714,6 +725,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
                 onQueue={(draft) => send((typeof draft === 'string' && draft.trim()) || input, 'queue')}
                 queueHotkey={busy || liveSubagents > 0}
                 loading={busy}
+                submitting={submitting}
+                viewportHeight={viewport.height}
                 disabled={!nodeReady}
                 placeholder="输入提示词，Enter 发送，Shift+Enter 换行"
                 attachments={attachments.list}

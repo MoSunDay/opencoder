@@ -3,6 +3,8 @@
 // 4 MiB per image, 6 images per turn. URLs are forwarded verbatim and never
 // fetched by the browser.
 
+import { compressImageFile } from './imageCompress.js';
+
 export const MAX_IMAGES = 6;
 export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 export const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif';
@@ -50,16 +52,31 @@ export function fileToDataUrl(file) {
   });
 }
 
-/// Validate + read one file into an attachment record.
-export async function fileToAttachment(file) {
-  const error = validateImageFile(file);
+function validateImageTypeAndSizeNonEmpty(file) {
+  if (!file) return '缺少图片文件';
+  const type = String(file.type || '').toLowerCase();
+  if (!EXT_BY_TYPE[type]) return `不支持的图片类型：${type || '未知'}（支持 PNG / JPEG / WebP / GIF）`;
+  if (!(file.size > 0)) return `图片 ${file.name || ''} 是空文件`;
+  return null;
+}
+
+/// Validate + adaptively compress oversized raster files + read into an attachment record.
+export async function fileToAttachment(file, compressOpts) {
+  const preErr = validateImageTypeAndSizeNonEmpty(file);
+  if (preErr) throw new Error(preErr);
+  const compressed = await compressImageFile(file, compressOpts);
+  const readyFile = compressed.file;
+  const error = validateImageFile(readyFile);
   if (error) throw new Error(error);
-  const dataUrl = await fileToDataUrl(file);
+  const dataUrl = await fileToDataUrl(readyFile);
   return {
     id: nextId(),
     dataUrl,
-    name: file.name || `pasted-image.${EXT_BY_TYPE[String(file.type || '').toLowerCase()] || 'png'}`,
-    size: file.size,
+    name: readyFile.name || `pasted-image.${EXT_BY_TYPE[String(readyFile.type || '').toLowerCase()] || 'png'}`,
+    size: readyFile.size,
+    compressed: compressed.compressed,
+    originalSize: compressed.originalSize,
+    compressionNotice: compressed.notice,
   };
 }
 

@@ -101,6 +101,8 @@ export function ChatComposerArea({
               placeholder="输入提示词，Enter 发送，Shift+Enter 换行"
               attachments={attachments.list}
               attachError={attachments.error}
+              attachHint={attachments.hint}
+              attachProcessing={attachments.processing}
               onAttachFiles={attachments.addFiles}
               onAttachText={attachments.addText}
               onRemoveAttachment={attachments.remove}

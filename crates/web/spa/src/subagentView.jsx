@@ -162,6 +162,8 @@ export function SubagentViewModal({ turn, open, onClose, sessionId, onNotice, on
             placeholder="向运行中的子代理发送转向指令（Enter 发送，Shift+Enter 换行）"
             attachments={attachments.list}
             attachError={attachments.error}
+            attachHint={attachments.hint}
+            attachProcessing={attachments.processing}
             onAttachFiles={attachments.addFiles}
             onAttachText={attachments.addText}
             onRemoveAttachment={attachments.remove}

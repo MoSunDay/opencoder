@@ -7,6 +7,7 @@ import { COARSE_POINTER_QUERY, NARROW_SCREEN_QUERY, useMediaQuery } from '../ui/
 import { IMAGE_ACCEPT } from './attachments.js';
 import { computeMobileMaxRows } from './useDraftStorage.js';
 import { safeImageSrc } from '../ui/imageSrc.js';
+import { ImageLightbox } from '../ui/imageLightbox.jsx';
 
 // Shared by the Agent page and embedded project conversations.
 //
@@ -38,23 +39,30 @@ function withSendClass(actionNode, { components, forceSend, disableSend }) {
   return cloneElement(actionNode, {}, children);
 }
 
-function AttachmentsBar({ attachments, onRemove, error }) {
-  if (!(attachments && attachments.length) && !error) return null;
+function AttachmentsBar({ attachments, onRemove, error, hint, processing, onPreview }) {
+  if (!(attachments && attachments.length) && !error && !hint && !processing) return null;
   return (
     <div className="oc-chat-attachments" aria-label="待发送图片">
       {(attachments || []).map((item) => (
         <span key={item.id} className="oc-chat-attachment">
-          <img src={safeImageSrc(item.dataUrl) || undefined} alt={item.name} />
+          <img
+            src={safeImageSrc(item.dataUrl) || undefined}
+            alt={item.name}
+            style={{ cursor: 'zoom-in' }}
+            onClick={() => onPreview?.(item)}
+          />
           <button
             type="button"
             className="oc-chat-attachment-remove"
             aria-label={`移除图片 ${item.name}`}
-            onClick={() => onRemove?.(item.id)}
+            onClick={(e) => { e.stopPropagation(); onRemove?.(item.id); }}
           >
             <CloseOutlined aria-hidden />
           </button>
         </span>
       ))}
+      {processing ? <span className="oc-chat-attachment-hint" role="status">正在处理图片…</span> : null}
+      {!processing && hint ? <span className="oc-chat-attachment-hint" role="status">{hint}</span> : null}
       {error ? <span className="oc-chat-attachment-error" role="alert">{error}</span> : null}
     </div>
   );
@@ -69,6 +77,8 @@ export function ConversationInput({
   onAttachText,
   onRemoveAttachment,
   attachError,
+  attachHint,
+  attachProcessing = false,
   viewportHeight,
   submitting = false,
   mobilePlaceholder,
@@ -82,6 +92,7 @@ export function ConversationInput({
   const fileRef = useRef(null);
   const submitLockRef = useRef(false);
   const [dropActive, setDropActive] = useState(false);
+  const [previewItem, setPreviewItem] = useState(null);
 
   if (!canEdit) return <Alert type="info" title="只读模式：可以查看对话和执行过程。" />;
 
@@ -220,12 +231,18 @@ export function ConversationInput({
         submitType={mobileInput ? false : (props.submitType || 'enter')}
         autoSize={resolvedAutoSize}
         onSubmit={safeSubmit}
-        header={<AttachmentsBar attachments={attachments} onRemove={onRemoveAttachment} error={attachError} />}
+        header={<AttachmentsBar attachments={attachments} onRemove={onRemoveAttachment} error={attachError} hint={attachHint} processing={attachProcessing} onPreview={setPreviewItem} />}
         prefix={props.prefix !== undefined ? props.prefix : renderPrefix}
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
         onPasteFile={onAttachFiles ? (files) => onAttachFiles(files) : undefined}
         suffix={props.suffix !== undefined ? props.suffix : renderSuffix}
+      />
+      <ImageLightbox
+        open={Boolean(previewItem)}
+        src={previewItem && previewItem.dataUrl}
+        alt={(previewItem && previewItem.name) || '待发送图片'}
+        onClose={() => setPreviewItem(null)}
       />
     </div>
   );

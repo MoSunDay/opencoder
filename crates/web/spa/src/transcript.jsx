@@ -59,6 +59,7 @@ import { SubagentCancelContext, SubagentContent } from './subagentBlock.jsx';
 import { SubagentFoldContext } from './subagentFold.js';
 import { MONO_VAR } from './ui/mono.js';
 import { safeImageSrc } from './ui/imageSrc.js';
+import { ImageLightbox } from './ui/imageLightbox.jsx';
 
 const { Text, Paragraph } = Typography;
 
@@ -83,13 +84,27 @@ function RoleAvatar({ role }) {
 
 /// user / ai body: same monospace pre-wrap paragraph the old TextTurn used
 /// (message roles are identified by the user / robot avatars).
+function TranscriptImage({ src }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <img
+        className="oc-chat-image"
+        src={src}
+        alt="[image]"
+        style={{ cursor: 'zoom-in' }}
+        onClick={() => setOpen(true)}
+      />
+      <ImageLightbox open={open} src={src} alt="对话图片" onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
 function TextContent({ turn }) {
   if (turn.role === 'assistant' && !turn.image) return <AssistantText turn={turn} />;
   const imageSrc = turn.image ? safeImageSrc(turn.url) : null;
   if (imageSrc) {
-    // Persisted image block (user attachment or tool image): raster data URI
-    // / http(s) URL only — anything else falls through to the `[image]` text.
-    return <img className="oc-chat-image" src={imageSrc} alt="[image]" />;
+    return <TranscriptImage src={imageSrc} />;
   }
   return (
     <Paragraph

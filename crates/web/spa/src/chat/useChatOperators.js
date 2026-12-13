@@ -37,6 +37,7 @@ export function useChatOperators(nodes = [], initialDeepLink = null) {
   const [apiGroups, setApiGroups] = useState([]);
   const [operatorsError, setOperatorsError] = useState('');
   const [operatorSel, setOperatorSel] = useState(null);
+  const [refreshTick, setRefreshTick] = useState(0);
   const appliedDeepLinkRef = useRef(false);
 
   const nodesFingerprint = useMemo(
@@ -60,7 +61,14 @@ export function useChatOperators(nodes = [], initialDeepLink = null) {
         setOperatorsError(nodes.length ? '' : (error?.message || ''));
       });
     return () => { active = false; };
-  }, [nodesFingerprint]);
+  }, [nodesFingerprint, refreshTick]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onChanged = () => setRefreshTick((n) => n + 1);
+    window.addEventListener('opencoder:operators-changed', onChanged);
+    return () => window.removeEventListener('opencoder:operators-changed', onChanged);
+  }, []);
 
   const groups = useMemo(() => mergeOperatorGroups(apiGroups, nodes), [apiGroups, nodes]);
   const operators = useMemo(() => flattenOperators(groups), [groups]);

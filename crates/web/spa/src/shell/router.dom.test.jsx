@@ -84,9 +84,15 @@ describe('Category pathname router and /agent#chat parameter route', () => {
     v2.unmount();
 
     window.history.replaceState(null, '', '/admin#users');
-    await mountApp();
+    const v3 = await mountApp();
     await screen.findByText('smoke · 管理员');
     expect(getState().page).toBe('users');
+    v3.unmount();
+
+    window.history.replaceState(null, '', '/admin#operators');
+    await mountApp();
+    await screen.findByText('smoke · 管理员');
+    expect(getState().page).toBe('operators');
   });
 
   it('updates browser URL to /project, /agent, /agent#chat, /ontology, and /admin on menu navigation', async () => {

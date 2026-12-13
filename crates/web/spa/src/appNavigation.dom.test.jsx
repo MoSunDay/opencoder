@@ -131,13 +131,12 @@ describe('App shell navigation and layout', () => {
     expect(siderMenu.getAttribute('role')).toBe('menu');
     expect(siderMenu.getAttribute('aria-label')).toBe('后台管理页面导航');
     expect(within(siderMenu).getByRole('menuitem', { name: /节点列表/ }).getAttribute('aria-current')).toBe('page');
+    expect(within(siderMenu).getByRole('menuitem', { name: /Operators/ }).getAttribute('aria-current')).toBeNull();
     expect(within(siderMenu).getByRole('menuitem', { name: /用户权限/ }).getAttribute('aria-current')).toBeNull();
-    // Pages of other categories stay out of the scoped menu. The chat page's
-    // nav label is now「Agent」(renamed from Operator), so both names must be
-    // absent here.
-    expect(screen.queryByRole('menuitem', { name: /Operator/ })).toBeNull();
+    // Pages of other categories stay out of the scoped menu.
     expect(screen.queryByRole('menuitem', { name: /Agent/ })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: /DAG 工作流/ })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /项目列表/ })).toBeNull();
   });
 
   it('drops the retired desktop Segmented nav from the Content top', async () => {

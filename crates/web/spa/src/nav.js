@@ -74,6 +74,7 @@ export const NAV_CATEGORIES = [
     icon: SettingOutlined,
     items: [
       { page: 'nodes', menu: '节点列表', icon: ClusterOutlined },
+      { page: 'operators', menu: 'Operators', icon: SafetyCertificateOutlined },
       { page: 'users', menu: '用户权限', icon: TeamOutlined },
     ],
   },
@@ -116,6 +117,7 @@ export const HEADERLESS_REASONS = {
   chat: 'menu-only',
   agents: 'body-title',
   nodes: 'menu-only',
+  operators: 'menu-only',
   users: 'menu-only',
   ontologyGraph: 'menu-only',
   ontologyEntities: 'body-title',

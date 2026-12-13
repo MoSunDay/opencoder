@@ -60,15 +60,15 @@ describe('categoryHome', () => {
     expect(selectItemsOf(NAV_CATEGORIES.find((category) => category.key === 'project').items).map((item) => item.value)).toEqual(['project', 'projectTags']);
     // schedules（调度）挂在「全部执行」之后：cron 台账是执行面的时间维度。
     expect(selectItemsOf(NAV_CATEGORIES.find((category) => category.key === 'agent').items).map((item) => item.value)).toEqual(['brain', 'topics', 'schedules', 'dag', 'todos', 'team', 'chat', 'agents']);
-    expect(selectItemsOf(NAV_CATEGORIES.find((category) => category.key === 'admin').items).map((item) => item.value)).toEqual(['nodes', 'users']);
+    expect(selectItemsOf(NAV_CATEGORIES.find((category) => category.key === 'admin').items).map((item) => item.value)).toEqual(['nodes', 'operators', 'users']);
   });
 });
 
 describe('menuItemsOf / selectItemsOf scoping', () => {
   it('builds antd Menu items keyed by page with matching labels', () => {
     const items = menuItemsOf(NAV_CATEGORIES.find((category) => category.key === 'admin').items);
-    expect(items.map((i) => i.key)).toEqual(['nodes', 'users']);
-    expect(items.map((i) => i.label)).toEqual(['节点列表', '用户权限']);
+    expect(items.map((i) => i.key)).toEqual(['nodes', 'operators', 'users']);
+    expect(items.map((i) => i.label)).toEqual(['节点列表', 'Operators', '用户权限']);
     expect(items.every((i) => isValidElement(i.icon))).toBe(true);
     // Icons are decorative: the menuitem accessible name is the page label,
     // not the Ant Design icon name (needed by exact-name menu queries).
@@ -178,13 +178,13 @@ describe('withCurrentPage (current-page marker)', () => {
     const items = menuItemsOf(NAV_CATEGORIES.find((category) => category.key === 'admin').items);
     const snapshot = items.map((item) => ({ ...item }));
     const marked = withCurrentPage(items, 'users');
-    expect(marked.map((item) => item.key)).toEqual(['nodes', 'users']);
-    expect(marked.map((item) => item['aria-current'])).toEqual([undefined, 'page']);
+    expect(marked.map((item) => item.key)).toEqual(['nodes', 'operators', 'users']);
+    expect(marked.map((item) => item['aria-current'])).toEqual([undefined, undefined, 'page']);
     expect(marked.every((item, index) => item !== items[index])).toBe(true);
     // No input mutation: same objects, same values, no added marker.
     expect(items).toEqual(snapshot);
     expect(items.some((item) => 'aria-current' in item)).toBe(false);
-    expect(withCurrentPage(items, 'brain').map((item) => item['aria-current'])).toEqual([undefined, undefined]);
+    expect(withCurrentPage(items, 'brain').map((item) => item['aria-current'])).toEqual([undefined, undefined, undefined]);
   });
 });
 

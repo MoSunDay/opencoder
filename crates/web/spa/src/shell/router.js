@@ -39,6 +39,7 @@ export const PAGE_ROUTES = {
   ontologyRelationships: { category: 'ontology', hash: 'relationships' },
   ontologyFreshness: { category: 'ontology', hash: 'freshness' },
   nodes: { category: 'admin', hash: '' },
+  operators: { category: 'admin', hash: 'operators' },
   users: { category: 'admin', hash: 'users' },
 };
 
@@ -82,6 +83,7 @@ const HASH_SEGMENT_TO_PAGE = {
   },
   admin: {
     nodes: 'nodes',
+    operators: 'operators',
     users: 'users',
   },
 };

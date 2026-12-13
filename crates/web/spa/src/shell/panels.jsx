@@ -1,4 +1,5 @@
 import { UsersPanel } from '../admin/users.jsx';
+import { OperatorsPanel } from '../admin/operators/panel.jsx';
 // panels.jsx — store `page` → panel component map. Extracted from main.jsx so
 // the shell contract tests can render any single page without importing the
 // app shell (main.jsx auto-mounts <App/> at import time).
@@ -21,6 +22,7 @@ import { OntologyGraphPanel, OntologyEntitiesPanel, OntologyTypesPanel, Ontology
 /// (asserted by shell/headerContract.dom.test.jsx).
 export const PANELS = {
   users: UsersPanel,
+  operators: OperatorsPanel,
   chat: ChatPanel,
   team: TeamPanel,
   topics: TopicsPanel,

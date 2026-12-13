@@ -1,0 +1,366 @@
+//! Unified HTTP/1.1 & HTTP/2 (`h2` / `h2c` / `gRPC`) L7 policy enforcer built on
+//! `hyper 1.x`. Evaluates every request / multiplexed HTTP/2 stream independently,
+//! returning `403 Forbidden` (plus `grpc-status: 7` for gRPC) on violating streams
+//! without tearing down sibling streams on the same HTTP/2 connection.
+
+use crate::abi::OrigDstVal;
+use crate::l7::policy::{
+    evaluate_l7_http, normalize_host, verify_host_dns_binding, AuditLogStore, L7HttpDecision,
+    L7PolicyStore,
+};
+use anyhow::{anyhow, Result};
+use bytes::Bytes;
+use http::header::{CONTENT_TYPE, HOST};
+use http::{Request, Response, StatusCode, Uri};
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use opencoder_core::fleet::{EbpfAuditEvent, L7Proto};
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
+
+pub type ProxyBody = BoxBody<Bytes, hyper::Error>;
+
+#[derive(Clone)]
+pub struct L7ConnContext {
+    pub orig: OrigDstVal,
+    pub orig_addr: SocketAddr,
+    pub tls_sni: Option<String>,
+    pub upstream_scheme: &'static str,
+    pub verify_dns_binding: bool,
+    pub dns_overrides: Arc<BTreeMap<String, Vec<IpAddr>>>,
+    pub policies: Arc<L7PolicyStore>,
+    pub audit: Arc<AuditLogStore>,
+}
+
+fn empty_error(e: Infallible) -> hyper::Error {
+    match e {}
+}
+
+fn forbidden_response(reason: &str, is_grpc: bool) -> Response<ProxyBody> {
+    let body = Full::new(Bytes::from(format!("403 Forbidden (opencoder eBPF L7: {reason})\n")))
+        .map_err(empty_error)
+        .boxed();
+    let mut builder = Response::builder()
+        .status(StatusCode::FORBIDDEN)
+        .header("x-opencoder-ebpf-decision", "deny")
+        .header("x-opencoder-ebpf-reason", reason);
+    if is_grpc {
+        builder = builder
+            .header(CONTENT_TYPE, "application/grpc")
+            .header("grpc-status", "7")
+            .header("grpc-message", reason);
+    }
+    builder.body(body).expect("valid 403 response")
+}
+
+fn upstream_error_response(msg: &str) -> Response<ProxyBody> {
+    let body = Full::new(Bytes::from(format!("502 Bad Gateway ({msg})\n")))
+        .map_err(empty_error)
+        .boxed();
+    Response::builder()
+        .status(StatusCode::BAD_GATEWAY)
+        .body(body)
+        .expect("valid 502 response")
+}
+
+fn extract_request_host<B>(req: &Request<B>) -> Option<String> {
+    if let Some(auth) = req.uri().authority() {
+        return Some(auth.as_str().to_owned());
+    }
+    req.headers()
+        .get(HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+}
+
+fn classify_l7_proto<B>(req: &Request<B>, is_h2: bool) -> L7Proto {
+    if is_h2 {
+        let is_grpc = req
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("application/grpc"));
+        if is_grpc {
+            L7Proto::Grpc
+        } else {
+            L7Proto::Http2
+        }
+    } else {
+        L7Proto::Http1
+    }
+}
+
+fn proto_label(proto: L7Proto) -> &'static str {
+    match proto {
+        L7Proto::Http1 => "http1",
+        L7Proto::Http2 => "http2",
+        L7Proto::Grpc => "grpc",
+    }
+}
+
+struct L7AuditMeta<'a> {
+    operator_id: String,
+    proto: &'a str,
+    host: Option<String>,
+    method: Option<String>,
+    path: Option<String>,
+    decision: &'a str,
+    reason: Option<&'a str>,
+}
+
+fn record_l7_audit(ctx: &L7ConnContext, meta: L7AuditMeta<'_>) {
+    ctx.audit.push(EbpfAuditEvent {
+        ts_ms: chrono::Utc::now().timestamp_millis(),
+        operator_id: meta.operator_id,
+        uid: ctx.orig.uid,
+        pid: ctx.orig.pid,
+        comm: ctx.orig.comm_str(),
+        layer: "l7".into(),
+        proto: meta.proto.into(),
+        dst: ctx.orig_addr.to_string(),
+        host: meta.host,
+        method: meta.method,
+        path: meta.path,
+        decision: meta.decision.into(),
+        reason: meta.reason.map(str::to_owned),
+    });
+}
+
+async fn check_http_policy(
+    ctx: &L7ConnContext,
+    req: &Request<Incoming>,
+    is_h2: bool,
+) -> Result<(), Box<Response<ProxyBody>>> {
+    let proto = classify_l7_proto(req, is_h2);
+    let is_grpc = proto == L7Proto::Grpc;
+    let raw_host = extract_request_host(req);
+    let method = req.method().as_str().to_owned();
+    let path = req
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.as_str().to_owned())
+        .unwrap_or_else(|| "/".into());
+
+    let Some(policy) = ctx.policies.get(ctx.orig.uid) else {
+        record_l7_audit(
+            ctx,
+            L7AuditMeta {
+                operator_id: format!("uid-{}", ctx.orig.uid),
+                proto: proto_label(proto),
+                host: raw_host,
+                method: Some(method),
+                path: Some(path),
+                decision: "deny",
+                reason: Some("no_l7_policy"),
+            },
+        );
+        return Err(Box::new(forbidden_response("no_l7_policy", is_grpc)));
+    };
+
+    if let L7HttpDecision::Deny(reason) = evaluate_l7_http(
+        &policy,
+        proto,
+        raw_host.as_deref(),
+        &method,
+        &path,
+        ctx.tls_sni.as_deref(),
+    ) {
+        record_l7_audit(
+            ctx,
+            L7AuditMeta {
+                operator_id: policy.operator_id.clone(),
+                proto: proto_label(proto),
+                host: raw_host,
+                method: Some(method),
+                path: Some(path),
+                decision: "deny",
+                reason: Some(reason),
+            },
+        );
+        return Err(Box::new(forbidden_response(reason, is_grpc)));
+    }
+
+    if ctx.verify_dns_binding && ctx.tls_sni.is_none() {
+        let host_ok = match raw_host.as_deref().and_then(normalize_host) {
+            Some(norm) => {
+                verify_host_dns_binding(&norm, ctx.orig_addr.ip(), &ctx.dns_overrides).await
+            }
+            None => false,
+        };
+        if !host_ok {
+            record_l7_audit(
+                ctx,
+                L7AuditMeta {
+                    operator_id: policy.operator_id.clone(),
+                    proto: proto_label(proto),
+                    host: raw_host,
+                    method: Some(method),
+                    path: Some(path),
+                    decision: "deny",
+                    reason: Some("dns_ip_mismatch"),
+                },
+            );
+            return Err(Box::new(forbidden_response("dns_ip_mismatch", is_grpc)));
+        }
+    }
+
+    record_l7_audit(
+        ctx,
+        L7AuditMeta {
+            operator_id: policy.operator_id.clone(),
+            proto: proto_label(proto),
+            host: raw_host,
+            method: Some(method),
+            path: Some(path),
+            decision: "allow",
+            reason: None,
+        },
+    );
+    Ok(())
+}
+
+fn prepare_http1_upstream_request(mut req: Request<Incoming>) -> Request<Incoming> {
+    let pq = req
+        .uri()
+        .path_and_query()
+        .cloned()
+        .unwrap_or_else(|| http::uri::PathAndQuery::from_static("/"));
+    *req.uri_mut() = Uri::from(pq);
+    req
+}
+
+fn prepare_http2_upstream_request(
+    mut req: Request<Incoming>,
+    scheme: &'static str,
+    fallback_host: Option<&str>,
+) -> Result<Request<Incoming>> {
+    let authority = req
+        .uri()
+        .authority()
+        .map(|a| a.as_str().to_owned())
+        .or_else(|| {
+            req.headers()
+                .get(HOST)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        })
+        .or_else(|| fallback_host.map(str::to_owned))
+        .ok_or_else(|| anyhow!("missing authority for upstream HTTP/2 request"))?;
+    let pq = req
+        .uri()
+        .path_and_query()
+        .map(|p| p.as_str())
+        .unwrap_or("/");
+    let uri = Uri::builder()
+        .scheme(scheme)
+        .authority(authority.as_str())
+        .path_and_query(pq)
+        .build()?;
+    *req.uri_mut() = uri;
+    req.headers_mut().remove(HOST);
+    Ok(req)
+}
+
+/// Serve a cleartext or TLS-terminated HTTP/1.1 connection, forwarding allowed requests
+/// over a fresh upstream HTTP/1.1 connection created by `open_upstream`.
+pub async fn serve_http1<C, U, F, Fut>(
+    client_io: C,
+    ctx: L7ConnContext,
+    open_upstream: F,
+) -> Result<()>
+where
+    C: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    U: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    F: Fn() -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Result<U>> + Send + 'static,
+{
+    let open_upstream = Arc::new(open_upstream);
+    let svc = service_fn(move |req: Request<Incoming>| {
+        let ctx = ctx.clone();
+        let open_upstream = Arc::clone(&open_upstream);
+        async move {
+            if let Err(resp) = check_http_policy(&ctx, &req, false).await {
+                return Ok::<_, Infallible>(*resp);
+            }
+            let upstream_io = match open_upstream().await {
+                Ok(io) => io,
+                Err(e) => return Ok(upstream_error_response(&e.to_string())),
+            };
+            let (mut sender, conn) =
+                match hyper::client::conn::http1::handshake(TokioIo::new(upstream_io)).await {
+                    Ok(pair) => pair,
+                    Err(e) => return Ok(upstream_error_response(&e.to_string())),
+                };
+            tokio::spawn(async move {
+                let _ = conn.await;
+            });
+            let out_req = prepare_http1_upstream_request(req);
+            match sender.send_request(out_req).await {
+                Ok(resp) => Ok(resp.map(|b| b.boxed())),
+                Err(e) => Ok(upstream_error_response(&e.to_string())),
+            }
+        }
+    });
+
+    hyper::server::conn::http1::Builder::new()
+        .preserve_header_case(true)
+        .serve_connection(TokioIo::new(client_io), svc)
+        .await?;
+    Ok(())
+}
+
+/// Serve a multiplexed HTTP/2 (`h2c` or `MitmL7 h2` / `gRPC`) connection over a shared
+/// upstream HTTP/2 connection. Each stream is evaluated independently!
+pub async fn serve_http2<C, U>(client_io: C, upstream_io: U, ctx: L7ConnContext) -> Result<()>
+where
+    C: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    U: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (sender, conn) = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
+        .handshake(TokioIo::new(upstream_io))
+        .await?;
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+
+    let svc = service_fn(move |req: Request<Incoming>| {
+        let ctx = ctx.clone();
+        let mut sender = sender.clone();
+        async move {
+            if let Err(resp) = check_http_policy(&ctx, &req, true).await {
+                return Ok::<_, Infallible>(*resp);
+            }
+            let out_req = match prepare_http2_upstream_request(
+                req,
+                ctx.upstream_scheme,
+                ctx.tls_sni.as_deref(),
+            ) {
+                Ok(r) => r,
+                Err(e) => return Ok(upstream_error_response(&e.to_string())),
+            };
+            match sender.send_request(out_req).await {
+                Ok(resp) => Ok(resp.map(|b| b.boxed())),
+                Err(e) => Ok(upstream_error_response(&e.to_string())),
+            }
+        }
+    });
+
+    hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+        .serve_connection(TokioIo::new(client_io), svc)
+        .await?;
+    Ok(())
+}
+
+/// Helper connecting plain TCP upstream to `addr` (runs as root daemon -> eBPF fast-path exempt).
+pub async fn connect_plain_upstream(addr: SocketAddr) -> Result<TcpStream> {
+    let stream = TcpStream::connect(addr).await?;
+    let _ = stream.set_nodelay(true);
+    Ok(stream)
+}

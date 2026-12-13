@@ -36,6 +36,14 @@
 #define SOCK_DGRAM 2
 #endif
 
+#ifndef AF_INET
+#define AF_INET 2
+#endif
+
+#ifndef AF_INET6
+#define AF_INET6 10
+#endif
+
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define bpf_htons(x) __builtin_bswap16(x)
 #define bpf_ntohs(x) __builtin_bswap16(x)
@@ -51,11 +59,13 @@
 /* Minimal BPF helper signatures (self-contained, zero libbpf-dev dependency) */
 static void *(*bpf_map_lookup_elem)(void *map, const void *key) = (void *)1;
 static long (*bpf_map_update_elem)(void *map, const void *key, const void *value, __u64 flags) = (void *)2;
+static long (*bpf_map_delete_elem)(void *map, const void *key) = (void *)3;
 static __u64 (*bpf_ktime_get_ns)(void) = (void *)5;
 static __u64 (*bpf_get_current_pid_tgid)(void) = (void *)14;
 static __u64 (*bpf_get_current_uid_gid)(void) = (void *)15;
 static long (*bpf_get_current_comm)(void *buf, __u32 size_of_buf) = (void *)16;
 static __u64 (*bpf_get_socket_cookie)(void *ctx) = (void *)46;
+static long (*bpf_sock_ops_cb_flags_set)(struct bpf_sock_ops *bpf_sock, int argval) = (void *)59;
 static void *(*bpf_ringbuf_reserve)(void *ringbuf, __u64 size, __u64 flags) = (void *)131;
 static void (*bpf_ringbuf_submit)(void *data, __u64 flags) = (void *)132;
 
@@ -155,6 +165,14 @@ struct audit_event {
     __u16 _pad;
     __u32 dst_ip[4];
     char comm[16];
+};
+
+/* Client (local_ip, local_port) tuple recorded by sockops for race-free L7 accept() lookup */
+struct peer_tuple_key {
+    __u32 family;      /* 4 = IPv4, 6 = IPv6 */
+    __u16 client_port; /* host byte order */
+    __u16 _pad;
+    __u32 client_ip[4];
 };
 
 #endif /* OPENCODER_EBPF_COMMON_H */

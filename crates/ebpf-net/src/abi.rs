@@ -112,6 +112,56 @@ pub struct OrigDstVal {
     pub comm: [u8; 16],
 }
 
+impl OrigDstVal {
+    pub fn orig_ip_addr(&self) -> IpAddr {
+        decode_ip(self.family, self.orig_ip)
+    }
+
+    pub fn comm_str(&self) -> String {
+        decode_comm(&self.comm)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[repr(C)]
+pub struct PeerTupleKey {
+    pub family: u32,
+    pub client_port: u16,
+    pub _pad: u16,
+    pub client_ip: [u32; 4],
+}
+
+impl PeerTupleKey {
+    pub fn from_peer_addr(peer: std::net::SocketAddr) -> Self {
+        match peer {
+            std::net::SocketAddr::V4(v4) => Self {
+                family: 4,
+                client_port: v4.port(),
+                _pad: 0,
+                client_ip: [u32::from_ne_bytes(v4.ip().octets()), 0, 0, 0],
+            },
+            std::net::SocketAddr::V6(v6) => {
+                let octets = v6.ip().octets();
+                let mut words = [0u32; 4];
+                for i in 0..4 {
+                    words[i] = u32::from_ne_bytes([
+                        octets[i * 4],
+                        octets[i * 4 + 1],
+                        octets[i * 4 + 2],
+                        octets[i * 4 + 3],
+                    ]);
+                }
+                Self {
+                    family: 6,
+                    client_port: v6.port(),
+                    _pad: 0,
+                    client_ip: words,
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct RawAuditEvent {
@@ -138,6 +188,8 @@ unsafe impl aya::Pod for LpmV6Data {}
 unsafe impl aya::Pod for L4RuleVal {}
 #[cfg(target_os = "linux")]
 unsafe impl aya::Pod for OrigDstVal {}
+#[cfg(target_os = "linux")]
+unsafe impl aya::Pod for PeerTupleKey {}
 #[cfg(target_os = "linux")]
 unsafe impl aya::Pod for RawAuditEvent {}
 

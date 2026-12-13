@@ -4,7 +4,8 @@
 #![cfg(target_os = "linux")]
 
 use crate::abi::{
-    raw_audit_from_bytes, L4RuleVal, LpmV4Data, LpmV6Data, OrigDstVal, PolicyVal, RawAuditEvent,
+    raw_audit_from_bytes, L4RuleVal, LpmV4Data, LpmV6Data, OrigDstVal, PeerTupleKey, PolicyVal,
+    RawAuditEvent,
 };
 use crate::compiler::{
     compile_operator_policy, CompileOptions, CompiledLpmV4Key, CompiledLpmV6Key, CompiledUidPolicy,
@@ -12,14 +13,17 @@ use crate::compiler::{
 };
 use crate::probe::{probe_ebpf_environment, EbpfProbeReport};
 use anyhow::{anyhow, Context, Result};
-use aya::maps::{lpm_trie::Key as LpmKey, HashMap as BpfHashMap, LpmTrie, RingBuf};
+use aya::maps::{lpm_trie::Key as LpmKey, HashMap as BpfHashMap, LpmTrie, MapData, RingBuf};
 use aya::programs::cgroup_sock_addr::CgroupSockAddrLinkId;
-use aya::programs::{CgroupAttachMode, CgroupSockAddr};
+use aya::programs::sock_ops::SockOpsLinkId;
+use aya::programs::{CgroupAttachMode, CgroupSockAddr, SockOps};
 use aya::{Ebpf, EbpfLoader};
 use opencoder_core::fleet::{EbpfHealth, EgressPolicy};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 #[repr(C, align(8))]
 struct AlignedBpfObject<const N: usize>([u8; N]);
@@ -39,7 +43,30 @@ pub const CGROUP_HOOK_PROGRAMS: &[(&str, &str)] = &[
     ("op_sendmsg6", "cgroup/sendmsg6"),
     ("op_recvmsg4", "cgroup/recvmsg4"),
     ("op_recvmsg6", "cgroup/recvmsg6"),
+    ("op_getpeername4", "cgroup/getpeername4"),
+    ("op_getpeername6", "cgroup/getpeername6"),
 ];
+
+/// Thread-safe handle to the kernel `OP_PEER_ORIG_DST` map shared with the L7 engine.
+pub struct PeerOrigDstLookup {
+    map: Mutex<BpfHashMap<MapData, PeerTupleKey, OrigDstVal>>,
+}
+
+impl PeerOrigDstLookup {
+    /// Atomically look up and remove the kernel-recorded original destination for `peer`.
+    pub fn take(&self, peer: SocketAddr) -> Result<Option<OrigDstVal>> {
+        let key = PeerTupleKey::from_peer_addr(peer);
+        let mut guard = self.map.lock().map_err(|_| anyhow!("peer orig_dst lock poisoned"))?;
+        match guard.get(&key, 0) {
+            Ok(val) => {
+                let _ = guard.remove(&key);
+                Ok(Some(val))
+            }
+            Err(aya::maps::MapError::KeyNotFound) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
 
 struct UidTrackedKeys {
     v4: Vec<CompiledLpmV4Key>,
@@ -54,6 +81,8 @@ pub struct EbpfNetEngine {
     probe: EbpfProbeReport,
     attached_hooks: Vec<String>,
     _link_ids: Vec<(&'static str, CgroupSockAddrLinkId)>,
+    _sock_ops_link: SockOpsLinkId,
+    peer_orig_dst: Arc<PeerOrigDstLookup>,
     tracked_uids: BTreeMap<u32, UidTrackedKeys>,
     l7_ports: BTreeSet<u16>,
 }
@@ -101,6 +130,30 @@ impl EbpfNetEngine {
             link_ids.push((prog_name, link_id));
         }
 
+        let sock_ops_link = {
+            let prog = ebpf
+                .program_mut("op_sock_ops")
+                .ok_or_else(|| anyhow!("missing BPF program 'op_sock_ops' in ELF"))?;
+            let sock_ops: &mut SockOps = prog
+                .try_into()
+                .context("program 'op_sock_ops' is not SockOps")?;
+            sock_ops
+                .load()
+                .context("kernel BPF verifier rejected 'op_sock_ops'")?;
+            let id = sock_ops
+                .attach(&cgroup_file, CgroupAttachMode::Single)
+                .with_context(|| format!("attach 'op_sock_ops' to {}", cgroup_path.display()))?;
+            attached_hooks.push("sockops".into());
+            id
+        };
+
+        let peer_map_owned = ebpf
+            .take_map("OP_PEER_ORIG_DST")
+            .ok_or_else(|| anyhow!("missing OP_PEER_ORIG_DST map"))?;
+        let peer_orig_dst = Arc::new(PeerOrigDstLookup {
+            map: Mutex::new(BpfHashMap::try_from(peer_map_owned)?),
+        });
+
         let mut engine = Self {
             ebpf,
             cgroup_path,
@@ -108,11 +161,18 @@ impl EbpfNetEngine {
             probe,
             attached_hooks,
             _link_ids: link_ids,
+            _sock_ops_link: sock_ops_link,
+            peer_orig_dst,
             tracked_uids: BTreeMap::new(),
             l7_ports: BTreeSet::new(),
         };
         engine.set_l7_ports(DEFAULT_L7_PORTS)?;
         Ok(engine)
+    }
+
+    /// Shared handle for the L7 proxy to look up kernel-recorded original destinations.
+    pub fn peer_orig_dst_lookup(&self) -> Arc<PeerOrigDstLookup> {
+        Arc::clone(&self.peer_orig_dst)
     }
 
     pub fn cgroup_path(&self) -> &Path {

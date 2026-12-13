@@ -45,4 +45,11 @@ struct {
     __uint(max_entries, 256 * 1024);
 } OP_AUDIT_RINGBUF SEC(".maps");
 
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 65536);
+    __type(key, struct peer_tuple_key);
+    __type(value, struct orig_dst_val);
+} OP_PEER_ORIG_DST SEC(".maps");
+
 #endif /* OPENCODER_EBPF_MAPS_H */

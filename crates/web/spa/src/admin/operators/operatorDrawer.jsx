@@ -117,7 +117,7 @@ export function OperatorFormDrawer({
               id="op-linux-user-input"
               aria-label="Linux 用户名"
               disabled={isEdit}
-              placeholder="留空自动生成 op-<名称>"
+              placeholder="留空默认与 Operator 同名（/home/<名称>）"
               value={form.linux_username}
               onChange={(e) => setField('linux_username', e.target.value)}
             />

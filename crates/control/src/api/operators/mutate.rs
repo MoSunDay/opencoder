@@ -45,7 +45,7 @@ pub async fn create(
         .linux_username
         .map(|u| u.trim().to_owned())
         .filter(|u| !u.is_empty())
-        .unwrap_or_else(|| format!("op-{name}"));
+        .unwrap_or_else(|| name.clone());
     let home_dir = input
         .home_dir
         .map(|h| h.trim().to_owned())

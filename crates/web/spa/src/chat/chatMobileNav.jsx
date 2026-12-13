@@ -1,14 +1,12 @@
 // chat/chatMobileNav.jsx — 会话页侧栏与移动端沉浸式单行顶栏外壳（纯函数组件，无 class）。
 //
-// ≥768px：输出内联侧栏 DialogSidebar。
-// ≤767px（ui/useMediaQuery.js::NARROW_SCREEN_QUERY）：
-//   单行沉浸式顶栏（高度 ≤52px）：
-//     左「☰ 会话 N」（打开左侧 Drawer：顶部「切换页面」折叠区 + DialogSidebar）；
-//     右「当前节点 · 模式/模型」可点击胶囊（点开底部快捷设置 Bottom Sheet）。
-//   去掉显式「+ 新建」按钮：在空白态直接提交任务即可自然新建，历史会话内可通过抽屉图标或 /new 回到新任务。
+// ≥768px：非全屏时输出内联侧栏 DialogSidebar；全屏聚焦模式下完全隐藏左侧栏。
+// ≤767px：
+//   - 常规态：[☰ 会话 N] + [节点 · 模式 · 模型 ▾] 快捷胶囊 + [⤢] 全屏聚焦按钮；
+//   - 全屏聚焦态（fullscreen=1）：隐藏左侧抽屉按钮，仅保留 [节点 · 模式 · 模型 ▾] + [⤡] 退出全屏。
 import { useEffect, useState } from 'react';
 import { Button, Drawer } from 'antd';
-import { DownOutlined, MenuOutlined } from '@ant-design/icons';
+import { DownOutlined, FullscreenExitOutlined, FullscreenOutlined, MenuOutlined } from '@ant-design/icons';
 import { DialogSidebar } from '../chatSidebar.jsx';
 import { MobileDrawerPlatformNav } from '../shell/shellNavContext.jsx';
 import { NARROW_SCREEN_QUERY, useMediaQuery } from '../ui/useMediaQuery.js';
@@ -18,11 +16,14 @@ export function ChatSidebar({
   onActiveChange,
   onNewDialog,
   openDrawerSignal = 0,
+  openQuickSettingsSignal = 0,
   runningIds,
   dialogs,
   mobileTopSummary = '',
   mobileBusy = false,
   mobileCtxWarn = false,
+  fullscreen = false,
+  onToggleFullscreen,
   renderQuickSettings,
   ...rest
 }) {
@@ -38,13 +39,21 @@ export function ChatSidebar({
   }, [narrow]);
 
   useEffect(() => {
-    if (narrow && openDrawerSignal > 0) {
+    if (narrow && openDrawerSignal > 0 && !fullscreen) {
       setQuickOpen(false);
       setOpen(true);
     }
-  }, [narrow, openDrawerSignal]);
+  }, [narrow, openDrawerSignal, fullscreen]);
+
+  useEffect(() => {
+    if (narrow && openQuickSettingsSignal > 0) {
+      setOpen(false);
+      setQuickOpen(true);
+    }
+  }, [narrow, openQuickSettingsSignal]);
 
   if (!narrow) {
+    if (fullscreen) return null;
     return (
       <DialogSidebar
         dialogs={dialogs}
@@ -69,15 +78,17 @@ export function ChatSidebar({
   const pillLabel = mobileTopSummary || '选择节点与模式';
 
   return (
-    <div className="oc-chat-sidebar-mobile oc-chat-mobile-topbar">
-      <Button
-        className={`oc-chat-sidebar-trigger${runningIds && runningIds.size > 0 ? ' oc-chat-sidebar-trigger--running' : ''}`}
-        icon={<MenuOutlined aria-hidden="true" />}
-        onClick={() => setOpen(true)}
-      >
-        会话 {count}
-        {runningIds && runningIds.size > 0 ? <span className="oc-dialog-running-dot" aria-hidden="true" /> : null}
-      </Button>
+    <div className={`oc-chat-sidebar-mobile oc-chat-mobile-topbar${fullscreen ? ' oc-chat-mobile-topbar--fullscreen' : ''}`}>
+      {!fullscreen ? (
+        <Button
+          className={`oc-chat-sidebar-trigger${runningIds && runningIds.size > 0 ? ' oc-chat-sidebar-trigger--running' : ''}`}
+          icon={<MenuOutlined aria-hidden="true" />}
+          onClick={() => setOpen(true)}
+        >
+          会话 {count}
+          {runningIds && runningIds.size > 0 ? <span className="oc-dialog-running-dot" aria-hidden="true" /> : null}
+        </Button>
+      ) : null}
 
       <button
         type="button"
@@ -90,6 +101,16 @@ export function ChatSidebar({
         <span className="oc-chat-mobile-pill-text">{pillLabel}</span>
         <DownOutlined className="oc-chat-mobile-pill-caret" aria-hidden="true" />
       </button>
+
+      {onToggleFullscreen ? (
+        <Button
+          className={`oc-chat-mobile-fs-btn${fullscreen ? ' oc-chat-mobile-fs-btn--active' : ''}`}
+          aria-label={fullscreen ? '退出全屏' : '全屏显示'}
+          aria-pressed={fullscreen}
+          icon={fullscreen ? <FullscreenExitOutlined aria-hidden="true" /> : <FullscreenOutlined aria-hidden="true" />}
+          onClick={onToggleFullscreen}
+        />
+      ) : null}
 
       <Drawer
         rootClassName="oc-chat-drawer"
@@ -117,7 +138,7 @@ export function ChatSidebar({
         rootClassName="oc-chat-bottom-sheet oc-chat-quick-settings"
         placement="bottom"
         size="auto"
-        title="会话快捷设置"
+        title="节点与模式设置"
         open={quickOpen}
         onClose={() => setQuickOpen(false)}
         destroyOnHidden

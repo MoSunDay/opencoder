@@ -123,7 +123,7 @@ describe('explicit conversation node selection', () => {
     });
     render(<ChatPanel />); await pick('n2');
     fireEvent.click(await screen.findByText('selected conversation'));
-    fireEvent.click(screen.getByRole('button', { name: /模\s*型/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'node-two-model' }));
     expect(await screen.findByText('node-two-model')).toBeTruthy();
     expect(apiGet).not.toHaveBeenCalledWith('/api/models');
   });

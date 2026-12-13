@@ -51,18 +51,20 @@ beforeEach(() => {
 });
 
 describe('chat top bar', () => {
-  it('keeps act/plan + 模型 in the session controls with the 模式 Segmented ahead', async () => {
+  it('places node selector + act/plan on the left and fullscreen toggle on the right with no mode switch or config clutter', async () => {
     const { container } = render(<ChatPanel />);
     await pick('n1');
-    await waitFor(() => expect(container.querySelector('.ant-segmented')).toBeTruthy());
-    // antd 6 inserts a space between two CJK button chars ("模 型").
-    expect(screen.getByRole('button', { name: '模 型' })).toBeTruthy();
-    // 页头模式 Segmented 常驻且缺省 Operator 模式（Agent 链路详见 chatMode 测试）。
-    expect(container.querySelector('.ant-segmented[aria-label="会话模式"]')).toBeTruthy();
-    expect(selectedSegment(container, '会话模式')).toBe('Operator 模式');
-    expect(screen.queryByRole('button', { name: '知识追加' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '批注' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '压缩' })).toBeNull();
+    await waitFor(() => expect(container.querySelector('.ant-segmented[aria-label="agent 切换"]')).toBeTruthy());
+    const toolbar = container.querySelector('.oc-chat-toolbar');
+    expect(toolbar.querySelector('[aria-label="执行节点"]')).toBeTruthy();
+    expect(container.querySelector('.oc-chat-sidebar [aria-label="执行节点"]')).toBeNull();
+    expect(container.querySelector('.ant-segmented[aria-label="会话模式"]')).toBeNull();
+    expect(screen.getByRole('button', { name: '全屏显示' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /模s*型/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /子任务/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /审s*阅/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: '转 TODO' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '启动配置' })).toBeNull();
   });
 
   it('act/plan is clickable before any session exists and stages the mode onto creation', async () => {

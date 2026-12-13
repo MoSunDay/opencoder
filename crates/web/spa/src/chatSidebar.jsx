@@ -1,22 +1,15 @@
 import { EditButton } from './ui/permissions.jsx';
 import { ClearOutlined, DeleteOutlined, FormOutlined } from '@ant-design/icons';
 import { Conversations } from '@ant-design/x';
-import { Select, Spin, Tag, Tooltip } from 'antd';
+import { Spin, Tag, Tooltip } from 'antd';
 import { dialogsToItems } from './conversationItems.js';
-import { explicitNodeOptions } from './fleet/model.js';
 
-// `embedded`: the same content filling a host surface (the narrow-screen
-// Drawer in chat/chatMobileNav.jsx) — no fixed width, border or inset of its
-// own. Submitting a prompt naturally creates a new session, so no prominent
-// "+ 新建对话" button clutters the sidebar; while viewing an existing session,
-// a subtle header icon (or `/new`) returns to the blank composer.
+// Pure session-history sidebar (desktop inline column or mobile left Drawer).
+// Execution-node selection lives in the chat header (chatToolbar.jsx) so it stays
+// reachable even when fullscreen focus mode hides the sidebar completely.
 export function DialogSidebar({
-  nodes,
   nodeSel,
-  nodeKind,
-  onNodeChange,
   onNewDialog,
-  nodeSelectRef,
   dialogs,
   activeKey,
   onActiveChange,
@@ -27,7 +20,6 @@ export function DialogSidebar({
   disabled,
   embedded = false,
 }) {
-  const nodeOptions = explicitNodeOptions(nodes, nodeKind || 'operator');
   const baseItems = dialogsToItems(dialogs);
   const items = runningIds && runningIds.size > 0
     ? baseItems.map((item) => (runningIds.has(item.key) ? {
@@ -44,22 +36,6 @@ export function DialogSidebar({
 
   return (
     <div className={`oc-chat-sidebar${embedded ? ' oc-chat-sidebar--embedded' : ''}`}>
-      <div className="oc-chat-sidebar-node">
-        <Select
-          ref={nodeSelectRef}
-          aria-label="执行节点"
-          placeholder="请选择执行节点"
-          disabled={disabled}
-          style={{ width: '100%' }}
-          size="small"
-          value={nodeSel || undefined}
-          onChange={onNodeChange}
-          options={nodeOptions}
-          showSearch
-          optionFilterProp="label"
-        />
-      </div>
-
       <div className="oc-chat-sidebar-section">
         <span className="oc-chat-sidebar-section-title">
           会话列表

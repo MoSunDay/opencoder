@@ -32,7 +32,6 @@ async function ready(page, nodeName) {
 async function enter(page, base, mode, nodeName) {
   await page.goto(base, { waitUntil: 'networkidle' });
   await openPage(page, 'Agent');
-  await page.getByText(mode === 'agent' ? 'Agent 模式' : 'Operator 模式', { exact: true }).click();
   const node = await ready(page, nodeName);
   assert(node.kinds.includes(mode), `node does not support ${mode}`);
   const combo = page.getByRole('combobox', { name: '执行节点', exact: true });

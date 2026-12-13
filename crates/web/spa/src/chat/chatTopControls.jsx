@@ -1,4 +1,4 @@
-// chat/chatTopControls.jsx — 会话顶栏控制组（桌面轻量单行顶栏 / 移动端收纳进底部快捷设置 Sheet，纯函数无 class）。
+// chat/chatTopControls.jsx — 会话顶栏控制组与底部 TUI 状态栏装配（纯函数无 class）。
 import { useState } from 'react';
 import { Button } from 'antd';
 import { BellOutlined } from '@ant-design/icons';
@@ -7,9 +7,9 @@ import { disableNotificationOptIn, getNotificationPermission, isNotificationEnab
 import { SessionStatusBar } from './sessionStatusBar.jsx';
 import { contextHealth, shortModelName } from './sessionStatus.js';
 
-export function formatMobileTopSummary({ nodes, nodeSel, modeKind, sessionAgent, activeModel }) {
+export function formatMobileTopSummary({ nodes, nodeSel, sessionAgent, activeModel }) {
   const nodeLabel = (nodes || []).find((n) => n.id === nodeSel)?.name || nodeSel || '未选节点';
-  return [nodeLabel, sessionAgent || modeKind, shortModelName(activeModel)]
+  return [nodeLabel, sessionAgent || 'act', shortModelName(activeModel)]
     .filter(Boolean)
     .join(' · ');
 }
@@ -19,20 +19,18 @@ export function isMobileContextCritical(usage) {
 }
 
 export function ChatTopControls({
-  showMode,
-  modeKind,
-  onModeChange,
+  nodes,
+  nodeSel,
+  onNodeChange,
+  nodeSelectRef,
+  nodeDisabled,
   sessionAgent,
-  agents,
-  selectedAgent,
   canEdit,
   onAgentChange,
   hasNode,
+  fullscreen,
+  onToggleFullscreen,
   onOpenModel,
-  onOpenSubtasks,
-  subtaskCount,
-  onOpenReview,
-  onOpenPromoteTodo,
   sessionId,
   busy,
   connecting,
@@ -40,41 +38,35 @@ export function ChatTopControls({
   usage,
   elapsedMs,
   pendingModelPicks,
-  onOpenLaunch,
   onSuggestCompact,
   onToggleMode,
   escHint = '',
   includeStatusBar = false,
   closeSheet,
 }) {
-  const wrap = (fn) => () => {
+  const wrap = (fn) => (...args) => {
     closeSheet?.();
-    fn?.();
+    fn?.(...args);
   };
   return (
     <>
       <ChatToolbar
-        showMode={showMode}
-        modeKind={modeKind}
-        onModeChange={onModeChange}
+        nodes={nodes}
+        nodeSel={nodeSel}
+        onNodeChange={wrap(onNodeChange)}
+        nodeSelectRef={closeSheet ? undefined : nodeSelectRef}
+        nodeDisabled={nodeDisabled}
         sessionAgent={sessionAgent}
-        agents={agents}
-        selectedAgent={selectedAgent}
         canEdit={canEdit}
         onAgentChange={onAgentChange}
         hasNode={hasNode}
-        onOpenModel={wrap(onOpenModel)}
-        onOpenSubtasks={wrap(onOpenSubtasks)}
-        subtaskCount={subtaskCount}
-        onOpenReview={wrap(onOpenReview)}
-        onOpenPromoteTodo={wrap(onOpenPromoteTodo)}
-        sessionId={sessionId}
-        busy={busy}
-        onOpenLaunch={wrap(onOpenLaunch)}
+        fullscreen={fullscreen}
+        onToggleFullscreen={wrap(onToggleFullscreen)}
+        showFullscreenButton={!closeSheet}
       />
       {(includeStatusBar || closeSheet) && hasNode ? (
         <SessionStatusBar
-          modeKind={modeKind}
+          modeKind="operator"
           agent={sessionAgent}
           model={activeModel}
           usage={usage}
@@ -93,6 +85,42 @@ export function ChatTopControls({
       ) : null}
       {closeSheet ? <NotificationOptInControl /> : null}
     </>
+  );
+}
+
+export function ChatBottomStatusBar({
+  sessionAgent,
+  activeModel,
+  usage,
+  busy,
+  connecting,
+  elapsedMs,
+  pendingModelPicks,
+  canEdit,
+  sessionId,
+  onOpenModel,
+  onSuggestCompact,
+  onToggleMode,
+  escHint,
+}) {
+  return (
+    <SessionStatusBar
+      modeKind="operator"
+      agent={sessionAgent}
+      model={activeModel}
+      usage={usage}
+      busy={busy}
+      connecting={connecting}
+      elapsedMs={elapsedMs}
+      pendingModelPicks={pendingModelPicks}
+      canEdit={canEdit}
+      hasSession={Boolean(sessionId)}
+      onOpenModel={onOpenModel}
+      onSuggestCompact={onSuggestCompact}
+      onToggleMode={onToggleMode}
+      escHint={escHint}
+      placement="bottom"
+    />
   );
 }
 
@@ -120,42 +148,5 @@ function NotificationOptInControl() {
         {perm === 'denied' ? '已被浏览器禁止' : (enabled ? '已开启' : '开启通知')}
       </Button>
     </div>
-  );
-}
-
-export function ChatBottomStatusBar({
-  modeKind,
-  sessionAgent,
-  activeModel,
-  usage,
-  busy,
-  connecting,
-  elapsedMs,
-  pendingModelPicks,
-  canEdit,
-  sessionId,
-  onOpenModel,
-  onSuggestCompact,
-  onToggleMode,
-  escHint,
-}) {
-  return (
-    <SessionStatusBar
-      modeKind={modeKind}
-      agent={sessionAgent}
-      model={activeModel}
-      usage={usage}
-      busy={busy}
-      connecting={connecting}
-      elapsedMs={elapsedMs}
-      pendingModelPicks={pendingModelPicks}
-      canEdit={canEdit}
-      hasSession={Boolean(sessionId)}
-      onOpenModel={onOpenModel}
-      onSuggestCompact={onSuggestCompact}
-      onToggleMode={onToggleMode}
-      escHint={escHint}
-      placement="bottom"
-    />
   );
 }

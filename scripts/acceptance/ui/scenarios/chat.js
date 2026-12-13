@@ -5,7 +5,6 @@ const path = require('node:path');
 async function conversation({ page, api, root, until, holdResponses }, mode) {
   await page.getByRole('menuitem', { name: /全部执行$/ }).click();
   await page.getByRole('menuitem', { name: /Agent$/ }).click();
-  await page.getByText(mode === 'agent' ? 'Agent 模式' : 'Operator 模式', { exact: true }).click();
   const sender = page.getByPlaceholder('输入提示词，Enter 发送，Shift+Enter 换行');
   const transcript = page.locator('.ant-bubble-list');
   assert(await sender.isDisabled(), 'chat cannot send without a selected node');

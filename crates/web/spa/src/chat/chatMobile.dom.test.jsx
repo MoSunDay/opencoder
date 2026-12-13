@@ -82,26 +82,25 @@ describe('narrow-screen chat sidebar shell', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('mobile: the trigger opens a left drawer with the node picker and session list', async () => {
+  it('mobile: the trigger opens a left drawer with the session list while node picker lives in quick settings', async () => {
     render(<ChatPanel />);
+    await waitFor(() => expect(trigger().textContent).toBe('会话 1'));
     fireEvent.click(trigger());
     const drawer = await screen.findByRole('dialog');
     expect(drawer.closest('.ant-drawer-left')).toBeTruthy();
     expect(drawer.closest('.ant-drawer').className).toContain('oc-chat-drawer');
-    expect(within(drawer).getByLabelText('执行节点')).toBeTruthy();
+    expect(within(drawer).queryByLabelText('执行节点')).toBeNull();
     expect(within(drawer).getByRole('button', { name: /删除全部会话/ })).toBeTruthy();
-    await pickNodeIn(drawer);
     await within(drawer).findByText('已有会话');
     expect(apiGet).toHaveBeenCalledWith('/api/nodes/n1/dialogs?kind=operator');
-    expect(trigger().textContent).toBe('会话 1');
     expect(inlineSidebar()).toBeNull();
   });
 
   it('mobile: selecting a session closes the drawer and opens that session', async () => {
     const { container } = render(<ChatPanel />);
+    await waitFor(() => expect(trigger().textContent).toBe('会话 1'));
     fireEvent.click(trigger());
     const drawer = await screen.findByRole('dialog');
-    await pickNodeIn(drawer);
     fireEvent.click(await within(drawer).findByText('已有会话'));
     await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/api/sessions/s1'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -142,10 +141,9 @@ describe('narrow-screen chat sidebar shell', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.querySelector('.oc-chat-sidebar-mobile')).toBeNull();
     expect(screen.getByLabelText('执行节点')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '运行说明' })).toBeNull();
+    expect(screen.getByRole('button', { name: '全屏显示' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /模s*型/ })).toBeNull();
     await pickNodeIn(document.body);
-    // antd 6 inserts a space between two CJK button chars ("模 型").
-    expect(await screen.findByRole('button', { name: '模 型' })).toBeTruthy();
     expect(await screen.findByText('已有会话')).toBeTruthy();
   });
 
@@ -165,72 +163,46 @@ describe('narrow-screen chat sidebar shell', () => {
   });
 });
 
-describe('narrow-screen chat toolbar', () => {
-  // On a phone the node picker only lives inside the drawer: open it, pick,
-  // close it, then drive the toolbar.
-  const pickInDrawer = async () => {
-    fireEvent.click(trigger());
-    const drawer = await screen.findByRole('dialog');
-    await pickNodeIn(drawer);
-    fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  };
+describe('narrow-screen chat toolbar & fullscreen focus', () => {
   const openQuickSettings = async () => {
     fireEvent.click(screen.getByRole('button', { name: '会话快捷设置' }));
     return screen.findByRole('dialog');
   };
-  const switchToAgent = async (scope = document.body) => {
-    await act(async () => {
-      fireEvent.click(within(scope).getByText('Agent 模式'));
-    });
-    expect(await within(scope).findByLabelText('执行 Agent')).toBeTruthy();
-  };
 
-  it('desktop: Agent mode shows the run-mode Tag and the description text', async () => {
-    media = installMatchMedia(false);
-    render(<ChatPanel />);
-    await pickNodeIn(document.body);
-    await switchToAgent(document.body);
-    expect((await screen.findByLabelText('selected-agent-run-mode')).textContent).toBe('远端宿主机');
-    expect(screen.getByText('Writer soul: small diffs.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '运行说明' })).toBeNull();
-    expect(screen.getByRole('button', { name: '模 型' })).toBeTruthy();
-  });
-
-  it('mobile: collapses toolbar and status bar into single-row top bar pill + bottom quick settings sheet', async () => {
+  it('mobile: collapses node selector, act/plan and status bar into top bar pill + bottom quick settings sheet without mode/config clutter', async () => {
     const { container } = render(<ChatPanel />);
     await waitFor(() => expect(screen.getByRole('button', { name: '会话快捷设置' }).textContent).toContain('n1 · act'));
-    // Inline toolbar and status bar are absent on mobile to keep top chrome single-row (<=52px).
-    expect(container.querySelector('.oc-chat-mobile-topbar')).toBeTruthy();
     expect(container.querySelector('.oc-chat-toolbar')).toBeNull();
-    expect(container.querySelector('.oc-session-status')).toBeNull();
+    expect(container.querySelector('.oc-chat-status-bar')).toBeNull();
 
     const sheet = await openQuickSettings();
-    expect(sheet.closest('.ant-drawer').className).toContain('oc-chat-bottom-sheet');
-    await switchToAgent(sheet);
-    const info = await within(sheet).findByRole('button', { name: '运行说明' });
-    expect(info.className).toContain('oc-chat-toolbar-info');
-    expect(within(sheet).queryByLabelText('selected-agent-run-mode')).toBeNull();
-    expect(within(sheet).queryByText(RUN_MODE_TEXT)).toBeNull();
-    expect(within(sheet).getByRole('button', { name: '模 型' })).toBeTruthy();
-    // Touch-friendly: the tooltip opens on click, not on hover.
-    fireEvent.click(info);
-    const tip = await screen.findByRole('tooltip');
-    expect(tip.textContent).toBe(RUN_MODE_TEXT + '\nWriter soul: small diffs.');
+    expect(sheet.closest('.ant-drawer-bottom')).toBeTruthy();
+    expect(within(sheet).getByLabelText('执行节点')).toBeTruthy();
+    expect(sheet.querySelector('.ant-segmented[aria-label="agent 切换"]')).toBeTruthy();
+    expect(sheet.querySelector('.oc-chat-status-bar')).toBeTruthy();
+    expect(sheet.querySelector('.ant-segmented[aria-label="会话模式"]')).toBeNull();
+    expect(within(sheet).queryByRole('button', { name: '启动配置' })).toBeNull();
+    expect(within(sheet).queryByRole('button', { name: /模s*型/ })).toBeNull();
 
-    // Crossing back to desktop width closes the quick settings sheet and restores inline chrome.
+    // Growing back to desktop closes the quick settings sheet and restores inline header.
     media.setNarrow(false);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(container.querySelector('.oc-chat-toolbar')).toBeTruthy());
   });
 
-  it('mobile: Operator mode keeps the act/plan switch and the launch entry inside the quick settings sheet', async () => {
-    render(<ChatPanel />);
-    await pickInDrawer();
-    const sheet = await openQuickSettings();
-    await waitFor(() => expect(sheet.querySelector('.ant-segmented[aria-label="agent 切换"]')).toBeTruthy());
-    expect(within(sheet).getByRole('button', { name: '启动配置' })).toBeTruthy();
-    expect(within(sheet).queryByRole('button', { name: '运行说明' })).toBeNull();
+  it('mobile: fullscreen focus hides the left 会话 drawer trigger while keeping node pill and exit button', async () => {
+    const { container } = render(<ChatPanel />);
+    await waitFor(() => expect(trigger().textContent).toBe('会话 1'));
+
+    fireEvent.click(screen.getByRole('button', { name: '全屏显示' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^会话 d+$/ })).toBeNull());
+    expect(container.querySelector('.oc-chat-mobile-topbar--fullscreen')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '会话快捷设置' })).toBeTruthy();
+    expect(window.location.hash).toContain('fullscreen=1');
+
+    fireEvent.click(screen.getByRole('button', { name: '退出全屏' }));
+    await waitFor(() => expect(trigger().textContent).toBe('会话 1'));
+    expect(window.location.hash).not.toContain('fullscreen=1');
   });
 
   it('mobile: auto-selects the sole online node for 1-step input and submit without opening the drawer', async () => {
@@ -347,16 +319,7 @@ describe('narrow-screen chat toolbar', () => {
     expect(openStream.mock.calls[1][0]).toMatchObject({ sessionId: 's1', after: 15 });
   });
 
-  it('mobile: Operator launch config opens as Bottom Sheet, SubagentViewModal as fullscreen Drawer, and ClearConfirmBar carries mobile wrapping class', async () => {
-    render(<ChatPanel />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '会话快捷设置' }).textContent).toContain('n1 · act'));
-    fireEvent.click(screen.getByRole('button', { name: '会话快捷设置' }));
-    const sheet = await screen.findByRole('dialog');
-    fireEvent.click(within(sheet).getByRole('button', { name: '启动配置' }));
-
-    await waitFor(() => expect(screen.getByLabelText('Operator Harness')).toBeTruthy());
-    expect(document.querySelector('.oc-chat-bottom-sheet.ant-drawer')).toBeTruthy();
-    expect(document.querySelector('.ant-modal')).toBeNull();
+  it('mobile: SubagentViewModal opens as fullscreen Drawer and ClearConfirmBar carries mobile wrapping class', async () => {
 
     const subView = render(
       <SubagentViewModal

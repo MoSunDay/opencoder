@@ -153,7 +153,7 @@ describe('ChatPanel status bar live timer & queued model pick lifecycle', () => 
     expect(bar.textContent).toContain('3s');
 
     // Queue a model switch mid-run via ModelModal.
-    fireEvent.click(screen.getByRole('button', { name: /模\s*型/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'gpt-4o' }));
     const radio = await screen.findByLabelText('openai/gpt-5');
     fireEvent.click(radio);
     fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }));

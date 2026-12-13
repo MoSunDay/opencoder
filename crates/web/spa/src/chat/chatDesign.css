@@ -7,6 +7,26 @@
   min-height: 0;
   gap: 0;
 }
+.oc-chat-layout--fullscreen .oc-chat-main {
+  padding-left: 0;
+}
+.fleet-root--chat-fullscreen .fleet-content--flush {
+  padding: 0 !important;
+}
+.fleet-root--chat-fullscreen .fleet-content--flush .fleet-sheet {
+  padding: 12px 24px 14px !important;
+  border: 0;
+  border-radius: 0;
+  height: 100%;
+}
+.oc-chat-node-select {
+  min-width: 168px;
+}
+.oc-chat-fullscreen-btn {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 4px;
+}
 
 .oc-chat-main {
   flex: 1 1 0;

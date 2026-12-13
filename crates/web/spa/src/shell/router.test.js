@@ -8,7 +8,7 @@ import {
   parseCategoryRoute,
   splitBaseAndCategory,
 } from './router.js';
-import { buildChatDeepLink, parseChatDeepLink, stripChatDeepLink } from '../chat/chatDeepLink.js';
+import { buildChatDeepLink, parseChatDeepLink, stripChatDeepLink, withChatFullscreen } from '../chat/chatDeepLink.js';
 import { linkedPage } from '../fleet/navigation/links.js';
 import { urlCredential } from '../urlCredential.js';
 

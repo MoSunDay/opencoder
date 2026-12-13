@@ -55,8 +55,9 @@ import { bootUrlCredential } from './boot.js';
 import { DraftGuardProvider, useDraftGuard } from './ontology/navigation/DraftGuard';
 import { linkedPage } from './fleet/navigation/links.js';
 import { useLinkedLocation } from './fleet/navigation/location.js';
-import { pushLocation } from './fleet/navigation/history.js';
+import { pushLocation, replaceLocation } from './fleet/navigation/history.js';
 import { buildPageHref } from './shell/router.js';
+import { withChatFullscreen } from './chat/chatDeepLink.js';
 
 // zh-CN everywhere: antd built-ins (Modal/Popconfirm buttons) + dayjs
 // relative dates (fromNow lands in iteration 3).
@@ -206,17 +207,29 @@ export function FleetShell() {
     };
   }, [base, token, canConnect, identityRevision]);
 
-  const immersiveChat = Boolean(narrow && shownPage === 'chat' && canConnect && identity);
+  const chatFullscreen = Boolean(shownPage === 'chat' && canConnect && identity && linkedLocation.chat?.fullscreen);
+  const immersiveChat = Boolean((narrow || chatFullscreen) && shownPage === 'chat' && canConnect && identity);
+  const toggleChatFullscreen = useCallback((next) => {
+    const enabled = typeof next === 'boolean' ? next : !chatFullscreen;
+    replaceLocation(withChatFullscreen(window.location.href, enabled));
+  }, [chatFullscreen]);
   const shellNavValue = {
     categories: visible,
     shownPage,
     onNavigate: goPage,
     authEnabled,
     onLogout: () => draftGuard.run(clearCredentials),
+    chatFullscreen,
+    onToggleChatFullscreen: toggleChatFullscreen,
   };
+  const rootClassName = [
+    'fleet-root',
+    immersiveChat ? 'fleet-root--chat-immersive' : '',
+    chatFullscreen ? 'fleet-root--chat-fullscreen' : '',
+  ].filter(Boolean).join(' ');
 
   return (
-      <div className={immersiveChat ? 'fleet-root fleet-root--chat-immersive' : 'fleet-root'}>
+      <div className={rootClassName}>
         <Layout className="fleet-layout">
           {!immersiveChat ? (
             <Header className="fleet-header">
@@ -230,7 +243,7 @@ export function FleetShell() {
             </Header>
           ) : null}
           <Layout style={{ minHeight: 0 }}>
-            {identity && <Sider
+            {identity && !chatFullscreen && <Sider
               className="fleet-sidebar"
               width={200}
               collapsedWidth={64}

@@ -1,79 +1,47 @@
-// chat/chatToolbar.jsx — 会话页轻量顶栏（纯展示组件，无 class）。
+// chat/chatToolbar.jsx — 会话页极简 TUI 顶栏（纯展示组件，无 class）。
 //
-// 桌面端：左置模式/角色切换，右置低噪声 ghost 辅助入口（模型/子任务/审阅/转 TODO/启动配置）。
-// 移动端：收纳进底部快捷设置 Bottom Sheet，主屏幕零冗余工具条。
-import { Button, Segmented, Select, Tag, Tooltip, Typography } from 'antd';
-import { InfoCircleOutlined } from '@ant-design/icons';
-import { EditButton } from '../ui/permissions.jsx';
-import { NARROW_SCREEN_QUERY, useMediaQuery } from '../ui/useMediaQuery.js';
-
-const { Text } = Typography;
-
-export const CHAT_MODE_OPTIONS = [
-  { label: 'Operator 模式', value: 'operator' },
-  { label: 'Agent 模式', value: 'agent' },
-];
-
-export const RUN_MODE_TEXT = '在远端节点上加载所选 Agent 的描述、技能和工具执行';
+// 仅保留 Operator 链路必需控制：
+//   左：执行节点选择（替代原模式切换位置）+ act / plan 切换；
+//   右：全屏聚焦按钮（桌面端关闭全部左侧栏与平台顶栏，专注 Agent Chat）。
+// 移除模型/子任务/审阅/转 TODO/启动配置等右侧配置按钮，统一通过 TUI / 命令与底部状态栏操作。
+import { Button, Segmented, Select, Tooltip } from 'antd';
+import { FullscreenExitOutlined, FullscreenOutlined } from '@ant-design/icons';
+import { explicitNodeOptions } from '../fleet/model.js';
 
 export function ChatToolbar({
-  showMode,
-  modeKind,
-  onModeChange,
+  nodes = [],
+  nodeSel = null,
+  onNodeChange,
+  nodeSelectRef,
+  nodeDisabled = false,
   sessionAgent,
-  agents,
-  selectedAgent,
   canEdit,
   onAgentChange,
   hasNode,
-  onOpenModel,
-  onOpenSubtasks,
-  subtaskCount = 0,
-  onOpenReview,
-  onOpenPromoteTodo,
-  sessionId,
-  busy,
-  onOpenLaunch,
+  fullscreen = false,
+  onToggleFullscreen,
+  showFullscreenButton = true,
 }) {
-  const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
-  const agentInfo = [RUN_MODE_TEXT, selectedAgent?.description].filter(Boolean).join('\n');
+  const nodeOptions = explicitNodeOptions(nodes, 'operator');
 
   return (
     <div className="oc-chat-toolbar">
       <div className="oc-chat-toolbar-primary">
-        {showMode ? (
-          <Segmented
-            aria-label="会话模式"
-            size="small"
-            value={modeKind}
-            options={CHAT_MODE_OPTIONS}
-            onChange={onModeChange}
-          />
-        ) : null}
-        {modeKind === 'agent' ? (
-          <Select
-            aria-label="执行 Agent"
-            size="small"
-            value={sessionAgent || undefined}
-            placeholder={agents.length ? '选择执行 Agent' : '暂无可用 Agent'}
-            options={agents.map((agent) => ({
-              value: agent.name,
-              label: agent.name,
-              title: agent.description || agent.name,
-            }))}
-            optionRender={({ data }) => (
-              <div>
-                <div>{data.label}</div>
-                {data.title && <Text type="secondary" style={{ fontSize: 12 }}>{data.title}</Text>}
-              </div>
-            )}
-            disabled={!canEdit}
-            onChange={onAgentChange}
-            style={{ minWidth: 150 }}
-          />
-        ) : null}
-        {hasNode && modeKind !== 'agent' ? (
-          <Tooltip title="Ctrl+T 切换 act / plan · Shift+Tab 在 plan 下保留计划并执行">
+        <Select
+          ref={nodeSelectRef}
+          aria-label="执行节点"
+          placeholder="请选择执行节点"
+          disabled={nodeDisabled}
+          size="small"
+          className="oc-chat-node-select"
+          value={nodeSel || undefined}
+          onChange={onNodeChange}
+          options={nodeOptions}
+          showSearch
+          optionFilterProp="label"
+        />
+        {hasNode ? (
+          <Tooltip title="Ctrl+T 切换 act / plan · Shift+Tab 保留计划并执行">
             <Segmented
               aria-label="agent 切换"
               size="small"
@@ -84,67 +52,22 @@ export function ChatToolbar({
             />
           </Tooltip>
         ) : null}
-        {hasNode && modeKind === 'agent' && selectedAgent ? (
-          narrow ? (
-            <Tooltip title={<span style={{ whiteSpace: 'pre-line' }}>{agentInfo}</span>} trigger="click">
-              <Button
-                className="oc-chat-toolbar-info"
-                aria-label="运行说明"
-                type="text"
-                size="small"
-                shape="circle"
-                icon={<InfoCircleOutlined />}
-              />
-            </Tooltip>
-          ) : (
-            <Tooltip title={RUN_MODE_TEXT}>
-              <Tag aria-label="selected-agent-run-mode" style={{ marginInlineEnd: 0 }}>
-                远端宿主机
-              </Tag>
-            </Tooltip>
-          )
-        ) : null}
-        {hasNode && modeKind === 'agent' && selectedAgent?.description && !narrow ? (
-          <Text type="secondary" ellipsis={{ tooltip: selectedAgent.description }} style={{ maxWidth: 320, fontSize: 12 }}>
-            {selectedAgent.description}
-          </Text>
-        ) : null}
       </div>
 
-      {hasNode ? (
+      {showFullscreenButton && onToggleFullscreen ? (
         <div className="oc-chat-toolbar-actions">
-          <Button size="small" className="oc-chat-tool-btn" disabled={!canEdit || !sessionId} onClick={onOpenModel}>
-            模型
-          </Button>
-          {onOpenSubtasks ? (
+          <Tooltip title={fullscreen ? '退出全屏聚焦' : '全屏聚焦 Agent Chat（隐藏左侧边栏）'}>
             <Button
-                            size="small"
-              className={`oc-chat-tool-btn${subtaskCount > 0 ? ' oc-chat-tool-btn--active' : ''}`}
-              disabled={!sessionId}
-              onClick={onOpenSubtasks}
+              size="small"
+              className={`oc-chat-tool-btn oc-chat-fullscreen-btn${fullscreen ? ' oc-chat-tool-btn--active' : ''}`}
+              aria-label={fullscreen ? '退出全屏' : '全屏显示'}
+              aria-pressed={fullscreen}
+              icon={fullscreen ? <FullscreenExitOutlined aria-hidden="true" /> : <FullscreenOutlined aria-hidden="true" />}
+              onClick={onToggleFullscreen}
             >
-              {subtaskCount > 0 ? `子任务 ${subtaskCount}` : '子任务'}
+              {fullscreen ? '退出全屏' : '全屏'}
             </Button>
-          ) : null}
-          {onOpenReview ? (
-            <Button
-                            size="small"
-              className={`oc-chat-tool-btn${sessionAgent === 'plan' ? ' oc-chat-tool-btn--plan' : ''}`}
-              onClick={onOpenReview}
-            >
-              {sessionAgent === 'plan' ? '审阅计划' : '审阅'}
-            </Button>
-          ) : null}
-          {onOpenPromoteTodo && canEdit ? (
-            <Button size="small" className="oc-chat-tool-btn" onClick={onOpenPromoteTodo}>
-              转 TODO
-            </Button>
-          ) : null}
-          {modeKind === 'operator' ? (
-            <EditButton size="small" className="oc-chat-tool-btn" disabled={!!sessionId || busy} onClick={onOpenLaunch}>
-              启动配置
-            </EditButton>
-          ) : null}
+          </Tooltip>
         </div>
       ) : null}
     </div>

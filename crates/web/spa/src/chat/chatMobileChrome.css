@@ -379,3 +379,48 @@
   .oc-queue-panel { margin-bottom: 4px !important; }
   .oc-chat-composer-wrap { padding-top: 4px !important; }
 }
+
+/* Mobile fullscreen focus toggle & chrome-free focus topbar */
+@media (max-width: 767px) {
+  .fleet-root--chat-fullscreen .fleet-content--flush .fleet-sheet {
+    padding: 4px 10px calc(10px + env(safe-area-inset-bottom)) !important;
+  }
+  .oc-chat-mobile-topbar .oc-chat-mobile-fs-btn {
+    flex: 0 0 auto;
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .oc-chat-mobile-fs-btn--active {
+    border-color: var(--oc-primary, #1677ff) !important;
+    color: var(--oc-primary, #1677ff) !important;
+  }
+  .oc-chat-mobile-topbar--fullscreen {
+    height: 44px;
+    gap: 6px;
+  }
+  .oc-chat-quick-settings-body .oc-chat-toolbar {
+    border-bottom: 0;
+    padding-bottom: 0;
+    margin-bottom: 4px;
+  }
+  .oc-chat-quick-settings-body .oc-chat-toolbar-primary {
+    width: 100%;
+  }
+  .oc-chat-quick-settings-body .oc-chat-node-select {
+    flex: 1 1 160px;
+    min-width: 140px;
+  }
+}
+@media (pointer: coarse) and (max-width: 767px) {
+  .oc-chat-mobile-topbar .oc-chat-mobile-fs-btn {
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+  }
+}

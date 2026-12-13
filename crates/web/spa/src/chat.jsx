@@ -33,7 +33,6 @@ import { COARSE_POINTER_QUERY, NARROW_SCREEN_QUERY, useMediaQuery } from './ui/u
 import { useTranscriptKeyboardLink, useVisualViewport } from './ui/useVisualViewport.js';
 import { Alert, Button } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocalStorage } from 'usehooks-ts';
 import { apiGet, apiPost } from './api.js';
 import { canUseNode, newId } from './fleet/model.js';
 import { useNodes } from './fleet/useNodes.js';
@@ -49,7 +48,6 @@ import { ChatBottomStatusBar, ChatTopControls, formatMobileTopSummary, isMobileC
 import { useSessionStatus } from './chat/useSessionStatus.js';
 import { useChatCatalogs, useDialogsList } from './chat/useChatCatalogs.js';
 import { useRunLifecycle } from './chat/runLifecycle.js';
-import { subtaskCountsOf } from './chat/subtasksModel.js';
 import { postSessionInput } from './chat/inputAttempt.js';
 import { attachmentDataUrls, describeSendError } from './chat/attachments.js';
 import { useChatAttachments } from './chat/useChatAttachments.js';
@@ -58,9 +56,9 @@ import { imageFingerprint } from './ui/imageSrc.js';
 import { LOCAL_DRAWER_COMMANDS, commandsForInput } from './commandMenu.js';
 import { insertSkillToken } from './chat/extensionsModel.js';
 import { insertFilePathToken } from './chat/planReviewModel.js';
-import { parseChatDeepLink } from './chat/chatDeepLink.js';
+import { parseChatDeepLink, withChatFullscreen } from './chat/chatDeepLink.js';
+import { useShellNav } from './shell/shellNavContext.jsx';
 import { mergeBuiltinPrimaryAgentCards } from './agents/builtins.js';
-import { parseEnvs } from './harness/fields.jsx';
 import { err, info, ok, warn } from './notice.js';
 
 /// chat 模式持久化键（usehooks-ts useLocalStorage，与 nav 的 oc_nav_page 同
@@ -76,7 +74,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const mobileInput = narrow || coarse;
   const viewport = useVisualViewport({ enabled: narrow });
   const { nodes, error: nodesError } = useNodes();
-  const [mode, setMode] = useLocalStorage(CHAT_MODE_STORAGE_KEY, 'operator');
+  const shellNav = useShellNav();
   const [dialogSel, setDialogSel] = useState(null);
   const [stream, setStream] = useState(emptyStream);
   const [busy, setBusy] = useState(false);
@@ -86,9 +84,6 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const [queueVersion, setQueueVersion] = useState(0);
   const [sessionAgent, setSessionAgent] = useState('act');
   const [modelOpen, setModelOpen] = useState(false);
-  const [launchOpen, setLaunchOpen] = useState(false);
-  const [operatorHarness, setOperatorHarness] = useState('opencoder');
-  const [operatorEnvs, setOperatorEnvs] = useState('');
   const [annoOpen, setAnnoOpen] = useState(false);
   const [configDrawerTab, setConfigDrawerTab] = useState(null);
   const [subtasksOpen, setSubtasksOpen] = useState(false);
@@ -97,6 +92,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const [promoteTodoOpen, setPromoteTodoOpen] = useState(false);
   const [annoText, setAnnoText] = useState('');
   const [drawerOpenSignal, setDrawerOpenSignal] = useState(0);
+  const [quickSettingsSignal, setQuickSettingsSignal] = useState(0);
   const [questionRefreshSignal, setQuestionRefreshSignal] = useState(0);
   const [hasPendingQuestion, setHasPendingQuestion] = useState(false);
   useRunAttention({ busy, hasPendingQuestion });
@@ -122,12 +118,26 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const initialDeepLink = useMemo(() => (
     typeof window !== 'undefined' ? parseChatDeepLink(window.location.search, window.location.hash, window.location.pathname) : null
   ), []);
-  useEffect(() => {
-    if (initialDeepLink?.mode && !launchKind && !onCreated && mode !== initialDeepLink.mode) {
-      setMode(initialDeepLink.mode);
+  const [localFullscreen, setLocalFullscreen] = useState(() => Boolean(initialDeepLink?.fullscreen));
+  const fullscreen = shellNav && typeof shellNav.chatFullscreen === 'boolean'
+    ? shellNav.chatFullscreen
+    : localFullscreen;
+  const toggleFullscreen = useCallback(() => {
+    const next = !fullscreen;
+    if (shellNav?.onToggleChatFullscreen) {
+      shellNav.onToggleChatFullscreen(next);
+      return;
     }
-  }, [initialDeepLink, launchKind, onCreated]);
-  const modeKind = launchKind || (onCreated ? 'agent' : ((initialDeepLink?.mode || mode) === 'agent' ? 'agent' : 'operator'));
+    setLocalFullscreen(next);
+    if (typeof window !== 'undefined') {
+      try {
+        window.history.replaceState(window.history.state, '', withChatFullscreen(window.location.href, next));
+      } catch {
+        // Ignore history restrictions in synthetic environments.
+      }
+    }
+  }, [fullscreen, shellNav]);
+  const modeKind = 'operator';
   const { nodeSel, handleNodeChange } = useChatNodeSelection(nodes, modeKind, initialDeepLink?.node || null);
   const { clearCurrentDraft } = useDraftPersistence({ nodeSel, modeKind, dialogSel, input, setInput, initialPrompt });
   const hasNode = !!nodeSel;
@@ -219,24 +229,10 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       // A changed launch configuration needs a fresh ID; identical retries
       // retain their ID for the server's idempotent create path.
       // imageFingerprint keeps multi-MiB base64 payloads out of the key.
-      const attemptKey = JSON.stringify([nodeSel, modeKind, sessionAgent, operatorHarness, operatorEnvs, prompt, imageFingerprint(images)]);
+      const attemptKey = JSON.stringify([nodeSel, modeKind, sessionAgent, prompt, imageFingerprint(images)]);
       if (createAttempt.current?.key !== attemptKey) createAttempt.current = { key: attemptKey, id: newId(modeKind) };
-      // Admit the first instruction with creation for both conversation kinds.
-      // A launcher can leave this panel as soon as onCreated runs; a later
-      // prompt request would otherwise race that navigation and initialization.
       const body = { id: createAttempt.current.id, node_id: nodeSel, agent: sessionAgent, prompt };
-      // The server admits the first prompt + images with the session, so
-      // a launcher that navigates away on `onCreated` never races a
-      // second POST. Image-only sends keep `prompt: ''`.
       if (images.length) body.images = images;
-      if (modeKind === 'operator') {
-        if (operatorHarness === 'codex') body.harness = 'codex';
-        const envs = parseEnvs(operatorEnvs);
-        if (Object.keys(envs).length) body.envs = envs;
-      }
-      if (modeKind === 'agent') {
-        body.kind = 'agent';
-      }
       const j = await apiPost('/api/sessions', body);
       if (!j?.id) throw new Error('服务未返回会话 ID，请重试确认');
       sid = j.id;
@@ -547,8 +543,11 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   };
 
   const openNodePicker = () => {
-    setDrawerOpenSignal((v) => v + 1);
+    if (narrow) setQuickSettingsSignal((v) => v + 1);
     nodeSelectRef.current?.focus?.();
+  };
+  const openTaskList = () => {
+    if (narrow && !fullscreen) setDrawerOpenSignal((v) => v + 1);
   };
 
   const appendDraft = (text) => {
@@ -577,7 +576,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     execText: (...args) => send(...args),
     onInterrupted: (sid) => { markInterrupted(sid); setQueueVersion((v) => v + 1); },
     onNewDialog: startNewDialog,
-    onOpenTaskList: openNodePicker,
+    onOpenTaskList: openTaskList,
   });
 
 
@@ -604,30 +603,23 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const sayStreaming = (stream.pendingSay || '').trim().length > 0;
 
   const topControlProps = {
-    showMode: !onCreated, modeKind, onModeChange: setMode, sessionAgent, agents: registeredAgents,
-    selectedAgent, canEdit, onAgentChange: switchAgent, hasNode, activeModel, usage: stream.usage,
-    busy, connecting, elapsedMs, pendingModelPicks, sessionId: dialogSel,
-    subtaskCount: subtaskCountsOf(stream.turns).total,
-    onOpenModel: () => setModelOpen(true), onOpenSubtasks: () => setSubtasksOpen(true),
-    onOpenReview: () => setReviewOpen(true), onOpenPromoteTodo: () => setPromoteTodoOpen(true), onOpenLaunch: () => setLaunchOpen(true),
+    nodes, nodeSel, onNodeChange: handleNodeChange, nodeSelectRef, nodeDisabled: busy,
+    sessionAgent, canEdit, onAgentChange: switchAgent, hasNode, fullscreen, onToggleFullscreen: toggleFullscreen,
+    activeModel, usage: stream.usage, busy, connecting, elapsedMs, pendingModelPicks, sessionId: dialogSel,
+    onOpenModel: () => setModelOpen(true),
     onSuggestCompact: () => execCommand({ kind: 'compact', cmd: '/compact' }),
-    onToggleMode: () => switchAgent(sessionAgent === 'plan' ? 'act' : 'plan'),
+    onToggleMode: toggleActPlan,
     escHint: tuiKeys.escHint,
   };
   const renderTopControls = (closeSheet) => <ChatTopControls {...topControlProps} closeSheet={closeSheet} />;
 
   return (
-    <div className="oc-chat-layout">
-      {/* Sidebar shell: inline list on desktop, a trigger + Drawer below
-          768px (chat/chatMobileNav.jsx) — same DialogSidebar content. */}
+    <div className={fullscreen ? 'oc-chat-layout oc-chat-layout--fullscreen' : 'oc-chat-layout'}>
       <ChatSidebar
-        nodes={nodes}
         nodeSel={nodeSel}
-        nodeKind={modeKind}
-        onNodeChange={handleNodeChange}
         onNewDialog={startNewDialog}
-        nodeSelectRef={nodeSelectRef}
         openDrawerSignal={drawerOpenSignal}
+        openQuickSettingsSignal={quickSettingsSignal}
         disabled={busy}
         dialogs={dialogs}
         runningIds={runningDialogIds}
@@ -636,9 +628,11 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         onDelete={canEdit ? deleteDialog : undefined}
         onDeleteAll={canEdit ? deleteAllDialogs : undefined}
         loading={dialogsLoading}
-        mobileTopSummary={formatMobileTopSummary({ nodes, nodeSel, modeKind, sessionAgent, activeModel })}
+        mobileTopSummary={formatMobileTopSummary({ nodes, nodeSel, sessionAgent, activeModel })}
         mobileBusy={busy || connecting}
         mobileCtxWarn={isMobileContextCritical(stream.usage)}
+        fullscreen={fullscreen}
+        onToggleFullscreen={toggleFullscreen}
         renderQuickSettings={renderTopControls}
       />
 
@@ -732,13 +726,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         onCloseModel={() => setModelOpen(false)}
         onModelPicked={handleModelPicked}
         notice={notice}
-        launchOpen={launchOpen}
-        onCloseLaunch={() => setLaunchOpen(false)}
-        onOkLaunch={() => { try { parseEnvs(operatorEnvs); setLaunchOpen(false); } catch (e) { notice(err(e.message)); } }}
-        operatorHarness={operatorHarness}
-        setOperatorHarness={setOperatorHarness}
-        operatorEnvs={operatorEnvs}
-        setOperatorEnvs={setOperatorEnvs}
+        launchOpen={false}
         annoOpen={annoOpen}
         onCloseAnno={() => setAnnoOpen(false)}
         annoText={annoText}

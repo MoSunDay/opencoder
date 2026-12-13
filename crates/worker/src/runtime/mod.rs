@@ -38,10 +38,23 @@ pub struct EbpfWorkerConfig {
 
 impl Default for EbpfWorkerConfig {
     fn default() -> Self {
+        let enabled = match std::env::var("OPENCODER_EBPF_ENABLED") {
+            Ok(v) => !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off"),
+            Err(_) => cfg!(target_os = "linux"),
+        };
+        let cgroup_path = std::env::var("OPENCODER_EBPF_CGROUP_PATH")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(opencoder_ebpf_net::DEFAULT_CGROUP_V2_PATH));
+        let pin_dir = std::env::var("OPENCODER_EBPF_PIN_DIR")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(PathBuf::from);
         Self {
-            enabled: cfg!(target_os = "linux"),
-            cgroup_path: PathBuf::from(opencoder_ebpf_net::DEFAULT_CGROUP_V2_PATH),
-            pin_dir: None,
+            enabled,
+            cgroup_path,
+            pin_dir,
         }
     }
 }

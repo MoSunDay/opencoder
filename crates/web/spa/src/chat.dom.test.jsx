@@ -40,6 +40,8 @@ describe('TranscriptView on Bubble.List', () => {
     expect(container.querySelectorAll('.ant-bubble')).toHaveLength(5);
     expect(container.querySelector('.ant-bubble-end')).toBeTruthy();
     expect(container.querySelectorAll('.ant-bubble-start')).toHaveLength(4);
+    expect(container.querySelectorAll('.oc-bubble-model .ant-bubble-content')).toHaveLength(3);
+    expect(container.querySelectorAll('.oc-bubble-sys')).toHaveLength(1);
     expect(screen.getByText('error')).toBeTruthy();
     expect(screen.getByText(/🔧 bash/)).toBeTruthy();
     expect(screen.getByText(/▲ in 10/)).toBeTruthy();

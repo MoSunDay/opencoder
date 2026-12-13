@@ -344,10 +344,10 @@ function LiveRegionBody({ step }) {
       data-turn-live-region
       style={{
         marginTop: 8,
-        padding: '8px 12px',
-        border: '1px solid var(--oc-border)',
-        borderRadius: 8,
-        background: 'var(--oc-panel-bg)',
+        padding: '10px 14px',
+        border: '1px solid var(--oc-ai-border)',
+        borderRadius: 10,
+        background: 'var(--oc-ai-surface)',
       }}
     >
       <div style={{ fontFamily: MONO_VAR, fontSize: 12, marginBottom: 4 }}>

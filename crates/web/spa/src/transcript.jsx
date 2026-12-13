@@ -261,11 +261,13 @@ const BUBBLE_ROLES = {
   ai: {
     placement: 'start',
     variant: 'borderless',
+    className: 'oc-bubble-model',
     contentRender: (content) => <TextContent turn={content} />,
   },
   assistantTurn: {
     placement: 'start',
     variant: 'borderless',
+    className: 'oc-bubble-model',
     contentRender: (content) => <AssistantTurnContent turn={content} />,
   },
   // Defensive/history only: since reasoning_delta streams straight into the
@@ -275,6 +277,7 @@ const BUBBLE_ROLES = {
   think: {
     placement: 'start',
     variant: 'borderless',
+    className: 'oc-bubble-model',
     contentRender: (content) => <ThinkContent turn={content} />,
   },
   // Defensive standalone step ladder. Normal steps+Say runs are grouped by
@@ -283,33 +286,38 @@ const BUBBLE_ROLES = {
   steps: {
     placement: 'start',
     variant: 'borderless',
+    className: 'oc-bubble-model',
     contentRender: (content) => <StepsContent turn={content} />,
   },
   tool: {
     placement: 'start',
     variant: 'borderless',
+    className: 'oc-bubble-model',
     contentRender: (content) => <ToolContent turn={content} />,
   },
   sys: {
     placement: 'start',
     variant: 'borderless',
+    className: 'oc-bubble-sys',
     contentRender: (content) => <SysContent turn={content} />,
   },
-  // 📝 Compaction summary block: its own borderless bubble (itemsFromTurns
+  // 📝 Compaction summary block: its own model-surface card (itemsFromTurns
   // never absorbs it into an assistant run) at the summary message's
   // persisted position — the head of the folded transcript.
   compaction: {
     placement: 'start',
     variant: 'borderless',
+    className: 'oc-bubble-model',
     contentRender: (content) => <CompactionContent turn={content} />,
   },
   // Subagent fold block: header + status + drill-in replay live in
-  // subagentBlock.jsx; the bubble itself stays borderless like tool rows.
+  // subagentBlock.jsx; shares the model-output card surface for consistency.
   // Its ❯ / ▸ disclosure is the ONE transcript-wide flag (SubagentFoldContext
   // above), so every subagent block of this list opens / closes together.
   subagent: {
     placement: 'start',
     variant: 'borderless',
+    className: 'oc-bubble-model',
     contentRender: (content) => <SubagentContent turn={content} />,
   },
 };

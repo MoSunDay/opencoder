@@ -325,6 +325,19 @@
   border: 0;
   border-radius: 0;
 }
+/* 模型输出卡片（Say / Step / Thinking / Tool / Compaction / Subagent）：
+   柔和冷灰底色 + 细边框，与纯白页面背景自然区分并与 streaming 区域统一。 */
+.oc-transcript-root .oc-bubble-model .ant-bubble-content {
+  padding: 10px 14px;
+  background: var(--oc-ai-surface);
+  border: 1px solid var(--oc-ai-border);
+  border-radius: 10px;
+  box-sizing: border-box;
+}
+.oc-transcript-root .oc-bubble-model .oc-md-code-block {
+  background: var(--oc-panel-bg);
+  border-color: var(--oc-ai-border);
+}
 .oc-transcript-root .ant-bubble-end .ant-bubble-content {
   background: var(--oc-fill-subtle, #f6f8fa);
   border: 1px solid var(--oc-border, #eef1f5);
@@ -395,9 +408,9 @@
 .oc-tui-tool-collapse > .ant-collapse-item > .ant-collapse-content > .ant-collapse-content-box {
   padding: 6px 10px !important;
   margin: 2px 0 4px 14px;
-  border: 1px solid var(--oc-border, #eef1f5);
+  border: 1px solid var(--oc-ai-border);
   border-radius: 6px;
-  background: var(--oc-fill-subtle, #fafbfc);
+  background: var(--oc-panel-bg);
 }
 
 /* L1 Step(k) (TUI ok_color + bold) */
@@ -440,10 +453,20 @@
   color: #d46b08;
 }
 
-/* Streaming Say block (`❯ Say: ⠋` + raw mono body) */
+/* Streaming Say block (`❯ Say: ⠋` + raw mono body) — shares model output card surface & border */
 .oc-tui-streaming-say-wrap {
   margin-top: 8px;
-  padding: 4px 0;
+  padding: 10px 14px;
+  background: var(--oc-ai-surface);
+  border: 1px solid var(--oc-ai-border);
+  border-radius: 10px;
+  box-sizing: border-box;
+}
+@media (max-width: 767px) {
+  .oc-transcript-root .oc-bubble-model .ant-bubble-content,
+  .oc-tui-streaming-say-wrap {
+    padding: 8px 10px;
+  }
 }
 .oc-tui-say-streaming-header {
   display: inline-flex;

@@ -25,6 +25,7 @@ mod fleet_admin_extra;
 mod fleet_maintenance;
 mod infra_static;
 mod layered_api;
+mod operators_api;
 mod project_api;
 #[path = "project_api/comment_mutations.rs"]
 mod project_comment_mutations;

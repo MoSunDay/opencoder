@@ -49,12 +49,21 @@ pub fn allowed(role: Role, method: &str, path: &str) -> bool {
     {
         return false;
     }
-    // Platform pages need node choices, not maintenance or machine channels.
+    // Platform pages need node/operator choices, not maintenance or operator admin writes.
+    if family(path, "/api/operators") {
+        return matches!(method, "GET" | "HEAD");
+    }
     if family(path, "/api/nodes") {
         let parts: Vec<_> = path.trim_matches('/').split('/').collect();
-        return matches!(method, "GET" | "HEAD")
-            && (path == "/api/nodes"
-                || parts.len() == 4 && matches!(parts[3], "dialogs" | "execution-capabilities"))
+        let is_operator_read = matches!(method, "GET" | "HEAD")
+            && ((parts.len() == 4 && parts[3] == "operators")
+                || (parts.len() == 5 && parts[3] == "operators")
+                || (parts.len() == 6 && parts[3] == "operators" && parts[5] == "status"));
+        return is_operator_read
+            || matches!(method, "GET" | "HEAD")
+                && (path == "/api/nodes"
+                    || parts.len() == 4
+                        && matches!(parts[3], "dialogs" | "execution-capabilities"))
             || role == Role::Editor
                 && parts.len() == 4
                 && parts[3] == "dialogs"
@@ -228,5 +237,21 @@ mod tests {
         assert!(!is_spa_shell_path("/api/project"));
         assert!(!is_spa_shell_path("/project/extra"));
         assert!(!is_spa_shell_path("/admin/users"));
+    }
+
+    #[test]
+    fn operator_mutations_require_admin_while_reads_are_open() {
+        for role in [Role::Viewer, Role::Editor] {
+            assert!(allowed(role, "GET", "/api/operators"));
+            assert!(allowed(role, "GET", "/api/nodes/n1/operators"));
+            assert!(allowed(role, "GET", "/api/nodes/n1/operators/op-1"));
+            assert!(allowed(role, "GET", "/api/nodes/n1/operators/op-1/status"));
+            assert!(!allowed(role, "POST", "/api/nodes/n1/operators"));
+            assert!(!allowed(role, "PATCH", "/api/nodes/n1/operators/op-1"));
+            assert!(!allowed(role, "DELETE", "/api/nodes/n1/operators/op-1"));
+        }
+        assert!(allowed(Role::Admin, "POST", "/api/nodes/n1/operators"));
+        assert!(allowed(Role::Admin, "PATCH", "/api/nodes/n1/operators/op-1"));
+        assert!(allowed(Role::Admin, "DELETE", "/api/nodes/n1/operators/op-1"));
     }
 }

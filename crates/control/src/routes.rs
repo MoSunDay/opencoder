@@ -72,6 +72,21 @@ pub fn build_app_with_auth(
         .route("/api/tokens", get(api::users::tokens::list).post(api::users::tokens::create))
         .route("/api/tokens/:id", axum::routing::delete(api::users::tokens::revoke))
         .route("/api/nodes", get(catalog::nodes))
+        .route("/api/operators", get(api::operators::list_all))
+        .route(
+            "/api/nodes/:id/operators",
+            get(api::operators::list_node).post(api::operators::create),
+        )
+        .route(
+            "/api/nodes/:id/operators/:op",
+            get(api::operators::get)
+                .patch(api::operators::update)
+                .delete(api::operators::delete),
+        )
+        .route(
+            "/api/nodes/:id/operators/:op/status",
+            get(api::operators::status),
+        )
         .route("/api/nodes/:id/execution-capabilities", get(catalog::execution_capabilities))
         .route("/api/nodes/:id", axum::routing::delete(catalog::unregister))
         .route(

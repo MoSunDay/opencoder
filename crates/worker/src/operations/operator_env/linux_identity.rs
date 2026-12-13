@@ -16,6 +16,7 @@ use opencoder_core::platform::RunAsIdentity;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+pub mod host_hardening;
 pub mod reconcile;
 pub mod sweep;
 pub mod tiers;

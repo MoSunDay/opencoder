@@ -9,6 +9,7 @@ pub mod bash;
 pub mod bg;
 pub mod command;
 pub mod edit;
+pub(crate) mod fs_identity;
 pub mod image_data;
 pub mod latent;
 pub mod line_window;
@@ -51,6 +52,7 @@ pub fn bind_shell_identity(
 ) {
     let tool: ToolArc = Arc::new(command::ShellTool::new(run_as.cloned()));
     registry.insert(tool.name().to_string(), tool);
+    fs_identity::bind_fs_tools(registry, run_as);
 }
 
 /// Whether the `build` subagent must be hidden from every prompt surface:

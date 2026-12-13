@@ -32,30 +32,43 @@ impl Tool for ReadTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
-        let path = input.get("path").and_then(|v| v.as_str()).unwrap_or("");
-        let full = resolve(ctx, path);
-        let content = match tokio::fs::read_to_string(&full).await {
-            Ok(c) => c,
-            Err(e) => return Ok(ToolOutput::err(format!("read {}: {e}", full.display()))),
-        };
-        let offset = input
-            .get("offset")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0)
-            .max(1) as usize;
-        let limit = input
-            .get("limit")
-            .and_then(|v| v.as_u64())
-            .map(|n| (n as usize).min(MAX_LIMIT))
-            .unwrap_or(DEFAULT_LIMIT)
-            .min(MAX_LIMIT);
-
-        let lines: Vec<&str> = content.lines().collect();
-        // Window rendering (numbering, tab expansion, token budget, resume
-        // footer, metadata) is shared with `task_result`; see line_window.rs.
-        let out = render_line_window(&lines, offset, limit).0;
-        Ok(ToolOutput::ok(out))
+        execute_as(input, ctx, None).await
     }
+}
+
+pub(crate) async fn execute_as(
+    input: Value,
+    ctx: &ToolContext,
+    run_as: Option<&opencoder_core::platform::RunAsIdentity>,
+) -> Result<ToolOutput> {
+    let path = input.get("path").and_then(|v| v.as_str()).unwrap_or("");
+    let full = resolve(ctx, path);
+    let read_path = full.clone();
+    let content = match super::fs_identity::run_as_fs(run_as.cloned(), move || {
+        std::fs::read_to_string(&read_path)
+    })
+    .await?
+    {
+        Ok(c) => c,
+        Err(e) => return Ok(ToolOutput::err(format!("read {}: {e}", full.display()))),
+    };
+    let offset = input
+        .get("offset")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0)
+        .max(1) as usize;
+    let limit = input
+        .get("limit")
+        .and_then(|v| v.as_u64())
+        .map(|n| (n as usize).min(MAX_LIMIT))
+        .unwrap_or(DEFAULT_LIMIT)
+        .min(MAX_LIMIT);
+
+    let lines: Vec<&str> = content.lines().collect();
+    // Window rendering (numbering, tab expansion, token budget, resume
+    // footer, metadata) is shared with `task_result`; see line_window.rs.
+    let out = render_line_window(&lines, offset, limit).0;
+    Ok(ToolOutput::ok(out))
 }
 
 pub(crate) fn resolve(ctx: &ToolContext, path: &str) -> std::path::PathBuf {

@@ -32,65 +32,62 @@ impl Tool for ViewImageTool {
         })
     }
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
-        let path = input.get("path").and_then(|v| v.as_str()).unwrap_or("");
-        if path.is_empty() {
-            return Ok(ToolOutput::err("Missing required parameter: path."));
-        }
-        // Resolve the same way the `read` tool does (absolute or relative to workdir).
-        let full = super::read::resolve(ctx, path);
-        let meta = match tokio::fs::metadata(&full).await {
+        execute_as(input, ctx, None).await
+    }
+}
+
+pub(crate) async fn execute_as(
+    input: Value,
+    ctx: &ToolContext,
+    run_as: Option<&opencoder_core::platform::RunAsIdentity>,
+) -> Result<ToolOutput> {
+    let path = input.get("path").and_then(|v| v.as_str()).unwrap_or("");
+    if path.is_empty() {
+        return Ok(ToolOutput::err("Missing required parameter: path."));
+    }
+    let full = super::read::resolve(ctx, path);
+    let max_bytes = opencoder_core::image_input::MAX_IMAGE_BYTES as u64;
+    let out = super::fs_identity::run_as_fs(run_as.cloned(), move || -> ToolOutput {
+        let meta = match std::fs::metadata(&full) {
             Ok(meta) => meta,
-            Err(e) => {
-                return Ok(ToolOutput::err(format!(
-                    "view_image {}: {e}",
-                    full.display()
-                )));
-            }
+            Err(e) => return ToolOutput::err(format!("view_image {}: {e}", full.display())),
         };
         if !meta.is_file() {
-            return Ok(ToolOutput::err(format!(
-                "view_image {}: not a regular file",
-                full.display()
-            )));
+            return ToolOutput::err(format!("view_image {}: not a regular file", full.display()));
         }
-        let max_bytes = opencoder_core::image_input::MAX_IMAGE_BYTES as u64;
         if meta.len() == 0 {
-            return Ok(ToolOutput::err(format!(
-                "view_image {}: image file is empty",
-                full.display()
-            )));
+            return ToolOutput::err(format!("view_image {}: image file is empty", full.display()));
         }
         if meta.len() > max_bytes {
-            return Ok(ToolOutput::err(format!(
+            return ToolOutput::err(format!(
                 "view_image {}: image exceeds maximum size of {} bytes (got {})",
                 full.display(),
                 max_bytes,
                 meta.len()
-            )));
+            ));
         }
-        match tokio::fs::read(&full).await {
+        match std::fs::read(&full) {
             Ok(bytes) => {
                 if bytes.len() as u64 > max_bytes {
-                    return Ok(ToolOutput::err(format!(
+                    return ToolOutput::err(format!(
                         "view_image {}: image exceeds maximum size of {} bytes (got {})",
                         full.display(),
                         max_bytes,
                         bytes.len()
-                    )));
+                    ));
                 }
                 let data_uri = super::image_data::bytes_to_data_uri(&bytes);
                 let kb = bytes.len() as f64 / 1024.0;
-                Ok(ToolOutput::ok_with_images(
+                ToolOutput::ok_with_images(
                     format!("Loaded image: {} ({:.1} KiB)", full.display(), kb),
                     vec![data_uri],
-                ))
+                )
             }
-            Err(e) => Ok(ToolOutput::err(format!(
-                "view_image {}: {e}",
-                full.display()
-            ))),
+            Err(e) => ToolOutput::err(format!("view_image {}: {e}", full.display())),
         }
-    }
+    })
+    .await?;
+    Ok(out)
 }
 
 #[cfg(test)]

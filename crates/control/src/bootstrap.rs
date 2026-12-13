@@ -48,6 +48,15 @@ pub async fn new_state(
     client: Option<Arc<dyn ChatStream>>,
 ) -> Result<Arc<AppState>> {
     tokio::fs::create_dir_all(&data).await?;
+    #[cfg(target_os = "linux")]
+    if unsafe { libc::geteuid() } == 0 {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if let Ok(meta) = std::fs::symlink_metadata(&data) {
+            if !meta.file_type().is_symlink() && meta.is_dir() && meta.uid() == 0 {
+                let _ = std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+    }
     let turso = Arc::new(TursoStore::open_catalog(data.join("definitions.db")).await?);
     new_state_with_projects(workdir, data, client, turso).await
 }

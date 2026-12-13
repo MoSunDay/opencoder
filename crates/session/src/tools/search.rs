@@ -55,6 +55,15 @@ impl Tool for SearchTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
+        execute_as(input, ctx, None).await
+    }
+}
+
+pub(crate) async fn execute_as(
+    input: Value,
+    ctx: &ToolContext,
+    run_as: Option<&opencoder_core::platform::RunAsIdentity>,
+) -> Result<ToolOutput> {
         let pattern = input
             .get("pattern")
             .and_then(|v| v.as_str())
@@ -76,7 +85,7 @@ impl Tool for SearchTool {
             None => ctx.working_dir.clone(),
         };
         let max_output = ctx.max_output;
-        let out = bounded::run(move |cancel| -> ToolOutput {
+        let out = bounded::run(run_as.cloned(), move |cancel| -> ToolOutput {
             let matcher = match RegexMatcherBuilder::new().build(&pattern) {
                 Ok(m) => m,
                 Err(e) => return ToolOutput::err(format!("invalid regex: {e}")),
@@ -94,6 +103,11 @@ impl Tool for SearchTool {
 
             if let Err(error) = base.metadata() {
                 return ToolOutput::err(format!("search {}: {error}", base.display()));
+            }
+            if base.is_dir() {
+                if let Err(error) = std::fs::read_dir(&base) {
+                    return ToolOutput::err(format!("search {}: {error}", base.display()));
+                }
             }
 
             if base.is_file() {
@@ -167,7 +181,6 @@ impl Tool for SearchTool {
         .await;
 
         Ok(out)
-    }
 }
 
 /// Re-entry guard for symlink-following walks: returns `true` only the first

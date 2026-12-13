@@ -23,36 +23,42 @@ impl Tool for ListTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
-        let base = input
-            .get("path")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| ctx.working_dir.display().to_string());
-        let max_output = ctx.max_output;
-
-        let out = tokio::task::spawn_blocking(move || -> ToolOutput {
-            let path = std::path::Path::new(&base);
-            let entries = match std::fs::read_dir(path) {
-                Ok(e) => e,
-                Err(e) => return ToolOutput::err(format!("ls {}: {e}", path.display())),
-            };
-            let mut names: Vec<String> = Vec::new();
-            for entry in entries.flatten() {
-                let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                let name = entry.file_name().to_string_lossy().to_string();
-                names.push(if is_dir { format!("{name}/") } else { name });
-            }
-            names.sort();
-            if names.is_empty() {
-                return ToolOutput::ok("(empty)");
-            }
-            opencoder_core::tool::truncate_output(names.join("\n"), max_output)
-        })
-        .await
-        .unwrap_or_else(|e| ToolOutput::err(format!("ls task failed: {e}")));
-
-        Ok(out)
+        execute_as(input, ctx, None).await
     }
+}
+
+pub(crate) async fn execute_as(
+    input: Value,
+    ctx: &ToolContext,
+    run_as: Option<&opencoder_core::platform::RunAsIdentity>,
+) -> Result<ToolOutput> {
+    let target = match input.get("path").and_then(|v| v.as_str()) {
+        Some(raw) if !raw.is_empty() => super::read::resolve(ctx, raw),
+        _ => ctx.working_dir.clone(),
+    };
+    let max_output = ctx.max_output;
+
+    let out = super::fs_identity::run_as_fs(run_as.cloned(), move || -> ToolOutput {
+        let entries = match std::fs::read_dir(&target) {
+            Ok(e) => e,
+            Err(e) => return ToolOutput::err(format!("ls {}: {e}", target.display())),
+        };
+        let mut names: Vec<String> = Vec::new();
+        for entry in entries.flatten() {
+            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            let name = entry.file_name().to_string_lossy().to_string();
+            names.push(if is_dir { format!("{name}/") } else { name });
+        }
+        names.sort();
+        if names.is_empty() {
+            return ToolOutput::ok("(empty)");
+        }
+        opencoder_core::tool::truncate_output(names.join("\n"), max_output)
+    })
+    .await
+    .unwrap_or_else(|e| ToolOutput::err(format!("ls task failed: {e}")));
+
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -8,14 +8,17 @@ use tokio_util::sync::CancellationToken;
 pub(super) const LINE_BYTES: usize = 1024 * 1024;
 pub(super) const OUTPUT_BYTES: usize = 64 * 1024;
 
-pub(super) async fn run<F>(job: F) -> ToolOutput
+pub(super) async fn run<F>(
+    run_as: Option<opencoder_core::platform::RunAsIdentity>,
+    job: F,
+) -> ToolOutput
 where
     F: FnOnce(CancellationToken) -> ToolOutput + Send + 'static,
 {
     let cancel = CancellationToken::new();
-    // A tool timeout drops this future, but cannot abort spawn_blocking.
+    // A tool timeout drops this future, but cannot abort a blocking OS thread.
     let _guard = cancel.clone().drop_guard();
-    tokio::task::spawn_blocking(move || job(cancel))
+    crate::tools::fs_identity::run_as_fs(run_as, move || job(cancel))
         .await
         .unwrap_or_else(|error| ToolOutput::err(format!("search task failed: {error}")))
 }

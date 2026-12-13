@@ -165,7 +165,7 @@ async fn dropped_async_search_stops_its_started_blocking_reader() {
     let (started, waiting) = tokio::sync::oneshot::channel();
     let (release, hold) = std::sync::mpsc::channel();
     let (finished, result) = tokio::sync::oneshot::channel();
-    let task = tokio::spawn(bounded::run(move |cancel| {
+    let task = tokio::spawn(bounded::run(None, move |cancel| {
         let matcher = RegexMatcherBuilder::new().build("absent").unwrap();
         let reader = bounded::CancelReader {
             inner: PausedRead {

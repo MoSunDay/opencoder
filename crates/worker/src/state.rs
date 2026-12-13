@@ -229,6 +229,10 @@ impl Worker {
         let persisted_operators =
             crate::operations::operator_env::persistent_user::registry::load(&data_dir);
         #[cfg(target_os = "linux")]
+        crate::operations::operator_env::linux_identity::host_hardening::harden_node_sensitive_paths(
+            &data_dir,
+        );
+        #[cfg(target_os = "linux")]
         let reconciled_operators =
             crate::operations::operator_env::linux_identity::reconcile::reconcile_startup(
                 &layout,

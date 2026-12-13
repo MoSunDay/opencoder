@@ -26,49 +26,55 @@ impl Tool for EditTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
-        let path = input.get("path").and_then(|v| v.as_str()).unwrap_or("");
-        let old_string = input
-            .get("old_string")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let new_string = input
-            .get("new_string")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let replace_all = input
-            .get("replace_all")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let full = super::read::resolve(ctx, path);
-        let content = match tokio::fs::read_to_string(&full).await {
+        execute_as(input, ctx, None).await
+    }
+}
+
+pub(crate) async fn execute_as(
+    input: Value,
+    ctx: &ToolContext,
+    run_as: Option<&opencoder_core::platform::RunAsIdentity>,
+) -> Result<ToolOutput> {
+    let path = input.get("path").and_then(|v| v.as_str()).unwrap_or("");
+    let old_string = input
+        .get("old_string")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
+    let new_string = input
+        .get("new_string")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
+    let replace_all = input
+        .get("replace_all")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let full = super::read::resolve(ctx, path);
+    let out = super::fs_identity::run_as_fs(run_as.cloned(), move || -> ToolOutput {
+        let content = match std::fs::read_to_string(&full) {
             Ok(c) => c,
-            Err(e) => return Ok(ToolOutput::err(format!("read {}: {e}", full.display()))),
+            Err(e) => return ToolOutput::err(format!("edit {}: {e}", full.display())),
         };
-        if old_string.is_empty() {
-            return Ok(ToolOutput::err("old_string is empty"));
-        }
-        let count = content.matches(old_string).count();
+        let count = content.matches(&old_string).count();
         if count == 0 {
-            return Ok(ToolOutput::err("old_string not found in file"));
+            return ToolOutput::err("old_string not found in file");
         }
         if count > 1 && !replace_all {
-            return Ok(ToolOutput::err(format!(
-                "old_string matches {count} times; set replace_all=true or add context"
-            )));
+            return ToolOutput::err(format!(
+                "old_string matched {count} times; provide more context or pass replace_all: true"
+            ));
         }
         let updated = if replace_all {
-            content.replace(old_string, new_string)
+            content.replace(&old_string, &new_string)
         } else {
-            content.replacen(old_string, new_string, 1)
+            content.replacen(&old_string, &new_string, 1)
         };
-        if let Err(e) = tokio::fs::write(&full, &updated).await {
-            return Ok(ToolOutput::err(format!("write {}: {e}", full.display())));
+        match std::fs::write(&full, updated) {
+            Ok(()) => ToolOutput::ok(format!("edited {} ({count} replacement(s))", full.display())),
+            Err(e) => ToolOutput::err(format!("write {}: {e}", full.display())),
         }
-        Ok(ToolOutput::ok(format!(
-            "edited {} ({} replacement{})",
-            full.display(),
-            if replace_all { count } else { 1 },
-            if count == 1 { "" } else { "s" }
-        )))
-    }
+    })
+    .await?;
+    Ok(out)
 }

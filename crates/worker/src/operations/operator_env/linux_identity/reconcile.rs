@@ -122,6 +122,9 @@ pub fn reconcile_live_operator(spec: &mut OperatorSpec) {
         if let Some(ref acc) = live {
             spec.uid = Some(acc.uid);
             spec.gid = Some(acc.gid);
+            if let Err(err) = super::host_hardening::enforce_operator_home_0700(home_path, acc.uid) {
+                spec.health_error = Some(err);
+            }
         }
     }
 }

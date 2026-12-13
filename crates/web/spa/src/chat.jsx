@@ -42,6 +42,7 @@ import { ChatSidebar } from './chat/chatMobileNav.jsx';
 import { CHAT_NODE_STORAGE_KEY } from './chat/nodeMemory.js';
 import { CHAT_OPERATOR_STORAGE_KEY, describeOperatorUnavailable } from './chat/operatorMemory.js';
 import { useChatOperators } from './chat/useChatOperators.js';
+import { buildSessionCreatePayload, effectiveOperatorId } from './chat/operatorIdentity.js';
 import { ChatBottomStatusBar, ChatTopControls, formatMobileTopSummary, isMobileContextCritical } from './chat/chatTopControls.jsx';
 import { useSessionStatus } from './chat/useSessionStatus.js';
 import { useChatCatalogs, useDialogsList } from './chat/useChatCatalogs.js';
@@ -144,15 +145,16 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     nodeSel, operatorReady, operatorsError, handleOperatorChange, handleSelectNodeDefault,
   } = useChatOperators(nodes, initialDeepLink);
   const { clearCurrentDraft } = useDraftPersistence({ nodeSel, modeKind, dialogSel, input, setInput, initialPrompt });
+  const effectiveOpId = effectiveOperatorId(selectedOperator);
   const hasNode = !!nodeSel;
   const { skills, agents, workspaceFiles } = useChatCatalogs(nodeSel, onNotice);
   const {
     activeModel, pendingModelPicks, elapsedMs,
     resetSessionStatus, syncSessionMeta, handleModelPicked, handleModelEvent,
   } = useSessionStatus({ nodeSel, dialogSel, modeKind, busy });
-  const laneRef = useRef({ node: nodeSel, kind: modeKind });
-  if (laneRef.current.node !== nodeSel || laneRef.current.kind !== modeKind) {
-    laneRef.current = { node: nodeSel, kind: modeKind };
+  const laneRef = useRef({ node: nodeSel, operator: effectiveOpId, kind: modeKind });
+  if (laneRef.current.node !== nodeSel || laneRef.current.operator !== effectiveOpId || laneRef.current.kind !== modeKind) {
+    laneRef.current = { node: nodeSel, operator: effectiveOpId, kind: modeKind };
   }
   const lane = laneRef.current;
   const isCurrentLane = () => aliveRef.current && laneRef.current === lane;
@@ -165,8 +167,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const agentCatalog = mergeBuiltinPrimaryAgentCards(registeredAgents);
   const selectedAgent = registeredAgents.find((agent) => agent.name === sessionAgent);
 
-  const selectionRef = useRef({ node: nodeSel, kind: modeKind, dialog: dialogSel });
-  selectionRef.current = { node: nodeSel, kind: modeKind, dialog: dialogSel };
+  const selectionRef = useRef({ node: nodeSel, operator: effectiveOpId, kind: modeKind, dialog: dialogSel });
+  selectionRef.current = { node: nodeSel, operator: effectiveOpId, kind: modeKind, dialog: dialogSel };
   const { dialogs, setDialogs, dialogsLoading, loadDialogs } = useDialogsList({ modeKind, selectionRef, aliveRef, onNotice });
   const {
     interruptLatched, runningDialogIds,
@@ -207,8 +209,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     setModelOpen(false); setAnnoOpen(false); setSubtasksOpen(false);
     setSessionAgent(modeKind === 'agent' ? (registeredAgents[0]?.name || '') : 'act');
     createAttempt.current = null;
-    loadDialogs(nodeSel, modeKind);
-  }, [nodeSel, modeKind, resetTranscript, loadDialogs]);
+    loadDialogs(nodeSel, modeKind, effectiveOpId);
+  }, [nodeSel, effectiveOpId, modeKind, resetTranscript, loadDialogs]);
 
   // Keep a concrete selection even while the registry request is loading or
   // when a persisted/remote value no longer resolves to a selectable Agent.
@@ -233,17 +235,16 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       // A changed launch configuration needs a fresh ID; identical retries
       // retain their ID for the server's idempotent create path.
       // imageFingerprint keeps multi-MiB base64 payloads out of the key.
-      const attemptKey = JSON.stringify([nodeSel, modeKind, sessionAgent, prompt, imageFingerprint(images)]);
+      const attemptKey = JSON.stringify([nodeSel, effectiveOpId, modeKind, sessionAgent, prompt, imageFingerprint(images)]);
       if (createAttempt.current?.key !== attemptKey) createAttempt.current = { key: attemptKey, id: newId(modeKind) };
-      const body = { id: createAttempt.current.id, node_id: nodeSel, agent: sessionAgent, prompt };
-      if (images.length) body.images = images;
+      const body = buildSessionCreatePayload({ id: createAttempt.current.id, nodeId: nodeSel, operatorId: effectiveOpId, agent: sessionAgent, prompt, images });
       const j = await apiPost('/api/sessions', body);
       if (!j?.id) throw new Error('服务未返回会话 ID，请重试确认');
       sid = j.id;
       if (!isCurrentLane()) return;
       onCreated?.(sid);
       createAttempt.current = null;
-      selectionRef.current = { node: nodeSel, kind: modeKind, dialog: sid };
+      selectionRef.current = { node: nodeSel, operator: effectiveOpId, kind: modeKind, dialog: sid };
       setDialogSel(sid);
       setDialogs((d) => [{
         session_id: sid, title: (prompt || (images.length ? '[图片]' : '')).slice(0, 40),
@@ -538,7 +539,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       notice(info('已新建草稿；原会话仍在远端后台运行，可随时切回查看进度'));
     }
     cancelClear();
-    selectionRef.current = { node: nodeSel, kind: modeKind, dialog: null };
+    selectionRef.current = { node: nodeSel, operator: effectiveOpId, kind: modeKind, dialog: null };
     setDialogSel(null);
     resetTranscript();
     resetSessionStatus();
@@ -579,7 +580,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const {
     interrupt, execCommand, switchAgent, pickCommand, setAnnotation, deleteDialog, deleteAllDialogs,
   } = useSessionCommands({
-    dialogSel, nodeSel, modeKind, busy, liveSubagents,
+    dialogSel, nodeSel, effectiveOpId, modeKind, busy, liveSubagents,
     selectionRef, aliveRef, dialogs, notice,
     setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab, setReviewOpen, setPromoteTodoOpen, setDialogSel, setDialogs,
     setBusy, setConnecting, resetTranscript, loadDialogs, openDialog: (...a) => openDialog(...a), openSessionStream,
@@ -679,7 +680,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           onRetryConnection={retryConnection}
           renderEmpty={() => (
             <ChatWelcome
-              nodes={nodes} nodeSel={nodeSel} nodeReady={nodeReady} modeKind={modeKind}
+              nodes={nodes} nodeSel={nodeSel} selectedOperator={selectedOperator} nodeReady={nodeReady} modeKind={modeKind}
               sessionAgent={sessionAgent} selectedAgent={selectedAgent} activeModel={activeModel}
               dialogSel={dialogSel} narrow={narrow} canEdit={canEdit} onQuickCommand={execCommand}
               onSelectNode={(id) => { handleSelectNodeDefault(id); setTimeout(() => composerBoxRef.current?.querySelector('textarea')?.focus(), 0); }}

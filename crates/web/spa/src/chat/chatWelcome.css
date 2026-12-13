@@ -176,3 +176,36 @@
   .oc-chat-welcome { padding: 12px 8px; }
   .oc-chat-welcome-title { font-size: 16px; }
 }
+
+/* Operator 身份、家目录、eBPF 隔离摘要与 root 醒目告警（05-2） */
+.oc-chat-welcome-identity {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--oc-text-secondary, #475569);
+}
+.oc-chat-welcome-id-item {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--oc-fill-subtle, rgba(148, 163, 184, 0.14));
+  border: 1px solid var(--oc-border, rgba(148, 163, 184, 0.25));
+}
+.oc-chat-welcome-root-warn {
+  margin-top: 10px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #cf1322;
+  background: #fff1f0;
+  border: 1px solid #ffa39e;
+  max-width: 520px;
+}
+.oc-chat-welcome-readonly {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--oc-text-secondary, #64748b);
+}

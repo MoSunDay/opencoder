@@ -201,3 +201,27 @@
   animation: oc-status-pulse 1s ease-in-out infinite;
 }
 .oc-chat-sidebar .oc-dialog-running-dot { margin-left: 0; }
+
+/* 底部 TUI 状态栏轻量 Operator 身份标识（05-2） */
+.oc-tui-op-chip {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  color: #237804;
+  background: rgba(56, 158, 13, 0.1);
+  white-space: nowrap;
+}
+.oc-tui-op-chip--root {
+  color: #cf1322;
+  background: rgba(207, 19, 34, 0.1);
+  font-weight: 600;
+}
+.oc-tui-readonly-chip {
+  font-size: 10px;
+  line-height: 15px;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--oc-text-secondary, #64748b);
+  background: rgba(148, 163, 184, 0.16);
+}

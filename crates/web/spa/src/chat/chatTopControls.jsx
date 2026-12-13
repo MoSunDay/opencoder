@@ -94,6 +94,7 @@ export function ChatTopControls({
       {(includeStatusBar || closeSheet) && hasNode ? (
         <SessionStatusBar
           modeKind="operator"
+          operator={selectedOperator}
           agent={sessionAgent}
           model={activeModel}
           usage={usage}
@@ -116,6 +117,7 @@ export function ChatTopControls({
 }
 
 export function ChatBottomStatusBar({
+  selectedOperator = null,
   sessionAgent,
   activeModel,
   usage,
@@ -133,6 +135,7 @@ export function ChatBottomStatusBar({
   return (
     <SessionStatusBar
       modeKind="operator"
+      operator={selectedOperator}
       agent={sessionAgent}
       model={activeModel}
       usage={usage}

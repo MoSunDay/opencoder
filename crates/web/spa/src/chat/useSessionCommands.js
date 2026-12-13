@@ -14,9 +14,10 @@ import { Modal } from 'antd';
 import { replaceToken, stripLastToken } from '../commandMenu.js';
 import { COMPACT_BUSY_FLASH, ENV_BUSY_FLASH, MODE_BUSY_FLASH, compactGate, envSwitchGate, switchGate } from './sessionGates.js';
 import { err, ok, warn } from '../notice.js';
+import { buildDialogsQueryUrl } from './operatorIdentity.js';
 
 export function useSessionCommands({
-  dialogSel, nodeSel, modeKind, busy, liveSubagents,
+  dialogSel, nodeSel, effectiveOpId = null, modeKind, busy, liveSubagents,
   selectionRef, aliveRef, dialogs,
   notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab, setReviewOpen, setPromoteTodoOpen,
   setDialogSel, setDialogs, setBusy, setConnecting, resetTranscript, loadDialogs,
@@ -231,14 +232,14 @@ export function useSessionCommands({
       cancelText: '取消',
       onOk: async () => {
         try {
-          const j = await apiDel('/api/nodes/' + encodeURIComponent(nodeSel) + '/dialogs?kind=' + encodeURIComponent(modeKind));
+          const j = await apiDel(buildDialogsQueryUrl(nodeSel, modeKind, effectiveOpId));
           const skipped = (j && j.skipped) || [];
           if (selectionRef.current.node !== nodeSel || selectionRef.current.kind !== modeKind) return;
           if (dialogSel && !skipped.includes(dialogSel)) {
             resetTranscript();
             setDialogSel(null);
           }
-          loadDialogs(nodeSel);
+          loadDialogs(nodeSel, modeKind, effectiveOpId);
           const removed = (j && j.removed) || 0;
           notice?.(ok(skipped.length
             ? `已删除 ${removed} 个会话，${skipped.length} 个运行中的会话已保留`

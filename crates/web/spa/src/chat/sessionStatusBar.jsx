@@ -7,6 +7,7 @@
 import { SwapOutlined } from '@ant-design/icons';
 import { Tag, Tooltip } from 'antd';
 import { MONO_VAR } from '../ui/mono.js';
+import { formatOperatorStatusChip } from './operatorIdentity.js';
 import { TuiSpinner } from '../ui/tuiSpinner.jsx';
 import { NARROW_SCREEN_QUERY, useMediaQuery } from '../ui/useMediaQuery.js';
 import { contextHealth, formatRunDuration, shortModelName, tuiContextMeter } from './sessionStatus.js';
@@ -43,12 +44,14 @@ export function SessionStatusBar({
   onToggleMode,
   escHint = '',
   placement = 'bottom',
+  operator = null,
   canEdit = true,
   hasSession = false,
 }) {
   const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
 
   const shortModel = shortModelName(model);
+  const opChip = formatOperatorStatusChip(operator);
   const health = contextHealth(usage, contextLimit);
   const durationText = formatRunDuration(elapsedMs);
   const roleLabel = agent || (modeKind === 'agent' ? '未选 Agent' : 'act');
@@ -101,6 +104,15 @@ export function SessionStatusBar({
               </button>
             </Tooltip>
           ) : modeBracket}
+
+          {opChip ? (
+            <Tooltip title={opChip.tooltip}>
+              <span className={`oc-tui-op-chip${opChip.isRoot ? ' oc-tui-op-chip--root' : ''}`}>
+                {opChip.label}
+              </span>
+            </Tooltip>
+          ) : null}
+          {!canEdit && opChip ? <span className="oc-tui-readonly-chip">只读</span> : null}
 
           <span className="oc-tui-sep" aria-hidden="true">·</span>
 

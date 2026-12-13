@@ -1,5 +1,9 @@
-// chat/chatWelcome.jsx — TUI 风格的空白态欢迎舞台（首次提交后自动消失，纯函数无 class）。
+// chat/chatWelcome.jsx — TUI 风格的空白态欢迎舞台（展示 Operator 身份/家目录/eBPF 隔离摘要与 root 安全警告，纯函数无 class）。
 import { canUseNode } from '../fleet/model.js';
+import {
+  formatOperatorEgressSummary,
+  formatOperatorHeaderLine,
+} from './operatorIdentity.js';
 import { shortModelName } from './sessionStatus.js';
 import { MONO_VAR } from '../ui/mono.js';
 import './chatWelcome.css';
@@ -23,6 +27,7 @@ const QUICK_STARTERS = [
 export function ChatWelcome({
   nodes = [],
   nodeSel = null,
+  selectedOperator = null,
   nodeReady = false,
   modeKind = 'operator',
   sessionAgent = 'act',
@@ -76,11 +81,18 @@ export function ChatWelcome({
     );
   }
 
+  const identityHeader = selectedOperator
+    ? formatOperatorHeaderLine(selectedOperator, nodeLabel)
+    : nodeLabel;
   const contextMeta = [
-    nodeLabel,
+    identityHeader,
     sessionAgent || (modeKind === 'agent' ? '未选 Agent' : 'act'),
     shortModelName(activeModel),
   ].filter(Boolean).join(' · ');
+  const homeDir = selectedOperator?.home_dir || (selectedOperator?.role === 'root' ? '/root' : '');
+  const egressSummary = selectedOperator ? formatOperatorEgressSummary(selectedOperator) : '';
+  const pathGrantCount = selectedOperator?.path_grant_count || 0;
+  const isRootOperator = Boolean(selectedOperator && selectedOperator.role === 'root');
 
   return (
     <div className="oc-chat-welcome">
@@ -90,6 +102,27 @@ export function ChatWelcome({
         <span className={`oc-chat-welcome-dot oc-chat-welcome-dot--${nodeReady ? tone : 'off'}`} aria-hidden="true" />
         <span>{contextMeta}</span>
       </div>
+
+      {selectedOperator ? (
+        <div className="oc-chat-welcome-identity" style={{ fontFamily: MONO_VAR }}>
+          {homeDir ? <span className="oc-chat-welcome-id-item">HOME {homeDir}</span> : null}
+          {egressSummary ? <span className="oc-chat-welcome-id-item">{egressSummary}</span> : null}
+          {pathGrantCount > 0 ? <span className="oc-chat-welcome-id-item">额外目录 {pathGrantCount} 处</span> : null}
+        </div>
+      ) : null}
+
+      {isRootOperator ? (
+        <div className="oc-chat-welcome-root-warn" role="alert">
+          当前为节点 root 无限制身份，所有命令直接作用于宿主机
+        </div>
+      ) : null}
+
+      {!canEdit && selectedOperator ? (
+        <div className="oc-chat-welcome-readonly">
+          只读模式 · 当前查看 {identityHeader}（无权发送新指令）
+        </div>
+      ) : null}
+
       {narrow && modeKind === 'agent' && selectedAgent?.description ? (
         <p className="oc-chat-welcome-sub">{selectedAgent.description}</p>
       ) : (

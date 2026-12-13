@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet } from '../api.js';
 import { err } from '../notice.js';
+import { buildDialogsQueryUrl } from './operatorIdentity.js';
 
 export function useChatCatalogs(nodeSel, onNotice) {
   const [skills, setSkills] = useState([]);
@@ -47,16 +48,19 @@ export function useDialogsList({ modeKind, selectionRef, aliveRef, onNotice }) {
   const [dialogsLoading, setDialogsLoading] = useState(false);
   const requestRef = useRef(0);
 
-  const loadDialogs = useCallback(async (nodeId, kind = modeKind) => {
-    if (selectionRef.current.node !== nodeId || selectionRef.current.kind !== kind) return;
+  const loadDialogs = useCallback(async (nodeId, kind = modeKind, operatorId = null) => {
+    const curOp = selectionRef.current.operator ?? null;
+    if (selectionRef.current.node !== nodeId || selectionRef.current.kind !== kind || curOp !== (operatorId ?? null)) return;
     const request = ++requestRef.current;
     const current = () => aliveRef.current && requestRef.current === request
-      && selectionRef.current.node === nodeId && selectionRef.current.kind === kind;
+      && selectionRef.current.node === nodeId
+      && selectionRef.current.kind === kind
+      && (selectionRef.current.operator ?? null) === (operatorId ?? null);
     setDialogs([]);
     if (!nodeId) { setDialogsLoading(false); return; }
     setDialogsLoading(true);
     try {
-      const j = await apiGet('/api/nodes/' + encodeURIComponent(nodeId) + '/dialogs?kind=' + encodeURIComponent(kind));
+      const j = await apiGet(buildDialogsQueryUrl(nodeId, kind, operatorId));
       if (current()) setDialogs(j?.dialogs || []);
     } catch (e) {
       if (current()) onNotice?.(err('获取会话失败: ' + e.message));

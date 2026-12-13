@@ -8,6 +8,7 @@ pub mod exec_env;
 mod lifecycle;
 #[cfg(target_os = "linux")]
 pub mod os;
+pub mod registry;
 
 pub use lifecycle::{delete, provision, status, update};
 

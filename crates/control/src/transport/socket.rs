@@ -116,7 +116,7 @@ async fn serve(
         };
         state
             .hub
-            .attach(registration.clone(), snapshot, tx.clone())
+            .attach(registration.clone(), snapshot.clone(), tx.clone())
             .await?;
         let request_id = ulid::Ulid::new().to_string();
         tx.try_send(SocketCommand::Frame(Box::new(ServerFrame::Call {
@@ -138,10 +138,12 @@ async fn serve(
         }
         .run(state.clone(), id.clone(), generation.clone()),
     );
+    let hello_operators = snapshot.operators.clone();
     let process = async {
         let fleet = state.fleet.clone();
         let node = registration.clone();
         super::socket_io::storage(async move { fleet.register(&node).await }).await?;
+        sync_node_operators_on_hello(state.clone(), id.clone(), hello_operators);
         let mut applying = tokio::task::JoinSet::<anyhow::Result<Option<u64>>>::new();
         loop {
             // Transport owns termination and its precise I/O error. Once the
@@ -449,6 +451,74 @@ fn rejection_proves_not_accepted(status: u16) -> bool {
 
 fn authenticated_identity_matches(authenticated_node_id: &str, hello_node_id: &str) -> bool {
     authenticated_node_id == hello_node_id
+}
+
+/// Sync reported Operator health on node connect and reconcile control-plane
+/// isolated Operators against the live Linux host without blocking socket I/O.
+fn sync_node_operators_on_hello(
+    state: Arc<AppState>,
+    node_id: String,
+    reported: Vec<opencoder_core::fleet::OperatorSummary>,
+) {
+    tokio::spawn(async move {
+        let Ok(existing) = state.fleet.list_operators(Some(&node_id)).await else {
+            return;
+        };
+        let isolated: Vec<opencoder_core::fleet::OperatorSpec> = existing
+            .into_iter()
+            .filter(|op| op.role == opencoder_core::fleet::OperatorRole::Isolated)
+            .collect();
+        if isolated.is_empty() {
+            return;
+        }
+        // Apply immediate health reported in Hello snapshot first.
+        apply_operator_summaries(&state, &isolated, &reported).await;
+        // Then push the authoritative control-plane manifest for full node-side
+        // /etc/passwd + /home/<op> + marker reconciliation.
+        let reply = state
+            .hub
+            .call(
+                &node_id,
+                NodeOperation::Maintenance {
+                    command: ExecutionCommand {
+                        action: "operator_reconcile".into(),
+                        input: serde_json::json!({ "operators": isolated }),
+                    },
+                },
+            )
+            .await;
+        if (200..300).contains(&reply.status) {
+            if let Ok(report) =
+                serde_json::from_value::<opencoder_core::fleet::OperatorNodeReport>(reply.body)
+            {
+                apply_operator_summaries(&state, &isolated, &report.operators).await;
+            }
+        }
+    });
+}
+
+async fn apply_operator_summaries(
+    state: &Arc<AppState>,
+    specs: &[opencoder_core::fleet::OperatorSpec],
+    summaries: &[opencoder_core::fleet::OperatorSummary],
+) {
+    for spec in specs {
+        let Some(summary) = summaries.iter().find(|s| s.id == spec.id) else {
+            continue;
+        };
+        let changed = spec.health_error != summary.health_error
+            || (summary.uid.is_some() && spec.uid != summary.uid);
+        if !changed {
+            continue;
+        }
+        let mut updated = spec.clone();
+        updated.health_error = summary.health_error.clone();
+        if let Some(uid) = summary.uid {
+            updated.uid = Some(uid);
+        }
+        updated.updated_at = opencoder_core::message::now_ms();
+        let _ = state.fleet.upsert_operator(&updated).await;
+    }
 }
 
 #[cfg(test)]

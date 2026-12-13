@@ -64,6 +64,7 @@ pub(crate) struct Inner {
     pub resource_preparations: Arc<Semaphore>,
     pub maintenance: std::sync::Mutex<HashMap<String, opencoder_session::extensions::Registration>>,
     pub config_cache: std::sync::Mutex<Option<(config_cache::ConfigKey, Arc<Config>)>>,
+    pub operators: std::sync::Mutex<Vec<OperatorSpec>>,
     _lock: NodeLock,
 }
 
@@ -225,6 +226,16 @@ impl Worker {
                     .insert(id.into());
             }
         }
+        let persisted_operators =
+            crate::operations::operator_env::persistent_user::registry::load(&data_dir);
+        #[cfg(target_os = "linux")]
+        let reconciled_operators =
+            crate::operations::operator_env::linux_identity::reconcile::reconcile_startup(
+                &layout,
+                persisted_operators,
+            );
+        #[cfg(not(target_os = "linux"))]
+        let reconciled_operators = persisted_operators;
         let pending = journal
             .summaries
             .values()
@@ -269,6 +280,7 @@ impl Worker {
                 resource_preparations: Arc::new(Semaphore::new(4)),
                 maintenance: std::sync::Mutex::new(HashMap::new()),
                 config_cache: std::sync::Mutex::new(None),
+                operators: std::sync::Mutex::new(reconciled_operators),
                 _lock: lock,
             }),
         };

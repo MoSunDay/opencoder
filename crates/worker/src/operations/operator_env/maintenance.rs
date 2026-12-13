@@ -2,12 +2,12 @@
 //! `operator_provision`, `operator_update`, `operator_delete`, `operator_status`,
 //! and `operators_status`.
 
-use super::{builtin_root_status, node_operators_report, persistent_user};
+use super::{builtin_root_status, builtin_root_summary, persistent_user};
 use crate::Worker;
 use anyhow::Result;
 use opencoder_core::fleet::{
-    root_operator_id, DeleteOperatorRequest, ExecutionCommand, ProvisionOperatorRequest, RpcReply,
-    UpdateOperatorRequest,
+    root_operator_id, DeleteOperatorRequest, EbpfHealth, ExecutionCommand, OperatorNodeReport,
+    OperatorSpec, ProvisionOperatorRequest, RpcReply, UpdateOperatorRequest,
 };
 use serde_json::{json, Value};
 
@@ -18,14 +18,30 @@ pub(crate) async fn handle(
     command: &ExecutionCommand,
 ) -> Result<Option<RpcReply>> {
     match command.action.as_str() {
-        "operators_status" => Ok(Some(RpcReply::ok(json!(node_operators_report(
-            &worker.inner.registration.id
-        ))))),
+        "operators_status" => Ok(Some(RpcReply::ok(json!(current_report(worker))))),
         "operator_status" => Ok(Some(handle_status(worker, &command.input).await?)),
         "operator_provision" => Ok(Some(handle_provision(worker, &command.input).await?)),
-        "operator_update" => Ok(Some(handle_update(&command.input).await?)),
+        "operator_update" => Ok(Some(handle_update(worker, &command.input).await?)),
         "operator_delete" => Ok(Some(handle_delete(worker, &command.input).await?)),
+        "operator_reconcile" => Ok(Some(handle_reconcile(worker, &command.input).await?)),
         _ => Ok(None),
+    }
+}
+
+fn current_report(worker: &Worker) -> OperatorNodeReport {
+    let mut operators = vec![builtin_root_summary(&worker.inner.registration.id)];
+    if let Ok(guard) = worker.inner.operators.lock() {
+        operators.extend(guard.iter().map(OperatorSpec::summary));
+    }
+    OperatorNodeReport {
+        operators,
+        ebpf_health: EbpfHealth::default(),
+    }
+}
+
+fn save_local_registry(worker: &Worker, list: &[OperatorSpec]) {
+    if let Err(error) = persistent_user::registry::save(&worker.inner.data_dir, list) {
+        tracing::warn!(%error, "failed to persist local operators.json manifest");
     }
 }
 
@@ -68,23 +84,41 @@ async fn handle_provision(worker: &Worker, input: &Value) -> Result<RpcReply> {
             ),
         ));
     }
+    let mut spec_to_store = req.spec.clone();
     let res = tokio::task::spawn_blocking(move || persistent_user::provision(&req.spec)).await?;
     Ok(match res {
-        Ok(ok) => RpcReply::ok(json!({
-            "ok": true,
-            "id": ok.id,
-            "linux_username": ok.linux_username,
-            "uid": ok.uid,
-            "gid": ok.gid,
-            "home_dir": ok.home_dir,
-            "created": ok.created,
-            "health_error": ok.health_error,
-        })),
+        Ok(ok) => {
+            spec_to_store.uid = Some(ok.uid);
+            spec_to_store.gid = Some(ok.gid);
+            spec_to_store.home_dir = ok.home_dir.clone();
+            spec_to_store.health_error = ok.health_error.clone();
+            let snapshot = {
+                let mut guard = worker
+                    .inner
+                    .operators
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                persistent_user::registry::upsert_in_list(&mut guard, spec_to_store);
+                guard.clone()
+            };
+            save_local_registry(worker, &snapshot);
+            opencoder_session::loop_registry::notify_change();
+            RpcReply::ok(json!({
+                "ok": true,
+                "id": ok.id,
+                "linux_username": ok.linux_username,
+                "uid": ok.uid,
+                "gid": ok.gid,
+                "home_dir": ok.home_dir,
+                "created": ok.created,
+                "health_error": ok.health_error,
+            }))
+        }
         Err(err) => RpcReply::error(err.status(), err.message()),
     })
 }
 
-async fn handle_update(input: &Value) -> Result<RpcReply> {
+async fn handle_update(worker: &Worker, input: &Value) -> Result<RpcReply> {
     let req: UpdateOperatorRequest = match serde_json::from_value(input.clone()) {
         Ok(req) => req,
         Err(err) => {
@@ -94,18 +128,37 @@ async fn handle_update(input: &Value) -> Result<RpcReply> {
             ));
         }
     };
+    let mut spec_to_store = req.spec.clone();
     let res = tokio::task::spawn_blocking(move || persistent_user::update(&req)).await?;
     Ok(match res {
-        Ok(ok) => RpcReply::ok(json!({
-            "ok": true,
-            "id": ok.id,
-            "linux_username": ok.linux_username,
-            "uid": ok.uid,
-            "gid": ok.gid,
-            "home_dir": ok.home_dir,
-            "enabled": ok.enabled,
-            "health_error": ok.health_error,
-        })),
+        Ok(ok) => {
+            spec_to_store.uid = Some(ok.uid);
+            spec_to_store.gid = Some(ok.gid);
+            spec_to_store.home_dir = ok.home_dir.clone();
+            spec_to_store.enabled = ok.enabled;
+            spec_to_store.health_error = ok.health_error.clone();
+            let snapshot = {
+                let mut guard = worker
+                    .inner
+                    .operators
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                persistent_user::registry::upsert_in_list(&mut guard, spec_to_store);
+                guard.clone()
+            };
+            save_local_registry(worker, &snapshot);
+            opencoder_session::loop_registry::notify_change();
+            RpcReply::ok(json!({
+                "ok": true,
+                "id": ok.id,
+                "linux_username": ok.linux_username,
+                "uid": ok.uid,
+                "gid": ok.gid,
+                "home_dir": ok.home_dir,
+                "enabled": ok.enabled,
+                "health_error": ok.health_error,
+            }))
+        }
         Err(err) => RpcReply::error(err.status(), err.message()),
     })
 }
@@ -129,19 +182,71 @@ async fn handle_delete(worker: &Worker, input: &Value) -> Result<RpcReply> {
             ),
         ));
     }
+    let del_id = req.id.clone();
     let res = tokio::task::spawn_blocking(move || persistent_user::delete(&req)).await?;
     Ok(match res {
-        Ok(ok) => RpcReply::ok(json!({
-            "ok": true,
-            "id": ok.id,
-            "linux_username": ok.linux_username,
-            "deleted": ok.deleted,
-            "purged_home": ok.purged_home,
-            "archived_home": ok.archived_home,
-            "terminated_processes": ok.terminated_processes,
-        })),
+        Ok(ok) => {
+            let snapshot = {
+                let mut guard = worker
+                    .inner
+                    .operators
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                persistent_user::registry::remove_from_list(&mut guard, &del_id);
+                guard.clone()
+            };
+            save_local_registry(worker, &snapshot);
+            opencoder_session::loop_registry::notify_change();
+            RpcReply::ok(json!({
+                "ok": true,
+                "id": ok.id,
+                "linux_username": ok.linux_username,
+                "deleted": ok.deleted,
+                "purged_home": ok.purged_home,
+                "archived_home": ok.archived_home,
+                "terminated_processes": ok.terminated_processes,
+            }))
+        }
         Err(err) => RpcReply::error(err.status(), err.message()),
     })
+}
+
+async fn handle_reconcile(worker: &Worker, input: &Value) -> Result<RpcReply> {
+    let incoming: Vec<OperatorSpec> = match input.get("operators") {
+        Some(value) if !value.is_null() => match serde_json::from_value(value.clone()) {
+            Ok(list) => list,
+            Err(err) => {
+                return Ok(RpcReply::error(
+                    400,
+                    format!("invalid operator_reconcile payload: {err}"),
+                ));
+            }
+        },
+        _ => worker
+            .inner
+            .operators
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone(),
+    };
+    #[cfg(target_os = "linux")]
+    let reconciled = tokio::task::spawn_blocking(move || {
+        crate::operations::operator_env::linux_identity::reconcile::reconcile_manifest(incoming)
+    })
+    .await?;
+    #[cfg(not(target_os = "linux"))]
+    let reconciled = incoming;
+    {
+        let mut guard = worker
+            .inner
+            .operators
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = reconciled.clone();
+    }
+    save_local_registry(worker, &reconciled);
+    opencoder_session::loop_registry::notify_change();
+    Ok(RpcReply::ok(json!(current_report(worker))))
 }
 
 /// Inspect `worker.inner.active` + journal records to guard against deleting an

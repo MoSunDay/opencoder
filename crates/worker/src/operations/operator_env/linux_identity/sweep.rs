@@ -69,11 +69,15 @@ fn live_usernames(layout: &DirectoryLayout) -> BTreeSet<String> {
 /// `ocop-*` accounts from `/etc/passwd` whose home lives below this node's
 /// data root (a node never touches another node's accounts), with the home
 /// directory attached.
-fn provisioned_accounts(node_root: &std::path::Path) -> Vec<(String, PathBuf)> {
-    let Ok(passwd) = std::fs::read_to_string("/etc/passwd") else {
-        return vec![];
-    };
-    passwd
+/// Pure selection of stale legacy ephemeral `ocop-*` accounts from `/etc/passwd`
+/// text. Guarantees persistent Operator accounts (`/home/<user>`, non-`ocop-*`),
+/// active `ocop-*` executions, and other nodes' accounts are NEVER selected.
+pub fn stale_ephemeral_accounts(
+    passwd_contents: &str,
+    node_root: &std::path::Path,
+    live: &BTreeSet<String>,
+) -> Vec<(String, PathBuf)> {
+    passwd_contents
         .lines()
         .filter_map(|line| {
             let mut fields = line.split(':');
@@ -82,20 +86,23 @@ fn provisioned_accounts(node_root: &std::path::Path) -> Vec<(String, PathBuf)> {
                 return None;
             }
             let home = fields.nth(4).map(PathBuf::from)?;
-            home.starts_with(node_root).then_some((name, home))
+            (home.starts_with(node_root) && !live.contains(&name)).then_some((name, home))
         })
         .collect()
 }
 
-/// Release stale accounts; idempotent and failure-tolerant.
-pub fn sweep_stale(layout: &DirectoryLayout) {
-    let stale: Vec<(String, PathBuf)> = {
-        let live = live_usernames(layout);
-        provisioned_accounts(layout.root())
-            .into_iter()
-            .filter(|(name, _)| !live.contains(name))
-            .collect()
+fn provisioned_stale_accounts(layout: &DirectoryLayout) -> Vec<(String, PathBuf)> {
+    let Ok(passwd) = std::fs::read_to_string("/etc/passwd") else {
+        return vec![];
     };
+    let live = live_usernames(layout);
+    stale_ephemeral_accounts(&passwd, layout.root(), &live)
+}
+
+/// Release stale legacy ephemeral `ocop-*` accounts; idempotent and failure-tolerant.
+/// Persistent Operator accounts under `/home/*` are never touched.
+pub fn sweep_stale(layout: &DirectoryLayout) {
+    let stale = provisioned_stale_accounts(layout);
     if stale.is_empty() {
         return;
     }
@@ -174,5 +181,29 @@ mod tests {
         assert!(live.contains("ocop-operator-01keep0"));
         assert!(live.contains("ocop-operator-01fresh"));
         assert!(!live.contains("ocop-operator-01done0"));
+    }
+
+    #[test]
+    fn stale_ephemeral_sweep_cleans_inactive_ocop_and_never_touches_persistent_operators() {
+        let node_root = std::path::Path::new("/var/lib/opencoder/node04");
+        let passwd = concat!(
+            "root:x:0:0:root:/root:/bin/bash
+",
+            "op-alice:x:1001:1001::/home/op-alice:/bin/bash
+",
+            "alice:x:1002:1002::/home/alice:/bin/bash
+",
+            "ocop-operator-01stale:x:998:998::/var/lib/opencoder/node04/executions/operator/operator-01stale/home:/usr/sbin/nologin
+",
+            "ocop-operator-01alive:x:997:997::/var/lib/opencoder/node04/executions/operator/operator-01alive/home:/usr/sbin/nologin
+",
+            "ocop-operator-01other:x:996:996::/var/lib/opencoder/node02/executions/operator/operator-01other/home:/usr/sbin/nologin
+"
+        );
+        let mut live = BTreeSet::new();
+        live.insert("ocop-operator-01alive".into());
+        let stale = stale_ephemeral_accounts(passwd, node_root, &live);
+        assert_eq!(stale.len(), 1);
+        assert_eq!(stale[0].0, "ocop-operator-01stale");
     }
 }

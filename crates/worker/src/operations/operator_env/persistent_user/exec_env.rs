@@ -129,6 +129,9 @@ pub fn materialize_persistent(
         "materialize_persistent requires an isolated operator spec"
     );
     ensure!(spec.enabled, "operator '{}' is disabled", spec.name);
+    if let Some(ref err) = spec.health_error {
+        bail!("operator '{}' is unhealthy: {err}", spec.name);
+    }
     validate_persistent_username(&spec.linux_username).map_err(|e| anyhow::anyhow!(e.message()))?;
     validate_persistent_home(&spec.home_dir).map_err(|e| anyhow::anyhow!(e.message()))?;
 
@@ -153,6 +156,21 @@ pub fn materialize_persistent(
             entry.uid
         );
     }
+    if let Some(expected_gid) = spec.gid {
+        ensure!(
+            entry.gid == expected_gid,
+            "operator '{}' gid drift: expected {expected_gid}, live {}",
+            spec.id,
+            entry.gid
+        );
+    }
+    ensure!(
+        entry.home_dir == spec.home_dir,
+        "operator '{}' home_dir drift: expected '{}', live '{}'",
+        spec.id,
+        spec.home_dir,
+        entry.home_dir
+    );
     let home = PathBuf::from(&entry.home_dir);
     let marker = os::read_managed_marker(&home)
         .map_err(|e| anyhow::anyhow!(e.message()))?

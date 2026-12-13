@@ -35,9 +35,15 @@ impl NodeService for Worker {
             max_runs: self.inner.scheduling.get().max_runs as u64,
             ready: error.is_none(),
             resource_error: error,
-            operators: vec![crate::operations::operator_env::builtin_root_summary(
-                &self.inner.registration.id,
-            )],
+            operators: {
+                let mut ops = vec![crate::operations::operator_env::builtin_root_summary(
+                    &self.inner.registration.id,
+                )];
+                if let Ok(guard) = self.inner.operators.lock() {
+                    ops.extend(guard.iter().map(OperatorSpec::summary));
+                }
+                ops
+            },
         };
         // A failed probe keeps both fields `None`: unknown, never zero.
         if let Some((capacity, available)) = opencoder_node::fleet::memory::probe() {

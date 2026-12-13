@@ -147,8 +147,17 @@ impl Tool for ShellTool {
         cmd.current_dir(&workdir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .envs(ctx.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+            .stderr(Stdio::piped());
+        if let Some(identity) = &self.run_as {
+            let isolated_env = crate::process::env_sanitize::build_isolated_env(
+                identity,
+                std::env::vars(),
+                ctx.extra_env.iter().cloned(),
+            );
+            cmd.env_clear().envs(isolated_env);
+        } else {
+            cmd.envs(ctx.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        }
         #[cfg(windows)]
         if let Some(paths) = &ctx.tools_path {
             let inherited = ctx

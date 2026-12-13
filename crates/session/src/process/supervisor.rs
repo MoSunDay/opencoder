@@ -38,6 +38,11 @@ pub fn supervisor_main(command: Vec<OsString>, cleanup: Option<RuncCleanup>) -> 
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
+    if let Some(identity) = &workload.identity {
+        let sanitized =
+            super::env_sanitize::sanitize_supervisor_child_env(identity, std::env::vars());
+        child_command.env_clear().envs(sanitized);
+    }
     configure_child_session_and_identity(&mut child_command, workload.identity.as_ref());
     let mut child = child_command.spawn().context("spawn supervised workload")?;
     let natural = wait_until_exit_or_stop(&mut child);

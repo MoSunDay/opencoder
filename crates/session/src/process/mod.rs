@@ -56,6 +56,7 @@ use anyhow::{Context, Result};
 use std::ffi::{OsStr, OsString};
 use tokio::process::Command;
 
+pub(crate) mod env_sanitize;
 mod runc_state;
 pub use runc_state::remove_empty_runc_state;
 
@@ -156,6 +157,10 @@ pub(crate) unsafe fn apply_setsid_and_drop_privileges(
             return Err(std::io::Error::last_os_error());
         }
         libc::umask(0o077);
+        #[cfg(target_os = "linux")]
+        if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
     }
     Ok(())
 }

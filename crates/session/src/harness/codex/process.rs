@@ -124,17 +124,34 @@ pub(super) fn spawn_with_context(
     }
     cmd.arg("-")
         .current_dir(&session.working_dir)
-        .envs(
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(identity) = &session.harness.run_as {
+        let explicit = session
+            .env_passthrough
+            .iter()
+            .cloned()
+            .chain(
+                session
+                    .harness
+                    .envs
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone())),
+            );
+        let isolated_env =
+            crate::process::env_sanitize::build_isolated_env(identity, std::env::vars(), explicit);
+        cmd.env_clear().envs(isolated_env);
+    } else {
+        cmd.envs(
             &session
                 .env_passthrough
                 .iter()
                 .cloned()
                 .collect::<std::collections::BTreeMap<_, _>>(),
         )
-        .envs(&session.harness.envs)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .envs(&session.harness.envs);
+    }
     if !session.tools_path.is_empty() {
         let inherited = session
             .harness
@@ -153,7 +170,26 @@ pub(super) fn spawn_with_context(
         );
     }
     #[cfg(unix)]
-    cmd.process_group(0);
+    if lease.is_some() {
+        cmd.process_group(0);
+    } else {
+        let creds: Option<(libc::uid_t, libc::gid_t, Box<[libc::gid_t]>)> =
+            session.harness.run_as.as_ref().map(|id| {
+                (
+                    id.uid,
+                    id.gid,
+                    id.groups.clone().into_boxed_slice(),
+                )
+            });
+        unsafe {
+            cmd.pre_exec(move || {
+                let arg = creds
+                    .as_ref()
+                    .map(|(uid, gid, groups)| (*uid, *gid, groups.as_ref()));
+                crate::process::apply_setsid_and_drop_privileges(arg)
+            });
+        }
+    }
     crate::process::configure_owned_command(&mut cmd, lease.is_some());
     let mut child = cmd
         .spawn()

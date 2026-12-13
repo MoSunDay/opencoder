@@ -123,6 +123,14 @@ async fn run_program(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(identity) = run_as {
+        let isolated_env = crate::process::env_sanitize::build_isolated_env(
+            identity,
+            std::env::vars(),
+            std::iter::empty::<(String, String)>(),
+        );
+        command.env_clear().envs(isolated_env);
+    }
     crate::process::configure_owned_command(&mut command, lease.is_some());
     #[cfg(unix)]
     if lease.is_some() {

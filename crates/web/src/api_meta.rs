@@ -10,8 +10,8 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
-use opencoder_core::Config;
-use opencoder_store::SessionPatch;
+use opencoder_core::{Config, ConfigMode};
+use opencoder_store::{SessionMeta, SessionPatch};
 
 use crate::api::error_500;
 use crate::cmd::DrainCmd;
@@ -107,12 +107,71 @@ pub async fn get_models(State(state): State<Arc<AppState>>) -> Response {
             }
         }
     }
+    let shared_limit = config.effective_for_mode(ConfigMode::Shared).context_limit();
+    let act_limit = config.effective_for_mode(ConfigMode::Act).context_limit();
+    let plan_limit = config.effective_for_mode(ConfigMode::Plan).context_limit();
     Json(json!({
         "default": config.model,
+        "context_limit": shared_limit,
+        "compaction_threshold": config.compaction.context_threshold,
+        "mode_context_limits": {
+            "shared": shared_limit,
+            "act": act_limit,
+            "plan": plan_limit,
+        },
         "providers": providers,
         "models": models,
     }))
     .into_response()
+}
+
+/// Resolve `(context_limit, compaction_threshold)` matching TUI
+/// `model_scope::effective_for_mode` + `config.compaction.context_threshold`.
+pub(crate) fn context_budget_for_config(
+    config: &Config,
+    agent: Option<&str>,
+    has_overrides: bool,
+) -> (u64, u64) {
+    let mode = match agent {
+        Some("act") => ConfigMode::Act,
+        Some("plan") => ConfigMode::Plan,
+        _ => ConfigMode::Shared,
+    };
+    let effective = match (mode, has_overrides) {
+        (ConfigMode::Act | ConfigMode::Plan, false) => config.clone(),
+        _ => config.effective_for_mode(mode),
+    };
+    (effective.context_limit(), config.compaction.context_threshold)
+}
+
+/// Resolve a session's effective context budget and inject `context_limit`
+/// and `compaction_threshold` into its serialized `meta` JSON object (when
+/// present). Mirrors TUI `app_bootstrap` / `model_scope` budget resolution.
+pub(crate) async fn session_meta_with_budget(
+    state: &AppState,
+    id: &str,
+    meta: Option<&SessionMeta>,
+) -> (serde_json::Value, u64, u64) {
+    let has_overrides = state
+        .store
+        .get_session_model_overrides(id)
+        .await
+        .ok()
+        .flatten()
+        .is_some();
+    let config =
+        Config::load_with_home(&state.workdir, state.config_home.as_deref()).unwrap_or_default();
+    let (context_limit, compaction_threshold) = context_budget_for_config(
+        &config,
+        meta.and_then(|m| m.agent.as_deref()),
+        has_overrides,
+    );
+    let mut meta_json = serde_json::to_value(meta).unwrap_or(serde_json::Value::Null);
+    if let Some(obj) = meta_json.as_object_mut() {
+        obj.insert("context_limit".into(), json!(context_limit));
+        obj.insert("compaction_threshold".into(), json!(compaction_threshold));
+    }
+    (meta_json, context_limit, compaction_threshold)
 }
 
 /// GET /api/skills — discovered skills with their enabled flag. Body text is

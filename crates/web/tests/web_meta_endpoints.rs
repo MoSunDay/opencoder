@@ -279,3 +279,49 @@ async fn models_endpoint_dedupes_default_and_named_provider_ids() {
         "default model id leads the dropdown: {models:?}"
     );
 }
+
+
+#[tokio::test]
+async fn models_and_session_expose_context_limit_and_compaction_threshold() {
+    let ctx = app().await;
+    std::fs::write(
+        ctx.workdir.join(".opencoder").join("config.json"),
+        json!({
+            "model": "acme/acme-1",
+            "context_limit": 1_000_000,
+            "compaction": {
+                "context_threshold": 120_000
+            },
+            "modes": {
+                "act": { "context_limit": 400_000 },
+                "plan": { "context_limit": 600_000 }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let (status, models_body) = get_json(&ctx, "/api/models").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(models_body["context_limit"], json!(1_000_000));
+    assert_eq!(models_body["compaction_threshold"], json!(120_000));
+    assert_eq!(models_body["mode_context_limits"]["shared"], json!(1_000_000));
+    assert_eq!(models_body["mode_context_limits"]["act"], json!(400_000));
+    assert_eq!(models_body["mode_context_limits"]["plan"], json!(600_000));
+
+    let (create_status, created) = post_json(
+        &ctx,
+        "/api/sessions",
+        json!({ "agent": "plan" }).to_string(),
+    )
+    .await;
+    assert_eq!(create_status, StatusCode::OK);
+    let sid = created["id"].as_str().expect("session id");
+
+    let (get_status, session_body) = get_json(&ctx, &format!("/api/sessions/{sid}")).await;
+    assert_eq!(get_status, StatusCode::OK);
+    assert_eq!(session_body["compaction_threshold"], json!(120_000));
+    assert_eq!(session_body["meta"]["compaction_threshold"], json!(120_000));
+    assert_eq!(session_body["context_limit"], json!(600_000));
+    assert_eq!(session_body["meta"]["context_limit"], json!(600_000));
+}

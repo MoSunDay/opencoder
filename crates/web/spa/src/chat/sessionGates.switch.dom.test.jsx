@@ -59,15 +59,13 @@ const type = async (container, text) => {
 
 const press = (container, key) => fireEvent.keyDown(composer(container), { key, keyCode: 13 });
 
-const selectedAgent = (container) => container
-  .querySelector('.ant-segmented[aria-label="agent 切换"]')
-  ?.querySelector('.ant-segmented-item-selected')?.textContent;
+const selectedAgent = (container) => (container
+  .querySelector('.oc-tui-mode-chip')?.textContent || '').replace(/^\[|\]$/g, '');
 
 const clickAgentSegment = (container, label) => {
-  const item = [...container.querySelector('.ant-segmented[aria-label="agent 切换"]')
-    .querySelectorAll('.ant-segmented-item')].find((el) => el.textContent === label);
-  expect(item).toBeTruthy();
-  fireEvent.click(item);
+  const btn = container.querySelector('.oc-status-mode-btn');
+  expect(btn).toBeTruthy();
+  if (selectedAgent(container) !== label) fireEvent.click(btn);
 };
 
 const openSession = async () => {

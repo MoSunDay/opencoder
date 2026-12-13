@@ -35,6 +35,7 @@ export function SessionStatusBar({
   model = '',
   usage = null,
   contextLimit = null,
+  compactionThreshold = null,
   busy = false,
   connecting = false,
   elapsedMs = 0,
@@ -52,7 +53,7 @@ export function SessionStatusBar({
 
   const shortModel = shortModelName(model);
   const opChip = formatOperatorStatusChip(operator);
-  const health = contextHealth(usage, contextLimit);
+  const health = contextHealth(usage, contextLimit, compactionThreshold);
   const durationText = formatRunDuration(elapsedMs);
   const roleLabel = agent || (modeKind === 'agent' ? '未选 Agent' : 'act');
   const isPlan = agent === 'plan';
@@ -66,16 +67,19 @@ export function SessionStatusBar({
   ].filter(Boolean).join(' ');
 
   const ctxTitle = health.used !== null
-    ? (health.limitText
-      ? `上下文已用 ${health.usedText} / ${health.limitText}（${health.pct}%）`
-      : `最近回合累计 ${health.usedText} tokens`)
-    : '尚无上下文用量数据';
+    ? [
+      health.thresholdText && health.pct !== null ? `压缩阈值 ${health.usedText} / ${health.thresholdText}（${health.pct}%）` : null,
+      health.limitText ? `上下文 ${health.usedText} / ${health.limitText}` : `最近回合 ${health.usedText} tokens`,
+    ].filter(Boolean).join(' · ')
+    : [
+      '尚无上下文用量数据',
+      health.thresholdText ? `压缩阈值 ${health.thresholdText}` : null,
+      health.limitText ? `上下文上限 ${health.limitText}` : null,
+    ].filter(Boolean).join(' · ');
 
-  const ctxDesktopText = (() => {
-    if (health.pct !== null) return `ctx (${health.usedText}/${health.limitText})`;
-    if (health.used !== null) return `ctx (${health.usedText})`;
-    return health.limitText ? `ctx (—/${health.limitText})` : 'ctx —';
-  })();
+  const ctxDesktopText = health.limitText
+    ? `ctx (${health.usedText}/${health.limitText})`
+    : (health.used !== null ? `ctx (${health.usedText})` : 'ctx —');
 
   const canPickModel = Boolean(canEdit && hasSession && onOpenModel);
   const canClickCompact = Boolean(canEdit && hasSession && !busy && onSuggestCompact);
@@ -129,7 +133,9 @@ export function SessionStatusBar({
                 </>
               ) : (
                 <span className={`oc-tui-meter oc-tui-meter--${health.level}`}>
-                  {health.pct !== null ? `ctx ${health.pct}%` : (health.used !== null ? `ctx ${health.usedText}` : 'ctx —')}
+                  {health.used !== null
+                    ? (health.pct !== null ? `thr ${health.pct}%` : `ctx ${health.usedText}`)
+                    : 'thr 0%'}
                 </span>
               )}
             </span>

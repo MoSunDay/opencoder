@@ -42,6 +42,8 @@ describe('SessionStatusBar presentational states', () => {
         agent="act"
         model="openai/gpt-5"
         usage={null}
+        contextLimit={1_000_000}
+        compactionThreshold={120_000}
         busy={false}
         elapsedMs={0}
         hasSession
@@ -51,7 +53,9 @@ describe('SessionStatusBar presentational states', () => {
     const bar = screen.getByRole('status', { name: '会话状态栏' });
     expect(bar.textContent).toContain('act');
     expect(bar.textContent).toContain('gpt-5');
-    expect(bar.textContent).toContain('ctx —');
+    expect(bar.textContent).toContain('0%');
+    expect(bar.textContent).toContain('ctx (—/1m)');
+    expect(bar.querySelector('.oc-tui-meter--ok')).toBeTruthy();
     expect(bar.textContent).toContain('空闲');
     expect(screen.queryByRole('button', { name: '建议 /compact' })).toBeNull();
 
@@ -60,7 +64,9 @@ describe('SessionStatusBar presentational states', () => {
         modeKind="operator"
         agent="plan"
         model="openai/gpt-5"
-        usage={{ input: 120_000, output: 50_000, total: 170_000, contextWindow: 200_000 }}
+        usage={{ input: 95_000, output: 5_000, total: 100_000 }}
+        contextLimit={1_000_000}
+        compactionThreshold={120_000}
         busy={false}
         elapsedMs={12_000}
         hasSession
@@ -70,8 +76,8 @@ describe('SessionStatusBar presentational states', () => {
     expect(bar.textContent).toContain('[plan]');
     expect(bar.textContent).toContain('thr');
     expect(bar.textContent).toContain('▰▰▰▰▰▰▰▰▱▱');
-    expect(bar.textContent).toContain('85%');
-    expect(bar.textContent).toContain('ctx (170k/200k)');
+    expect(bar.textContent).toContain('83%');
+    expect(bar.textContent).toContain('ctx (100k/1m)');
     expect(bar.textContent).toContain('耗时 12s');
     const compactBtn = screen.getByRole('button', { name: '建议 /compact' });
     fireEvent.click(compactBtn);
@@ -108,7 +114,7 @@ describe('SessionStatusBar presentational states', () => {
     const bar = screen.getByRole('status', { name: '会话状态栏' });
     expect(bar.className).toContain('oc-chat-status-bar--narrow');
     expect(bar.textContent).toContain('very-long-model-name');
-    expect(bar.textContent).toContain('ctx 65%');
+    expect(bar.textContent).toContain('thr 65%');
     expect(bar.textContent).not.toContain('130k/200k');
     expect(bar.textContent).not.toContain('空闲');
   });

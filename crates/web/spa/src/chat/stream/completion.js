@@ -23,7 +23,7 @@ export function completionState(previous, detail, snapshot, subagents) {
     turns: rebuilt
       ? carrySubagentLive(ensurePendingEcho(rebuilt.turns, previous.pendingEcho, { dropEcho: rebuilt.compactedPrompt }), previous.turns)
       : previous.turns,
-    usage: messages.length ? usageFromMessages(messages) : previous.usage,
+    usage: messages.length ? usageFromMessages(messages, snapshot?.meta) : previous.usage,
     pendingEcho: null,
   };
 }

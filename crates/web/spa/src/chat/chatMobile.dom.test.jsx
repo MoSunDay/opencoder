@@ -183,7 +183,7 @@ describe('narrow-screen chat toolbar & fullscreen focus', () => {
     const sheet = await openQuickSettings();
     expect(sheet.closest('.ant-drawer-bottom')).toBeTruthy();
     expect(within(sheet).getByLabelText('选择 Operator')).toBeTruthy();
-    expect(sheet.querySelector('.ant-segmented[aria-label="agent 切换"]')).toBeTruthy();
+    expect(sheet.querySelector('.ant-segmented[aria-label="agent 切换"]')).toBeNull();
     expect(sheet.querySelector('.oc-chat-status-bar')).toBeTruthy();
     expect(sheet.querySelector('.ant-segmented[aria-label="会话模式"]')).toBeNull();
     expect(within(sheet).queryByRole('button', { name: '启动配置' })).toBeNull();
@@ -192,7 +192,8 @@ describe('narrow-screen chat toolbar & fullscreen focus', () => {
     // Growing back to desktop closes the quick settings sheet and restores inline header.
     media.setNarrow(false);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    await waitFor(() => expect(container.querySelector('.oc-chat-toolbar')).toBeTruthy());
+    await waitFor(() => expect(container.querySelector('.oc-chat-sidebar [aria-label="选择 Operator"]')).toBeTruthy());
+    expect(container.querySelector('.oc-chat-main .oc-chat-toolbar')).toBeNull();
   });
 
   it('mobile: fullscreen focus keeps the 会话 task drawer trigger while syncing fullscreen=1 in URL', async () => {

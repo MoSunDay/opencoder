@@ -433,28 +433,42 @@ export function num(v) {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
-/// Snapshot messages → aggregated usage for the footer. Store rows carry
-/// per-message usage; a reloaded console has no llm_usage frame to remember,
-/// so sum the rows (all-zero/absent → null, no empty footer).
-export function usageFromMessages(messages) {
+function activeUsageMessages(messages, meta) {
   const list = Array.isArray(messages) ? messages : [];
-  let input = 0;
-  let output = 0;
-  let seen = false;
+  if (!meta || typeof meta !== 'object') {
+    return list;
+  }
+  const handoff = num(meta.handoff_seq);
+  if (handoff !== null && (handoff > 0 || meta.handoff_plan != null)) {
+    return handoff < list.length ? list.slice(handoff) : [];
+  }
+  const summarySkip = num(meta.summary_seq);
+  if (summarySkip !== null && summarySkip > 0) {
+    return summarySkip < list.length ? list.slice(summarySkip) : [];
+  }
+  return list;
+}
+
+/// Snapshot messages → provider-truth context usage of the latest completed
+/// round (mirrors TUI `session_ui/replay.rs` `real_context_tokens`).
+/// Later non-zero rows overwrite earlier ones instead of summing across rounds;
+/// when `meta` carries a handoff or compaction boundary, discarded head rows
+/// are excluded first so a fresh clear/compaction renders `—` and `0%`.
+export function usageFromMessages(messages, meta = null) {
+  const list = activeUsageMessages(messages, meta);
+  let latest = null;
   for (const m of list) {
     const u = (m && m.usage) || {};
     const i = num(u.input_tokens) || 0;
     const o = num(u.output_tokens) || 0;
-    if (i > 0 || o > 0) {
-      seen = true;
+    const rawTotal = num(u.total_tokens);
+    const total = rawTotal !== null && rawTotal > 0 ? rawTotal : i + o;
+    if (total > 0) {
+      const contextWindow = num(u.context_window) || num(u.context_window_tokens) || num(u.max_context_tokens);
+      latest = { input: i, output: o, total, contextWindow };
     }
-    input += i;
-    output += o;
   }
-  if (!seen) {
-    return null;
-  }
-  return { input, output, total: input + output, contextWindow: null };
+  return latest;
 }
 
 /// Mirror of the TUI's rebuild_after_reset echo re-push
@@ -509,7 +523,7 @@ export function resyncState({ messages, meta, draining, headSeq, pendingEcho, su
     // echo is neither re-pushed nor remembered (a later reset in the same
     // turn must not resurrect it). Clear-context rebuilds keep both.
     turns: ensurePendingEcho(snapshot.turns, echo, { dropEcho: snapshot.compactedPrompt }),
-    usage: usageFromMessages(msgs),
+    usage: usageFromMessages(msgs, meta),
     applySeq: Number.isFinite(headSeq) ? headSeq : null,
     pendingEcho: draining && !snapshot.compactedPrompt ? echo : null,
   };

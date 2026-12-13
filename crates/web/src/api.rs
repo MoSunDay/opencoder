@@ -245,8 +245,18 @@ async fn messages_response(state: &AppState, id: &str) -> Response {
         Ok(runtime) => runtime.unwrap_or_default().harness,
         Err(e) => return error_500(format!("harness state: {e:#}")),
     };
-    Json(json!({ "id": id, "meta": meta, "harness": harness, "messages": messages, "draining": draining }))
-        .into_response()
+    let (meta_json, context_limit, compaction_threshold) =
+        crate::api_meta::session_meta_with_budget(state, id, meta.as_ref()).await;
+    Json(json!({
+        "id": id,
+        "meta": meta_json,
+        "harness": harness,
+        "messages": messages,
+        "draining": draining,
+        "context_limit": context_limit,
+        "compaction_threshold": compaction_threshold,
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]

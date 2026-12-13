@@ -54,51 +54,60 @@ export function formatRunDuration(ms) {
   return `${s}s`;
 }
 
-/// 计算上下文窗口使用健康度：
-/// - 无真实 usage 时 used=null、pct=null、level='idle'（严禁本地估算，渲染「—」）。
-/// - 有 usage 且已知窗口上限时按 TUI 阈值分档：<=40 ok / 41..=80 warning / >80 error（建议 /compact）。
-/// - 有 usage 但缺窗口上限时展示真实累计 token，level='neutral'。
-export function contextHealth(usage, fallbackLimit = null) {
+/// 计算上下文与压缩阈值健康度（对齐 TUI crates/tui/src/render_status.rs + theme.rs）：
+/// - `thr` 百分比以 `compactionThreshold` 为分母（未提供时回退至 `limit`），
+///   `ctx` 显示 `used/limit`（`limit` 来自配置 `context_limit` 或帧携带的 `contextWindow`）。
+/// - 无真实 usage 时 `used=null`、`pct=0`、`level='ok'`（对应 TUI `context_meter(0)` 绿色空槽与 `ctx (—/limit)`）。
+/// - 有 usage 且已知阈值分母时按 TUI 分档：<=40 ok / 41..=80 warning / >80 error（建议 /compact）。
+/// - 有 usage 但既无阈值也无窗口上限时展示真实末轮 token，`pct=null`、`level='neutral'`。
+export function contextHealth(usage, fallbackLimit = null, compactionThreshold = null) {
   const u = usage && typeof usage === 'object' ? usage : null;
   const rawTotal = u
     ? (positiveFinite(u.total) ?? positiveFinite((positiveFinite(u.input) || 0) + (positiveFinite(u.output) || 0)))
     : null;
   const limit = (u && positiveFinite(u.contextWindow)) || positiveFinite(fallbackLimit);
+  const threshold = positiveFinite(compactionThreshold) || limit;
 
   if (rawTotal === null) {
     return {
       used: null,
       limit,
-      pct: null,
-      level: 'idle',
+      threshold,
+      pct: 0,
+      level: 'ok',
       suggestCompact: false,
       usedText: '—',
       limitText: limit ? formatTokensCompact(limit) : null,
+      thresholdText: threshold ? formatTokensCompact(threshold) : null,
     };
   }
 
-  if (!limit) {
+  if (!threshold) {
     return {
       used: rawTotal,
-      limit: null,
+      limit,
+      threshold: null,
       pct: null,
       level: 'neutral',
       suggestCompact: false,
       usedText: formatTokensCompact(rawTotal),
-      limitText: null,
+      limitText: limit ? formatTokensCompact(limit) : null,
+      thresholdText: null,
     };
   }
 
-  const pct = Math.min(100, Math.round((rawTotal / limit) * 100));
+  const pct = Math.min(100, Math.round((rawTotal / threshold) * 100));
   const level = pct > 80 ? 'error' : (pct > 40 ? 'warning' : 'ok');
   return {
     used: rawTotal,
     limit,
+    threshold,
     pct,
     level,
     suggestCompact: pct > 80,
     usedText: formatTokensCompact(rawTotal),
-    limitText: formatTokensCompact(limit),
+    limitText: limit ? formatTokensCompact(limit) : null,
+    thresholdText: formatTokensCompact(threshold),
   };
 }
 

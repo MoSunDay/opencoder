@@ -140,7 +140,7 @@ describe('/agent#chat human-friendly UI & TUI parity', () => {
 
     // Ctrl+T toggles act -> plan
     fireEvent.keyDown(textarea, { key: 't', ctrlKey: true });
-    await waitFor(() => expect(container.querySelector('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-selected')?.textContent).toBe('plan'));
+    await waitFor(() => expect(container.querySelector('.oc-tui-mode-chip')?.textContent).toBe('[plan]'));
 
     // Shift+Tab in plan mode arms 5s clear-context countdown with composer draft; Esc restores draft
     fireEvent.change(textarea, { target: { value: 'execute the plan' } });
@@ -152,13 +152,13 @@ describe('/agent#chat human-friendly UI & TUI parity', () => {
 
     // Ctrl+T toggles plan -> act, Shift+Tab in act switches non-destructively to plan
     fireEvent.keyDown(textarea, { key: 't', ctrlKey: true });
-    await waitFor(() => expect(container.querySelector('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-selected')?.textContent).toBe('act'));
+    await waitFor(() => expect(container.querySelector('.oc-tui-mode-chip')?.textContent).toBe('[act]'));
     fireEvent.keyDown(textarea, { key: 'Tab', shiftKey: true });
-    await waitFor(() => expect(container.querySelector('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-selected')?.textContent).toBe('plan'));
+    await waitFor(() => expect(container.querySelector('.oc-tui-mode-chip')?.textContent).toBe('[plan]'));
 
     // Switch back to act, submit naturally creates session, then /new resets cleanly
     fireEvent.keyDown(textarea, { key: 't', ctrlKey: true });
-    await waitFor(() => expect(container.querySelector('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-selected')?.textContent).toBe('act'));
+    await waitFor(() => expect(container.querySelector('.oc-tui-mode-chip')?.textContent).toBe('[act]'));
 
     // Complete first session synchronously by emitting done frame
     openStream.mockImplementation((_url, { onEvent }) => {

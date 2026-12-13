@@ -43,7 +43,8 @@ import { CHAT_NODE_STORAGE_KEY } from './chat/nodeMemory.js';
 import { CHAT_OPERATOR_STORAGE_KEY, describeOperatorUnavailable } from './chat/operatorMemory.js';
 import { useChatOperators } from './chat/useChatOperators.js';
 import { buildSessionCreatePayload, effectiveOperatorId } from './chat/operatorIdentity.js';
-import { ChatBottomStatusBar, ChatTopControls, formatMobileTopSummary, isMobileContextCritical } from './chat/chatTopControls.jsx';
+import { ChatBottomStatusBar, ChatCollapsedRail, ChatTopControls, formatMobileTopSummary, isMobileContextCritical } from './chat/chatTopControls.jsx';
+import { OperatorSelect } from './chat/chatToolbar.jsx';
 import { useSessionStatus } from './chat/useSessionStatus.js';
 import { useChatCatalogs, useDialogsList } from './chat/useChatCatalogs.js';
 import { useRunLifecycle } from './chat/runLifecycle.js';
@@ -149,9 +150,9 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const hasNode = !!nodeSel;
   const { skills, agents, workspaceFiles } = useChatCatalogs(nodeSel, onNotice);
   const {
-    activeModel, pendingModelPicks, elapsedMs,
+    activeModel, contextLimit, compactionThreshold, pendingModelPicks, elapsedMs,
     resetSessionStatus, syncSessionMeta, handleModelPicked, handleModelEvent,
-  } = useSessionStatus({ nodeSel, dialogSel, modeKind, busy });
+  } = useSessionStatus({ nodeSel, dialogSel, modeKind, agent: sessionAgent, busy });
   const laneRef = useRef({ node: nodeSel, operator: effectiveOpId, kind: modeKind });
   if (laneRef.current.node !== nodeSel || laneRef.current.operator !== effectiveOpId || laneRef.current.kind !== modeKind) {
     laneRef.current = { node: nodeSel, operator: effectiveOpId, kind: modeKind };
@@ -279,7 +280,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     const echo = consumedEchoText(prompt);
     await openSessionStream(sid, after, [...stream.turns, ...(echo
       ? [{ kind: 'text', role: 'user', text: echo, optimistic: true }]
-      : [])]);
+      : [])], stream.usage);
   };
 
   /// The one dispatch lane: busy POSTs onto the live session (steer/queue
@@ -509,16 +510,16 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         syncSessionMeta(j && j.meta);
         const agentLane = modeKind === 'agent' ? registeredAgents : agentCatalog;
         setSessionAgent(agentLane.some((item) => item.name === agent) ? agent : agentLane[0]?.name || '');
-        // A compacted session folds like the TUI resume (foldedMessages); the
-        // usage footer keeps summing the raw rows.
+        // Mirror TUI resume: fold compacted history and take latest active round usage.
         const folded = turnsFromMessages(foldedMessages(msgs, j && j.meta), subagents);
-        setStream({ ...emptyStream(), turns: folded, usage: usageFromMessages(msgs) });
+        const latestUsage = usageFromMessages(msgs, j && j.meta);
+        setStream({ ...emptyStream(), turns: folded, usage: latestUsage });
         if (j.initializing || j.draining) {
           if (cursorError) throw cursorError;
           clearBackgroundRunning(sid);
           setBusy(true);
           setConnecting(true);
-          await openSessionStream(sid, j.initializing ? 0 : q?.seq || 0, folded);
+          await openSessionStream(sid, j.initializing ? 0 : q?.seq || 0, folded, latestUsage);
         } else {
           clearBackgroundRunning(sid);
         }
@@ -553,7 +554,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
 
   const openNodePicker = () => {
     if (narrow) setQuickSettingsSignal((v) => v + 1);
-    nodeSelectRef.current?.focus?.();
+    else if (sidebarCollapsed) setSidebarCollapsed(false);
+    setTimeout(() => nodeSelectRef.current?.focus?.(), 0);
   };
   const toggleSidebar = () => setSidebarCollapsed((v) => !v);
   const openTaskList = () => {
@@ -618,12 +620,13 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     operatorSelectGroups, operators, operatorSel, selectedOperator, onOperatorChange: handleOperatorChange,
     nodeSelectRef, nodeDisabled: busy,
     sessionAgent, canEdit, onAgentChange: switchAgent, hasNode, sidebarCollapsed, onToggleSidebar: toggleSidebar, dialogCount: dialogs.length, hasRunningDialogs: runningDialogIds.size > 0, fullscreen, onToggleFullscreen: toggleFullscreen,
-    activeModel, usage: stream.usage, busy, connecting, elapsedMs, pendingModelPicks, sessionId: dialogSel,
+    activeModel, usage: stream.usage, contextLimit, compactionThreshold, busy, connecting, elapsedMs, pendingModelPicks, sessionId: dialogSel,
     onOpenModel: () => setModelOpen(true),
     onSuggestCompact: () => execCommand({ kind: 'compact', cmd: '/compact' }),
     onToggleMode: toggleActPlan,
     escHint: tuiKeys.escHint,
   };
+  const renderOperatorSelect = () => <OperatorSelect {...topControlProps} />;
   const renderTopControls = (closeSheet) => <ChatTopControls {...topControlProps} closeSheet={closeSheet} />;
 
   return (
@@ -643,16 +646,17 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         loading={dialogsLoading}
         mobileTopSummary={formatMobileTopSummary({ selectedOperator, nodes, nodeSel, sessionAgent, activeModel })}
         mobileBusy={busy || connecting}
-        mobileCtxWarn={isMobileContextCritical(stream.usage)}
+        mobileCtxWarn={isMobileContextCritical(stream.usage, contextLimit, compactionThreshold)}
         fullscreen={fullscreen}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={toggleSidebar}
         onToggleFullscreen={toggleFullscreen}
+        renderOperatorSelect={renderOperatorSelect}
         renderQuickSettings={renderTopControls}
       />
 
       <div className="oc-chat-main">
-        {!narrow ? renderTopControls() : null}
+        {!narrow && sidebarCollapsed ? <ChatCollapsedRail onToggleSidebar={toggleSidebar} dialogCount={dialogs.length} hasRunningDialogs={runningDialogIds.size > 0} fullscreen={fullscreen} onToggleFullscreen={toggleFullscreen} /> : null}
 
         {!nodeReady && (nodesError || nodeSel) ? (
           <Alert

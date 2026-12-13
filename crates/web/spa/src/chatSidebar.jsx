@@ -1,15 +1,26 @@
 import { EditButton } from './ui/permissions.jsx';
-import { ClearOutlined, DeleteOutlined, FormOutlined, MenuFoldOutlined } from '@ant-design/icons';
+import {
+  ClearOutlined,
+  DeleteOutlined,
+  FormOutlined,
+  FullscreenExitOutlined,
+  FullscreenOutlined,
+  MenuFoldOutlined,
+} from '@ant-design/icons';
 import { Conversations } from '@ant-design/x';
 import { Button, Spin, Tag, Tooltip } from 'antd';
 import { dialogsToItems } from './conversationItems.js';
 
-// Pure session/task-history sidebar (desktop inline column or mobile left Drawer).
-// Stays available in fullscreen mode and supports collapsing via the header button.
+// Session/task-history sidebar (desktop inline column or mobile left Drawer).
+// Desktop hosts the Operator selector at the top and the fullscreen/collapse
+// actions in the header so the message transcript area has zero top bar.
 export function DialogSidebar({
   nodeSel,
   onNewDialog,
   onCollapse,
+  fullscreen = false,
+  onToggleFullscreen,
+  renderOperatorSelect,
   dialogs,
   activeKey,
   onActiveChange,
@@ -36,6 +47,12 @@ export function DialogSidebar({
 
   return (
     <div className={`oc-chat-sidebar${embedded ? ' oc-chat-sidebar--embedded' : ''}`}>
+      {!embedded && renderOperatorSelect ? (
+        <div className="oc-chat-sidebar-operator">
+          {renderOperatorSelect()}
+        </div>
+      ) : null}
+
       <div className="oc-chat-sidebar-section">
         <span className="oc-chat-sidebar-section-title">
           会话列表
@@ -51,6 +68,19 @@ export function DialogSidebar({
                 className="oc-chat-reset-draft-btn"
                 icon={<FormOutlined aria-hidden="true" />}
                 onClick={onNewDialog}
+              />
+            </Tooltip>
+          ) : null}
+          {!embedded && onToggleFullscreen ? (
+            <Tooltip title={fullscreen ? '退出全屏聚焦' : '全屏聚焦（隐藏平台导航，保留任务栏）'}>
+              <Button
+                type="text"
+                size="small"
+                aria-label={fullscreen ? '退出全屏' : '全屏显示'}
+                aria-pressed={fullscreen}
+                className={`oc-chat-sidebar-fs-btn oc-chat-fullscreen-btn${fullscreen ? ' oc-chat-tool-btn--active' : ''}`}
+                icon={fullscreen ? <FullscreenExitOutlined aria-hidden="true" /> : <FullscreenOutlined aria-hidden="true" />}
+                onClick={onToggleFullscreen}
               />
             </Tooltip>
           ) : null}

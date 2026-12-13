@@ -121,7 +121,7 @@ export function useTranscriptStream({
             // LIVE pendingEcho; on the done path it is already null and the
             // snapshot itself carries the echo → no-op, behavior unchanged.
             turns: ensurePendingEcho(carrySubagentLive(snapshot.turns, s.turns), s.pendingEcho, { dropEcho: snapshot.compactedPrompt }),
-            usage: usageFromMessages(msgs),
+            usage: usageFromMessages(msgs, j && j.meta),
           };
         });
       }
@@ -191,7 +191,10 @@ export function useTranscriptStream({
             // Startup failures can have an execution receipt but no session.
             if (!detail.error && !['error', 'cancelled', 'interrupted'].includes(detail.execution?.status)) throw error;
           }
-          if (current()) setStream((s) => completionState(s, detail, snapshot, subagents));
+          if (current()) {
+            if (snapshot && snapshot.meta) onMetaLoaded?.(snapshot.meta);
+            setStream((s) => completionState(s, detail, snapshot, subagents));
+          }
         } catch (error) {
           if (current()) setStream((s) => ({ ...s, status: 'error', error: '读取执行结果失败: ' + error.message }));
         } finally {
@@ -317,7 +320,7 @@ export function useTranscriptStream({
   }, [onNotice, onAgentSwitched, onModelEvent, onMetaLoaded, reloadAfterDone, selectionRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, streamRef, clearSyncedTimer, updateStreamLink, flashSynced]);
 
   /// seq head → authenticated /events stream (prompt + 压缩 share the open path).
-  const openSessionStream = useCallback(async (sid, after, initialTurns) => {
+  const openSessionStream = useCallback(async (sid, after, initialTurns, initialUsage) => {
     let head = after;
     if (head === undefined) {
       const q = await apiGet('/api/sessions/' + encodeURIComponent(sid) + '/seq');
@@ -328,6 +331,7 @@ export function useTranscriptStream({
       sessionId: sid,
       after: head,
       initialTurns,
+      initialUsage,
     });
   }, [startStream]);
 

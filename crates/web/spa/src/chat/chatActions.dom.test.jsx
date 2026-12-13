@@ -29,9 +29,8 @@ const pick = async (name) => {
   fireEvent.click(el);
 };
 
-const selectedSegment = (container, label) => container
-  .querySelector(`.ant-segmented[aria-label="${label}"]`)
-  ?.querySelector('.ant-segmented-item-selected')?.textContent;
+const activeMode = (container) => (container
+  .querySelector('.oc-tui-mode-chip')?.textContent || '').replace(/^\[|\]$/g, '');
 
 const send = async (container, prompt) => {
   const input = container.querySelector('textarea.ant-sender-input');
@@ -55,16 +54,16 @@ beforeEach(() => {
   apiDel.mockResolvedValue({ ok: true });
 });
 
-describe('chat top bar', () => {
-  it('places node selector + act/plan on the left and fullscreen toggle on the right with no mode switch or config clutter', async () => {
+describe('chat sidebar controls & bottom mode chip', () => {
+  it('places Operator selector at top of sidebar and fullscreen button in sidebar header with zero main top bar', async () => {
     const { container } = render(<ChatPanel />);
     await pick('n1');
-    await waitFor(() => expect(container.querySelector('.ant-segmented[aria-label="agent 切换"]')).toBeTruthy());
-    const toolbar = container.querySelector('.oc-chat-toolbar');
-    expect(toolbar.querySelector('[aria-label="选择 Operator"]')).toBeTruthy();
-    expect(container.querySelector('.oc-chat-sidebar [aria-label="选择 Operator"]')).toBeNull();
+    await waitFor(() => expect(container.querySelector('.oc-tui-mode-chip')).toBeTruthy());
+    expect(container.querySelector('.oc-chat-main .oc-chat-toolbar')).toBeNull();
+    expect(container.querySelector('.oc-chat-sidebar .oc-chat-sidebar-operator [aria-label="选择 Operator"]')).toBeTruthy();
+    expect(container.querySelector('.oc-chat-sidebar [aria-label="全屏显示"]')).toBeTruthy();
+    expect(container.querySelector('.ant-segmented[aria-label="agent 切换"]')).toBeNull();
     expect(container.querySelector('.ant-segmented[aria-label="会话模式"]')).toBeNull();
-    expect(screen.getByRole('button', { name: '全屏显示' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /模s*型/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /子任务/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /审s*阅/ })).toBeNull();
@@ -72,23 +71,21 @@ describe('chat top bar', () => {
     expect(screen.queryByRole('button', { name: '启动配置' })).toBeNull();
   });
 
-  it('act/plan is clickable before any session exists and stages the mode onto creation', async () => {
+  it('bottom status mode chip is clickable before any session exists and stages the mode onto creation', async () => {
     const { container } = render(<ChatPanel />);
     await pick('n1');
-    const seg = await waitFor(() => {
-      const el = container.querySelector('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-input');
+    const modeBtn = await waitFor(() => {
+      const el = container.querySelector('.oc-status-mode-btn');
       expect(el).toBeTruthy();
-      expect(el.disabled).toBe(false);
       return el;
     });
-    expect(seg.disabled).toBe(false);
-    expect(selectedSegment(container, 'agent 切换')).toBe('act');
+    expect(activeMode(container)).toBe('act');
 
     await act(async () => {
-      fireEvent.click(screen.getByText('plan'));
+      fireEvent.click(modeBtn);
     });
     // Staged locally: no session, so no /agent POST yet.
-    expect(selectedSegment(container, 'agent 切换')).toBe('plan');
+    expect(activeMode(container)).toBe('plan');
     expect(apiPost).not.toHaveBeenCalled();
 
     await send(container, '只读规划');
@@ -97,18 +94,18 @@ describe('chat top bar', () => {
     expect(apiPost.mock.calls.filter(([path]) => path.endsWith('/agent'))).toHaveLength(0);
   });
 
-  it('switches the mode of an opened session through POST /agent', async () => {
+  it('switches the mode of an opened session through POST /agent via bottom status chip', async () => {
     const { container } = render(<ChatPanel />);
     await pick('n1');
     fireEvent.click(await screen.findByText('已有会话'));
     await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/api/sessions/s1'));
-    expect(selectedSegment(container, 'agent 切换')).toBe('act');
+    expect(activeMode(container)).toBe('act');
 
     await act(async () => {
-      fireEvent.click(screen.getByText('plan'));
+      fireEvent.click(container.querySelector('.oc-status-mode-btn'));
     });
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/sessions/s1/agent', { value: 'plan' }));
-    expect(selectedSegment(container, 'agent 切换')).toBe('plan');
+    expect(activeMode(container)).toBe('plan');
   });
 });
 

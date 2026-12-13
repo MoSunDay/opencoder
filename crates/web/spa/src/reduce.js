@@ -306,8 +306,10 @@ function foldFrame(state, frame, nowMs) {
       });
       return withTurns(state, turns);
     }
-    case 'llm_usage':
-      return { ...state, usage: usageOf(data) };
+    case 'llm_usage': {
+      const next = usageOf(data);
+      return next.total > 0 ? { ...state, usage: next } : state;
+    }
     // Sidecar cost channel (session runner/sidecar.rs): the child's spend is
     // tagged `sidecar_usage` precisely so it never lands on the footer — that
     // footer is the parent's latest-round usage and its context % would show

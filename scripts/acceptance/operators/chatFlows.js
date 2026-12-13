@@ -43,9 +43,21 @@ async function runDesktopChatE2e(ctx, { base, devName, bobName, dataDir, outDir 
   await page.goto(`${base}/agent#chat`, { waitUntil: 'networkidle' });
   await page.locator('.ant-sender textarea').waitFor({ state: 'visible' });
 
-  // 1. Root warning check.
+  // 0. Layout checks:
+  //    - Zero top bar inside .oc-chat-main; Operator selector & fullscreen live in .oc-chat-sidebar;
+  //    - Zero redundant act/plan Segmented button.
+  assert.equal(await page.locator('.oc-chat-main .oc-chat-toolbar').count(), 0, 'main pane must not render a top toolbar');
+  assert.equal(await page.locator('.ant-segmented[aria-label="agent 切换"]').count(), 0, 'act/plan Segmented must be removed');
+  await page.locator('.oc-chat-sidebar .oc-chat-sidebar-operator [aria-label="选择 Operator"]').waitFor({ state: 'visible' });
+  await page.locator('.oc-chat-sidebar [aria-label="全屏显示"]').waitFor({ state: 'visible' });
+
+  // 1. Root warning & fresh TUI thr/ctx status bar check.
   await selectOperator(page, 'root');
   await page.locator('.oc-chat-welcome-root-warn[role="alert"]').waitFor({ state: 'visible' });
+  await until(async () => {
+    const st = await page.locator('.oc-chat-status-bar').first().innerText().catch(() => '');
+    return st.includes('thr') && st.includes('0%') && /ctx \(—\/[0-9.]+[kmbt]?\)/.test(st);
+  }, 'bottom status bar shows TUI thr 0% ctx (—/<limit>)');
   await page.screenshot({ path: path.join(outDir, 'e2e-desktop-root-warn.png') });
 
   // 2. Select newly UI-created devName -> verify root warning clears, /home/<devName> shown, persistence holds!
@@ -78,13 +90,18 @@ async function runDesktopChatE2e(ctx, { base, devName, bobName, dataDir, outDir 
   await sendPromptExpect(page, `RUN_BASH:${bashCmd}`, `WHO=${devName} W=ok R=denied`);
   assert.equal(fs.readFileSync(probeFile, 'utf8'), 'dev_acl_ok');
   await until(async () => (await page.locator('.oc-chat-sidebar .ant-conversations-item').count()) === 1, 'dev has 1 dialog');
+  // Latest-round-only TUI parity: 2-round bash run returned 18 then 16 tokens -> ctx shows (16/128k), NOT summed 34!
+  await until(async () => {
+    const st = await page.locator('.oc-chat-status-bar').first().innerText().catch(() => '');
+    return st.includes('ctx (16/128k)');
+  }, 'bottom status bar shows latest-round ctx (16/128k)');
   await page.screenshot({ path: path.join(outDir, 'e2e-desktop-dev-acl-bash.png') });
 
   // 3b. Double Shift+Tab in plan mode skips 5s countdown and executes immediately (TUI BackTab parity).
   const box = page.locator('.ant-sender textarea').first();
   await box.click();
   await page.keyboard.press('Control+t');
-  await until(async () => (await page.locator('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-selected').innerText().catch(() => '')) === 'plan', 'switched to plan via Ctrl+T');
+  await until(async () => (await page.locator('.oc-tui-mode-chip').first().innerText().catch(() => '')) === '[plan]', 'switched to plan via Ctrl+T');
   const t0 = Date.now();
   await page.keyboard.press('Shift+Tab');
   const confirmBar = page.locator('[aria-label="clear-confirm"]');
@@ -96,7 +113,7 @@ async function runDesktopChatE2e(ctx, { base, devName, bobName, dataDir, outDir 
   await confirmBar.waitFor({ state: 'hidden', timeout: 3000 });
   const elapsedMs = Date.now() - t0;
   assert(elapsedMs < 4500, `double Shift+Tab must skip 5s countdown, took ${elapsedMs}ms`);
-  await until(async () => (await page.locator('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-selected').innerText().catch(() => '')) === 'act', 'agent switched plan -> act after double Shift+Tab');
+  await until(async () => (await page.locator('.oc-tui-mode-chip').first().innerText().catch(() => '')) === '[act]', 'agent switched plan -> act after double Shift+Tab');
   await page.locator('.ant-sender-actions-btn-loading-button').waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
   await pause(250);
 

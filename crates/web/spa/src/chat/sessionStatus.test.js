@@ -43,12 +43,42 @@ describe('formatTokensCompact & formatRunDuration', () => {
 });
 
 describe('contextHealth', () => {
-  it('returns idle placeholder when no usage has arrived yet', () => {
-    const h = contextHealth(null, 200_000);
-    expect(h).toMatchObject({ used: null, pct: null, level: 'idle', suggestCompact: false, usedText: '—', limitText: '200k' });
+  it('returns green 0% TUI placeholder with context limit when no usage has arrived yet', () => {
+    const h = contextHealth(null, 1_000_000, 120_000);
+    expect(h).toMatchObject({
+      used: null,
+      pct: 0,
+      level: 'ok',
+      suggestCompact: false,
+      usedText: '—',
+      limitText: '1m',
+      thresholdText: '120k',
+    });
   });
 
-  it('returns neutral compact tokens when context window is unknown', () => {
+  it('uses compactionThreshold as thr denominator while formatting ctx against contextLimit', () => {
+    const ok = contextHealth({ total: 40_279 }, 1_000_000, 120_000);
+    expect(ok).toMatchObject({
+      used: 40_279,
+      pct: 34,
+      level: 'ok',
+      suggestCompact: false,
+      usedText: '40.28k',
+      limitText: '1m',
+      thresholdText: '120k',
+    });
+    const high = contextHealth({ total: 100_000 }, 1_000_000, 120_000);
+    expect(high).toMatchObject({
+      pct: 83,
+      level: 'error',
+      suggestCompact: true,
+      usedText: '100k',
+      limitText: '1m',
+      thresholdText: '120k',
+    });
+  });
+
+  it('returns neutral compact tokens when both threshold and context window are unknown', () => {
     const h = contextHealth({ input: 3000, output: 2000, total: 5000, contextWindow: null });
     expect(h).toMatchObject({ used: 5000, pct: null, level: 'neutral', suggestCompact: false, usedText: '5k', limitText: null });
   });

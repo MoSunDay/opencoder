@@ -456,14 +456,29 @@ describe('deltaTextOf and consumed user echoes', () => {
 
 import { usageFromMessages } from './reduce.js';
 
-describe('usageFromMessages (store snapshot → footer)', () => {
-  it('sums per-message usage from the wire shape', () => {
+describe('usageFromMessages (store snapshot → TUI latest-round ctx)', () => {
+  it('keeps the latest non-zero round total_tokens without summing across turns', () => {
     const u = usageFromMessages([
-      { role: 'user', blocks: [], usage: { input_tokens: 100, output_tokens: 0, total_tokens: 100 } },
-      { role: 'assistant', blocks: [], usage: { input_tokens: 0, output_tokens: 342, total_tokens: 342 } },
-      { role: 'tool', blocks: [], usage: { input_tokens: 5, output_tokens: 5, total_tokens: 10 } },
+      { role: 'assistant', blocks: [], usage: { input_tokens: 10_000, output_tokens: 500, total_tokens: 10_500 } },
+      { role: 'user', blocks: [], usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } },
+      { role: 'assistant', blocks: [], usage: { input_tokens: 39_000, output_tokens: 1_279, total_tokens: 40_279 } },
+      { role: 'tool', blocks: [], usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } },
     ]);
-    expect(u).toEqual({ input: 105, output: 347, total: 452, contextWindow: null });
+    expect(u).toEqual({ input: 39_000, output: 1_279, total: 40_279, contextWindow: null });
+  });
+
+  it('excludes compacted or handed-off head messages when meta boundary is present', () => {
+    const msgs = [
+      { role: 'assistant', blocks: [], usage: { input_tokens: 80_000, output_tokens: 2_000, total_tokens: 82_000 } },
+      { role: 'user', blocks: [] },
+    ];
+    expect(usageFromMessages(msgs, { summary_seq: 2, summary: 'summary' })).toBeNull();
+    expect(usageFromMessages(msgs, { handoff_seq: 2, handoff_plan: 'plan' })).toBeNull();
+    const afterCompaction = msgs.concat([
+      { role: 'assistant', blocks: [], usage: { input_tokens: 12_000, output_tokens: 400, total_tokens: 12_400 } },
+    ]);
+    expect(usageFromMessages(afterCompaction, { summary_seq: 2, summary: 'summary' }))
+      .toEqual({ input: 12_000, output: 400, total: 12_400, contextWindow: null });
   });
 
   it('returns null when no row carries usage (no empty footer)', () => {

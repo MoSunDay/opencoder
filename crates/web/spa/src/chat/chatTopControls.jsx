@@ -1,7 +1,7 @@
 // chat/chatTopControls.jsx — 会话顶栏控制组与底部 TUI 状态栏装配（纯函数无 class）。
 import { useState } from 'react';
-import { Button } from 'antd';
-import { BellOutlined } from '@ant-design/icons';
+import { Button, Tooltip } from 'antd';
+import { BellOutlined, FullscreenExitOutlined, FullscreenOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
 import { ChatToolbar } from './chatToolbar.jsx';
 import { formatOperatorTriggerLabel } from './operatorSelectModel.js';
 import { disableNotificationOptIn, getNotificationPermission, isNotificationEnabled, requestNotificationOptIn } from './useRunAttention.js';
@@ -23,8 +23,8 @@ export function formatMobileTopSummary({
     .join(' · ');
 }
 
-export function isMobileContextCritical(usage) {
-  return contextHealth(usage).level === 'error';
+export function isMobileContextCritical(usage, contextLimit = null, compactionThreshold = null) {
+  return contextHealth(usage, contextLimit, compactionThreshold).level === 'error';
 }
 
 export function ChatTopControls({
@@ -54,6 +54,8 @@ export function ChatTopControls({
   connecting,
   activeModel,
   usage,
+  contextLimit = null,
+  compactionThreshold = null,
   elapsedMs,
   pendingModelPicks,
   onSuggestCompact,
@@ -98,6 +100,8 @@ export function ChatTopControls({
           agent={sessionAgent}
           model={activeModel}
           usage={usage}
+          contextLimit={contextLimit}
+          compactionThreshold={compactionThreshold}
           busy={busy}
           connecting={connecting}
           elapsedMs={elapsedMs}
@@ -121,6 +125,8 @@ export function ChatBottomStatusBar({
   sessionAgent,
   activeModel,
   usage,
+  contextLimit = null,
+  compactionThreshold = null,
   busy,
   connecting,
   elapsedMs,
@@ -139,6 +145,8 @@ export function ChatBottomStatusBar({
       agent={sessionAgent}
       model={activeModel}
       usage={usage}
+      contextLimit={contextLimit}
+      compactionThreshold={compactionThreshold}
       busy={busy}
       connecting={connecting}
       elapsedMs={elapsedMs}
@@ -177,6 +185,45 @@ function NotificationOptInControl() {
       <Button size="small" type={enabled ? 'primary' : 'default'} disabled={perm === 'denied'} onClick={toggle}>
         {perm === 'denied' ? '已被浏览器禁止' : (enabled ? '已开启' : '开启通知')}
       </Button>
+    </div>
+  );
+}
+
+export function ChatCollapsedRail({
+  onToggleSidebar,
+  dialogCount = 0,
+  hasRunningDialogs = false,
+  fullscreen = false,
+  onToggleFullscreen,
+}) {
+  return (
+    <div className="oc-chat-floating-rail" aria-label="任务栏快捷恢复">
+      {onToggleSidebar ? (
+        <Tooltip title="展开任务栏">
+          <Button
+            size="small"
+            className="oc-chat-tool-btn oc-chat-sidebar-expand-btn"
+            aria-label="展开任务栏"
+            icon={<MenuUnfoldOutlined aria-hidden="true" />}
+            onClick={onToggleSidebar}
+          >
+            {dialogCount > 0 ? `会话 ${dialogCount}` : null}
+            {hasRunningDialogs ? <span className="oc-dialog-running-dot" aria-hidden="true" /> : null}
+          </Button>
+        </Tooltip>
+      ) : null}
+      {onToggleFullscreen ? (
+        <Tooltip title={fullscreen ? '退出全屏聚焦' : '全屏聚焦（隐藏平台导航，保留任务栏）'}>
+          <Button
+            size="small"
+            className={`oc-chat-tool-btn oc-chat-fullscreen-btn${fullscreen ? ' oc-chat-tool-btn--active' : ''}`}
+            aria-label={fullscreen ? '退出全屏' : '全屏显示'}
+            aria-pressed={fullscreen}
+            icon={fullscreen ? <FullscreenExitOutlined aria-hidden="true" /> : <FullscreenOutlined aria-hidden="true" />}
+            onClick={onToggleFullscreen}
+          />
+        </Tooltip>
+      ) : null}
     </div>
   );
 }

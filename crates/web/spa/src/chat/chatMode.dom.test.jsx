@@ -64,9 +64,9 @@ describe('Operator-only chat header & fullscreen focus contract', () => {
     expect(screen.queryByRole('button', { name: /模s*型/ })).toBeNull();
     expect(screen.queryByRole('button', { name: '转 TODO' })).toBeNull();
 
-    // Node selector lives inside the top-left of .oc-chat-toolbar, not inside .oc-chat-sidebar.
-    expect(container.querySelector('.oc-chat-toolbar-primary [aria-label="选择 Operator"]')).toBeTruthy();
-    expect(container.querySelector('.oc-chat-sidebar [aria-label="选择 Operator"]')).toBeNull();
+    // Operator selector & fullscreen live inside .oc-chat-sidebar; zero .oc-chat-toolbar in .oc-chat-main.
+    expect(container.querySelector('.oc-chat-sidebar .oc-chat-sidebar-operator [aria-label="选择 Operator"]')).toBeTruthy();
+    expect(container.querySelector('.oc-chat-main .oc-chat-toolbar')).toBeNull();
 
     // Submitting always creates an operator-kind session (no kind='agent').
     fireEvent.change(textarea, { target: { value: 'hello operator' } });
@@ -89,11 +89,12 @@ describe('Operator-only chat header & fullscreen focus contract', () => {
     expect(container.querySelector('.oc-chat-sidebar')).toBeTruthy();
     expect(window.location.hash).toContain('fullscreen=1');
 
-    // Collapse task sidebar via header button -> hidden, expand button appears in toolbar.
+    // Collapse task sidebar via header button -> hidden, floating expand rail appears with no top bar.
     fireEvent.click(screen.getByRole('button', { name: '收起任务栏' }));
     await waitFor(() => expect(container.querySelector('.oc-chat-sidebar')).toBeNull());
     expect(container.querySelector('.oc-chat-layout--sidebar-collapsed')).toBeTruthy();
-    expect(container.querySelector('.oc-chat-toolbar-primary [aria-label="选择 Operator"]')).toBeTruthy();
+    expect(container.querySelector('.oc-chat-main .oc-chat-toolbar')).toBeNull();
+    expect(container.querySelector('.oc-chat-floating-rail [aria-label="展开任务栏"]')).toBeTruthy();
 
     // Expand task sidebar back open.
     fireEvent.click(screen.getByRole('button', { name: '展开任务栏' }));

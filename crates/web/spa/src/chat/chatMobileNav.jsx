@@ -24,6 +24,7 @@ export function ChatSidebar({
   sidebarCollapsed = false,
   onToggleSidebar,
   onToggleFullscreen,
+  renderOperatorSelect,
   renderQuickSettings,
   ...rest
 }) {
@@ -61,6 +62,9 @@ export function ChatSidebar({
         onActiveChange={onActiveChange}
         onNewDialog={onNewDialog}
         onCollapse={onToggleSidebar}
+        fullscreen={fullscreen}
+        onToggleFullscreen={onToggleFullscreen}
+        renderOperatorSelect={renderOperatorSelect}
         {...rest}
       />
     );

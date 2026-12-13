@@ -224,13 +224,13 @@ describe('explicit conversation node selection', () => {
     await pick('n1');
     fireEvent.click(await screen.findByText('历史会话'));
     expect(await screen.findByText('旧会话消息')).toBeTruthy();
-    await waitFor(() => expect(container.querySelector('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-selected')?.textContent).toBe('plan'));
+    await waitFor(() => expect(container.querySelector('.oc-tui-mode-chip')?.textContent).toBe('[plan]'));
 
     expect(screen.queryByRole('button', { name: /新建对话/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '回到新任务' }));
     expect(screen.queryByText('旧会话消息')).toBeNull();
     expect(screen.getByText('输入任务即可开始对话')).toBeTruthy();
-    expect(container.querySelector('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-selected')?.textContent).toBe('act');
+    expect(container.querySelector('.oc-tui-mode-chip')?.textContent).toBe('[act]');
 
     await send(container, 'fresh conversation prompt');
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/sessions', {

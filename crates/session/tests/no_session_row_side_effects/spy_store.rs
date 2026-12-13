@@ -2,13 +2,13 @@
 //! around a real in-memory `TursoStore` plus the shared fixtures (mirroring
 //! tests/control_cmd.rs / plain_skill_prompt.rs).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
 
-use opencoder_core::{Config, Message, resolve_agent};
+use opencoder_core::{resolve_agent, Config, Message};
 use opencoder_llm::{ChatStream, LlmEvent, Usage};
 use opencoder_session::SessionState;
 use opencoder_store::{

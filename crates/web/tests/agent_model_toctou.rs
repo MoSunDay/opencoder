@@ -4,8 +4,8 @@
 //! model endpoint is the deliberate exception: a mid-drain pick is enqueued
 //! on the handle's stable switch queue instead of refused.
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::response::IntoResponse;

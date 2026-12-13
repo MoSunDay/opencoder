@@ -18,8 +18,14 @@ use tower::ServiceExt;
 
 fn app(state: Arc<opencoder_web::AppState>) -> Router {
     Router::new()
-        .route("/api/workspace/files", get(opencoder_web::api_workspace::list_files))
-        .route("/api/workspace/file", get(opencoder_web::api_workspace::read_file))
+        .route(
+            "/api/workspace/files",
+            get(opencoder_web::api_workspace::list_files),
+        )
+        .route(
+            "/api/workspace/file",
+            get(opencoder_web::api_workspace::read_file),
+        )
         .with_state(state)
 }
 
@@ -49,7 +55,10 @@ async fn get_json(router: &Router, uri: &str) -> (StatusCode, Value) {
     let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 #[tokio::test]
@@ -77,7 +86,10 @@ async fn lists_workspace_files_skipping_ignored_dirs_and_honoring_query_and_limi
         .iter()
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
-    assert_eq!(files, vec!["README.md", "src/chat/panel.jsx", "src/main.rs"]);
+    assert_eq!(
+        files,
+        vec!["README.md", "src/chat/panel.jsx", "src/main.rs"]
+    );
     assert_eq!(body["truncated"], false);
 
     let (status, filtered) = get_json(&router, "/api/workspace/files?q=CHAT").await;
@@ -154,7 +166,11 @@ async fn rejects_symlink_file_and_directory_escaping_workspace_root() {
     // Directory symlink escaping root
     symlink(&external_dir, workdir.join("escape_dir")).unwrap();
     // Dangling symlink pointing outside root
-    symlink(external_dir.join("does_not_exist.txt"), workdir.join("dangling.txt")).unwrap();
+    symlink(
+        external_dir.join("does_not_exist.txt"),
+        workdir.join("dangling.txt"),
+    )
+    .unwrap();
 
     let router = app(state(&workdir).await);
 

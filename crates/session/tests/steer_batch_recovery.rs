@@ -17,9 +17,9 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 
-use opencoder_core::{Config, Message, resolve_agent};
+use opencoder_core::{resolve_agent, Config, Message};
 use opencoder_llm::{ChatStream, LlmEvent, MockChatClient};
-use opencoder_session::{SessionEvent, SessionState, run};
+use opencoder_session::{run, SessionEvent, SessionState};
 use opencoder_store::{
     Delivery, ImportReport, SessionEventRecord, SessionFilter, SessionInput, SessionListItem,
     SessionMeta, SessionPatch, Store, SubagentTaskRecord, TursoStore,

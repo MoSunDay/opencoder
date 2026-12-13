@@ -147,12 +147,8 @@ pub fn resolve_workspace_file(
             "path escapes workspace root".to_string(),
         ));
     }
-    let meta = fs::metadata(&canonical).map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("stat file: {e}"),
-        )
-    })?;
+    let meta = fs::metadata(&canonical)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("stat file: {e}")))?;
     if !meta.is_file() {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -287,18 +283,12 @@ pub async fn read_file(
     let file = match File::open(&canonical) {
         Ok(f) => f,
         Err(e) => {
-            return json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("open file: {e}"),
-            );
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, format!("open file: {e}"));
         }
     };
     let mut buf = Vec::new();
     if let Err(e) = file.take((MAX_FILE_BYTES + 1) as u64).read_to_end(&mut buf) {
-        return json_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("read file: {e}"),
-        );
+        return json_error(StatusCode::INTERNAL_SERVER_ERROR, format!("read file: {e}"));
     }
     let truncated = buf.len() > MAX_FILE_BYTES;
     if truncated {
@@ -319,18 +309,12 @@ pub async fn read_file(
             match String::from_utf8(bytes[..valid].to_vec()) {
                 Ok(s) => s,
                 Err(_) => {
-                    return json_error(
-                        StatusCode::BAD_REQUEST,
-                        "file is not valid UTF-8 text",
-                    );
+                    return json_error(StatusCode::BAD_REQUEST, "file is not valid UTF-8 text");
                 }
             }
         }
         Err(_) => {
-            return json_error(
-                StatusCode::BAD_REQUEST,
-                "file is not valid UTF-8 text",
-            );
+            return json_error(StatusCode::BAD_REQUEST, "file is not valid UTF-8 text");
         }
     };
     let bytes = content.len();

@@ -16,12 +16,12 @@
 //! turn-boundary config reload ("Provider changes apply when idle" in the
 //! TUI).
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
+use axum::Json;
 use opencoder_core::ConfigMode;
 use opencoder_session::{drain_round_boundaries, queue_model_switch};
 use serde::Deserialize;
@@ -30,8 +30,8 @@ use tracing::warn;
 
 use opencoder_store::SessionPatch;
 
-use crate::AppState;
 use crate::api::{error_409, error_500, reject_node_session};
+use crate::AppState;
 
 /// Request body for `POST /sessions/:id/model`.
 ///

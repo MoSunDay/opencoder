@@ -20,7 +20,7 @@ use opencoder_store::{
     SessionEventRecord, SessionFilter, SessionInput, SessionListItem, SessionMeta, SessionPatch,
     Store, SubagentTaskRecord, TodoEventRecord, TodoItemRecord, TodoWorkflowRecord, TursoStore,
 };
-use opencoder_todos::{Runtime, types::*};
+use opencoder_todos::{types::*, Runtime};
 use tokio_util::sync::CancellationToken;
 
 /// A delegating store whose `get_todo_workflow` FAILS once the workflow row

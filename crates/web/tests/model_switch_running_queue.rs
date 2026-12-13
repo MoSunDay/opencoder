@@ -167,13 +167,13 @@ async fn post_model(
     .await
     .into_response();
     let status = resp.status();
-    let body = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
     (status, serde_json::from_slice(&body).unwrap())
 }
 
-fn durable_switches(
-    rows: &[opencoder_store::SessionEventRecord],
-) -> Vec<serde_json::Value> {
+fn durable_switches(rows: &[opencoder_store::SessionEventRecord]) -> Vec<serde_json::Value> {
     rows.iter()
         .filter(|r| r.kind == EventKind::ModelSwitched)
         .map(|r| r.payload.clone())
@@ -202,7 +202,14 @@ async fn pick_while_draining_returns_queued_and_applies_before_next_request() {
         "pick must sit in the handle queue"
     );
     assert_eq!(
-        state.store.get_session(sid).await.unwrap().unwrap().model.as_deref(),
+        state
+            .store
+            .get_session(sid)
+            .await
+            .unwrap()
+            .unwrap()
+            .model
+            .as_deref(),
         Some("old/model"),
         "session meta must be untouched while queued"
     );
@@ -212,7 +219,11 @@ async fn pick_while_draining_returns_queued_and_applies_before_next_request() {
     opencoder_session::fire_turn_cancel(&handle.turn_cancel);
     wait_idle(&handle).await;
 
-    assert_eq!(probe.models()[1], "acme/next", "next request must use the pick");
+    assert_eq!(
+        probe.models()[1],
+        "acme/next",
+        "next request must use the pick"
+    );
     let overrides = state
         .store
         .get_session_model_overrides(sid)
@@ -253,13 +264,13 @@ async fn applied_frame_is_live_only_never_persisted() {
             saw_applied = true;
         }
     }
-    assert!(saw_applied, "ModelOverrideApplied must reach live subscribers");
+    assert!(
+        saw_applied,
+        "ModelOverrideApplied must reach live subscribers"
+    );
     // …but no persistence surface may record it (event.rs is_ephemeral_frame).
     let rows = state.store.events_after(sid, 0).await.unwrap();
-    let kinds: Vec<&str> = rows
-        .iter()
-        .filter_map(|r| r.sse_kind.as_deref())
-        .collect();
+    let kinds: Vec<&str> = rows.iter().filter_map(|r| r.sse_kind.as_deref()).collect();
     assert!(
         !kinds.contains(&"model_override_applied"),
         "applied receipt must never be persisted; got {kinds:?}"
@@ -281,12 +292,22 @@ async fn persist_default_while_draining_is_409_side_effect_free() {
     // global config write.
     assert_eq!(pending_model_switches(&handle.model_switch_queue), 0);
     assert_eq!(
-        state.store.get_session(sid).await.unwrap().unwrap().model.as_deref(),
+        state
+            .store
+            .get_session(sid)
+            .await
+            .unwrap()
+            .unwrap()
+            .model
+            .as_deref(),
         Some("old/model")
     );
     assert!(handle.overrides.lock().await.model.is_none());
     let persisted = durable_switches(&state.store.events_after(sid, 0).await.unwrap());
-    assert!(persisted.is_empty(), "no model_switched may be persisted: {persisted:?}");
+    assert!(
+        persisted.is_empty(),
+        "no model_switched may be persisted: {persisted:?}"
+    );
 }
 
 #[tokio::test]
@@ -305,9 +326,19 @@ async fn idle_pick_discards_stale_queued_pick() {
     );
     // The explicit idle choice wins: the stale entry is dropped, never applied.
     assert_eq!(pending_model_switches(&handle.model_switch_queue), 0);
-    assert_eq!(handle.overrides.lock().await.model.as_deref(), Some("fresh/model"));
     assert_eq!(
-        state.store.get_session(sid).await.unwrap().unwrap().model.as_deref(),
+        handle.overrides.lock().await.model.as_deref(),
+        Some("fresh/model")
+    );
+    assert_eq!(
+        state
+            .store
+            .get_session(sid)
+            .await
+            .unwrap()
+            .unwrap()
+            .model
+            .as_deref(),
         Some("fresh/model")
     );
     let overrides = state.store.get_session_model_overrides(sid).await.unwrap();
@@ -331,7 +362,11 @@ async fn pick_queued_after_last_boundary_applies_on_next_drain() {
     // The new drain's first round boundary applies the surviving pick BEFORE
     // building the request — the very first call already uses it.
     wait_calls(&handle, &probe, 1).await;
-    assert_eq!(probe.models()[0], "late/next", "first request must use the queued pick");
+    assert_eq!(
+        probe.models()[0],
+        "late/next",
+        "first request must use the queued pick"
+    );
 
     // Let the drain finish; the applied Act pick is announced durably and
     // stays in its own slot — the runtime base is untouched.
@@ -350,7 +385,10 @@ async fn pick_queued_after_last_boundary_applies_on_next_drain() {
         .expect("override row written");
     assert_eq!(overrides.act.as_deref(), Some("late/next"));
     let switches = durable_switches(&state.store.events_after(sid, 0).await.unwrap());
-    assert!(switches.iter().any(|p| p["model"] == "next"), "runner announces bare id: {switches:?}");
+    assert!(
+        switches.iter().any(|p| p["model"] == "next"),
+        "runner announces bare id: {switches:?}"
+    );
 }
 
 /// A Plan pick lands in the Plan slot and never fossilizes into the runtime
@@ -439,7 +477,11 @@ async fn running_pick_uses_drain_agent_not_stale_override() {
 async fn shared_pick_still_mirrors_runtime_override() {
     let sid = "shared-pick-mirror";
     let (state, handle) = state(sid).await;
-    queue_model_switch(&handle.model_switch_queue, ConfigMode::Shared, "late/shared");
+    queue_model_switch(
+        &handle.model_switch_queue,
+        ConfigMode::Shared,
+        "late/shared",
+    );
 
     let probe = ProbeStream::new();
     start_probe_drain(&state, sid, probe.clone()).await;
@@ -479,6 +521,9 @@ async fn queued_pick_falls_back_to_session_agent_before_resume() {
 
     let boundaries = opencoder_session::drain_round_boundaries(&handle.model_switch_queue);
     let picks: Vec<_> = boundaries.iter().filter_map(|b| b.model_pick()).collect();
-    assert_eq!(picks, vec![(ConfigMode::Act, "acme/spinup".to_string())],
-        "the spin-up pick must derive its mode from the stored session agent");
+    assert_eq!(
+        picks,
+        vec![(ConfigMode::Act, "acme/spinup".to_string())],
+        "the spin-up pick must derive its mode from the stored session agent"
+    );
 }

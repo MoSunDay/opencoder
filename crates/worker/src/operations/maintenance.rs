@@ -145,7 +145,10 @@ async fn run_unscoped(worker: &Worker, command: ExecutionCommand) -> Result<RpcR
             let Some(file_path) = command.input.get("path").and_then(Value::as_str) else {
                 return Ok(RpcReply::error(400, "path is required"));
             };
-            let path = format!("/api/workspace/file?path={}", encode_query_component(file_path));
+            let path = format!(
+                "/api/workspace/file?path={}",
+                encode_query_component(file_path)
+            );
             super::native(worker, "GET", &path, Value::Null).await
         }
         "resources" => {

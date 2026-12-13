@@ -4,15 +4,15 @@
 
 // Events and model endpoints live in dedicated modules (file-size budget);
 // re-exported so router wiring and tests keep using `api::post_model` etc.
-pub use crate::api_events::{EventsQuery, get_event_seq, get_events};
-pub use crate::api_model::{ModelBody, post_model};
+pub use crate::api_events::{get_event_seq, get_events, EventsQuery};
+pub use crate::api_model::{post_model, ModelBody};
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
-use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
+use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -23,8 +23,8 @@ use opencoder_store::{
     Delivery, EventKind, SessionFilter, SessionMeta, SessionModelOverrides, SessionPatch,
 };
 
+use crate::handle::{admit_and_drain_guarded, AdmissionError, SseEvt};
 use crate::AppState;
-use crate::handle::{AdmissionError, SseEvt, admit_and_drain_guarded};
 
 #[derive(Deserialize)]
 pub struct CreateBody {

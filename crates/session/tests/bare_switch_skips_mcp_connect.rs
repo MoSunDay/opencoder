@@ -9,9 +9,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use opencoder_core::{Config, McpServerConfig, resolve_agent};
+use opencoder_core::{resolve_agent, Config, McpServerConfig};
 use opencoder_llm::{ChatStream, MockChatClient};
-use opencoder_session::{SessionEvent, SessionState, run};
+use opencoder_session::{run, SessionEvent, SessionState};
 use opencoder_store::{SessionMeta, Store, TursoStore};
 
 /// An enabled stdio server that accepts the spawn and then stays silent for

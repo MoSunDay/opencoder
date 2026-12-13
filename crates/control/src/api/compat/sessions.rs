@@ -115,10 +115,7 @@ pub async fn workspace_files(
     Query(query): Query<WorkspaceFilesQuery>,
 ) -> Response {
     let Some(node) = resolve_metadata_node(&state, query.node_id).await else {
-        return response(RpcReply::error(
-            503,
-            "no online node for workspace query",
-        ));
+        return response(RpcReply::error(503, "no online node for workspace query"));
     };
     let input = json!({
         "q": query.q,
@@ -154,10 +151,7 @@ pub async fn workspace_file(
         return response(RpcReply::error(400, "invalid workspace file path"));
     }
     let Some(node) = resolve_metadata_node(&state, query.node_id).await else {
-        return response(RpcReply::error(
-            503,
-            "no online node for workspace query",
-        ));
+        return response(RpcReply::error(503, "no online node for workspace query"));
     };
     response(
         state

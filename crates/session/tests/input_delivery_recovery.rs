@@ -14,15 +14,15 @@
 
 mod common;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
 
-use opencoder_core::{Config, ContentBlock, Message, Role, resolve_agent};
+use opencoder_core::{resolve_agent, Config, ContentBlock, Message, Role};
 use opencoder_llm::{ChatRequest, ChatStream, LlmEvent, MockChatClient};
-use opencoder_session::{SessionState, run};
+use opencoder_session::{run, SessionState};
 use opencoder_store::{
     Delivery, SessionEventRecord, SessionFilter, SessionInput, SessionListItem, SessionMeta,
     SessionPatch, Store, SubagentTaskRecord, TursoStore,
@@ -279,13 +279,11 @@ async fn orphan_recovery_reabsorbs_promoted_unrecorded_input() {
             .any(|t| t.contains("orphaned follow-up")),
         "orphaned input must be re-absorbed as a persisted user message"
     );
-    assert!(
-        store
-            .pending_inputs(SID, Delivery::Queue)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(store
+        .pending_inputs(SID, Delivery::Queue)
+        .await
+        .unwrap()
+        .is_empty());
 }
 
 /// Zero-resubmit (LLM failure): a run whose LLM turn fails must NOT
@@ -482,11 +480,9 @@ async fn steer_claim_survives_hard_cancel_without_lost_promote() {
             .any(|t| t.contains("steer after cancel")),
         "steer must be consumed as a persisted user message"
     );
-    assert!(
-        store
-            .pending_inputs(SID, Delivery::Steer)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(store
+        .pending_inputs(SID, Delivery::Steer)
+        .await
+        .unwrap()
+        .is_empty());
 }

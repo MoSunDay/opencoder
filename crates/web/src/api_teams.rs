@@ -22,9 +22,9 @@ use opencoder_team::layout;
 use opencoder_team::types::{MemberRef, TeamMember, TeamMeta};
 use opencoder_team::validate_team_name;
 
-use crate::AppState;
 use crate::api::{error_400, error_404, error_409, error_500};
 use crate::api_teams_topics as topics;
+use crate::AppState;
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()

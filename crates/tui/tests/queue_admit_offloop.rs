@@ -20,8 +20,8 @@
 //!   3. a second submit lines up behind a blocked first one, FIFO, with both
 //!      completions reconciling in arrival order.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;

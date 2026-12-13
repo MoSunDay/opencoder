@@ -141,7 +141,10 @@ async fn background_subagent_result_is_delivered_before_the_run_ends() {
         .iter()
         .position(|ev| matches!(ev, SessionEvent::Status(s) if s.starts_with("background subagent ") && s.ends_with(" finished")))
         .expect("the injected result must be announced");
-    assert!(waiting < finished, "the wait precedes the delivery: {waiting} vs {finished}");
+    assert!(
+        waiting < finished,
+        "the wait precedes the delivery: {waiting} vs {finished}"
+    );
     let done_count = events
         .iter()
         .filter(|ev| matches!(ev, SessionEvent::Done))
@@ -315,7 +318,10 @@ async fn queued_mode_switch_is_held_until_background_results_delivered() {
         .iter()
         .position(|ev| matches!(ev, SessionEvent::Status(s) if s.starts_with("background subagent ") && s.ends_with(" finished")))
         .expect("the injected result must be announced");
-    assert!(waiting < finished, "the wait precedes the delivery: {waiting} vs {finished}");
+    assert!(
+        waiting < finished,
+        "the wait precedes the delivery: {waiting} vs {finished}"
+    );
 
     // 1. The queued switch applied only AFTER the injection.
     let switches: Vec<usize> = events
@@ -357,8 +363,9 @@ async fn queued_mode_switch_is_held_until_background_results_delivered() {
     );
     let last = requests.last().unwrap();
     assert!(
-        last.messages.last().is_some_and(|m| m.synthetic
-            && m.display.as_deref().is_some_and(is_notification_header)),
+        last.messages.last().is_some_and(
+            |m| m.synthetic && m.display.as_deref().is_some_and(is_notification_header)
+        ),
         "the last request ends with the injected notification"
     );
     assert_eq!(
@@ -367,7 +374,11 @@ async fn queued_mode_switch_is_held_until_background_results_delivered() {
         "the notification body is the child's result text, nothing else"
     );
     let last = session.messages.last().unwrap();
-    assert!(last.role == Role::Assistant && last.text().contains("final answer"), "got {:?}", last.text());
+    assert!(
+        last.role == Role::Assistant && last.text().contains("final answer"),
+        "got {:?}",
+        last.text()
+    );
 
     // 3. A single terminal frame, only after the injection; the task row is
     //    closed.
@@ -377,7 +388,11 @@ async fn queued_mode_switch_is_held_until_background_results_delivered() {
         .filter(|(_, ev)| matches!(ev, SessionEvent::Done))
         .map(|(i, _)| i)
         .collect();
-    assert_eq!(dones, [events.len() - 1], "exactly one Done, the last frame");
+    assert_eq!(
+        dones,
+        [events.len() - 1],
+        "exactly one Done, the last frame"
+    );
     assert!(
         dones[0] > finished,
         "Done follows the injection: {:?} vs {finished}",

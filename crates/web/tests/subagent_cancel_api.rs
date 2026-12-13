@@ -10,8 +10,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::routing::post;
 use axum::Router;
-use tower::ServiceExt;
 use tokio_util::sync::CancellationToken;
+use tower::ServiceExt;
 use uuid::Uuid;
 
 use opencoder_store::{SessionMeta, Store, SubagentStatus, SubagentTaskRecord, TursoStore};
@@ -123,7 +123,9 @@ async fn post_cancel(app: Router, parent_sid: &str, task_id: &str) -> axum::resp
 }
 
 async fn body_json(resp: axum::response::Response) -> serde_json::Value {
-    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     serde_json::from_slice(&bytes).unwrap()
 }
 
@@ -176,7 +178,11 @@ async fn cancel_unknown_or_foreign_task_is_404() {
 #[tokio::test]
 async fn cancel_non_running_task_is_409() {
     let (app, state) = app().await;
-    for status in [SubagentStatus::Completed, SubagentStatus::Failed, SubagentStatus::Cancelled] {
+    for status in [
+        SubagentStatus::Completed,
+        SubagentStatus::Failed,
+        SubagentStatus::Cancelled,
+    ] {
         let parent = Uuid::new_v4().to_string();
         let child = Uuid::new_v4().to_string();
         let task = Uuid::new_v4().to_string();

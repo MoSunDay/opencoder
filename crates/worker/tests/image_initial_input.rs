@@ -38,7 +38,14 @@ async fn image_only_initial_input_is_admitted_and_reaches_the_model() {
     let detail = settled(&node, id).await;
     assert_eq!(detail["execution"]["status"], "idle", "{detail}");
     for (i, request) in client.requests().iter().enumerate() {
-        eprintln!("request {i} roles={:?}", request.messages.iter().map(|m| (m.role, m.blocks.len())).collect::<Vec<_>>());
+        eprintln!(
+            "request {i} roles={:?}",
+            request
+                .messages
+                .iter()
+                .map(|m| (m.role, m.blocks.len()))
+                .collect::<Vec<_>>()
+        );
     }
     assert!(client.call_count() >= 1, "the image-only turn must execute");
     assert!(

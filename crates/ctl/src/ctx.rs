@@ -203,18 +203,54 @@ mod tests {
     #[test]
     fn copied_web_router_and_hash_urls_normalize_to_api_base() {
         for (raw, want) in [
-            ("http://192.168.31.159:8091/#project=pg-1", "http://192.168.31.159:8091"),
-            ("http://192.168.31.159:8091/project", "http://192.168.31.159:8091"),
-            ("http://192.168.31.159:8091/project/#project=pg-1", "http://192.168.31.159:8091"),
-            ("http://192.168.31.159:8091/project#project=pg-1&todo=pt-2", "http://192.168.31.159:8091"),
-            ("http://192.168.31.159:8091/agent#chat", "http://192.168.31.159:8091"),
-            ("http://192.168.31.159:8091/agent#chat?node=node04&new=1", "http://192.168.31.159:8091"),
-            ("http://192.168.31.159:8091/ontology#entities", "http://192.168.31.159:8091"),
-            ("http://192.168.31.159:8091/admin#users", "http://192.168.31.159:8091"),
-            ("https://proxy.example/console/agent#chat", "https://proxy.example/console"),
-            ("https://proxy.example/console/project#project=pg-1", "https://proxy.example/console"),
-            ("https://proxy.example/console/", "https://proxy.example/console"),
-            ("http://192.168.31.159:8091/myproject", "http://192.168.31.159:8091/myproject"),
+            (
+                "http://192.168.31.159:8091/#project=pg-1",
+                "http://192.168.31.159:8091",
+            ),
+            (
+                "http://192.168.31.159:8091/project",
+                "http://192.168.31.159:8091",
+            ),
+            (
+                "http://192.168.31.159:8091/project/#project=pg-1",
+                "http://192.168.31.159:8091",
+            ),
+            (
+                "http://192.168.31.159:8091/project#project=pg-1&todo=pt-2",
+                "http://192.168.31.159:8091",
+            ),
+            (
+                "http://192.168.31.159:8091/agent#chat",
+                "http://192.168.31.159:8091",
+            ),
+            (
+                "http://192.168.31.159:8091/agent#chat?node=node04&new=1",
+                "http://192.168.31.159:8091",
+            ),
+            (
+                "http://192.168.31.159:8091/ontology#entities",
+                "http://192.168.31.159:8091",
+            ),
+            (
+                "http://192.168.31.159:8091/admin#users",
+                "http://192.168.31.159:8091",
+            ),
+            (
+                "https://proxy.example/console/agent#chat",
+                "https://proxy.example/console",
+            ),
+            (
+                "https://proxy.example/console/project#project=pg-1",
+                "https://proxy.example/console",
+            ),
+            (
+                "https://proxy.example/console/",
+                "https://proxy.example/console",
+            ),
+            (
+                "http://192.168.31.159:8091/myproject",
+                "http://192.168.31.159:8091/myproject",
+            ),
         ] {
             let (server, _) = resolve_with_env(Some(raw), Some("t"), None, false, no_env).unwrap();
             assert_eq!(server, want, "raw={raw}");

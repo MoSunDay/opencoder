@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use opencoder_core::config::McpServerConfig;
-use opencoder_core::{Config, resolve_agent};
+use opencoder_core::{resolve_agent, Config};
 use opencoder_llm::{ChatStream, LlmEvent, MockChatClient, Usage};
 use opencoder_session::mcp::{self, ConnStatus};
-use opencoder_session::{SessionState, run};
+use opencoder_session::{run, SessionState};
 use opencoder_store::{SessionMeta, Store, TursoStore};
 
 /// Resolve the path to the mock MCP server binary built by cargo.

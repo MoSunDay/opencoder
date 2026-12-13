@@ -15,17 +15,17 @@
 //! still ends with the status cleared by the pipeline itself.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
 
-use opencoder_core::{Config, Message, resolve_agent};
+use opencoder_core::{resolve_agent, Config, Message};
 use opencoder_llm::{CompletedToolCall, LlmEvent, MockChatClient, Usage};
 use opencoder_session::{
-    SessionEvent, SessionState,
     compaction::{compact, is_persist_failure},
+    SessionEvent, SessionState,
 };
 use opencoder_store::{
     Delivery, ImportReport, SessionEventRecord, SessionFilter, SessionInput, SessionListItem,

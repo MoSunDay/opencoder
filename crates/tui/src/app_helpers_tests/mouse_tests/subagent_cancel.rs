@@ -8,7 +8,7 @@
 //! pre-existing row behaviour).
 
 use super::*;
-use crate::render::{SUBAGENT_CANCEL_BTN_W, SubagentCancelBtn};
+use crate::render::{SubagentCancelBtn, SUBAGENT_CANCEL_BTN_W};
 use std::time::Instant;
 
 /// One running subagent (block 0) with the geometry the recorders emit: the

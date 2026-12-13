@@ -13,9 +13,9 @@
 
 use std::sync::Arc;
 
-use opencoder_core::{Config, resolve_agent};
+use opencoder_core::{resolve_agent, Config};
 use opencoder_llm::{ChatStream, CompletedToolCall, LlmEvent, MockChatClient, Usage};
-use opencoder_session::{SessionEvent, SessionState, run};
+use opencoder_session::{run, SessionEvent, SessionState};
 use opencoder_store::{Store, SubagentStatus, TursoStore};
 
 /// Small enough to cut through the composed detail, past its two prefix lines.

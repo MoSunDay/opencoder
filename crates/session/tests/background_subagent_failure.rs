@@ -114,7 +114,10 @@ async fn failed_background_child_is_delivered_and_the_run_ends() {
     // The run ended normally: exactly one top-level `Done`, as the last
     // frame, after the injection was announced.
     assert_eq!(
-        events.iter().filter(|ev| matches!(ev, SessionEvent::Done)).count(),
+        events
+            .iter()
+            .filter(|ev| matches!(ev, SessionEvent::Done))
+            .count(),
         1,
         "exactly one terminal frame"
     );

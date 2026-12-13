@@ -11,19 +11,19 @@
 //!   teardown as `DELETE /api/sessions/:id` before the FK-cascading bulk
 //!   delete.
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
-use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
+use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
 use opencoder_store::{SubagentStatus, SubagentTaskRecord};
 
-use crate::AppState;
 use crate::api::{error_400, error_404, error_409, error_500};
+use crate::AppState;
 
 #[derive(Deserialize, Default)]
 pub struct ClearQuery {

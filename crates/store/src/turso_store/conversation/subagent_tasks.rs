@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use turso::{Connection, params};
+use turso::{params, Connection};
 
 use crate::types::{SubagentStatus, SubagentTaskRecord};
 
@@ -455,12 +455,10 @@ mod tests {
         // A parent that never held the id resolves to None, never to the
         // other session's row.
         store.create_session(&session("p3")).await.unwrap();
-        assert!(
-            get_in_parent(&conn, "p3", "shared")
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(get_in_parent(&conn, "p3", "shared")
+            .await
+            .unwrap()
+            .is_none());
     }
 
     /// The pair must exist: a wrong parent (or an unknown id) is an error,

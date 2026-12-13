@@ -18,7 +18,10 @@ fn app(state: Arc<opencoder_web::AppState>) -> Router {
     Router::new()
         .route("/api/config", get(opencoder_web::api_ops::get_config))
         .route("/api/config", patch(opencoder_web::api_ops::patch_config))
-        .route("/api/config/envs", get(opencoder_web::api_ops::get_config_envs))
+        .route(
+            "/api/config/envs",
+            get(opencoder_web::api_ops::get_config_envs),
+        )
         .with_state(state)
 }
 
@@ -295,7 +298,9 @@ async fn get_config_envs_reports_available_envs_and_repo_selection() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
     let initial: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(initial["source"], serde_json::json!("none"));
     assert!(initial["active"].is_null());
@@ -316,7 +321,9 @@ async fn get_config_envs_reports_available_envs_and_repo_selection() {
         .await
         .unwrap();
     assert_eq!(resp2.status(), StatusCode::OK);
-    let bytes2 = axum::body::to_bytes(resp2.into_body(), 1 << 20).await.unwrap();
+    let bytes2 = axum::body::to_bytes(resp2.into_body(), 1 << 20)
+        .await
+        .unwrap();
     let switched: serde_json::Value = serde_json::from_slice(&bytes2).unwrap();
     assert_eq!(switched["source"], serde_json::json!("repo"));
     assert_eq!(switched["active"], serde_json::json!("prod"));

@@ -8,14 +8,14 @@
 
 use std::sync::Arc;
 
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
+use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::AppState;
 use crate::handle_questions::get_or_create_handle;
+use crate::AppState;
 
 /// 404 precheck aligned with `api_events::get_events`: without it every
 /// question poll on a bogus session id get-or-creates a handle — a token

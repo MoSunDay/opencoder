@@ -1,4 +1,4 @@
-use super::mouse_helpers::{StubStore, empty_hits};
+use super::mouse_helpers::{empty_hits, StubStore};
 use crate::app_helpers::*;
 use crate::queue_panel;
 use crate::render::{MouseHits, SubagentBtn, SubagentGroupBtn};

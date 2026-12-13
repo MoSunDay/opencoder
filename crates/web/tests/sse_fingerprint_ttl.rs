@@ -23,8 +23,8 @@
 //! BUGGY (no TTL): step 4 collides with the still-seeded X and is dropped →
 //! X is delivered once → the assertion `count == 2` fails.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;

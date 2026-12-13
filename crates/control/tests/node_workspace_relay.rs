@@ -35,7 +35,10 @@ async fn call_json(
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 #[tokio::test]
@@ -111,14 +114,8 @@ async fn workspace_routes_enforce_read_only_rbac_for_viewer_and_editor() {
         let (st_get, _) = call_json(&app, tok, "GET", "/api/workspace/files", None).await;
         assert_eq!(st_get, 503, "{role} GET /api/workspace/files");
         // Mutating methods are strictly denied with 403.
-        let (st_post, _) = call_json(
-            &app,
-            tok,
-            "POST",
-            "/api/workspace/file",
-            Some(json!({})),
-        )
-        .await;
+        let (st_post, _) =
+            call_json(&app, tok, "POST", "/api/workspace/file", Some(json!({}))).await;
         assert_eq!(st_post, 403, "{role} POST /api/workspace/file");
     }
 }

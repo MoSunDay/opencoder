@@ -12,8 +12,8 @@
 //!   `import_jsonl_dir` and blocking re-import forever. The stub row must now
 //!   be rolled back so a retry can succeed.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use opencoder_core::{Config, ConfigMode, Message, ProviderConfig, resolve_agent};
+use opencoder_core::{resolve_agent, Config, ConfigMode, Message, ProviderConfig};
 use opencoder_llm::{ChatStream, MockChatClient};
 use opencoder_store::{
     Delivery, SessionEventRecord, SessionFilter, SessionInput, SessionListItem, SessionMeta,

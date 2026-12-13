@@ -14,15 +14,15 @@
 //!   lands in `events_after` (zero loss), `append_events` is called O(turn)
 //!   (< N/10), seqs stay monotonic, and the assistant message is durable.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
 
-use opencoder_core::{Config, Message, Role, resolve_agent};
+use opencoder_core::{resolve_agent, Config, Message, Role};
 use opencoder_llm::{ChatStream, CompletedToolCall, LlmEvent, MockChatClient, Usage};
-use opencoder_session::{SessionState, run, spawn_event_flusher};
+use opencoder_session::{run, spawn_event_flusher, SessionState};
 use opencoder_store::{
     Delivery, ImportReport, SessionEventRecord, SessionFilter, SessionInput, SessionListItem,
     SessionMeta, SessionPatch, Store, SubagentTaskRecord, TursoStore,

@@ -7,26 +7,26 @@
 //! broadcast — so any process (or browser tab) sees a consistent stream.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use anyhow::Result;
 use opencoder_core::Config;
 use opencoder_llm::{ChatClient, ChatStream};
-use opencoder_session::SessionEvent;
 use opencoder_session::compaction;
 use opencoder_session::handoff;
 use opencoder_session::tools::registry as build_registry;
+use opencoder_session::SessionEvent;
 use opencoder_store::{
     Delivery, EventKind, InputAdmission, InputConflict, SessionInput, SessionPatch, Store,
 };
-use tokio::sync::{Mutex, broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, Mutex};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use crate::cmd::DrainCmd;
 mod drain;
-use drain::{DrainContext, drain_to_completion};
+use drain::{drain_to_completion, DrainContext};
 
 /// Shared SSE envelope (re-exported from `opencoder-core` so the server and a
 /// remote client agree on the wire shape).

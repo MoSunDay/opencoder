@@ -49,10 +49,7 @@ impl ChatStream for HangingStream {
     }
 }
 
-async fn state(
-    sid: &str,
-    client: Option<Arc<dyn ChatStream>>,
-) -> Arc<opencoder_web::AppState> {
+async fn state(sid: &str, client: Option<Arc<dyn ChatStream>>) -> Arc<opencoder_web::AppState> {
     state_with_task_type(sid, client, None).await
 }
 
@@ -107,7 +104,9 @@ async fn steer_now(
     .await
     .into_response();
     let status = resp.status();
-    let body = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
     (status, serde_json::from_slice(&body).unwrap())
 }
 
@@ -131,7 +130,11 @@ async fn seed_pending_steer(state: &opencoder_web::AppState, sid: &str, prompt: 
         .unwrap();
 }
 
-async fn start_hanging_drain(state: &Arc<opencoder_web::AppState>, sid: &str, client: Arc<dyn ChatStream>) {
+async fn start_hanging_drain(
+    state: &Arc<opencoder_web::AppState>,
+    sid: &str,
+    client: Arc<dyn ChatStream>,
+) {
     opencoder_web::handle::admit_and_drain(
         state.handles.clone(),
         state.store.clone(),
@@ -242,13 +245,14 @@ async fn running_with_nothing_pending_is_noop_and_fires_nothing() {
 #[tokio::test]
 async fn idle_with_pending_starts_drain_and_consumes_rows() {
     let sid = "steer-now-idle";
-    let mock: Arc<dyn ChatStream> = Arc::new(
-        MockChatClient::new().with_default(vec![LlmEvent::Completed {
-            text: "absorbed".into(),
-            tool_calls: vec![],
-            usage: None,
-        }]),
-    );
+    let mock: Arc<dyn ChatStream> =
+        Arc::new(
+            MockChatClient::new().with_default(vec![LlmEvent::Completed {
+                text: "absorbed".into(),
+                tool_calls: vec![],
+                usage: None,
+            }]),
+        );
     let state = state(sid, Some(mock.clone())).await;
     seed_pending_steer(&state, sid, "absorb me").await;
 
@@ -271,7 +275,10 @@ async fn idle_with_pending_starts_drain_and_consumes_rows() {
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    assert!(consumed, "pending steer must be consumed by the started drain");
+    assert!(
+        consumed,
+        "pending steer must be consumed by the started drain"
+    );
     let kinds: Vec<String> = state
         .store
         .events_after(sid, 0)
@@ -360,11 +367,7 @@ async fn running_with_completed_child_record_still_steers_parent() {
     let handle = handle_of(&state, sid).await;
     // A stale registry entry whose record already completed — the registry is
     // the live source, so a finished child must not read as "has children".
-    handle
-        .child_cancels
-        .lock()
-        .unwrap()
-        .remove("call-1");
+    handle.child_cancels.lock().unwrap().remove("call-1");
     // subagent rows FK to a real child session.
     state
         .store

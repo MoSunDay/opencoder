@@ -44,15 +44,15 @@
 //! (SteerConsumed never emitted, row still pending, "after-steer" never
 //! produced) — so this test is a true regression gate.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
 
-use opencoder_core::{Config, Message, Role, resolve_agent};
+use opencoder_core::{resolve_agent, Config, Message, Role};
 use opencoder_llm::{ChatStream, LlmEvent, MockChatClient};
-use opencoder_session::{SessionEvent, SessionState, run};
+use opencoder_session::{run, SessionEvent, SessionState};
 use opencoder_store::{
     Delivery, ImportReport, SessionEventRecord, SessionFilter, SessionInput, SessionListItem,
     SessionMeta, SessionPatch, Store, SubagentTaskRecord, TursoStore,

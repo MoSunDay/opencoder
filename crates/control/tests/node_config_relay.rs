@@ -34,7 +34,10 @@ async fn call_json(
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 #[tokio::test]
@@ -55,7 +58,10 @@ async fn patch_config_rejects_invalid_scope_before_hub_dispatch() {
     )
     .await;
     assert_eq!(status, 400, "{body}");
-    assert!(body["error"].as_str().unwrap_or("").contains("invalid scope"));
+    assert!(body["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("invalid scope"));
 }
 
 #[tokio::test]

@@ -142,12 +142,12 @@ pub fn admit(config: &opencoder_core::Config) -> Result<()> {
 }
 
 /// useradd/userdel race on the account database; serialize mutations.
-fn account_lock() -> &'static Mutex<()> {
+pub(super) fn account_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
-fn run(command: &Path, args: &[&str]) -> Result<String> {
+pub(super) fn run(command: &Path, args: &[&str]) -> Result<String> {
     let name = command
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -257,7 +257,7 @@ fn chown_tree(root: &Path, uid: u32, gid: u32) -> Result<()> {
     Ok(())
 }
 
-fn chown_one(path: &Path, metadata: &std::fs::Metadata, uid: u32, gid: u32) -> Result<()> {
+pub(super) fn chown_one(path: &Path, metadata: &std::fs::Metadata, uid: u32, gid: u32) -> Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let target = std::ffi::CString::new(path.as_os_str().as_bytes())?;
     let changed = unsafe {
@@ -282,7 +282,7 @@ pub(super) fn chown_path_gid(path: &Path, metadata: &std::fs::Metadata, gid: u32
     chown_one(path, metadata, u32::MAX, gid)
 }
 
-fn set_mode(path: &Path, mode: u32) -> Result<()> {
+pub(super) fn set_mode(path: &Path, mode: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
         .with_context(|| format!("mode {:o} for {}", mode, path.display()))

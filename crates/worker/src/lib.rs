@@ -31,6 +31,7 @@ pub mod linux_identity {
         admission, admit, ensure_capability, lookup, provision, release, username_for,
         LinuxIdentity,
     };
+    pub use crate::operations::operator_env::persistent_user;
     pub use crate::operations::operator_env::{
         builtin_root_summary, env_pairs, env_pairs_for_kind, fork_environment,
         identity_annotation, materialize, materialize_for_spec, node_operators_report,

@@ -39,6 +39,8 @@ pub mod linux_identity;
 
 mod fork;
 pub use fork::fork_environment;
+pub mod maintenance;
+pub mod persistent_user;
 pub mod root;
 pub use root::{
     annotations_for, builtin_root_status, builtin_root_summary, fork_annotations_for,

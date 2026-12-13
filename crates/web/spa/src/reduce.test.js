@@ -273,7 +273,7 @@ describe('reduceFrame', () => {
     expect(s.turns).toEqual([]);
     expect(s.pendingSay).toBe('hello');
     s = reduceFrame(s, { event: 'llm_round_end', data: {} }, 2);
-    expect(s.turns).toEqual([{ kind: 'text', role: 'assistant', text: 'hello', open: true }]);
+    expect(s.turns).toEqual([{ kind: 'text', role: 'assistant', text: 'hello', open: false }]);
     expect(s.pendingSay).toBe('');
   });
 
@@ -412,7 +412,7 @@ describe('reduceFrame', () => {
     expect(s.pendingSay).toBe('partial say');
     s = reduceFrame(s, { event: 'model_switched', data: { model: 'm-2' } }, 5);
     expect(s.pendingSay).toBe('');
-    expect(s.turns).toEqual([{ kind: 'text', role: 'assistant', text: 'partial say', open: true }]);
+    expect(s.turns).toEqual([{ kind: 'text', role: 'assistant', text: 'partial say', open: false }]);
   });
 
   it('ignores unknown events without mutating state', () => {

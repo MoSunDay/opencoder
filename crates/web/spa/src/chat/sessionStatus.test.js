@@ -6,6 +6,7 @@ import {
   formatTokensCompact,
   reconcilePendingModelPick,
   shortModelName,
+  tuiContextMeter,
 } from './sessionStatus.js';
 
 describe('shortModelName', () => {
@@ -89,5 +90,17 @@ describe('pending model pick reconciliation', () => {
       data: { model: 'm-next' },
     });
     expect(switched).toEqual({ list: [], appliedModel: 'm-next' });
+  });
+});
+
+describe('tuiContextMeter', () => {
+  it('renders exact 10-cell bar matching crates/tui/src/theme.rs::context_meter', () => {
+    expect(tuiContextMeter(0)).toBe('▱▱▱▱▱▱▱▱▱▱');
+    expect(tuiContextMeter(9)).toBe('▱▱▱▱▱▱▱▱▱▱');
+    expect(tuiContextMeter(10)).toBe('▰▱▱▱▱▱▱▱▱▱');
+    expect(tuiContextMeter(30)).toBe('▰▰▰▱▱▱▱▱▱▱');
+    expect(tuiContextMeter(85)).toBe('▰▰▰▰▰▰▰▰▱▱');
+    expect(tuiContextMeter(100)).toBe('▰▰▰▰▰▰▰▰▰▰');
+    expect(tuiContextMeter(null)).toBe('▱▱▱▱▱▱▱▱▱▱');
   });
 });

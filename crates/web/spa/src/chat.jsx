@@ -105,6 +105,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const streamRef = useRef(null);
   // Transcript scroll container (streaming Say + live region ride below the list).
   const transcriptScrollRef = useRef(null);
+  const transcriptContentRef = useRef(null);
+  const followBottomRef = useRef(null);
   const kbLink = useTranscriptKeyboardLink({ enabled: narrow, viewport, scrollRef: transcriptScrollRef });
   const createAttempt = useRef(null);
   const inputAttempt = useRef(null);
@@ -283,6 +285,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   /// sendSession. The clear-confirm fire path calls this DIRECTLY so a fire
   /// can never re-arm.
   const dispatchSubmit = async (prompt, delivery, keepDraft, images = []) => {
+    followBottomRef.current?.();
     if (dialogSel) clearInterrupted(dialogSel);
     recordSubmittedRef.current?.(prompt);
     if (busy && dialogSel) {
@@ -461,10 +464,13 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
 
   const autoStick = useAutoStickScroll({
     scrollRef: transcriptScrollRef,
+    contentRef: transcriptContentRef,
     turns: stream.turns,
     pendingSay: stream.pendingSay,
+    status: stream.status,
     resetKey: `${nodeSel || ''}:${modeKind}:${dialogSel || 'new'}`,
   });
+  followBottomRef.current = () => autoStick.scrollToBottom({ smooth: false });
 
   // 支持运行中安全切换会话：仅中止前端 SSE 订阅（绝不取消远端执行），
   // 为原会话挂上后台运行徽标并提示用户可随时切回继续观看流式进度。
@@ -658,6 +664,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         ) : null}
         <TranscriptStage
           scrollRef={transcriptScrollRef}
+          contentRef={transcriptContentRef}
           autoStick={autoStick}
           kbLink={kbLink}
           connecting={connecting}

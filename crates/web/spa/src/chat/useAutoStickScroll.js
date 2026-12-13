@@ -1,8 +1,11 @@
-// chat/useAutoStickScroll.js — 转录区智能滚动锁定与未读新消息状态管理（纯函数 + Hook，无 class）。
+// chat/useAutoStickScroll.js — 对齐 TUI follow 语义的自动跟随滚动管理（纯函数 + Hook，无 class）。
 //
-// 识别用户主动上滑离开底部区间（>96px）即解除跟随锁定，绝不抢手指滚动；
-// 锁定解除期间若抵达新流式 pendingSay 或新 Turn/Step，标记 hasUnreadBelow；
-// 用户滑回底部或点击「↓ 回到底部 / 新消息」FAB 后平滑滚底并恢复锁定。
+// 行为对齐 crates/tui/src/render_viewport.rs：
+//   - 默认 follow=true：任何流式输出（thinking、tool 调用/输出、subagent、pendingSay、
+//     Markdown 定稿重排、图片加载导致的内容增高）都实时紧贴跟随至最新输出；
+//   - 仅当用户主动向上滚动离开底部区间（>96px）时解除跟随并展示「↓ 回到底部 / 新消息」按钮，
+//     绝不因为内容变高或异步 scroll 事件误解除跟随；
+//   - 滑回底部、点击按钮、发送新任务或切换会话时立即重新锁定跟随。
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export const STICK_THRESHOLD_PX = 96;
@@ -12,15 +15,33 @@ export function distanceFromBottom(el) {
   return Math.max(0, (el.scrollHeight || 0) - (el.scrollTop || 0) - (el.clientHeight || 0));
 }
 
-export function computeScrollSignature(turns, pendingSay) {
+function stepSignature(turn) {
+  const steps = Array.isArray(turn.steps) ? turn.steps : [];
+  const lastStep = steps.length ? steps[steps.length - 1] : null;
+  const thinkLen = lastStep && typeof lastStep.think === 'string' ? lastStep.think.length : 0;
+  const calls = lastStep && Array.isArray(lastStep.calls) ? lastStep.calls : [];
+  let callDigest = 0;
+  for (let i = 0; i < calls.length; i += 1) {
+    const c = calls[i];
+    if (!c) continue;
+    const outLen = typeof c.output === 'string' ? c.output.length : 0;
+    const inLen = typeof c.input === 'string' ? c.input.length : (c.input ? 1 : 0);
+    callDigest += outLen + inLen + (c.durationMs != null ? 1 : 0) + (c.isError ? 2 : 0);
+  }
+  return `${steps.length}:${thinkLen}:${calls.length}:${callDigest}:${turn.progressActive ? 1 : 0}:${turn.sayStreaming ? 1 : 0}`;
+}
+
+export function computeScrollSignature(turns, pendingSay, status = '') {
   const list = Array.isArray(turns) ? turns : [];
   const last = list.length ? list[list.length - 1] : null;
   const lastTextLen = last && typeof last.text === 'string' ? last.text.length : 0;
-  const lastStepsLen = last && Array.isArray(last.steps) ? last.steps.length : 0;
+  const lastStepsSig = last && last.kind === 'steps' ? stepSignature(last) : '0';
   const lastCallsLen = last && Array.isArray(last.calls) ? last.calls.length : 0;
   const lastEventsLen = last && Array.isArray(last.events) ? last.events.length : 0;
+  const lastSubSayLen = last && typeof last.pendingSay === 'string' ? last.pendingSay.length : 0;
+  const lastOpen = last && last.open === true ? 1 : 0;
   const sayLen = typeof pendingSay === 'string' ? pendingSay.length : 0;
-  return `${list.length}:${last ? last.kind : ''}:${lastTextLen}:${lastStepsLen}:${lastCallsLen}:${lastEventsLen}:${sayLen}`;
+  return `${list.length}:${last ? last.kind : ''}:${lastOpen}:${lastTextLen}:${lastStepsSig}:${lastCallsLen}:${lastEventsLen}:${lastSubSayLen}:${sayLen}:${status || ''}`;
 }
 
 export function nextScrollStateOnScroll(prev, distancePx, threshold = STICK_THRESHOLD_PX) {
@@ -38,23 +59,56 @@ export function nextScrollStateOnScroll(prev, distancePx, threshold = STICK_THRE
   };
 }
 
-export function useAutoStickScroll({ scrollRef, turns, pendingSay = '', resetKey = '' }) {
+export function useAutoStickScroll({ scrollRef, contentRef, turns, pendingSay = '', status = '', resetKey = '' }) {
   const [state, setState] = useState({ locked: true, showFab: false, hasUnreadBelow: false });
   const lockedRef = useRef(true);
   const sigRef = useRef('');
-  const programmaticScrollRef = useRef(false);
+  const smoothScrollingRef = useRef(false);
+  const lastScrollTopRef = useRef(null);
+  const lastScrollHeightRef = useRef(0);
+  const rafRef = useRef(0);
 
-  const signature = computeScrollSignature(turns, pendingSay);
+  const signature = computeScrollSignature(turns, pendingSay, status);
 
-  // Reset lock & unread flags when switching conversations or nodes.
+  const pinToBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+    lastScrollHeightRef.current = el.scrollHeight || 0;
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = 0;
+        const cur = scrollRef.current;
+        if (cur && lockedRef.current) {
+          cur.scrollTop = cur.scrollHeight;
+          lastScrollTopRef.current = cur.scrollTop;
+          lastScrollHeightRef.current = cur.scrollHeight || 0;
+        }
+      });
+    }
+  }, [scrollRef]);
+
+  useEffect(() => () => {
+    if (rafRef.current && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(rafRef.current);
+    }
+  }, []);
+
+  // Reset follow lock when switching conversations or nodes.
   useEffect(() => {
     lockedRef.current = true;
+    smoothScrollingRef.current = false;
+    lastScrollTopRef.current = null;
+    lastScrollHeightRef.current = 0;
     sigRef.current = signature;
     setState({ locked: true, showFab: false, hasUnreadBelow: false });
+    pinToBottom();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey]);
 
-  // React to new streaming content or turns arriving.
+  // Follow any new turns, thinking/tool deltas, pendingSay chunks, or sealed Markdown transitions.
   useEffect(() => {
     if (!sigRef.current) {
       sigRef.current = signature;
@@ -63,13 +117,8 @@ export function useAutoStickScroll({ scrollRef, turns, pendingSay = '', resetKey
     if (sigRef.current === signature) return;
     sigRef.current = signature;
 
-    const el = scrollRef.current;
     if (lockedRef.current) {
-      if (el) {
-        programmaticScrollRef.current = true;
-        el.scrollTop = el.scrollHeight;
-        programmaticScrollRef.current = false;
-      }
+      pinToBottom();
       return;
     }
     setState((prev) => (prev.hasUnreadBelow && prev.showFab ? prev : {
@@ -77,13 +126,60 @@ export function useAutoStickScroll({ scrollRef, turns, pendingSay = '', resetKey
       showFab: true,
       hasUnreadBelow: true,
     }));
-  }, [signature, scrollRef]);
+  }, [signature, pinToBottom]);
+
+  // Keep pinned to bottom when inner content height changes (Markdown render, code blocks, images, TurnLiveRegion growth).
+  useEffect(() => {
+    const inner = contentRef && contentRef.current;
+    if (!inner || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => {
+      if (lockedRef.current) {
+        pinToBottom();
+      }
+    });
+    ro.observe(inner);
+    return () => ro.disconnect();
+  }, [contentRef, pinToBottom, resetKey]);
 
   const onScroll = useCallback(() => {
-    if (programmaticScrollRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
+    const prevTop = lastScrollTopRef.current;
+    const prevHeight = lastScrollHeightRef.current;
+    const curTop = el.scrollTop || 0;
+    const curHeight = el.scrollHeight || 0;
+    lastScrollTopRef.current = curTop;
+    lastScrollHeightRef.current = curHeight;
+
     const dist = distanceFromBottom(el);
+
+    // During smooth scroll-to-bottom animation: keep locked while gliding downward,
+    // clear immediately on arrival or if the user interrupts by scrolling upward.
+    if (smoothScrollingRef.current) {
+      if (dist <= STICK_THRESHOLD_PX) {
+        smoothScrollingRef.current = false;
+        return;
+      }
+      if (prevTop === null || curTop >= prevTop - 2) {
+        return;
+      }
+      smoothScrollingRef.current = false;
+    }
+
+    // Content growing below the viewport while follow is locked must never falsely unlock.
+    const grewWithoutScrollUp = (
+      lockedRef.current
+      && dist > STICK_THRESHOLD_PX
+      && prevHeight > 0
+      && curHeight > prevHeight
+      && prevTop !== null
+      && curTop >= prevTop - 2
+    );
+    if (grewWithoutScrollUp) {
+      pinToBottom();
+      return;
+    }
+
     setState((prev) => {
       const next = nextScrollStateOnScroll(prev, dist);
       lockedRef.current = next.locked;
@@ -92,27 +188,29 @@ export function useAutoStickScroll({ scrollRef, turns, pendingSay = '', resetKey
       }
       return next;
     });
-  }, [scrollRef]);
+  }, [scrollRef, pinToBottom]);
 
   const scrollToBottom = useCallback(({ smooth = true } = {}) => {
     const el = scrollRef.current;
     lockedRef.current = true;
     setState({ locked: true, showFab: false, hasUnreadBelow: false });
     if (!el) return;
-    programmaticScrollRef.current = true;
+    lastScrollHeightRef.current = el.scrollHeight || 0;
     if (smooth && typeof el.scrollTo === 'function') {
+      smoothScrollingRef.current = true;
       try {
         el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
       } catch {
+        smoothScrollingRef.current = false;
         el.scrollTop = el.scrollHeight;
       }
     } else {
+      smoothScrollingRef.current = false;
       el.scrollTop = el.scrollHeight;
     }
-    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      window.requestAnimationFrame(() => { programmaticScrollRef.current = false; });
-    } else {
-      programmaticScrollRef.current = false;
+    lastScrollTopRef.current = el.scrollTop;
+    if (distanceFromBottom(el) <= STICK_THRESHOLD_PX) {
+      smoothScrollingRef.current = false;
     }
   }, [scrollRef]);
 

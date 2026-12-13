@@ -51,6 +51,7 @@ export function ScrollToBottomFab({ visible, hasUnread, onClick }) {
 
 export function TranscriptStage({
   scrollRef,
+  contentRef,
   autoStick,
   kbLink,
   connecting,
@@ -83,7 +84,7 @@ export function TranscriptStage({
         onTouchEnd={kbLink.onTranscriptTouchEnd}
         onClick={kbLink.onTranscriptClick}
       >
-        <div className="oc-chat-transcript-inner">
+        <div ref={contentRef} className="oc-chat-transcript-inner">
           {showCustomEmpty ? renderEmpty() : (
             <Spin spinning={connecting} description="等待首个事件…">
               <TranscriptView
@@ -92,7 +93,7 @@ export function TranscriptStage({
                 status={stream.status}
                 error={stream.error}
                 sayStreaming={sayStreaming}
-                autoScroll={autoStick.locked}
+                autoScroll={false}
                 emptyText={dialogSel ? '该对话暂无消息，输入提示词开始' : '选中节点后输入提示词，即新建对话'}
                 sessionId={dialogSel}
                 onNotice={onNotice}

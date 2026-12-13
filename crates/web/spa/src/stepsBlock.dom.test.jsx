@@ -212,7 +212,7 @@ describe('StepsContent three-level drill-down', () => {
     const running = stepsTurn();
     running.progressActive = true;
     mount([running]);
-    const tag = screen.getByText('running');
+    const tag = screen.getByText('running').closest('.oc-tui-running');
     expect(tag).toBeTruthy();
     expect(tag.style.marginLeft).toBe('12px');
     expect(screen.queryByText('error')).toBeNull();
@@ -226,8 +226,7 @@ describe('StepsContent three-level drill-down', () => {
     running.progressActive = true;
     mount([running, { kind: 'text', role: 'assistant', text: 'Say started' }]);
     expect(screen.queryByText('running')).toBeNull();
-    expect(screen.getByText('2 Steps')).toBeTruthy();
-    expect(screen.queryByText(/Say\(/)).toBeNull();
+    expect(screen.getByText('Say(2 steps):')).toBeTruthy();
   });
 
   it('keeps the running tag ON the Say row while sayActive — ladder FOLDED (12px gap)', () => {
@@ -236,10 +235,10 @@ describe('StepsContent three-level drill-down', () => {
       { ...streaming, sayStreaming: true },
       { kind: 'text', role: 'assistant', text: 'partial answer line one\nmore below' },
     ]);
-    const tag = screen.getByText('running');
+    const tag = screen.getByText('running').closest('.oc-tui-running');
     expect(tag).toBeTruthy();
     expect(tag.style.marginLeft).toBe('12px');
-    expect(screen.getByText('2 Steps: partial answer line one')).toBeTruthy();
+    expect(screen.getByText('Say(2 steps): partial answer line one')).toBeTruthy();
     expect(screen.queryByText('error')).toBeNull();
     // TUI parity: Say's first chunk settles the ladder — the running tag
     // rides the Say row while the steps stay folded under it.
@@ -251,7 +250,7 @@ describe('StepsContent three-level drill-down', () => {
     const errored = stepsTurn();
     errored.steps[0].calls[0].isError = true;
     mount([errored, { kind: 'text', role: 'assistant', text: 'finished with a failure' }]);
-    expect(screen.getByText('2 Steps')).toBeTruthy();
+    expect(screen.getByText('Say(2 steps):')).toBeTruthy();
     expect(screen.getByText('error')).toBeTruthy();
     expect(screen.queryByText('running')).toBeNull();
   });
@@ -346,7 +345,7 @@ describe('StepsContent three-level drill-down', () => {
     };
     const done = mount([stepsTurn(), subagent, { kind: 'text', role: 'assistant', text: 'final answer' }]);
     expect(done.container.querySelectorAll('.ant-bubble')).toHaveLength(1);
-    const group = screen.getByText('2 Steps');
+    const group = screen.getByText('Say(2 steps):');
     const block = screen.getByText(/🤖 explore · done/);
     const say = done.container.querySelector('.md-body');
     expect(say.textContent).toContain('final answer');
@@ -366,7 +365,7 @@ describe('StepsContent three-level drill-down', () => {
       { kind: 'text', role: 'assistant', text: 'partial answer line one\nmore below' },
     ]);
     expect(streaming.container.querySelectorAll('.ant-bubble')).toHaveLength(1);
-    const sayRow = screen.getByText('2 Steps: partial answer line one');
+    const sayRow = screen.getByText('Say(2 steps): partial answer line one');
     expect(screen.getByText('running')).toBeTruthy();
     const streamingBlock = screen.getByText(/🤖 explore · done/);
     expect(precedes(streamingBlock, sayRow)).toBeTruthy();
@@ -400,7 +399,7 @@ describe('StepsContent three-level drill-down', () => {
     ]);
     expect(container.querySelectorAll('.ant-bubble')).toHaveLength(1);
     // The completed Say keeps its full Markdown body below the step header.
-    const group = screen.getByText('2 Steps');
+    const group = screen.getByText('Say(2 steps):');
     const say = container.querySelector('.md-body');
     expect(say.textContent).toContain('and the details follow');
     expect(group.compareDocumentPosition(say) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -724,7 +723,7 @@ describe('completed Say Markdown and streaming preview', () => {
   it('replaces the raw streaming preview with one semantic Markdown document on completion', () => {
     const say = { kind: 'text', role: 'assistant', text: '# Stream result\n\n**finished**' };
     const mounted = mount([{ ...stepsTurn(), sayStreaming: true }, say]);
-    expect(screen.getByText('2 Steps: # Stream result')).toBeTruthy();
+    expect(screen.getByText('Say(2 steps): # Stream result')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Stream result' })).toBeNull();
     mounted.rerender(<TranscriptView turns={[stepsTurn(), say]} status="done" />);
     expect(screen.getByRole('heading', { name: 'Stream result' })).toBeTruthy();
@@ -738,7 +737,7 @@ describe('completed Say Markdown and streaming preview', () => {
       stepsTurn(),
       { kind: 'text', role: 'assistant', text: '# Result\n\n**Done**\n\n- first\n- second\n\n```js\nconst ok = true;\n```\n\n| key | value |\n| --- | --- |\n| status | good |\n\n[Open](https://example.com)' },
     ]);
-    expect(screen.getByText('2 Steps')).toBeTruthy();
+    expect(screen.getByText('Say(2 steps):')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Result', level: 1 })).toBeTruthy();
     expect(screen.getAllByText('Result')).toHaveLength(1);
     expect(screen.getByText('Done').tagName).toBe('STRONG');
@@ -746,12 +745,12 @@ describe('completed Say Markdown and streaming preview', () => {
     expect(container.querySelector('pre code').textContent).toContain('const ok = true;');
     expect(container.querySelector('table td').textContent).toBe('status');
     expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe('https://example.com');
-    expect(container.querySelector('.md-body').parentElement.style.marginTop).toBe('16px');
+    expect(container.querySelector('.md-body').parentElement.className).toContain('oc-tui-say-body');
   });
 
   it('renders a completed one-line Say as Markdown without duplicating its text in the header', () => {
     const { container } = mount([stepsTurn(), { kind: 'text', role: 'assistant', text: '**all done here**' }]);
-    expect(screen.getByText('2 Steps')).toBeTruthy();
+    expect(screen.getByText('Say(2 steps):')).toBeTruthy();
     expect(screen.getByText('all done here').tagName).toBe('STRONG');
     expect(container.textContent.split('all done here')).toHaveLength(2);
   });

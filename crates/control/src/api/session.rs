@@ -217,6 +217,27 @@ pub async fn relay(State(state): State<Arc<AppState>>, request: Request) -> Resp
         action: "http".into(),
         input: json!({"method":method,"tail":tail,"body":body}),
     };
+    if method == "DELETE" && route.is_empty() {
+        let existing = match state.fleet.index(id).await {
+            Ok(index) => index,
+            Err(error) => return error_500(error.to_string()),
+        };
+        if let Some(ref index) = existing {
+            if !matches!(index.kind, ExecutionKind::Operator | ExecutionKind::Agent) {
+                return error_400("session operation requires a session id");
+            }
+        }
+        let reply = super::executions::command_id(&state, id, command).await;
+        let deletable =
+            (200..300).contains(&reply.status) || (reply.status == 404 && existing.is_some());
+        if deletable {
+            if let Err(error) = state.fleet.delete_session_index(id).await {
+                return error_500(error.to_string());
+            }
+            return response(RpcReply::ok(json!({"ok": true, "id": id})));
+        }
+        return response(reply);
+    }
     response(super::executions::command_id(&state, id, command).await)
 }
 

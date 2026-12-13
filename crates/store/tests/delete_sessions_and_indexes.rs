@@ -203,3 +203,53 @@ async fn delete_terminal_indexes_is_ownership_guarded() {
         1
     );
 }
+
+#[tokio::test]
+async fn delete_session_index_removes_operator_and_agent_including_interrupted_and_protects_non_sessions() {
+    let fleet = FleetStore::open_memory().await.unwrap();
+    let cases = [
+        ("operator-int", ExecutionKind::Operator, ExecutionStatus::Interrupted),
+        ("agent-done", ExecutionKind::Agent, ExecutionStatus::Done),
+        ("dag-run", ExecutionKind::Dag, ExecutionStatus::Done),
+    ];
+    for (id, kind, status) in cases {
+        let assignment = Assignment {
+            private_context: None,
+            runtime: None,
+            codex: None,
+            index: ExecutionIndex {
+                id: id.into(),
+                created_at: 1,
+                kind,
+                node_id: "node-a".into(),
+                status,
+            },
+            request: CreateExecution {
+                id: id.into(),
+                kind,
+                target: None,
+                input: serde_json::json!({"prompt": "hi"}),
+                node_id: Some("node-a".into()),
+            },
+            definition: None,
+        };
+        fleet.claim_request("execution", id, "fp").await.unwrap();
+        fleet.prepare_assignment(&assignment, "fp").await.unwrap();
+        fleet.accept_execution(&assignment.index).await.unwrap();
+    }
+
+    assert!(fleet.delete_session_index("operator-int").await.unwrap());
+    assert!(fleet.index("operator-int").await.unwrap().is_none());
+    assert!(fleet.assignment("operator-int").await.unwrap().is_none());
+    assert!(fleet.receipt("execution", "operator-int").await.unwrap().is_none());
+    assert!(!fleet.delete_session_index("operator-int").await.unwrap());
+
+    assert!(fleet.delete_session_index("agent-done").await.unwrap());
+    assert!(fleet.index("agent-done").await.unwrap().is_none());
+
+    // Non-session kinds must never be deleted by delete_session_index.
+    assert!(!fleet.delete_session_index("dag-run").await.unwrap());
+    assert!(fleet.index("dag-run").await.unwrap().is_some());
+    assert!(fleet.assignment("dag-run").await.unwrap().is_some());
+    assert!(fleet.receipt("execution", "dag-run").await.unwrap().is_some());
+}

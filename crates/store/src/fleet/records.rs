@@ -121,6 +121,52 @@ impl FleetConnection {
             }
         }
     }
+    /// Remove a single chat-session execution index (`operator` or `agent`)
+    /// together with its frozen dispatch assignment and execution receipt in
+    /// one transaction. Refuses non-session kinds (`dag`, `todo`, `team`, etc.)
+    /// and returns `true` if the index row existed and was deleted.
+    pub async fn delete_session_index(&self, id: &str) -> Result<bool> {
+        busy::begin_with_retry(&self.conn, "BEGIN IMMEDIATE")
+            .await
+            .context("begin session index deletion transaction")?;
+        let result: anyhow::Result<bool> = async {
+            let affected = self
+                .conn
+                .execute(
+                    "DELETE FROM execution_index
+                     WHERE id=?1 AND kind IN ('operator','agent')",
+                    [id],
+                )
+                .await
+                .context("delete session execution index row")?;
+            if affected == 0 {
+                return Ok(false);
+            }
+            self.conn
+                .execute("DELETE FROM execution_assignments WHERE id=?1", [id])
+                .await
+                .context("delete execution assignment")?;
+            self.conn
+                .execute(
+                    "DELETE FROM dispatch_receipts WHERE scope='execution' AND id=?1",
+                    [id],
+                )
+                .await
+                .context("delete dispatch receipt")?;
+            Ok(true)
+        }
+        .await;
+        match result {
+            Ok(removed) => {
+                self.conn.execute("COMMIT", ()).await?;
+                Ok(removed)
+            }
+            Err(error) => {
+                crate::fleet::report::rollback(&self.conn).await;
+                Err(error)
+            }
+        }
+    }
     pub async fn index(&self, id: &str) -> Result<Option<ExecutionIndex>> {
         read_index(&self.conn, id).await
     }

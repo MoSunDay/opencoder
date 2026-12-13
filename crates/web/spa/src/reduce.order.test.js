@@ -66,7 +66,7 @@ describe('reduce ordering (settle + say landing at flush time, folding layer)', 
     s = reduceFrame(mid, { event: 'llm_round_end', data: {} }, 7);
     expect(s.turns.map((t) => t.kind)).toEqual(['text', 'steps', 'text']);
     expect(s.turns[2]).toMatchObject({ kind: 'text', role: 'assistant', text: 'Done. the tree is flat.' });
-    expect(s.turns[2].open).toBe(true);
+    expect(s.turns[2].open).toBe(false);
     expect(s.turns[1].progressActive).toBe(false);
     expect(s.turns[1].sayStreaming).toBeUndefined();
     expect(s.pendingSay).toBe('');

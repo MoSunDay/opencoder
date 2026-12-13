@@ -6,6 +6,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import './test/setup-dom.js';
 import { ChatPanel } from './chat.jsx';
 import { TranscriptView } from './transcript.jsx';
+import { emptyStream, reduceFrame } from './reduce.js';
+import { StreamingSay } from './stepsBlock.jsx';
 import { setCredentials, setState } from './store.js';
 
 import { chatTestState } from './chat/testSupport.js';
@@ -41,7 +43,32 @@ describe('TranscriptView on Bubble.List', () => {
     expect(screen.getByText(/🔧 bash/)).toBeTruthy();
     expect(screen.getByText(/▲ in 10/)).toBeTruthy();
     expect(screen.getByText(/上下文 15%/)).toBeTruthy();
-    expect(screen.getByText('streaming…')).toBeTruthy();
+    expect(screen.queryByText('streaming…')).toBeNull();
+  });
+
+  it('renders TUI ❯ Say: spinner header while pendingSay streams and ❯ Say: + full Markdown once a round seals', () => {
+    let stream = reduceFrame(emptyStream(), { event: 'text_delta', data: { text: '**Done** with `code`' } }, 1);
+    const { container, rerender } = render(
+      <div>
+        <TranscriptView turns={stream.turns} usage={null} status="streaming" error={null} />
+        <StreamingSay text={stream.pendingSay} />
+      </div>,
+    );
+    expect(screen.queryByText('streaming…')).toBeNull();
+    expect(container.querySelector('[data-turn-streaming-label]').textContent).toContain('❯ Say:');
+    expect(container.querySelector('[data-turn-streaming-say]').textContent).toBe('**Done** with `code`');
+
+    stream = reduceFrame(stream, { event: 'llm_round_end', data: {} }, 2);
+    rerender(
+      <div>
+        <TranscriptView turns={stream.turns} usage={null} status="streaming" error={null} />
+        <StreamingSay text={stream.pendingSay} />
+      </div>,
+    );
+    expect(container.querySelector('[data-turn-streaming-say]')).toBeNull();
+    expect(screen.getByText('❯ Say:')).toBeTruthy();
+    expect(container.querySelector('strong')?.textContent).toBe('Done');
+    expect(container.querySelector('code')?.textContent).toBe('code');
   });
 });
 

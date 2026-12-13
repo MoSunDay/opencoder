@@ -304,3 +304,171 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+/* ===== TUI Step & Say Transcript Parity (crates/tui/src/chat_step_render.rs & chat_flatten.rs) ===== */
+.oc-transcript-root .ant-bubble-list {
+  gap: 10px;
+}
+.oc-transcript-root .ant-bubble-start {
+  width: 100%;
+}
+.oc-transcript-root .ant-bubble-start .ant-bubble-content-wrapper {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+}
+.oc-transcript-root .ant-bubble-start .ant-bubble-content {
+  width: 100%;
+  max-width: 100%;
+  padding: 2px 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.oc-transcript-root .ant-bubble-end .ant-bubble-content {
+  background: var(--oc-fill-subtle, #f6f8fa);
+  border: 1px solid var(--oc-border, #eef1f5);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+/* ❯ User: header */
+.oc-tui-user-header {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--oc-primary, #1677ff);
+  margin-bottom: 3px;
+  line-height: 1.4;
+}
+.oc-tui-user-body {
+  padding-left: 14px;
+}
+
+/* ❯ Say: standalone header & ▸ Say(n steps): merged pair header (TUI ok_color + bold) */
+.oc-tui-say-standalone-header,
+.oc-tui-say-header,
+.oc-tui-say-prefix {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--oc-heading, #389e0d);
+  line-height: 1.5;
+}
+.oc-tui-say-standalone-header {
+  margin-bottom: 4px;
+}
+.oc-tui-say-body {
+  margin-top: 4px;
+  padding-left: 18px;
+}
+
+/* ▸ N Steps standalone ladder header (TUI accent + bold) */
+.oc-tui-steps-header {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--oc-primary, #1677ff);
+  line-height: 1.5;
+}
+
+/* Compact TUI disclosure tree headers + left guide rail on expanded step levels */
+.oc-tui-steps-collapse > .ant-collapse-item > .ant-collapse-header,
+.oc-tui-step-collapse > .ant-collapse-item > .ant-collapse-header,
+.oc-tui-calls-collapse > .ant-collapse-item > .ant-collapse-header,
+.oc-tui-tool-collapse > .ant-collapse-item > .ant-collapse-header {
+  padding: 2px 0 !important;
+  align-items: center !important;
+}
+.oc-tui-steps-collapse--say > .ant-collapse-item > .ant-collapse-header .ant-collapse-expand-icon {
+  color: var(--oc-heading, #389e0d);
+  font-weight: 700;
+}
+.oc-tui-steps-collapse--steps > .ant-collapse-item > .ant-collapse-header .ant-collapse-expand-icon {
+  color: var(--oc-primary, #1677ff);
+  font-weight: 700;
+}
+.oc-tui-steps-collapse > .ant-collapse-item > .ant-collapse-content > .ant-collapse-content-box,
+.oc-tui-step-collapse > .ant-collapse-item > .ant-collapse-content > .ant-collapse-content-box,
+.oc-tui-calls-collapse > .ant-collapse-item > .ant-collapse-content > .ant-collapse-content-box {
+  padding: 2px 0 4px 12px !important;
+  margin-left: 5px;
+  border-left: 2px solid var(--oc-border-strong, #e2e8f0);
+}
+.oc-tui-tool-collapse > .ant-collapse-item > .ant-collapse-content > .ant-collapse-content-box {
+  padding: 6px 10px !important;
+  margin: 2px 0 4px 14px;
+  border: 1px solid var(--oc-border, #eef1f5);
+  border-radius: 6px;
+  background: var(--oc-fill-subtle, #fafbfc);
+}
+
+/* L1 Step(k) (TUI ok_color + bold) */
+.oc-tui-step-row {
+  font-weight: 600;
+  color: var(--oc-heading, #389e0d);
+}
+.oc-tui-step-collapse > .ant-collapse-item > .ant-collapse-header .ant-collapse-expand-icon {
+  color: var(--oc-heading, #389e0d);
+  font-weight: 600;
+}
+
+/* L2 💭 Thinking (TUI pink) & N Function calls (TUI accent) */
+.oc-tui-thinking-block {
+  margin-bottom: 4px;
+}
+.oc-tui-thinking-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #c41d7f;
+}
+.oc-tui-thinking-body {
+  padding-left: 14px;
+}
+.oc-tui-calls-header {
+  font-weight: 600;
+  color: var(--oc-primary, #1677ff);
+}
+.oc-tui-calls-collapse > .ant-collapse-item > .ant-collapse-header .ant-collapse-expand-icon {
+  color: var(--oc-primary, #1677ff);
+}
+
+/* Running inline Braille spinner (TUI warn_color) */
+.oc-tui-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #d46b08;
+}
+
+/* Streaming Say block (`❯ Say: ⠋` + raw mono body) */
+.oc-tui-streaming-say-wrap {
+  margin-top: 8px;
+  padding: 4px 0;
+}
+.oc-tui-say-streaming-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.oc-tui-say-spinner {
+  color: #d46b08;
+  font-size: 13px;
+}
+.oc-tui-streaming-say-body {
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--oc-text-secondary);
+}
+
+/* Subtle hover-visible copy action so completed Say turns stay crisp */
+.oc-assistant-say .oc-msg-actions {
+  opacity: 0.45;
+  transition: opacity 0.15s ease;
+}
+.oc-assistant-say:hover .oc-msg-actions,
+.oc-assistant-say .oc-msg-actions:focus-within {
+  opacity: 1;
+}

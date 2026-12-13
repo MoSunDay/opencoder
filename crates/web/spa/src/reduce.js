@@ -139,7 +139,7 @@ function flushPendingSay(state) {
   }
   const settled = withTurns(state, settleTurnProgress(state.turns));
   const next = appendDelta(settled, 'text', state.pendingSay);
-  return { ...next, pendingSay: '' };
+  return { ...next, turns: closeOpenText(next.turns), pendingSay: '' };
 }
 
 // Turn/Step transforms are isolated in `steps/reducer.js` and shared by

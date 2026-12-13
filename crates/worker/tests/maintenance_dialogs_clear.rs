@@ -141,6 +141,7 @@ async fn dialogs_clear_deletes_sessions_and_journal_records() {
 
     // Session rows follow the journal: drop deleted, keep untouched.
     node.shutdown().await.unwrap();
+    drop(node);
     let store = TursoStore::open(dir.path().join("node/runtime.db"))
         .await
         .unwrap();
@@ -287,5 +288,136 @@ async fn dialogs_clear_rejects_cross_lane_ids_and_protects_internal_sessions() {
         .await;
     assert_eq!(repeat.status, 200, "{repeat:?}");
     assert_eq!(repeat.body["removed"], json!(0));
+    node.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn delete_session_http_forgets_journal_handles_interrupted_uninitialized_and_refuses_active() {
+    let _config = isolated_config();
+    let dir = tempfile::tempdir().unwrap();
+    let node = worker(dir.path(), mock()).await;
+    run_operator(&node, "operator-del-normal").await;
+    run_operator(&node, "operator-del-interrupted").await;
+
+    // 1. Deleting a normal settled session removes both store row and journal file.
+    let reply = node
+        .handle(NodeOperation::Command {
+            execution: ExecutionRef {
+                id: "operator-del-normal".into(),
+                kind: ExecutionKind::Operator,
+            },
+            command: ExecutionCommand {
+                action: "http".into(),
+                input: json!({"method": "DELETE", "tail": "", "body": null}),
+            },
+        })
+        .await;
+    assert_eq!(reply.status, 200, "{reply:?}");
+    assert!(!dir
+        .path()
+        .join("node/operator/operator-del-normal/execution.json")
+        .exists());
+
+    // Deleting an already-gone session returns 404 (not 400).
+    let repeat = node
+        .handle(NodeOperation::Command {
+            execution: ExecutionRef {
+                id: "operator-del-normal".into(),
+                kind: ExecutionKind::Operator,
+            },
+            command: ExecutionCommand {
+                action: "http".into(),
+                input: json!({"method": "DELETE", "tail": "", "body": null}),
+            },
+        })
+        .await;
+    assert_eq!(repeat.status, 404, "{repeat:?}");
+
+    // 2. Simulate an operator interrupted before session store initialization:
+    //    journal record exists with status="interrupted", but runtime.db has no session row.
+    node.shutdown().await.unwrap();
+    drop(node);
+    let store = TursoStore::open(dir.path().join("node/runtime.db"))
+        .await
+        .unwrap();
+    assert!(store.get_session("operator-del-normal").await.unwrap().is_none());
+    store.delete_session("operator-del-interrupted").await.unwrap();
+    drop(store);
+    let rec_path = dir
+        .path()
+        .join("node/operator/operator-del-interrupted/execution.json");
+    let mut rec_json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&rec_path).unwrap()).unwrap();
+    rec_json["assignment"]["index"]["status"] = json!("interrupted");
+    std::fs::write(&rec_path, serde_json::to_vec_pretty(&rec_json).unwrap()).unwrap();
+
+    let release = Arc::new(tokio::sync::Notify::new());
+    let hold: Arc<dyn ChatStream> = Arc::new(Hold {
+        release: release.clone(),
+    });
+    let node = worker(dir.path(), hold).await;
+    let reply = node
+        .handle(NodeOperation::Command {
+            execution: ExecutionRef {
+                id: "operator-del-interrupted".into(),
+                kind: ExecutionKind::Operator,
+            },
+            command: ExecutionCommand {
+                action: "http".into(),
+                input: json!({"method": "DELETE", "tail": "", "body": null}),
+            },
+        })
+        .await;
+    assert_eq!(reply.status, 200, "{reply:?}");
+    assert!(!rec_path.exists(), "interrupted journal record must be forgotten");
+
+    // 3. Actively running session is refused with 409 and keeps its journal record.
+    let create = node
+        .handle(NodeOperation::Create {
+            assignment: assignment(
+                &node,
+                "operator-del-active",
+                ExecutionKind::Operator,
+                json!({"prompt": "hi"}),
+                None,
+            ),
+        })
+        .await;
+    assert_eq!(create.status, 200, "{create:?}");
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let detail = node
+                .handle(NodeOperation::Inspect {
+                    execution: execution_ref(&node, "operator-del-active").await,
+                })
+                .await;
+            if detail.body["execution"]["status"] == json!("running") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let conflict = node
+        .handle(NodeOperation::Command {
+            execution: ExecutionRef {
+                id: "operator-del-active".into(),
+                kind: ExecutionKind::Operator,
+            },
+            command: ExecutionCommand {
+                action: "http".into(),
+                input: json!({"method": "DELETE", "tail": "", "body": null}),
+            },
+        })
+        .await;
+    assert_eq!(conflict.status, 409, "{conflict:?}");
+    assert!(dir
+        .path()
+        .join("node/operator/operator-del-active/execution.json")
+        .is_file());
+
+    release.notify_one();
+    let _ = settled(&node, "operator-del-active").await;
     node.shutdown().await.unwrap();
 }

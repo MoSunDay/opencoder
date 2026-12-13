@@ -135,3 +135,10 @@ export function reconcilePendingModelPick(list, frame) {
     appliedModel: !hasError && model ? model : null,
   };
 }
+
+/// TUI 10 格上下文进度条（对齐 crates/tui/src/theme.rs::context_meter：▰ / ▱）。
+export function tuiContextMeter(pct) {
+  const safe = typeof pct === 'number' && Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
+  const filled = Math.floor(safe / 10);
+  return '▰'.repeat(filled) + '▱'.repeat(10 - filled);
+}

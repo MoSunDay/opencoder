@@ -1,18 +1,20 @@
-/* TUI-parity session status bar & transient pending model-switch banner. */
-.oc-chat-status-wrap { margin-top: 6px; }
+/* TUI-parity bottom status bar (crates/tui/src/render_status.rs) & transient pending model-switch banner. */
+.oc-chat-status-wrap { margin-top: 5px; }
 .oc-chat-status-wrap--sheet { margin-top: 0; margin-bottom: 4px; }
 .oc-chat-status-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 3px 6px;
+  gap: 10px;
+  padding: 2px 6px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   font-size: 12px;
+  line-height: 1.4;
   min-width: 0;
   overflow: hidden;
+  user-select: none;
 }
 .oc-chat-status-bar--sheet {
   padding: 6px 10px;
@@ -28,6 +30,8 @@
 }
 .oc-status-group--primary { flex: 1 1 auto; overflow: hidden; }
 .oc-status-group--metrics { flex: 0 1 auto; flex-wrap: nowrap; overflow: hidden; }
+
+/* TUI status dot (500ms step blink while running, steady while idle) */
 .oc-status-dot {
   width: 7px;
   height: 7px;
@@ -36,46 +40,86 @@
   background: var(--oc-primary, #1677ff);
 }
 .oc-status-dot--plan { background: #fa8c16; }
-.oc-status-dot--agent { background: #722ed1; }
-.oc-status-dot--running { animation: oc-status-pulse 1s ease-in-out infinite; }
-@keyframes oc-status-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+.oc-status-dot--running { animation: oc-status-pulse 1s steps(2, start) infinite; }
+@keyframes oc-status-pulse { 0% { opacity: 1; } 50% { opacity: 0.15; } 100% { opacity: 1; } }
+
+/* TUI [act] / [plan] bracketed mode chip */
 .oc-status-mode-btn {
   border: 0;
   background: transparent;
   padding: 0;
+  font: inherit;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
 }
-.oc-status-mode-btn:hover .oc-status-agent {
-  filter: brightness(0.95);
+.oc-tui-mode-chip {
+  font-weight: 600;
+  color: var(--oc-primary, #1677ff);
+  white-space: nowrap;
 }
+.oc-tui-mode-chip--plan { color: #d46b08; }
+.oc-status-mode-btn:hover .oc-tui-mode-chip { text-decoration: underline; }
+.oc-tui-sep { color: var(--oc-text-tertiary, #94a3b8); flex-shrink: 0; }
+
+/* TUI thr ▰▰▰▱▱▱▱▱▱▱ 30% ctx (used/limit) meter */
+.oc-tui-ctx-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.oc-tui-label {
+  font-weight: 600;
+  color: var(--oc-primary, #1677ff);
+}
+.oc-tui-meter {
+  letter-spacing: 0.5px;
+  font-size: 11px;
+}
+.oc-tui-pct { font-weight: 500; }
+.oc-tui-meter--idle { color: var(--oc-text-tertiary, #94a3b8); }
+.oc-tui-meter--neutral { color: var(--oc-primary, #1677ff); }
+.oc-tui-meter--ok { color: #389e0d; }
+.oc-tui-meter--warning { color: #d46b08; }
+.oc-tui-meter--error { color: #cf1322; }
+
+/* TUI timer + Braille spinner */
+.oc-status-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--oc-text-secondary, #64748b);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.oc-status-run--busy { color: #d46b08; font-weight: 500; }
+.oc-tui-spinner { display: inline-block; width: 1ch; text-align: center; }
+.oc-tui-idle { color: var(--oc-text-tertiary, #94a3b8); }
+
+/* Right-side clickable model & esc flash */
 .oc-status-chip { font-size: 11px; line-height: 18px; padding-inline: 6px; flex-shrink: 0; }
 .oc-status-model {
   font-size: 12px;
+  color: var(--oc-text-secondary, #475569);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
 }
+.oc-status-model--muted { color: var(--oc-text-tertiary, #94a3b8); }
 .oc-status-model--btn {
   border: 0;
   background: transparent;
-  padding: 0 2px;
-  color: inherit;
+  padding: 0 3px;
+  color: var(--oc-text-secondary, #475569);
   cursor: pointer;
   border-radius: 4px;
 }
-.oc-status-model--btn:hover { color: var(--oc-primary, #1677ff); }
-.oc-status-tui-hint {
-  font-size: 11px;
-  color: var(--oc-text-tertiary, #94a3b8);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin-left: 6px;
-}
+.oc-status-model--btn:hover { color: var(--oc-primary, #1677ff); text-decoration: underline; }
 .oc-status-esc-hint {
   font-size: 11px;
   font-weight: 500;
@@ -97,18 +141,10 @@
   cursor: pointer;
   flex-shrink: 0;
 }
-.oc-status-run {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--oc-text-secondary, #64748b);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.oc-status-run--busy { color: #d46b08; font-weight: 500; }
 .oc-chat-status-bar--narrow { padding: 4px 8px; gap: 6px; }
-.oc-chat-status-bar--narrow .oc-status-model { max-width: 36vw; }
+.oc-chat-status-bar--narrow .oc-status-model { max-width: 38vw; }
+
+/* Queued model switch banner */
 .oc-chat-pending-models {
   margin-top: 6px;
   padding: 6px 10px;
@@ -133,7 +169,7 @@
   white-space: nowrap;
 }
 
-/* 后台/前台运行中会话的侧栏与移动端触发条徽标。 */
+/* 后台/前台运行中会话的侧栏与移动端触发条徽标 */
 .oc-dialog-item-label {
   display: inline-flex;
   align-items: center;
@@ -164,6 +200,4 @@
   flex-shrink: 0;
   animation: oc-status-pulse 1s ease-in-out infinite;
 }
-.oc-chat-sidebar .oc-dialog-running-dot {
-  margin-left: 0;
-}
+.oc-chat-sidebar .oc-dialog-running-dot { margin-left: 0; }

@@ -1,30 +1,16 @@
-// chat/sessionStatusBar.jsx — TUI 对等会话状态栏与排队选模瞬态提示（纯展示组件，无 class）。
+// chat/sessionStatusBar.jsx — 完全对齐 TUI 底部状态栏（crates/tui/src/render_status.rs）与排队选模瞬态提示（纯函数无 class）。
 //
-// 桌面端默认置于输入框下方（对齐 TUI render_status.rs）：
-//   左：状态点 + 模式/Agent（可点击切换 act/plan）+ 当前模型（可点击切换）
-//   右：TUI 键位提示 / 双击 Esc 闪断提示 + ctx%（>80% 提示 /compact）+ 待切模型 + 运行计时。
-import { ClockCircleOutlined, LoadingOutlined, SwapOutlined } from '@ant-design/icons';
-import { Tag, Tooltip, Typography } from 'antd';
+// 桌面端布局（输入框正下方，纯等宽终端风）：
+//   左：● [act] · thr ▰▰▰▱▱▱▱▱▱▱ 30% ctx (38.4k/128k)  12s  ⠋ streaming（或 · 空闲）
+//   右：双击 Esc 闪断提示 / 待切模型 / 可点击当前模型简称（点击打开 /model）
+// 窄屏（≤767px）：单行精简呈现 ● [act] · ctx 30% · 模型简称（严禁横向溢出）。
+import { SwapOutlined } from '@ant-design/icons';
+import { Tag, Tooltip } from 'antd';
 import { MONO_VAR } from '../ui/mono.js';
+import { TuiSpinner } from '../ui/tuiSpinner.jsx';
 import { NARROW_SCREEN_QUERY, useMediaQuery } from '../ui/useMediaQuery.js';
-import { contextHealth, formatRunDuration, shortModelName } from './sessionStatus.js';
+import { contextHealth, formatRunDuration, shortModelName, tuiContextMeter } from './sessionStatus.js';
 import './chatStatus.css';
-
-const { Text } = Typography;
-
-const CTX_TAG_COLOR = {
-  idle: 'default',
-  neutral: 'blue',
-  ok: 'green',
-  warning: 'orange',
-  error: 'red',
-};
-
-function agentTagColor(agent, modeKind) {
-  if (agent === 'plan') return 'orange';
-  if (modeKind === 'agent') return 'purple';
-  return 'blue';
-}
 
 export function PendingModelNotice({ picks = [] }) {
   if (!Array.isArray(picks) || picks.length === 0) return null;
@@ -61,28 +47,20 @@ export function SessionStatusBar({
   hasSession = false,
 }) {
   const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
+
   const shortModel = shortModelName(model);
   const health = contextHealth(usage, contextLimit);
   const durationText = formatRunDuration(elapsedMs);
   const roleLabel = agent || (modeKind === 'agent' ? '未选 Agent' : 'act');
+  const isPlan = agent === 'plan';
+  const meterPct = health.pct !== null ? health.pct : 0;
+  const meterBar = tuiContextMeter(meterPct);
+
   const dotClass = [
     'oc-status-dot',
     busy ? 'oc-status-dot--running' : 'oc-status-dot--idle',
-    agent === 'plan' ? 'oc-status-dot--plan' : '',
-    modeKind === 'agent' ? 'oc-status-dot--agent' : '',
+    isPlan ? 'oc-status-dot--plan' : '',
   ].filter(Boolean).join(' ');
-
-  const ctxLabel = (() => {
-    if (health.pct !== null) {
-      return narrow
-        ? `ctx ${health.pct}%`
-        : `ctx ${health.usedText}/${health.limitText} (${health.pct}%)`;
-    }
-    if (health.used !== null) {
-      return `ctx ${health.usedText}`;
-    }
-    return health.limitText && !narrow ? `ctx —/${health.limitText}` : 'ctx —';
-  })();
 
   const ctxTitle = health.used !== null
     ? (health.limitText
@@ -90,18 +68,20 @@ export function SessionStatusBar({
       : `最近回合累计 ${health.usedText} tokens`)
     : '尚无上下文用量数据';
 
+  const ctxDesktopText = (() => {
+    if (health.pct !== null) return `ctx (${health.usedText}/${health.limitText})`;
+    if (health.used !== null) return `ctx (${health.usedText})`;
+    return health.limitText ? `ctx (—/${health.limitText})` : 'ctx —';
+  })();
+
   const canPickModel = Boolean(canEdit && hasSession && onOpenModel);
   const canClickCompact = Boolean(canEdit && hasSession && !busy && onSuggestCompact);
   const canToggleMode = Boolean(canEdit && modeKind !== 'agent' && onToggleMode);
 
-  const modeBadge = (
-    <Tag
-      className="oc-status-chip oc-status-agent"
-      color={agentTagColor(agent, modeKind)}
-      style={{ marginInlineEnd: 0 }}
-    >
-      {roleLabel}
-    </Tag>
+  const modeBracket = (
+    <span className={`oc-tui-mode-chip${isPlan ? ' oc-tui-mode-chip--plan' : ''}`}>
+      [{roleLabel}]
+    </span>
   );
 
   return (
@@ -110,62 +90,37 @@ export function SessionStatusBar({
         className={`oc-chat-status-bar oc-chat-status-bar--${placement}${narrow ? ' oc-chat-status-bar--narrow' : ''}`}
         role="status"
         aria-label="会话状态栏"
+        style={{ fontFamily: MONO_VAR }}
       >
         <span className="oc-status-group oc-status-group--primary">
           <span className={dotClass} aria-hidden="true" />
           {canToggleMode ? (
             <Tooltip title="点击或按 Ctrl+T 切换 act / plan">
-              <button
-                type="button"
-                className="oc-status-mode-btn"
-                onClick={onToggleMode}
-              >
-                {modeBadge}
+              <button type="button" className="oc-status-mode-btn" onClick={onToggleMode}>
+                {modeBracket}
               </button>
             </Tooltip>
-          ) : modeBadge}
-          <Tooltip title={model || '使用节点默认模型'}>
-            {canPickModel ? (
-              <button
-                type="button"
-                className="oc-status-model oc-status-model--btn"
-                onClick={onOpenModel}
-                style={{ fontFamily: MONO_VAR }}
-              >
-                {shortModel || '默认模型'}
-              </button>
-            ) : (
-              <Text
-                className="oc-status-model"
-                type={shortModel ? undefined : 'secondary'}
-                style={{ fontFamily: MONO_VAR }}
-              >
-                {shortModel || '默认模型'}
-              </Text>
-            )}
-          </Tooltip>
-          {!narrow && placement === 'bottom' ? (
-            escHint ? (
-              <span className="oc-status-esc-hint" role="alert">{escHint}</span>
-            ) : (
-              <span className="oc-status-tui-hint" aria-hidden="true">
-                {busy
-                  ? 'Enter 追加 · Tab 排队 · 双击 Esc 中断'
-                  : (modeKind === 'agent' ? '/ 命令 · $ 技能 · @ Agent' : 'Ctrl+T 模式 · Tab 排队 · / 命令')}
-              </span>
-            )
-          ) : null}
-        </span>
+          ) : modeBracket}
 
-        <span className="oc-status-group oc-status-group--metrics">
+          <span className="oc-tui-sep" aria-hidden="true">·</span>
+
           <Tooltip title={ctxTitle}>
-            <Tag
-              className={`oc-status-chip oc-status-ctx oc-status-ctx--${health.level}`}
-              color={CTX_TAG_COLOR[health.level]}
-              style={{ marginInlineEnd: 0, fontFamily: MONO_VAR }}
-            >
-              {ctxLabel}
-            </Tag>
+            <span className="oc-tui-ctx-group">
+              {!narrow ? (
+                <>
+                  <span className="oc-tui-label">thr</span>
+                  <span className={`oc-tui-meter oc-tui-meter--${health.level}`} aria-hidden="true">{meterBar}</span>
+                  <span className={`oc-tui-pct oc-tui-meter--${health.level}`}>
+                    {health.pct !== null ? `${health.pct}%` : '0%'}
+                  </span>
+                  <span className="oc-tui-label">{ctxDesktopText}</span>
+                </>
+              ) : (
+                <span className={`oc-tui-meter oc-tui-meter--${health.level}`}>
+                  {health.pct !== null ? `ctx ${health.pct}%` : (health.used !== null ? `ctx ${health.usedText}` : 'ctx —')}
+                </span>
+              )}
+            </span>
           </Tooltip>
 
           {health.suggestCompact ? (
@@ -184,6 +139,26 @@ export function SessionStatusBar({
             )
           ) : null}
 
+          <span className={`oc-status-run${busy ? ' oc-status-run--busy' : ''}`}>
+            {busy ? (
+              <>
+                <span className="oc-tui-timer">{durationText}</span>
+                <TuiSpinner active={busy} />
+                <span>{connecting ? '连接中' : (narrow ? '' : 'streaming')}</span>
+              </>
+            ) : elapsedMs > 0 ? (
+              <span>{narrow ? durationText : `耗时 ${durationText}`}</span>
+            ) : !narrow ? (
+              <span className="oc-tui-idle">· 空闲</span>
+            ) : null}
+          </span>
+        </span>
+
+        <span className="oc-status-group oc-status-group--metrics">
+          {!narrow && escHint ? (
+            <span className="oc-status-esc-hint" role="alert">{escHint}</span>
+          ) : null}
+
           {pendingModelPicks.length > 0 ? (
             <Tag
               className="oc-status-chip oc-status-queued-model"
@@ -195,24 +170,22 @@ export function SessionStatusBar({
             </Tag>
           ) : null}
 
-          <span
-            className={`oc-status-run${busy ? ' oc-status-run--busy' : ''}`}
-            style={{ fontFamily: MONO_VAR }}
-          >
-            {busy ? (
-              <>
-                <LoadingOutlined spin aria-hidden="true" />
-                <span>{connecting ? '连接中' : (narrow ? '' : '运行中')} {durationText}</span>
-              </>
-            ) : elapsedMs > 0 ? (
-              <>
-                <ClockCircleOutlined aria-hidden="true" />
-                <span>{narrow ? durationText : `耗时 ${durationText}`}</span>
-              </>
-            ) : !narrow ? (
-              <span>空闲</span>
-            ) : null}
-          </span>
+          <Tooltip title={model || '使用节点默认模型'}>
+            {canPickModel ? (
+              <button
+                type="button"
+                className="oc-status-model oc-status-model--btn"
+                onClick={onOpenModel}
+                style={{ fontFamily: MONO_VAR }}
+              >
+                {shortModel || '默认模型'}
+              </button>
+            ) : (
+              <span className={`oc-status-model${shortModel ? '' : ' oc-status-model--muted'}`}>
+                {shortModel || '默认模型'}
+              </span>
+            )}
+          </Tooltip>
         </span>
       </div>
     </div>

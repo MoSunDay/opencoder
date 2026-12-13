@@ -47,14 +47,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Bubble } from '@ant-design/x';
-import { RobotOutlined, UserOutlined } from '@ant-design/icons';
-import { Avatar, Collapse, Empty, Tag, Typography } from 'antd';
+import { Collapse, Empty, Tag, Typography } from 'antd';
 import { isEmptyTranscript, itemsFromTurns, subagentKey, usageLine } from './bubbleItems.js';
 import { disclosureIcon, SayStreamingContext, sayStreamingOf, StepsContent, StreamingSay, ThinkContent, ToolContent, TurnLiveRegion } from './stepsBlock.jsx';
 import { compactionHeader } from './transcript/compaction.js';
 import { sayPresentation } from './transcript/markdown.js';
 import { AssistantText, TextRows } from './transcript/text.jsx';
 import { Markdown } from './project/markdown.jsx';
+import { CopyButton } from './ui/copyButton.jsx';
 import { SubagentCancelContext, SubagentContent } from './subagentBlock.jsx';
 import { SubagentFoldContext } from './subagentFold.js';
 import { MONO_VAR } from './ui/mono.js';
@@ -64,24 +64,6 @@ import './transcript/transcriptMobile.css';
 
 const { Text, Paragraph } = Typography;
 
-function RoleAvatar({ role }) {
-  const user = role === 'user';
-  return (
-    <Avatar
-      role="img"
-      aria-label={user ? '用户' : 'Agent'}
-      size={32}
-      icon={user ? <UserOutlined aria-hidden /> : <RobotOutlined aria-hidden />}
-      style={{
-        // The 10% wash used to be `hex + '1a'`; a var() cannot be string-
-        // concatenated, so the rgba() wash reads the -rgb twins from :root.
-        background: user ? 'rgba(var(--oc-accent-user-rgb), 0.1)' : 'rgba(var(--oc-accent-ai-rgb), 0.1)',
-        color: user ? 'var(--oc-accent-user)' : 'var(--oc-accent-ai)',
-        flexShrink: 0,
-      }}
-    />
-  );
-}
 
 /// user / ai body: same monospace pre-wrap paragraph the old TextTurn used
 /// (message roles are identified by the user / robot avatars).
@@ -101,24 +83,31 @@ function TranscriptImage({ src }) {
   );
 }
 
-function TextContent({ turn }) {
-  if (turn.role === 'assistant' && !turn.image) return <AssistantText turn={turn} />;
+function TextContent({ turn, hideHeader = false }) {
+  if (turn.role === 'assistant' && !turn.image) return <AssistantText turn={turn} hideHeader={hideHeader} />;
   const imageSrc = turn.image ? safeImageSrc(turn.url) : null;
   if (imageSrc) {
     return <TranscriptImage src={imageSrc} />;
   }
+  const isUser = turn.role === 'user';
   return (
-    <Paragraph
-      style={{
-        fontFamily: MONO_VAR,
-        fontSize: 13,
-        whiteSpace: 'pre-wrap',
-        wordBreak: 'break-word',
-        marginBottom: 0,
-      }}
-    >
-      {turn.text || ''}
-    </Paragraph>
+    <div className={isUser ? 'oc-tui-user-block' : undefined}>
+      {isUser ? (
+        <div className="oc-tui-user-header" style={{ fontFamily: MONO_VAR }}>{'❯ User:'}</div>
+      ) : null}
+      <Paragraph
+        className={isUser ? 'oc-tui-user-body' : undefined}
+        style={{
+          fontFamily: MONO_VAR,
+          fontSize: 13,
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word',
+          marginBottom: 0,
+        }}
+      >
+        {turn.text || ''}
+      </Paragraph>
+    </div>
   );
 }
 
@@ -168,9 +157,18 @@ function AssistantTurnContent({ turn }) {
       ))}
       <StepsContent turn={turn} preview={presentation.preview} />
       {body.length > 0 || presentation.rows.length > 0 || presentation.markdown ? (
-        // Keep the answer body separate from the expandable step summary.
-        <div style={{ marginTop: 16 }}>
-          {presentation.markdown && <Markdown text={presentation.markdown} />}
+        // TUI Step+Say flow: indented Markdown body directly below `▸ Say(n steps):`.
+        <div className="oc-tui-say-body oc-assistant-say">
+          {presentation.markdown && (
+            <>
+              <Markdown text={presentation.markdown} />
+              {presentation.markdown.trim() ? (
+                <div className="oc-msg-actions">
+                  <CopyButton text={presentation.markdown} ariaLabel="复制消息" className="oc-msg-copy-btn" />
+                </div>
+              ) : null}
+            </>
+          )}
           {!!presentation.rows.length && <TextRows rows={presentation.rows} />}
           {body.map((part, index) => {
             if (part.kind === 'think') {
@@ -186,7 +184,7 @@ function AssistantTurnContent({ turn }) {
             }
             return (
               <div key={'say:' + index} style={index === 0 ? undefined : { marginTop: 8 }}>
-                <TextContent turn={part} />
+                <TextContent turn={part} hideHeader />
               </div>
             );
           })}
@@ -258,19 +256,16 @@ const BUBBLE_ROLES = {
   user: {
     placement: 'end',
     variant: 'filled',
-    avatar: <RoleAvatar role="user" />,
     contentRender: (content) => <TextContent turn={content} />,
   },
   ai: {
     placement: 'start',
-    variant: 'outlined',
-    avatar: <RoleAvatar role="assistant" />,
+    variant: 'borderless',
     contentRender: (content) => <TextContent turn={content} />,
   },
   assistantTurn: {
     placement: 'start',
-    variant: 'outlined',
-    avatar: <RoleAvatar role="assistant" />,
+    variant: 'borderless',
     contentRender: (content) => <AssistantTurnContent turn={content} />,
   },
   // Defensive/history only: since reasoning_delta streams straight into the
@@ -338,9 +333,6 @@ export function StatusTag({ status, error }) {
   }
   if (status === 'error') {
     return <Tag color="red" style={{ marginTop: 8 }}>{'error: ' + (error || 'error')}</Tag>;
-  }
-  if (status === 'streaming') {
-    return <Tag color="blue" style={{ marginTop: 8 }}>streaming…</Tag>;
   }
   return null;
 }

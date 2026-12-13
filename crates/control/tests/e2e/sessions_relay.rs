@@ -487,3 +487,91 @@ async fn session_events_resume_from_last_event_id_header() {
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn delete_session_cleans_control_index_and_handles_orphaned_interrupted_rows() {
+    let h = Harness::new().await;
+
+    // 1. Normal DELETE succeeds and removes execution_index so repeat DELETE returns 404.
+    h.put_index("operator-del-1", ExecutionKind::Operator, ExecutionStatus::Idle)
+        .await;
+    h.node.set_command(
+        "operator-del-1",
+        "http",
+        200,
+        json!({"ok": true, "id": "operator-del-1"}),
+    );
+    let (status, body) = h
+        .req(Method::DELETE, "/api/sessions/operator-del-1", None)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["ok"], json!(true));
+    let (status, _) = h
+        .req(Method::DELETE, "/api/sessions/operator-del-1", None)
+        .await;
+    assert_eq!(status, 404);
+
+    // 2. Orphaned/interrupted row where node answers 404 session not found:
+    //    control drops the stale execution_index and answers 200.
+    h.put_index(
+        "operator-del-orphan",
+        ExecutionKind::Operator,
+        ExecutionStatus::Interrupted,
+    )
+    .await;
+    h.node.set_command(
+        "operator-del-orphan",
+        "http",
+        404,
+        json!({"ok": false, "error": "session not found: operator-del-orphan"}),
+    );
+    let (status, body) = h
+        .req(Method::DELETE, "/api/sessions/operator-del-orphan", None)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["ok"], json!(true));
+    let (status, list_body) = h.req(Method::GET, "/api/executions", None).await;
+    assert_eq!(status, 200, "{list_body}");
+    let ids = |body: &serde_json::Value| -> Vec<String> {
+        body["executions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e["id"].as_str().map(str::to_owned))
+            .collect()
+    };
+    assert!(!ids(&list_body).contains(&"operator-del-1".to_string()));
+    assert!(!ids(&list_body).contains(&"operator-del-orphan".to_string()));
+
+    // 3. Running session conflict (409) propagates and keeps index intact.
+    h.put_index(
+        "operator-del-busy",
+        ExecutionKind::Operator,
+        ExecutionStatus::Running,
+    )
+    .await;
+    h.node.set_command(
+        "operator-del-busy",
+        "http",
+        409,
+        json!({"error": "session is still running; interrupt it before deleting"}),
+    );
+    let (status, body) = h
+        .req(Method::DELETE, "/api/sessions/operator-del-busy", None)
+        .await;
+    assert_eq!(status, 409, "{body}");
+    let (status, list_body) = h.req(Method::GET, "/api/executions", None).await;
+    assert_eq!(status, 200, "{list_body}");
+    assert!(ids(&list_body).contains(&"operator-del-busy".to_string()));
+
+    // 4. Non-session execution kind is refused with 400 and keeps index intact.
+    h.put_index("dag-del-1", ExecutionKind::Dag, ExecutionStatus::Done)
+        .await;
+    let (status, body) = h
+        .req(Method::DELETE, "/api/sessions/dag-del-1", None)
+        .await;
+    assert_eq!(status, 400, "{body}");
+    let (status, list_body) = h.req(Method::GET, "/api/executions", None).await;
+    assert_eq!(status, 200, "{list_body}");
+    assert!(ids(&list_body).contains(&"dag-del-1".to_string()));
+}

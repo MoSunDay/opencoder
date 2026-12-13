@@ -340,6 +340,12 @@ async fn http(
         crate::maintenance_tools::install(worker, id);
     }
     if record.is_none() && method != "GET" && tail != "interrupt" {
+        if method == "DELETE"
+            && tail_path(tail).is_empty()
+            && worker.inner.state.store.get_session(id).await?.is_none()
+        {
+            return Ok(RpcReply::error(404, format!("session not found: {id}")));
+        }
         return Ok(RpcReply::error(
             400,
             "managed child sessions are controlled through their owning execution",
@@ -372,6 +378,9 @@ async fn http(
             .resources_dir(ExecutionKind::Agent, id)?,
     };
     let scope = root.exists().then_some(root);
+    if method == "DELETE" && tail_path(tail).is_empty() {
+        return delete_session(worker, id, scope).await;
+    }
     let path = format!(
         "/api/sessions/{id}{}{}",
         if tail.is_empty() { "" } else { "/" },
@@ -536,4 +545,65 @@ fn requires_admission(method: &str, tail: &str) -> bool {
         || path
             .strip_prefix("subagents/")
             .is_some_and(|rest| rest.ends_with("/steer"))
+}
+
+/// Delete a single top-level session on the owning node:
+/// - refuses actively running/pending/cancelling executions (409) so no live
+///   worker task can write back and resurrect the deleted session;
+/// - deletes the local session store row (tolerating 404 when the execution
+///   was interrupted before session store initialization or already removed);
+/// - forgets the worker journal record so future full index reports never
+///   resurrect the deleted session in the control plane.
+async fn delete_session(
+    worker: &Worker,
+    id: &str,
+    scope: Option<std::path::PathBuf>,
+) -> Result<RpcReply> {
+    let gate = worker.lifecycle_gate(id).await;
+    let _guard = gate.lock().await;
+    let current = worker.inner.journal.lock().await.get(id).await?;
+    let active = worker.inner.active.lock().await.contains_key(id);
+    if active
+        || current.as_ref().is_some_and(|record| {
+            matches!(
+                record.assignment.index.status,
+                ExecutionStatus::Pending
+                    | ExecutionStatus::Running
+                    | ExecutionStatus::Cancelling
+            )
+        })
+    {
+        return Ok(RpcReply::error(
+            409,
+            "session is still running; interrupt it before deleting",
+        ));
+    }
+    let path = format!("/api/sessions/{id}");
+    let reply = opencoder_core::agent::scope::with_root(
+        scope,
+        native(worker, "DELETE", &path, Value::Null),
+    )
+    .await?;
+    if reply.status >= 300 && !(reply.status == 404 && current.is_some()) {
+        return Ok(reply);
+    }
+    if reply.status == 404 {
+        opencoder_session::mcp::cleanup(id).await;
+    }
+    #[cfg(target_os = "linux")]
+    if current
+        .as_ref()
+        .is_some_and(|record| record.assignment.index.kind == ExecutionKind::Operator)
+    {
+        if let Err(error) = super::operator_env::release_identity(
+            &worker.inner.layout,
+            ExecutionKind::Operator,
+            id,
+        ) {
+            tracing::warn!(%id, %error, "operator identity release failed during session delete");
+        }
+    }
+    worker.inner.journal.lock().await.forget(id)?;
+    opencoder_session::loop_registry::notify_change();
+    Ok(RpcReply::ok(json!({"ok": true, "id": id})))
 }

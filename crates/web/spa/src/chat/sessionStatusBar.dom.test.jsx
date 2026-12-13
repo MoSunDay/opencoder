@@ -67,8 +67,11 @@ describe('SessionStatusBar presentational states', () => {
         onSuggestCompact={onCompact}
       />,
     );
-    expect(bar.textContent).toContain('plan');
-    expect(bar.textContent).toContain('ctx 170k/200k (85%)');
+    expect(bar.textContent).toContain('[plan]');
+    expect(bar.textContent).toContain('thr');
+    expect(bar.textContent).toContain('▰▰▰▰▰▰▰▰▱▱');
+    expect(bar.textContent).toContain('85%');
+    expect(bar.textContent).toContain('ctx (170k/200k)');
     expect(bar.textContent).toContain('耗时 12s');
     const compactBtn = screen.getByRole('button', { name: '建议 /compact' });
     fireEvent.click(compactBtn);
@@ -177,7 +180,9 @@ describe('ChatPanel status bar live timer & queued model pick lifecycle', () => 
 
     await waitFor(() => expect(screen.queryByRole('status', { name: '排队模型切换提示' })).toBeNull());
     expect(bar.textContent).toContain('gpt-5');
-    expect(bar.textContent).toContain('ctx 100k/200k (50%)');
+    expect(bar.textContent).toContain('▰▰▰▰▰▱▱▱▱▱');
+    expect(bar.textContent).toContain('50%');
+    expect(bar.textContent).toContain('ctx (100k/200k)');
     expect(container.querySelector('.oc-chat-transcript').textContent).not.toContain('下一轮请求生效');
   });
 });

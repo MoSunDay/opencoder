@@ -41,6 +41,17 @@ describe('useAutoStickScroll pure helpers', () => {
       .toEqual({ locked: true, showFab: false, hasUnreadBelow: false });
     expect(computeScrollSignature([], 'a')).not.toBe(computeScrollSignature([], 'ab'));
   });
+
+  it('tracks thinking and tool output deltas plus open-to-sealed Markdown transitions in scroll signature', () => {
+    const t1 = [{ kind: 'steps', progressActive: true, steps: [{ think: 'a', calls: [{ id: 'c1', output: '' }] }] }];
+    const t2 = [{ kind: 'steps', progressActive: true, steps: [{ think: 'ab', calls: [{ id: 'c1', output: '' }] }] }];
+    const t3 = [{ kind: 'steps', progressActive: true, steps: [{ think: 'ab', calls: [{ id: 'c1', output: 'ok' }] }] }];
+    expect(computeScrollSignature(t1, '')).not.toBe(computeScrollSignature(t2, ''));
+    expect(computeScrollSignature(t2, '')).not.toBe(computeScrollSignature(t3, ''));
+    const openTurn = [{ kind: 'text', role: 'assistant', text: '**hi**', open: true }];
+    const sealedTurn = [{ kind: 'text', role: 'assistant', text: '**hi**', open: false }];
+    expect(computeScrollSignature(openTurn, '')).not.toBe(computeScrollSignature(sealedTurn, ''));
+  });
 });
 
 describe('useAutoStickScroll & ScrollToBottomFab DOM behavior', () => {
@@ -125,6 +136,35 @@ describe('useAutoStickScroll & ScrollToBottomFab DOM behavior', () => {
       <ScrollHarness turns={[]} resetKey="s2" onState={(s) => { latest = s; }} />,
     );
     expect(latest.locked).toBe(true);
+    expect(latest.showFab).toBe(false);
+  });
+
+  it('stays locked and re-pins when scrollHeight grows below viewport without upward user scroll', () => {
+    let latest;
+    const { getByTestId, rerender } = render(
+      <ScrollHarness turns={[{ kind: 'text', role: 'user', text: 'hi' }]} pendingSay="" onState={(s) => { latest = s; }} />,
+    );
+    const scroller = getByTestId('scroller');
+    let scrollTop = 600;
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, writable: true, value: 1000 });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 });
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v) => { scrollTop = Math.min(v, Math.max(0, scroller.scrollHeight - scroller.clientHeight)); },
+    });
+
+    // Establish baseline height while locked (browser clamps scrollTop to scrollHeight - clientHeight = 600).
+    rerender(
+      <ScrollHarness turns={[{ kind: 'text', role: 'user', text: 'hi' }]} pendingSay="a" onState={(s) => { latest = s; }} />,
+    );
+    expect(scrollTop).toBe(600);
+
+    // Content grows rapidly (e.g. code block expands -> dist=400>96) and a scroll event fires before next render.
+    scroller.scrollHeight = 1400;
+    fireEvent.scroll(scroller);
+    expect(latest.locked).toBe(true);
+    expect(scrollTop).toBe(1000);
     expect(latest.showFab).toBe(false);
   });
 });

@@ -51,6 +51,15 @@ impl FleetStore {
             })
             .await
     }
+    pub async fn delete_session_index(&self, id: &str) -> Result<bool> {
+        let id = id.to_owned();
+        self.db
+            .write(move |conn| async move {
+                let id = &id;
+                FleetConnection { conn }.delete_session_index(id).await
+            })
+            .await
+    }
     pub async fn index(&self, id: &str) -> Result<Option<ExecutionIndex>> {
         let id = id.to_owned();
         self.db

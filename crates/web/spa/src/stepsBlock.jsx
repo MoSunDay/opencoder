@@ -68,6 +68,7 @@ import { fmtDuration } from './format.js';
 import { ladderTurnRunning, settledSteps, turnHasSay } from './steps/ladder.js';
 import { sayPresentation } from './transcript/markdown.js';
 import { MONO_VAR } from './ui/mono.js';
+import { TuiSpinner } from './ui/tuiSpinner.jsx';
 
 const { Text, Paragraph } = Typography;
 
@@ -126,16 +127,23 @@ export function ToolContent({ turn }) {
   const dur = fmtDuration(turn.durationMs);
   return (
     <Collapse
+      className="oc-tui-tool-collapse"
       expandIcon={disclosureIcon}
       size="small"
+      ghost
       items={[{
         key: 'tool',
         label: (
-          <span style={{ fontFamily: MONO_VAR, fontSize: 12 }}>
+          <span className="oc-tui-tool-label" style={{ fontFamily: MONO_VAR, fontSize: 12 }}>
             🔧 {turn.name || 'tool'}
             {dur ? <Text type="secondary"> · {dur}</Text> : null}
             {turn.isError ? <Tag color="red" style={{ marginLeft: 8 }}>error</Tag> : null}
-            {turn.output === null ? <Tag color="processing" style={{ marginLeft: 8 }}>running</Tag> : null}
+            {turn.output === null ? (
+              <span className="oc-tui-running" style={{ marginLeft: 8 }}>
+                <TuiSpinner />
+                <span>running</span>
+              </span>
+            ) : null}
           </span>
         ),
         children: (
@@ -167,9 +175,10 @@ export function ToolContent({ turn }) {
 /// hide the round's reasoning behind a fourth click).
 function StepThinking({ text }) {
   return (
-    <div style={{ marginBottom: 4 }}>
-      <div style={{ fontFamily: MONO_VAR, fontSize: 12, color: 'var(--oc-text-tertiary)' }}>💭 Thinking</div>
+    <div className="oc-tui-thinking-block">
+      <div className="oc-tui-thinking-label" style={{ fontFamily: MONO_VAR }}>💭 Thinking</div>
       <Paragraph
+        className="oc-tui-thinking-body"
         style={{
           fontFamily: MONO_VAR, fontSize: 12,
           whiteSpace: 'pre-wrap', color: 'var(--oc-text-tertiary)', marginBottom: 0,
@@ -207,13 +216,14 @@ function StepBody({ step, flatCalls = false }) {
         <CallRows calls={list} />
       ) : (
         <Collapse
+          className="oc-tui-calls-collapse"
           expandIcon={disclosureIcon}
           size="small"
           ghost
           items={[{
             key: 'calls',
             label: (
-              <span style={{ fontFamily: MONO_VAR, fontSize: 12 }}>
+              <span className="oc-tui-calls-header" style={{ fontFamily: MONO_VAR, fontSize: 12 }}>
                 {list.length} Function call{list.length === 1 ? '' : 's'}
               </span>
             ),
@@ -234,13 +244,14 @@ function StepCollapse({ step, index }) {
   const failed = list.some((c) => c && c.isError);
   return (
     <Collapse
+      className="oc-tui-step-collapse"
       expandIcon={disclosureIcon}
       size="small"
       ghost
       items={[{
         key: 'step:' + k,
         label: (
-          <span style={{ fontFamily: MONO_VAR, fontSize: 12 }}>
+          <span className="oc-tui-step-row" style={{ fontFamily: MONO_VAR, fontSize: 12 }}>
             Step({k})
             {failed ? <Tag color="red" style={{ marginLeft: 8 }}>error</Tag> : null}
           </span>
@@ -266,17 +277,22 @@ export function sayStreamingOf(pendingSay) {
 export function StreamingSay({ text }) {
   if (!text) return null;
   return (
-    <div
-      data-turn-streaming-say
-      style={{
-        marginTop: 8,
-        fontFamily: MONO_VAR,
-        fontSize: 12,
-        whiteSpace: 'pre-wrap',
-        color: 'var(--oc-text-tertiary)',
-      }}
-    >
-      {text}
+    <div data-turn-streaming-say-wrap className="oc-tui-streaming-say-wrap">
+      <div
+        data-turn-streaming-label
+        className="oc-tui-say-streaming-header"
+        style={{ fontFamily: MONO_VAR }}
+      >
+        <span className="oc-tui-say-prefix">{'❯ Say:'}</span>
+        <TuiSpinner className="oc-tui-spinner oc-tui-say-spinner" />
+      </div>
+      <div
+        data-turn-streaming-say
+        className="oc-tui-say-body oc-tui-streaming-say-body"
+        style={{ fontFamily: MONO_VAR }}
+      >
+        {text}
+      </div>
     </div>
   );
 }
@@ -437,18 +453,34 @@ export function StepsContent({ turn, preview }) {
   // (epoch key in transcript.jsx) to reset. No auto effects, no overrides.
   const errored = calls.some((c) => c && c.isError);
   const headingPreview = preview ?? sayPresentation(turn.say, turn.sayActive === true).preview;
+  const count = visibleSteps.length;
+  const headerText = hasSay
+    ? `Say(${count} step${count === 1 ? '' : 's'}):${headingPreview ? ' ' + headingPreview : ''}`
+    : `${count} Step${count === 1 ? '' : 's'}`;
+  const collapseClass = hasSay
+    ? 'oc-tui-steps-collapse oc-tui-steps-collapse--say'
+    : 'oc-tui-steps-collapse oc-tui-steps-collapse--steps';
   return (
     <>
       <Collapse
+        className={collapseClass}
         expandIcon={disclosureIcon}
         size="small"
         ghost
         items={[{
           key: 'steps',
           label: (
-            <span style={{ fontFamily: MONO_VAR, fontSize: 12 }}>
-              {`${visibleSteps.length} Step${visibleSteps.length === 1 ? '' : 's'}${hasSay && headingPreview ? ': ' + headingPreview : ''}`}
-              {running ? <Tag color="processing" style={{ marginLeft: 12 }}>running</Tag> : null}
+            <span
+              className={hasSay ? 'oc-tui-say-header' : 'oc-tui-steps-header'}
+              style={{ fontFamily: MONO_VAR, fontSize: 13 }}
+            >
+              {headerText}
+              {running ? (
+                <span className="oc-tui-running" style={{ marginLeft: 12 }}>
+                  <TuiSpinner />
+                  <span>running</span>
+                </span>
+              ) : null}
               {!running && errored ? <Tag color="red" style={{ marginLeft: 12 }}>error</Tag> : null}
             </span>
           ),

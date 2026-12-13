@@ -16,7 +16,7 @@ const messages = [
   { role: 'assistant', blocks: [{ kind: 'text', text: 'Task complete' }] },
 ];
 function drill() {
-  fireEvent.click(screen.getByText('1 Step'));
+  fireEvent.click(screen.getByText('Say(1 step):'));
   fireEvent.click(screen.getByText('Step(1)'));
   expect(screen.getByText('Inspect the resource')).toBeTruthy();
   fireEvent.click(screen.getByText('1 Function call'));

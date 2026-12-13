@@ -129,17 +129,17 @@ describe('Say streaming retires the ladder and the region (chat_flatten.rs)', ()
     expect(s.pendingSay).toBe('');
     // First sub-turn: 2 steps + its Say, sealed → ONE bubble: the folded
     // `2 Steps` row with the Say body under it (the Say left the flow).
-    expect(screen.getByText('2 Steps')).toBeTruthy();
+    expect(screen.getByText('Say(2 steps):')).toBeTruthy();
     expect(screen.getByText('Here is the plan').closest('[data-turn-streaming-say]')).toBeNull();
     expect(screen.queryByText(/💬 Say/)).toBeNull();
     // Second sub-turn: first in-flight step → no row of its own, the live
-    // region alone (ONE `N Steps` row in the whole transcript; the only
+    // region alone (ONE `Say(n steps):` row in the whole transcript; the only
     // running hint is the open call row's).
     const region = mounted.container.querySelector('[data-turn-live-region]');
     expect(within(region).getByText(/🔧 grep/)).toBeTruthy();
     expect(screen.getAllByText('running')).toHaveLength(1);
     expect(screen.queryByText('1 Step')).toBeNull();
-    expect(screen.getAllByText(/\d+ Steps?$/)).toHaveLength(1);
+    expect(screen.getAllByText(/^Say\(\d+ steps?\):$/)).toHaveLength(1);
   });
 
   it('terminal done seals the sub-turn: the full `N Steps` row returns with its Say, no region, no streaming block', () => {
@@ -147,7 +147,7 @@ describe('Say streaming retires the ladder and the region (chat_flatten.rs)', ()
     s = reduceFrame(s, frame('done', {}), 5);
     const mounted = mountFlow(s);
     expect(s.pendingSay).toBe('');
-    expect(screen.getByText('2 Steps')).toBeTruthy();
+    expect(screen.getByText('Say(2 steps):')).toBeTruthy();
     expect(screen.getByText('Final answer').closest('[data-turn-streaming-say]')).toBeNull();
     expect(mounted.container.querySelectorAll('.ant-bubble')).toHaveLength(1);
     expect(mounted.container.querySelector('[data-turn-live-region]')).toBeNull();

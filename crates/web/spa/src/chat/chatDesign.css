@@ -179,10 +179,19 @@
   border-color: #722ed1 !important;
   box-shadow: 0 0 0 2px rgba(114, 46, 209, 0.16);
 }
+.oc-composer-shell .ant-sender-content {
+  align-items: center;
+}
+.oc-composer-shell .ant-sender-prefix {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+}
 .oc-composer-prompt {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  height: 24px;
   font-size: 15px;
   font-weight: 700;
   line-height: 1;
@@ -253,7 +262,6 @@
   align-items: baseline;
   transition: background-color 100ms ease;
 }
-.oc-chat-command-row:hover,
 .oc-chat-command-row--active {
   background: rgba(var(--oc-primary-rgb, 22, 119, 255), 0.1);
 }

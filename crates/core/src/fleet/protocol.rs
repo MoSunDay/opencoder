@@ -149,6 +149,11 @@ pub struct CreateExecution {
 }
 
 impl CreateExecution {
+    /// Optional target Operator ID embedded in `input["operator_id"]`.
+    pub fn operator_id(&self) -> Option<&str> {
+        self.input.get("operator_id").and_then(Value::as_str)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if !valid_id(&self.id) || !self.id.starts_with(&format!("{}-", self.kind.prefix())) {
             return Err(format!(
@@ -158,6 +163,16 @@ impl CreateExecution {
         }
         if self.node_id.as_deref().is_some_and(|id| !valid_id(id)) {
             return Err("invalid node_id".into());
+        }
+        if let Some(raw) = self.input.get("operator_id") {
+            if !raw.is_null() {
+                let Some(op_id) = raw.as_str() else {
+                    return Err("invalid operator_id".into());
+                };
+                if !valid_id(op_id) {
+                    return Err("invalid operator_id".into());
+                }
+            }
         }
         Ok(())
     }
@@ -183,6 +198,30 @@ pub struct Assignment {
     pub request: CreateExecution,
     #[serde(default)]
     pub definition: Option<Value>,
+}
+
+impl Assignment {
+    /// Read the frozen [`super::OperatorSpec`] embedded in `definition`, if any.
+    pub fn operator_spec(&self) -> Result<Option<super::OperatorSpec>, serde_json::Error> {
+        super::operator::operator_spec_from_definition(self.definition.as_ref())
+    }
+
+    /// Freeze an [`super::OperatorSpec`] into `definition["operator_spec"]`.
+    pub fn set_operator_spec(
+        &mut self,
+        spec: &super::OperatorSpec,
+    ) -> Result<(), serde_json::Error> {
+        let encoded = serde_json::to_value(spec)?;
+        match self.definition.as_mut() {
+            Some(Value::Object(map)) => {
+                map.insert("operator_spec".into(), encoded);
+            }
+            _ => {
+                self.definition = Some(serde_json::json!({ "operator_spec": encoded }));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

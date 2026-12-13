@@ -26,6 +26,7 @@ members = [
     "crates/team",
     "crates/ctl",
     "crates/event",
+    "crates/ebpf-net",
 ]
 
 [package]

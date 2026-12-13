@@ -2868,6 +2868,7 @@ dependencies = [
  "opencoder-dag",
  "opencoder-dag-binary",
  "opencoder-dag-runtime",
+ "opencoder-ebpf-net",
  "opencoder-llm",
  "opencoder-node",
  "opencoder-project",

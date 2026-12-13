@@ -163,3 +163,67 @@ async fn execution_operator_binding_queries_active_count_and_cascade_cleanup() {
         Some("op-alice")
     );
 }
+
+#[tokio::test]
+async fn legacy_unbound_sessions_attribute_to_owning_node_root_operator() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FleetStore::open(&dir.path().join("fleet.db")).await.unwrap();
+    store.register(&node("node-04")).await.unwrap();
+    store.register(&node("node-02")).await.unwrap();
+    let alice = isolated_op("op-alice", "node-04", "alice", "op-alice");
+    store.upsert_operator(&alice).await.unwrap();
+
+    // Legacy pre-upgrade session on node-04 without any execution_operator binding.
+    store
+        .put_index(&ExecutionIndex {
+            id: "operator-legacy-n4".into(),
+            created_at: 100,
+            kind: ExecutionKind::Operator,
+            node_id: "node-04".into(),
+            status: ExecutionStatus::Idle,
+        })
+        .await
+        .unwrap();
+    // Bound session on node-04 owned by alice.
+    store
+        .put_index(&ExecutionIndex {
+            id: "operator-alice-n4".into(),
+            created_at: 200,
+            kind: ExecutionKind::Operator,
+            node_id: "node-04".into(),
+            status: ExecutionStatus::Idle,
+        })
+        .await
+        .unwrap();
+    store
+        .bind_execution_operator("operator-alice-n4", "op-alice", "node-04", 200)
+        .await
+        .unwrap();
+
+    let n4_root = store
+        .indexes_by_operator(&root_operator_id("node-04"), Some(ExecutionKind::Operator), 50)
+        .await
+        .unwrap();
+    assert_eq!(
+        n4_root.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+        vec!["operator-legacy-n4"]
+    );
+
+    let n2_root = store
+        .indexes_by_operator(&root_operator_id("node-02"), Some(ExecutionKind::Operator), 50)
+        .await
+        .unwrap();
+    assert!(n2_root.is_empty());
+
+    let alice_rows = store
+        .indexes_by_operator("op-alice", Some(ExecutionKind::Operator), 50)
+        .await
+        .unwrap();
+    assert_eq!(
+        alice_rows.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+        vec!["operator-alice-n4"]
+    );
+
+    // Deleting a legacy unbound session succeeds without error.
+    assert!(store.delete_session_index("operator-legacy-n4").await.unwrap());
+}

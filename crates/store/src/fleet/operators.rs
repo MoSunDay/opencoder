@@ -254,7 +254,7 @@ impl FleetConnection {
             .query(
                 "SELECT e.id, e.created_at, e.kind, e.node_id, e.status, d.body
                  FROM execution_index e
-                 INNER JOIN fleet_definitions d
+                 LEFT JOIN fleet_definitions d
                    ON d.kind=?1 AND d.id=e.id
                  WHERE (?2 IS NULL OR e.kind=?2)
                  ORDER BY e.created_at DESC, e.id ASC",
@@ -266,10 +266,21 @@ impl FleetConnection {
             .await?;
         let mut out = Vec::new();
         while let Some(row) = rows.next().await? {
-            let body: String = row.get(5)?;
-            let binding: ExecutionOperatorBinding =
-                serde_json::from_str(&body).context("decode execution_operator binding")?;
-            if binding.operator_id == operator_id {
+            let body: Option<String> = row.get(5)?;
+            let matches = match body {
+                Some(raw) => {
+                    let binding: ExecutionOperatorBinding =
+                        serde_json::from_str(&raw).context("decode execution_operator binding")?;
+                    binding.operator_id == operator_id
+                }
+                None => {
+                    // Legacy pre-upgrade sessions had no operator_id binding and executed as
+                    // their owning node's root Operator; keep them visible & deletable under root.
+                    let node_id: String = row.get(3)?;
+                    root_operator_id(&node_id) == operator_id
+                }
+            };
+            if matches {
                 out.push(decode_index(row)?);
                 if out.len() >= cap {
                     break;

@@ -43,6 +43,9 @@ export const COMMAND_CATALOG = [
   { cmd: '/skill', desc: '查看节点 Skill 目录、插入引用或切换默认注入', kind: 'skillmenu' },
   { cmd: '/mcp', desc: '查看与启停节点 MCP Server 配置', kind: 'mcp' },
   { cmd: '/review', desc: '审阅当前 Plan 计划、修改摘要与工作区文件', kind: 'review' },
+  { cmd: '/new', desc: '开启空白新任务（保留历史会话，提交后自动新建）', kind: 'new_dialog' },
+  { cmd: '/stop', desc: '中断当前执行（等同双击 Esc）', kind: 'stop' },
+  { cmd: '/task', desc: '查看与切换历史会话列表', kind: 'task_list' },
   { cmd: '/todo', desc: '将当前需求草稿沉淀为项目 TODO 并复制深链', kind: 'promote_todo' },
 ];
 
@@ -55,6 +58,9 @@ export const LOCAL_DRAWER_COMMANDS = Object.freeze({
   '/skill': 'skillmenu',
   '/mcp': 'mcp',
   '/review': 'review',
+  '/new': 'new_dialog',
+  '/stop': 'stop',
+  '/task': 'task_list',
   '/todo': 'promote_todo',
 });
 

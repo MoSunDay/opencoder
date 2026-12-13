@@ -661,8 +661,6 @@ body {
 @media (pointer: coarse) {
   .oc-chat-toolbar .ant-btn,
   .oc-chat-sidebar-trigger,
-  .oc-chat-new-btn-mobile,
-  .oc-chat-queue-btn,
   .oc-chat-attach-btn,
   .oc-chat-send-btn { min-height: 40px; }
   /* antd pins an icon-only circle button's width / min-width to the control

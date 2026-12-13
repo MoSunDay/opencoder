@@ -1,7 +1,7 @@
 import { Children, cloneElement, isValidElement, useRef, useState } from 'react';
 import { Sender } from '@ant-design/x';
-import { Alert } from 'antd';
-import { CloseOutlined, PaperClipOutlined } from '@ant-design/icons';
+import { Alert, Button } from 'antd';
+import { ArrowUpOutlined, BorderOutlined, CloseOutlined, PaperClipOutlined } from '@ant-design/icons';
 import { EditButton, useCanEdit } from '../ui/permissions.jsx';
 import { COARSE_POINTER_QUERY, NARROW_SCREEN_QUERY, useMediaQuery } from '../ui/useMediaQuery.js';
 import { IMAGE_ACCEPT } from './attachments.js';
@@ -11,14 +11,14 @@ import { ImageLightbox } from '../ui/imageLightbox.jsx';
 
 // Shared by the Agent page and embedded project conversations.
 //
-// Desktop (fine pointer & >=768px): Enter submits, Shift+Enter inserts newline.
+// Desktop (fine pointer & >=768px): Enter submits/steers, Shift+Enter inserts newline,
+// Tab queues while busy (wired by useTuiComposerKeys).
 // Mobile (narrow screen or coarse pointer): Enter inserts newline to avoid
 // accidental half-sentence sends on virtual keyboards; tapping the Send button
-// submits, textarea auto-grows up to ~38% of the visible viewport, and touch
-// buttons keep >=44x44 CSS px targets with duplicate-tap protection.
+// submits or steers. Attachment trigger sits right inside the submit button group.
 const SEND_BUTTON_CLASS = 'oc-chat-send-btn';
 export const DEFAULT_DESKTOP_PLACEHOLDER = '输入提示词，Enter 发送，Shift+Enter 换行';
-export const DEFAULT_MOBILE_PLACEHOLDER = '描述你的需求…（点击右侧按钮发送）';
+export const DEFAULT_MOBILE_PLACEHOLDER = '输入任务或 / 命令…';
 
 function withSendClass(actionNode, { components, forceSend, disableSend }) {
   if (!isValidElement(actionNode)) return actionNode;
@@ -69,8 +69,8 @@ function AttachmentsBar({ attachments, onRemove, error, hint, processing, onPrev
 }
 
 export function ConversationInput({
-  onQueue,
-  queueHotkey,
+  onQueue: _unusedOnQueue,
+  queueHotkey: _unusedQueueHotkey,
   onKeyDown,
   attachments,
   onAttachFiles,
@@ -82,6 +82,8 @@ export function ConversationInput({
   viewportHeight,
   submitting = false,
   mobilePlaceholder,
+  showPromptGlyph = false,
+  promptTone = 'act',
   ...props
 }) {
   const canEdit = useCanEdit();
@@ -110,7 +112,7 @@ export function ConversationInput({
 
   const handleKeyDown = (event) => {
     onKeyDown?.(event);
-    if (event.defaultPrevented) return undefined; // handled: armed-cancel / queued via Tab
+    if (event.defaultPrevented) return false;
     // Mobile: Enter inserts newline by default; never triggers send.
     if (mobileInput && event.key === 'Enter') {
       return undefined;
@@ -127,34 +129,7 @@ export function ConversationInput({
     return undefined;
   };
 
-  const renderSuffix = (actionNode, info) => (onQueue
-    ? (
-      <>
-        <EditButton
-          aria-label="排队"
-          title="运行中排队，空闲时等同发送"
-          className="oc-chat-queue-btn"
-          size="small"
-          disabled={props.disabled || locked}
-          style={{ marginRight: 8 }}
-          onClick={() => onQueue()}
-        >
-          排队
-        </EditButton>
-        {withSendClass(actionNode, {
-          components: info?.components,
-          forceSend: imageCount > 0 && !props.disabled && !locked,
-          disableSend: locked,
-        })}
-      </>
-    )
-    : withSendClass(actionNode, {
-      components: info?.components,
-      forceSend: imageCount > 0 && !props.disabled && !locked,
-      disableSend: locked,
-    }));
-
-  const renderPrefix = onAttachFiles ? (
+  const attachTrigger = onAttachFiles ? (
     <>
       <input
         ref={fileRef}
@@ -171,14 +146,73 @@ export function ConversationInput({
         }}
       />
       <EditButton
+        type="text"
         aria-label="添加图片"
         title="添加图片（PNG / JPEG / WebP / GIF，最多 6 张，单张 4 MiB）"
-        className="oc-chat-attach-btn"
+        className={`oc-chat-attach-btn${imageCount > 0 ? ' oc-chat-attach-btn--has-items' : ''}`}
         size="small"
+        disabled={props.disabled || locked}
         icon={<PaperClipOutlined aria-hidden />}
         onClick={() => fileRef.current?.click()}
-      />
+      >
+        {imageCount > 0 ? <span className="oc-chat-attach-count">{imageCount}</span> : null}
+      </EditButton>
     </>
+  ) : null;
+
+  // Unified right-side submit capsule: attachment trigger sits right next to
+  // the submit/interrupt button. While busy with non-empty input, offer both
+  // stop and immediate steer-send (essential for touch users without Enter-send).
+  const renderSuffix = (actionNode, info) => {
+    const busyWithDraft = Boolean(props.loading && (hasText || imageCount > 0));
+    const submitPart = busyWithDraft ? (
+      <>
+        {props.onCancel ? (
+          <Button
+            type="text"
+            danger
+            size="small"
+            shape="circle"
+            className="oc-chat-stop-btn"
+            aria-label="中断执行"
+            title="中断当前执行（双击 Esc 或 /stop）"
+            icon={<BorderOutlined aria-hidden />}
+            onClick={() => props.onCancel?.()}
+          />
+        ) : null}
+        <Button
+          type="primary"
+          size="small"
+          shape="circle"
+          className={SEND_BUTTON_CLASS}
+          aria-label="追加发送"
+          title="运行中追加转向指令（Enter）"
+          disabled={props.disabled || locked}
+          icon={<ArrowUpOutlined aria-hidden />}
+          onClick={() => safeSubmit(props.value, 'steer')}
+        />
+      </>
+    ) : withSendClass(actionNode, {
+      components: info?.components,
+      forceSend: imageCount > 0 && !props.disabled && !locked,
+      disableSend: locked,
+    });
+
+    return (
+      <span className="oc-composer-submit-group">
+        {attachTrigger}
+        {submitPart}
+      </span>
+    );
+  };
+
+  const renderPrefix = showPromptGlyph ? (
+    <span
+      className={`oc-composer-prompt oc-composer-prompt--${promptTone}${props.disabled ? ' oc-composer-prompt--disabled' : ''}`}
+      aria-hidden="true"
+    >
+      ❯
+    </span>
   ) : null;
 
   const dragProps = onAttachFiles
@@ -219,9 +253,11 @@ export function ConversationInput({
   );
 
   const rootClass = [
+    'oc-composer-shell',
+    showPromptGlyph ? `oc-composer-shell--${promptTone}` : '',
     mobileInput ? 'oc-composer-mobile' : '',
     dropActive ? 'oc-chat-drop-active' : '',
-  ].filter(Boolean).join(' ') || undefined;
+  ].filter(Boolean).join(' ');
 
   return (
     <div {...dragProps} className={rootClass}>

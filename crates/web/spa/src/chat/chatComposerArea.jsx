@@ -1,7 +1,7 @@
-// chat/chatComposerArea.jsx — 会话底部输入区聚合容器（纯函数组件，无 class）。
+// chat/chatComposerArea.jsx — 会话底部输入区聚合容器（对齐 TUI：Queue → Composer → Bottom Status Bar，纯函数无 class）。
 import { ClearConfirmBar } from './ClearConfirmBar.jsx';
 import { CommandMenuPopover } from './CommandMenuPopover.jsx';
-import { ConversationInput } from './conversationInput.jsx';
+import { ConversationInput, DEFAULT_DESKTOP_PLACEHOLDER } from './conversationInput.jsx';
 import { MobileComposerActions } from './mobileComposerActions.jsx';
 import { PendingModelNotice } from './sessionStatusBar.jsx';
 import { QueuePanel } from '../queuePanel.jsx';
@@ -21,6 +21,9 @@ export function ChatComposerArea({
   onConfirmClear,
   onCancelClear,
   menuEntries,
+  visibleMenuEntries,
+  menuIndex = 0,
+  onHoverMenuIndex,
   onPickCommand,
   onInsertDirect,
   modeKind,
@@ -37,22 +40,23 @@ export function ChatComposerArea({
   onSend,
   onInterrupt,
   onKeyDown,
-  onQueue,
   busy,
-  liveSubagents,
   submitting,
   viewportHeight,
   attachments,
+  bottomStatusBar,
 }) {
-  const canQueue = Boolean(String(input || '').trim() || (attachments && attachments.list && attachments.list.length > 0));
+  const promptTone = modeKind === 'agent' ? 'agent' : (sessionAgent === 'plan' ? 'plan' : 'act');
+
   return (
-    <>
+    <div className="oc-chat-composer-dock">
       <PendingModelNotice picks={pendingModelPicks} />
       <QueuePanel
         sessionId={hasNode ? dialogSel : null}
         refreshSignal={queueVersion}
         planActive={sessionAgent === 'plan'}
         interruptLatched={interruptLatched}
+        hideWhenEmpty
         onSteerSubmitted={onClearInterrupted}
         onNotice={notice}
         onEditRow={onEditRow}
@@ -66,15 +70,19 @@ export function ChatComposerArea({
         />
       ) : null}
 
-      <div style={{ marginTop: 8, position: 'relative' }}>
-        <CommandMenuPopover entries={menuEntries} onPick={onPickCommand} />
+      <div className="oc-chat-composer-wrap">
+        <CommandMenuPopover
+          entries={visibleMenuEntries !== undefined ? visibleMenuEntries : menuEntries}
+          activeIndex={menuIndex}
+          onHoverIndex={onHoverMenuIndex}
+          onPick={onPickCommand}
+        />
         <MobileComposerActions
           input={input}
           modeKind={modeKind}
           sessionAgent={sessionAgent}
           sessionId={dialogSel}
           nodeReady={nodeReady}
-          canQueue={canQueue}
           skills={skills}
           agents={agents}
           workspaceFiles={workspaceFiles}
@@ -82,36 +90,34 @@ export function ChatComposerArea({
           onToggleActPlan={onToggleActPlan}
           onOpenModel={onOpenModel}
           onOpenPromoteTodo={onOpenPromoteTodo}
-          onQueue={() => onQueue(input)}
           onPickCommand={onPickCommand}
           onInsertDirect={onInsertDirect}
         />
-        <div ref={composerBoxRef} style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <ConversationInput
-              value={input}
-              onChange={onInputChange}
-              onSubmit={onSend}
-              onCancel={onInterrupt}
-              onKeyDown={onKeyDown}
-              onQueue={(draft) => onQueue((typeof draft === 'string' && draft.trim()) || input)}
-              queueHotkey={busy || liveSubagents > 0}
-              loading={busy}
-              submitting={submitting}
-              viewportHeight={viewportHeight}
-              disabled={!nodeReady}
-              placeholder="输入提示词，Enter 发送，Shift+Enter 换行"
-              attachments={attachments.list}
-              attachError={attachments.error}
-              attachHint={attachments.hint}
-              attachProcessing={attachments.processing}
-              onAttachFiles={attachments.addFiles}
-              onAttachText={attachments.addText}
-              onRemoveAttachment={attachments.remove}
-            />
-          </div>
+        <div ref={composerBoxRef} className="oc-chat-composer-box">
+          <ConversationInput
+            value={input}
+            onChange={onInputChange}
+            onSubmit={onSend}
+            onCancel={onInterrupt}
+            onKeyDown={onKeyDown}
+            loading={busy}
+            submitting={submitting}
+            viewportHeight={viewportHeight}
+            disabled={!nodeReady}
+            showPromptGlyph
+            promptTone={promptTone}
+            placeholder={DEFAULT_DESKTOP_PLACEHOLDER}
+            attachments={attachments.list}
+            attachError={attachments.error}
+            attachHint={attachments.hint}
+            attachProcessing={attachments.processing}
+            onAttachFiles={attachments.addFiles}
+            onAttachText={attachments.addText}
+            onRemoveAttachment={attachments.remove}
+          />
         </div>
+        {bottomStatusBar || null}
       </div>
-    </>
+    </div>
   );
 }

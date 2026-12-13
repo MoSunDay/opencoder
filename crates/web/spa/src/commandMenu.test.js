@@ -41,7 +41,7 @@ describe('catalog shape (TUI parity contract)', () => {
   it('carries the fixed slash entries with their kinds', () => {
     expect(COMMAND_CATALOG.map((e) => e.cmd)).toEqual([
       '/act', '/plan', '/agent', '/act_clear_context', '/clear_context', '/compact',
-      '/model', '/annotation', '/fork', '/config', '/env', '/envs', '/subtasks', '/skill', '/mcp', '/review', '/todo',
+      '/model', '/annotation', '/fork', '/config', '/env', '/envs', '/subtasks', '/skill', '/mcp', '/review', '/new', '/stop', '/task', '/todo',
     ]);
     const byCmd = Object.fromEntries(COMMAND_CATALOG.map((e) => [e.cmd, e]));
     expect(byCmd['/act'].kind).toBe('agent');

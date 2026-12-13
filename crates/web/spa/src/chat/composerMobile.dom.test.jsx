@@ -129,7 +129,7 @@ describe('ChatPanel local draft persistence & recovery', () => {
     fireEvent.click(await screen.findByText('历史会话'));
     await waitFor(() => expect(input2.value).toBe(''));
     fireEvent.change(input2, { target: { value: '历史会话补充草稿' } });
-    fireEvent.click(screen.getByRole('button', { name: /新建对话/ }));
+    fireEvent.click(screen.getByRole('button', { name: '回到新任务' }));
     await waitFor(() => expect(input2.value).toBe('未发送的新需求草稿'));
     expect(localStorage.getItem(s1Key)).toBe('历史会话补充草稿');
 

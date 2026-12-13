@@ -140,13 +140,14 @@ describe('direct-switch gate', () => {
 });
 
 describe('composer queue entry', () => {
-  it('排队 button POSTs delivery queue and the queue fold re-reads its rows', async () => {
+  it('omits 排队 button and queues via Tab hotkey while re-reading queue rows', async () => {
     const { container } = await openSession();
     await latchBusy(container);
+    expect(screen.queryByLabelText('排队')).toBeNull();
     await type(container, '排队一条');
     const inputCalls = () => apiGet.mock.calls.filter(([p]) => p.includes('/inputs')).length;
     const before = inputCalls();
-    fireEvent.click(screen.getByLabelText('排队'));
+    fireEvent.keyDown(composer(container), { key: 'Tab' });
     await waitFor(() => expect(promptPosts()).toHaveLength(2));
     expect(promptPosts()[1][1]).toMatchObject({ prompt: '排队一条', delivery: 'queue' });
     await waitFor(() => expect(inputCalls()).toBeGreaterThan(before));

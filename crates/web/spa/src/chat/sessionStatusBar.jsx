@@ -1,10 +1,8 @@
-// chat/sessionStatusBar.jsx — TUI 对等会话状态条与排队选模瞬态提示（纯展示组件，无 class）。
+// chat/sessionStatusBar.jsx — TUI 对等会话状态栏与排队选模瞬态提示（纯展示组件，无 class）。
 //
-// 桌面（≥768px）：状态点 + 模式/Agent 徽标 + 当前模型简称（Tooltip 完整 ID）
-//                + 上下文窗口用量/占比（>40% 警告、>80% 危险并提示 /compact）
-//                + 运行态/冻结耗时秒级计时器。
-// 窄屏（≤767px）：折叠次要项（隐藏 token 明细与静态空闲字样），以高信息密度
-//                单行呈现「模型简称 + 模式 + ctx% / 运行耗时」，严禁横向溢出。
+// 桌面端默认置于输入框下方（对齐 TUI render_status.rs）：
+//   左：状态点 + 模式/Agent（可点击切换 act/plan）+ 当前模型（可点击切换）
+//   右：TUI 键位提示 / 双击 Esc 闪断提示 + ctx%（>80% 提示 /compact）+ 待切模型 + 运行计时。
 import { ClockCircleOutlined, LoadingOutlined, SwapOutlined } from '@ant-design/icons';
 import { Tag, Tooltip, Typography } from 'antd';
 import { MONO_VAR } from '../ui/mono.js';
@@ -56,6 +54,9 @@ export function SessionStatusBar({
   pendingModelPicks = [],
   onOpenModel,
   onSuggestCompact,
+  onToggleMode,
+  escHint = '',
+  placement = 'bottom',
   canEdit = true,
   hasSession = false,
 }) {
@@ -68,6 +69,7 @@ export function SessionStatusBar({
     'oc-status-dot',
     busy ? 'oc-status-dot--running' : 'oc-status-dot--idle',
     agent === 'plan' ? 'oc-status-dot--plan' : '',
+    modeKind === 'agent' ? 'oc-status-dot--agent' : '',
   ].filter(Boolean).join(' ');
 
   const ctxLabel = (() => {
@@ -90,23 +92,38 @@ export function SessionStatusBar({
 
   const canPickModel = Boolean(canEdit && hasSession && onOpenModel);
   const canClickCompact = Boolean(canEdit && hasSession && !busy && onSuggestCompact);
+  const canToggleMode = Boolean(canEdit && modeKind !== 'agent' && onToggleMode);
+
+  const modeBadge = (
+    <Tag
+      className="oc-status-chip oc-status-agent"
+      color={agentTagColor(agent, modeKind)}
+      style={{ marginInlineEnd: 0 }}
+    >
+      {roleLabel}
+    </Tag>
+  );
 
   return (
-    <div className="oc-chat-status-wrap">
+    <div className={`oc-chat-status-wrap oc-chat-status-wrap--${placement}`}>
       <div
-        className={`oc-chat-status-bar${narrow ? ' oc-chat-status-bar--narrow' : ''}`}
+        className={`oc-chat-status-bar oc-chat-status-bar--${placement}${narrow ? ' oc-chat-status-bar--narrow' : ''}`}
         role="status"
         aria-label="会话状态栏"
       >
         <span className="oc-status-group oc-status-group--primary">
           <span className={dotClass} aria-hidden="true" />
-          <Tag
-            className="oc-status-chip oc-status-agent"
-            color={agentTagColor(agent, modeKind)}
-            style={{ marginInlineEnd: 0 }}
-          >
-            {roleLabel}
-          </Tag>
+          {canToggleMode ? (
+            <Tooltip title="点击或按 Ctrl+T 切换 act / plan">
+              <button
+                type="button"
+                className="oc-status-mode-btn"
+                onClick={onToggleMode}
+              >
+                {modeBadge}
+              </button>
+            </Tooltip>
+          ) : modeBadge}
           <Tooltip title={model || '使用节点默认模型'}>
             {canPickModel ? (
               <button
@@ -127,6 +144,17 @@ export function SessionStatusBar({
               </Text>
             )}
           </Tooltip>
+          {!narrow && placement === 'bottom' ? (
+            escHint ? (
+              <span className="oc-status-esc-hint" role="alert">{escHint}</span>
+            ) : (
+              <span className="oc-status-tui-hint" aria-hidden="true">
+                {busy
+                  ? 'Enter 追加 · Tab 排队 · 双击 Esc 中断'
+                  : (modeKind === 'agent' ? '/ 命令 · $ 技能 · @ Agent' : 'Ctrl+T 模式 · Tab 排队 · / 命令')}
+              </span>
+            )
+          ) : null}
         </span>
 
         <span className="oc-status-group oc-status-group--metrics">

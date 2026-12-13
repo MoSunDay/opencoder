@@ -1,7 +1,7 @@
 // chat/mobileComposerActions.jsx — 移动端触屏快捷动作条与命令/技能/Agent/文件 Bottom Sheet 选择器（纯函数，无 class）。
 //
-// 仅在窄屏（≤767px）且有编辑权限时渲染；桌面端返回 null（零改动）。
-// 支持单手点击芯片（act/plan、/、$、@、#、模型、排队）或在输入框手打 / $ @ # 弹出底部选择器，
+// 仅在窄屏（≤767px）且有编辑权限时渲染；桌面端返回 null。
+// 支持单手点击芯片（act/plan、/、$、@、#、模型、转 TODO）或在输入框手打 / $ @ # 弹出底部选择器，
 // 附带顶部模糊搜索、分组切换与 ≥44px 触屏行高，复用 commandMenu.js 匹配与 useSessionCommands 门禁。
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Input, Segmented, Typography } from 'antd';
@@ -29,7 +29,6 @@ export function MobileComposerActions({
   sessionAgent = 'act',
   sessionId = null,
   nodeReady = false,
-  canQueue = false,
   skills = [],
   agents = [],
   workspaceFiles = [],
@@ -37,7 +36,6 @@ export function MobileComposerActions({
   onToggleActPlan,
   onOpenModel,
   onOpenPromoteTodo,
-  onQueue,
   onPickCommand,
   onInsertDirect,
 }) {
@@ -145,9 +143,6 @@ export function MobileComposerActions({
         ) : null}
         <Button size="small" className="oc-mobile-quick-chip" aria-label="选择模型" disabled={!sessionId} onClick={onOpenModel}>
           模型
-        </Button>
-        <Button size="small" className="oc-mobile-quick-chip" aria-label="排队发送" disabled={!nodeReady || !canQueue} onClick={onQueue}>
-          排队
         </Button>
         {onOpenPromoteTodo ? (
           <Button size="small" className="oc-mobile-quick-chip" aria-label="沉淀为项目 TODO" onClick={onOpenPromoteTodo}>

@@ -10,7 +10,10 @@
 // This panel is the console's chat entry (nav label「Agent」, page key `chat`).
 import { ChatDialogs } from './chat/ChatDialogs.jsx';
 import { ChatComposerArea } from './chat/chatComposerArea.jsx';
+import { ChatWelcome } from './chat/chatWelcome.jsx';
 import { TranscriptStage } from './chat/transcriptStage.jsx';
+import { useTuiComposerKeys } from './chat/useTuiComposerKeys.js';
+import './chat/chatDesign.css';
 import { useRunAttention } from './chat/useRunAttention.js';
 import { useAutoStickScroll } from './chat/useAutoStickScroll.js';
 import { useClearConfirm } from './chat/useClearConfirm.js';
@@ -42,7 +45,7 @@ import {
   describeNodeUnavailable,
   useChatNodeSelection,
 } from './chat/nodeMemory.js';
-import { ChatTopControls, formatMobileTopSummary, isMobileContextCritical } from './chat/chatTopControls.jsx';
+import { ChatBottomStatusBar, ChatTopControls, formatMobileTopSummary, isMobileContextCritical } from './chat/chatTopControls.jsx';
 import { useSessionStatus } from './chat/useSessionStatus.js';
 import { useChatCatalogs, useDialogsList } from './chat/useChatCatalogs.js';
 import { useRunLifecycle } from './chat/runLifecycle.js';
@@ -112,6 +115,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const aliveRef = useRef(true);
   const nodeSelectRef = useRef(null);
   const composerBoxRef = useRef(null);
+  const recordSubmittedRef = useRef(null);
 
   // 创建链路执行类型：Agent 模式用 agent（节点 kinds 过滤 + newId('agent') +
   // body.kind），其余一律收敛为 Operator 现状（含陌生持久化值）。
@@ -283,6 +287,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   /// can never re-arm.
   const dispatchSubmit = async (prompt, delivery, keepDraft, images = []) => {
     if (dialogSel) clearInterrupted(dialogSel);
+    recordSubmittedRef.current?.(prompt);
     if (busy && dialogSel) {
       // A drain is already streaming: admit the prompt on the live session —
       // the runner takes it at the next boundary and the OPEN stream carries
@@ -379,37 +384,6 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const cancelArmClear = () => {
     const draft = cancelClear();
     setInput(draft == null ? '' : draft);
-  };
-
-  /// Composer key routes (ConversationInput calls this BEFORE its own
-  /// handling; preventDefault marks the key handled and skips everything
-  /// else):
-  ///   Esc  cancels an armed clear-confirm (no armed guard → inert);
-  ///   Tab  queues the draft while a run or a live subagent holds the
-  ///        session (TUI Tab parity), else keeps browser focus movement;
-  ///   Enter steers while a drain runs (key_handler.rs running path —
-  ///        every non-blocked text admits verbatim; the block/arm/refuse
-  ///        decisions live in send()'s enterDecision table). Sender's own
-  ///        triggerSend refuses submit while `loading`, so the busy lane
-  ///        must be routed here — Shift+Enter keeps its newline, IME
-  ///        composition never dispatches.
-  const composerKeyDown = (event) => {
-    if (event.key === 'Escape' && armedClear) {
-      event.preventDefault();
-      cancelArmClear();
-      return;
-    }
-    const draftOrImages = input.trim() || attachments.list.length > 0;
-    if (event.key === 'Tab' && (busy || liveSubagents > 0) && draftOrImages) {
-      event.preventDefault();
-      send(input, 'queue');
-      return;
-    }
-    if (!mobileInput && event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
-        && !event.nativeEvent.isComposing && busy && draftOrImages) {
-      event.preventDefault();
-      send(input, 'steer');
-    }
   };
 
   const send = async (rawPrompt, delivery) => {
@@ -602,6 +576,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     setBusy, setConnecting, resetTranscript, loadDialogs, openDialog: (...a) => openDialog(...a), openSessionStream,
     execText: (...args) => send(...args),
     onInterrupted: (sid) => { markInterrupted(sid); setQueueVersion((v) => v + 1); },
+    onNewDialog: startNewDialog,
+    onOpenTaskList: openNodePicker,
   });
 
 
@@ -612,8 +588,17 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   // (POST /api/sessions/:id/agent) rejects non-primary names, so the menu
   // only ever offers switchable agents.
   const menuEntries = hasNode
-    ? commandsForInput(input, skills, modeKind === 'agent' ? registeredAgents : agentCatalog)
+    ? commandsForInput(input, skills, modeKind === 'agent' ? registeredAgents : agentCatalog, workspaceFiles)
     : [];
+  const toggleActPlan = () => switchAgent(sessionAgent === 'plan' ? 'act' : 'plan');
+  const tuiKeys = useTuiComposerKeys({
+    input, setInput, hasImages: attachments.list.length > 0, narrow, mobileInput, nodeReady, modeKind,
+    sessionAgent, busy, liveSubagents, armedClear, cancelArmClear, armClear, menuEntries,
+    onPickCommand: pickCommand, onToggleActPlan: toggleActPlan, onSwitchToPlan: () => switchAgent('plan'),
+    onQueue: (draft) => send(draft, 'queue'), onSteer: (draft) => send(draft, 'steer'),
+    onInterrupt: interrupt, onNotice: notice,
+  });
+  recordSubmittedRef.current = tuiKeys.recordSubmitted;
   // A Say is streaming (non-blank pendingSay): the running ladder and the
   // live region retire with it until the Say seals (TUI parity).
   const sayStreaming = (stream.pendingSay || '').trim().length > 0;
@@ -625,12 +610,14 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     subtaskCount: subtaskCountsOf(stream.turns).total,
     onOpenModel: () => setModelOpen(true), onOpenSubtasks: () => setSubtasksOpen(true),
     onOpenReview: () => setReviewOpen(true), onOpenPromoteTodo: () => setPromoteTodoOpen(true), onOpenLaunch: () => setLaunchOpen(true),
-    onSuggestCompact: () => execCommand('/compact'),
+    onSuggestCompact: () => execCommand({ kind: 'compact', cmd: '/compact' }),
+    onToggleMode: () => switchAgent(sessionAgent === 'plan' ? 'act' : 'plan'),
+    escHint: tuiKeys.escHint,
   };
   const renderTopControls = (closeSheet) => <ChatTopControls {...topControlProps} closeSheet={closeSheet} />;
 
   return (
-    <div className="oc-chat-layout" style={{ display: 'flex', flexDirection: 'row', height: '100%', minHeight: 0, gap: 16 }}>
+    <div className="oc-chat-layout">
       {/* Sidebar shell: inline list on desktop, a trigger + Drawer below
           768px (chat/chatMobileNav.jsx) — same DialogSidebar content. */}
       <ChatSidebar
@@ -655,21 +642,21 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         renderQuickSettings={renderTopControls}
       />
 
-      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+      <div className="oc-chat-main">
         {!narrow ? renderTopControls() : null}
 
-        {!nodeReady && (
+        {!nodeReady && (nodesError || nodeSel) ? (
           <Alert
-            type={nodesError ? 'error' : (nodeSel ? 'warning' : 'info')}
+            type={nodesError ? 'error' : 'warning'}
             showIcon
-            style={{ marginBottom: 12 }}
-            title={nodesError || (nodeSel ? '所选节点当前不可执行，请选择可用节点' : '请先选择执行节点')}
+            style={{ marginBottom: 10 }}
+            title={nodesError || '所选节点当前不可执行，请选择可用节点'}
             description={describeNodeUnavailable(nodes, nodeSel, modeKind, nodesError)}
             action={!nodesError && nodeSel ? (
               <Button size="small" onClick={openNodePicker}>切换节点</Button>
             ) : undefined}
           />
-        )}
+        ) : null}
         <TranscriptStage
           scrollRef={transcriptScrollRef}
           autoStick={autoStick}
@@ -681,6 +668,14 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           onNotice={notice}
           streamLink={streamLink}
           onRetryConnection={retryConnection}
+          renderEmpty={() => (
+            <ChatWelcome
+              nodes={nodes} nodeSel={nodeSel} nodeReady={nodeReady} modeKind={modeKind}
+              sessionAgent={sessionAgent} selectedAgent={selectedAgent} activeModel={activeModel}
+              dialogSel={dialogSel} narrow={narrow} canEdit={canEdit} onQuickCommand={execCommand}
+              onSelectNode={(id) => { handleNodeChange(id); setTimeout(() => composerBoxRef.current?.querySelector('textarea')?.focus(), 0); }}
+            />
+          )}
         />
 
         <ChatComposerArea
@@ -698,6 +693,9 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           onConfirmClear={() => fireClearEarly(input)}
           onCancelClear={cancelArmClear}
           menuEntries={menuEntries}
+          visibleMenuEntries={tuiKeys.visibleMenuEntries}
+          menuIndex={tuiKeys.menuIndex}
+          onHoverMenuIndex={tuiKeys.setMenuIndex}
           onPickCommand={pickCommand}
           onInsertDirect={(entry) => {
             if (entry.kind === 'skill') setInput((p) => insertSkillToken(p, entry.value));
@@ -718,13 +716,12 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           onInputChange={setInput}
           onSend={send}
           onInterrupt={interrupt}
-          onKeyDown={composerKeyDown}
-          onQueue={(draft) => send(draft, 'queue')}
+          onKeyDown={tuiKeys.handleKeyDown}
           busy={busy}
-          liveSubagents={liveSubagents}
           submitting={submitting}
           viewportHeight={viewport.height}
           attachments={attachments}
+          bottomStatusBar={!narrow && hasNode ? <ChatBottomStatusBar {...topControlProps} /> : null}
         />
       </div>
 

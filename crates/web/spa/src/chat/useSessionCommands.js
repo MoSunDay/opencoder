@@ -20,7 +20,7 @@ export function useSessionCommands({
   selectionRef, aliveRef, dialogs,
   notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab, setReviewOpen, setPromoteTodoOpen,
   setDialogSel, setDialogs, setBusy, setConnecting, resetTranscript, loadDialogs,
-  openDialog, openSessionStream, execText, onInterrupted,
+  openDialog, openSessionStream, execText, onInterrupted, onNewDialog, onOpenTaskList,
 }) {
   const interrupt = async () => {
     if (!dialogSel) return;
@@ -133,6 +133,22 @@ export function useSessionCommands({
     }
     if (kind === 'review') {
       setReviewOpen?.(true);
+      return;
+    }
+    if (kind === 'new_dialog') {
+      onNewDialog?.();
+      return;
+    }
+    if (kind === 'stop') {
+      if (!sid || (!busy && liveSubagents === 0)) {
+        notice?.(warn('当前没有运行中的任务'));
+        return;
+      }
+      await interrupt();
+      return;
+    }
+    if (kind === 'task_list') {
+      onOpenTaskList?.();
       return;
     }
     if (kind === 'promote_todo') {

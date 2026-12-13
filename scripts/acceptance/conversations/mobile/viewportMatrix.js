@@ -42,7 +42,6 @@ function measureLayout(page) {
       triggerText: document.querySelector('.oc-chat-sidebar-trigger')?.textContent.trim() ?? null,
       pill: rect(document.querySelector('.oc-chat-mobile-pill')),
       pillText: document.querySelector('.oc-chat-mobile-pill-text')?.textContent.trim() ?? null,
-      newBtn: rect(document.querySelector('.oc-chat-new-btn-mobile')),
       quickBar: rect(document.querySelector('.oc-mobile-quick-bar')),
       quickChips: sized('.oc-mobile-quick-chip'),
       toolbarButtons: sized('.oc-chat-toolbar .ant-btn'),

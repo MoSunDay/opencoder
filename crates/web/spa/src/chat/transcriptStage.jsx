@@ -1,4 +1,4 @@
-// chat/transcriptStage.jsx — 转录滚动舞台、连接态提示条与「回到底部 / 新消息」悬浮按钮（纯函数组件，无 class）。
+// chat/transcriptStage.jsx — 转录滚动舞台、欢迎空态、连接态提示条与回底悬浮按钮（纯函数组件，无 class）。
 import { Spin } from 'antd';
 import { ArrowDownOutlined } from '@ant-design/icons';
 import { TranscriptView } from '../transcript.jsx';
@@ -60,39 +60,48 @@ export function TranscriptStage({
   onNotice,
   streamLink = 'idle',
   onRetryConnection,
+  renderEmpty,
 }) {
   const handleScroll = (e) => {
     autoStick.onScroll(e);
     kbLink.onTranscriptScroll(e);
   };
 
+  const hasContent = (stream.turns && stream.turns.length > 0)
+    || Boolean(stream.error)
+    || Boolean(stream.pendingSay && stream.pendingSay.trim());
+  const showCustomEmpty = Boolean(!hasContent && !connecting && renderEmpty);
+
   return (
     <div className="oc-chat-transcript-stage">
       <StreamLinkBar status={streamLink} onRetry={onRetryConnection} />
       <div
         ref={scrollRef}
-        className={`oc-chat-transcript${autoStick.showFab ? ' oc-chat-transcript--with-fab' : ''}`}
+        className={`oc-chat-transcript${autoStick.showFab ? ' oc-chat-transcript--with-fab' : ''}${showCustomEmpty ? ' oc-chat-transcript--empty' : ''}`}
         onScroll={handleScroll}
         onTouchStart={kbLink.onTranscriptTouchStart}
         onTouchEnd={kbLink.onTranscriptTouchEnd}
         onClick={kbLink.onTranscriptClick}
-        style={{ flex: 1, minHeight: 0, overflow: 'auto', border: '1px solid var(--oc-border)', borderRadius: 10, padding: '12px 16px' }}
       >
-        <Spin spinning={connecting} description="等待首个事件…">
-          <TranscriptView
-            turns={stream.turns}
-            usage={stream.usage}
-            status={stream.status}
-            error={stream.error}
-            sayStreaming={sayStreaming}
-            autoScroll={autoStick.locked}
-            emptyText={dialogSel ? '该对话暂无消息，输入提示词开始' : '选中节点后输入提示词，即新建对话'}
-            sessionId={dialogSel}
-            onNotice={onNotice}
-          />
-        </Spin>
-        <StreamingSay text={stream.pendingSay} />
-        <TurnLiveRegion turns={stream.turns} sayStreaming={sayStreaming} />
+        <div className="oc-chat-transcript-inner">
+          {showCustomEmpty ? renderEmpty() : (
+            <Spin spinning={connecting} description="等待首个事件…">
+              <TranscriptView
+                turns={stream.turns}
+                usage={stream.usage}
+                status={stream.status}
+                error={stream.error}
+                sayStreaming={sayStreaming}
+                autoScroll={autoStick.locked}
+                emptyText={dialogSel ? '该对话暂无消息，输入提示词开始' : '选中节点后输入提示词，即新建对话'}
+                sessionId={dialogSel}
+                onNotice={onNotice}
+              />
+            </Spin>
+          )}
+          <StreamingSay text={stream.pendingSay} />
+          <TurnLiveRegion turns={stream.turns} sayStreaming={sayStreaming} />
+        </div>
       </div>
 
       <ScrollToBottomFab

@@ -88,8 +88,7 @@
     max-width: 100%;
     overflow: hidden;
   }
-  .oc-chat-mobile-topbar .oc-chat-sidebar-trigger,
-  .oc-chat-mobile-topbar .oc-chat-new-btn-mobile {
+  .oc-chat-mobile-topbar .oc-chat-sidebar-trigger {
     flex: 0 0 auto;
     white-space: nowrap;
     height: 36px;
@@ -139,7 +138,6 @@
     max-height: 52px;
   }
   .oc-chat-mobile-topbar .oc-chat-sidebar-trigger,
-  .oc-chat-mobile-topbar .oc-chat-new-btn-mobile,
   .oc-chat-mobile-pill {
     min-height: 40px;
     height: 40px;
@@ -221,14 +219,14 @@
 }
 .oc-composer-mobile .oc-chat-send-btn,
 .oc-composer-mobile .oc-chat-attach-btn,
-.oc-composer-mobile .oc-chat-queue-btn {
+.oc-composer-mobile .oc-chat-stop-btn {
   min-width: 44px !important;
   min-height: 44px !important;
 }
 @media (pointer: coarse) {
   .oc-chat-send-btn,
   .oc-chat-attach-btn,
-  .oc-chat-queue-btn {
+  .oc-chat-stop-btn {
     min-width: 44px !important;
     min-height: 44px !important;
   }

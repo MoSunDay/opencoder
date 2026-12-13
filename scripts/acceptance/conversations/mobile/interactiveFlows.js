@@ -3,7 +3,16 @@ const assert = require('node:assert/strict');
 const ui = require('../support');
 
 async function startNewMobileSession(page, prompt) {
-  await page.locator('.oc-chat-new-btn-mobile').click();
+  const trigger = page.locator('.oc-chat-sidebar-trigger');
+  await trigger.click();
+  await page.locator('.oc-chat-drawer').waitFor({ state: 'visible' });
+  const resetBtn = page.locator('.oc-chat-drawer .oc-chat-reset-draft-btn');
+  if (await resetBtn.count()) {
+    await resetBtn.click();
+  } else {
+    await page.keyboard.press('Escape');
+  }
+  await page.locator('.oc-chat-drawer').waitFor({ state: 'detached' });
   await page.waitForFunction(() => document.querySelectorAll('.ant-bubble-start').length === 0);
   const textarea = page.locator('.ant-sender textarea');
   await textarea.fill(prompt);
@@ -19,13 +28,11 @@ async function verifyQueueLifecycle(page, llm, evidence) {
   await llm.reached('hold:queue');
 
   const textarea = page.locator('.ant-sender textarea');
-  const queueBtn = page.getByRole('button', { name: '排队发送' });
-
-  // Queue 2 items via mobile quick bar 「排队」
+  // Queue 2 items via TUI Tab hotkey (redundant 排队 button removed)
   for (const text of ['mobile-q-first', 'mobile-q-second']) {
     await textarea.fill(text);
     const queued = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/sessions/${sid}/prompt` && r.request().method() === 'POST');
-    await queueBtn.click();
+    await textarea.press('Tab');
     assert((await queued).ok(), `queue POST failed for ${text}`);
   }
 

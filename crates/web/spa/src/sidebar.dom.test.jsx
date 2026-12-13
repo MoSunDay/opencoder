@@ -254,7 +254,8 @@ describe('Conversations sidebar (T5 two-column chat)', () => {
     await waitFor(() => {
       expect(container.querySelector('li.ant-conversations-item-active')).toBeNull();
     });
-    expect(screen.getByText('选中节点后输入提示词，即新建对话')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /新建对话/ })).toBeNull();
+    expect(screen.getByText('输入任务即可开始对话')).toBeTruthy();
   });
 
   it('opens chat without selecting a node until the user chooses one', async () => {
@@ -272,7 +273,7 @@ describe('Conversations sidebar (T5 two-column chat)', () => {
     });
   });
 
-  it('resets active highlight to draft state when clicking sidebar 新建对话', async () => {
+  it('resets active highlight to draft state via quiet 回到新任务 icon when viewing an existing session', async () => {
     fixtures.localSessions = localSessionsFixture();
     fixtures.snapshot = snapshotFixture();
     const { container } = await mountChat();
@@ -284,10 +285,12 @@ describe('Conversations sidebar (T5 two-column chat)', () => {
       expect(container.querySelector('li.ant-conversations-item-active')).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /新建对话/ }));
+    expect(screen.queryByRole('button', { name: /新建对话/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '回到新任务' }));
     await waitFor(() => {
       expect(container.querySelector('li.ant-conversations-item-active')).toBeNull();
     });
-    expect(screen.getByText('选中节点后输入提示词，即新建对话')).toBeTruthy();
+    expect(screen.getByText('输入任务即可开始对话')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '回到新任务' })).toBeNull();
   });
 });

@@ -1,0 +1,283 @@
+/* chat/chatDesign.css — /agent#chat 整体人因优化与 TUI 交互对齐样式（兼容浅/深色主题）。 */
+
+.oc-chat-layout {
+  display: flex;
+  flex-direction: row;
+  height: 100%;
+  min-height: 0;
+  gap: 0;
+}
+
+.oc-chat-main {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding-left: 16px;
+}
+
+/* 左侧历史会话栏：克制分区、自然提交即新建 */
+.oc-chat-sidebar {
+  width: 248px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--oc-border);
+  padding-right: 14px;
+}
+.oc-chat-sidebar--embedded {
+  width: 100%;
+  flex: 1 1 auto;
+  border-right: 0;
+  padding-right: 0;
+}
+.oc-chat-sidebar-node { margin-bottom: 10px; }
+.oc-chat-sidebar-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 6px;
+}
+.oc-chat-sidebar-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--oc-text-secondary, #64748b);
+}
+.oc-chat-sidebar-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--oc-fill-subtle, rgba(148, 163, 184, 0.14));
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.oc-chat-reset-draft-btn { color: var(--oc-text-secondary, #64748b) !important; }
+.oc-chat-reset-draft-btn:hover { color: var(--oc-primary, #1677ff) !important; }
+.oc-chat-sidebar-list { flex: 1 1 0; min-height: 0; overflow: auto; }
+.oc-chat-sidebar-empty {
+  padding: 24px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--oc-text-tertiary, #94a3b8);
+  line-height: 1.5;
+}
+.oc-chat-sidebar-footer {
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--oc-border);
+}
+.oc-chat-clear-all-btn { font-size: 12px !important; opacity: 0.78; }
+.oc-chat-clear-all-btn:disabled { opacity: 0.38; }
+.oc-chat-clear-all-btn:not(:disabled):hover { opacity: 1; }
+
+/* 桌面端轻量单行顶栏 */
+.oc-chat-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 10px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--oc-border);
+  flex-shrink: 0;
+}
+.oc-chat-toolbar-primary,
+.oc-chat-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.oc-chat-tool-btn {
+  font-size: 12px !important;
+  color: var(--oc-text-secondary, #475569);
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  border-radius: 6px !important;
+}
+.oc-chat-tool-btn:not(:disabled):hover {
+  color: var(--oc-text, inherit) !important;
+  background: var(--oc-fill-subtle, rgba(148, 163, 184, 0.14)) !important;
+}
+.oc-chat-tool-btn:disabled { opacity: 0.42; }
+.oc-chat-tool-btn--plan {
+  border-color: rgba(250, 140, 22, 0.45) !important;
+  color: #d46b08 !important;
+}
+.oc-chat-tool-btn--active {
+  border-color: rgba(22, 119, 255, 0.4) !important;
+  color: var(--oc-primary, #1677ff) !important;
+}
+
+/* 转录主舞台：居中阅读列宽 */
+.oc-chat-transcript-stage {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.oc-chat-transcript {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 6px 16px;
+}
+.oc-chat-transcript--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.oc-chat-transcript-inner {
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+}
+
+/* 底部输入坞：对齐居中阅读列宽 */
+.oc-chat-composer-dock {
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  flex-shrink: 0;
+}
+.oc-chat-composer-wrap { margin-top: 6px; position: relative; }
+.oc-chat-composer-box { display: flex; gap: 8px; align-items: flex-start; }
+.oc-chat-composer-box > .oc-composer-shell { flex: 1 1 0; min-width: 0; }
+
+/* Composer 圆角卡片 + TUI ❯ 提示符 + 附件/发送一体化右侧胶囊 */
+.oc-composer-shell .ant-sender {
+  border-radius: 14px !important;
+  border-color: var(--oc-border) !important;
+  background: var(--oc-panel-bg) !important;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.oc-composer-shell .ant-sender:focus-within {
+  border-color: var(--oc-primary, #1677ff) !important;
+  box-shadow: 0 0 0 2px rgba(var(--oc-primary-rgb, 22, 119, 255), 0.14);
+}
+.oc-composer-shell--plan .ant-sender:focus-within {
+  border-color: #fa8c16 !important;
+  box-shadow: 0 0 0 2px rgba(250, 140, 22, 0.16);
+}
+.oc-composer-shell--agent .ant-sender:focus-within {
+  border-color: #722ed1 !important;
+  box-shadow: 0 0 0 2px rgba(114, 46, 209, 0.16);
+}
+.oc-composer-prompt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0 2px 0 4px;
+  user-select: none;
+  color: var(--oc-primary, #1677ff);
+}
+.oc-composer-prompt--plan { color: #d46b08; }
+.oc-composer-prompt--agent { color: #722ed1; }
+.oc-composer-prompt--disabled { opacity: 0.35; }
+
+/* 附件按钮集成到提交按钮右侧胶囊 */
+.oc-composer-submit-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 2px 2px 4px;
+  border-radius: 999px;
+  background: var(--oc-fill-subtle, rgba(148, 163, 184, 0.12));
+  border: 1px solid var(--oc-border);
+}
+.oc-composer-submit-group .oc-chat-attach-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 999px !important;
+  color: var(--oc-text-secondary, #475569) !important;
+  padding-inline: 6px !important;
+  height: 28px;
+  min-width: 28px;
+}
+.oc-composer-submit-group .oc-chat-attach-btn:not(:disabled):hover {
+  color: var(--oc-primary, #1677ff) !important;
+  background: rgba(var(--oc-primary-rgb, 22, 119, 255), 0.1) !important;
+}
+.oc-composer-submit-group .oc-chat-attach-btn--has-items {
+  color: var(--oc-primary, #1677ff) !important;
+}
+.oc-chat-attach-count { font-size: 11px; font-weight: 600; line-height: 1; }
+.oc-composer-submit-group .oc-chat-stop-btn {
+  border-radius: 999px !important;
+  height: 28px;
+  min-width: 28px;
+}
+
+/* 桌面端命令补全浮层（支持键盘导航高亮与键位条） */
+.oc-chat-command-menu {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  margin-bottom: 6px;
+  background: var(--oc-panel-bg);
+  border: 1px solid var(--oc-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  z-index: 25;
+  overflow: hidden;
+}
+.oc-chat-command-menu-list { max-height: 248px; overflow: auto; padding: 4px; }
+.oc-chat-command-row {
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  transition: background-color 100ms ease;
+}
+.oc-chat-command-row:hover,
+.oc-chat-command-row--active {
+  background: rgba(var(--oc-primary-rgb, 22, 119, 255), 0.1);
+}
+.oc-chat-command-cmd { flex-shrink: 0; font-size: 12.5px; }
+.oc-chat-command-desc {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.oc-chat-command-menu-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 12px;
+  border-top: 1px solid var(--oc-border);
+  background: var(--oc-fill-subtle, rgba(148, 163, 184, 0.08));
+  font-size: 11px;
+  color: var(--oc-text-tertiary, #94a3b8);
+}
+
+@media (max-width: 767px) {
+  .oc-chat-main { padding-left: 0; }
+  .oc-chat-transcript { padding: 4px 2px 10px; }
+  .oc-chat-composer-dock { max-width: none; }
+  .oc-composer-submit-group { padding: 2px; gap: 2px; }
+}

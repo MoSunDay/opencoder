@@ -198,7 +198,7 @@ describe('explicit conversation node selection', () => {
     expect(input.value).toBe('unsent important draft');
   });
 
-  it('resets an open historical dialog back to draft state via 新建对话 while preserving node and lane', async () => {
+  it('resets an open historical dialog back to draft state via 回到新任务 while preserving node and lane', async () => {
     apiGet.mockImplementation(async (path) => {
       if (path === '/api/nodes') return { nodes };
       if (path.startsWith('/api/nodes/n1/dialogs')) return { dialogs: [{ session_id: 's-old', title: '历史会话' }] };
@@ -217,9 +217,10 @@ describe('explicit conversation node selection', () => {
     expect(await screen.findByText('旧会话消息')).toBeTruthy();
     await waitFor(() => expect(container.querySelector('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-selected')?.textContent).toBe('plan'));
 
-    fireEvent.click(screen.getByRole('button', { name: /新建对话/ }));
+    expect(screen.queryByRole('button', { name: /新建对话/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '回到新任务' }));
     expect(screen.queryByText('旧会话消息')).toBeNull();
-    expect(screen.getByText('选中节点后输入提示词，即新建对话')).toBeTruthy();
+    expect(screen.getByText('输入任务即可开始对话')).toBeTruthy();
     expect(container.querySelector('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-selected')?.textContent).toBe('act');
 
     await send(container, 'fresh conversation prompt');

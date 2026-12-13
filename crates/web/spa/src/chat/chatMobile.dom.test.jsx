@@ -136,9 +136,8 @@ describe('narrow-screen chat sidebar shell', () => {
     render(<ChatPanel />);
     const sidebar = inlineSidebar();
     expect(sidebar).toBeTruthy();
-    expect(sidebar.style.width).toBe('264px');
-    expect(sidebar.style.paddingRight).toBe('16px');
-    expect(sidebar.style.borderRight).toContain('1px solid');
+    expect(sidebar.className).toContain('oc-chat-sidebar');
+    expect(sidebar.className).not.toContain('oc-chat-sidebar--embedded');
     expect(screen.queryByRole('button', { name: /^会话 \d+$/ })).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.querySelector('.oc-chat-sidebar-mobile')).toBeNull();
@@ -249,7 +248,7 @@ describe('narrow-screen chat toolbar', () => {
     }));
   });
 
-  it('mobile: renders explicit 新建对话 in top bar and drawer to reset an active session', async () => {
+  it('mobile: omits explicit 新建对话 button in top bar and resets an active session via drawer 回到新任务', async () => {
     apiGet.mockImplementation(async (path) => {
       if (path === '/api/nodes') return { nodes };
       if (path.startsWith('/api/nodes/n1/dialogs')) return { dialogs };
@@ -262,16 +261,19 @@ describe('narrow-screen chat toolbar', () => {
     });
     render(<ChatPanel />);
     await waitFor(() => expect(trigger().textContent).toBe('会话 1'));
+    expect(screen.queryByRole('button', { name: /新建对话/ })).toBeNull();
     fireEvent.click(trigger());
     const drawer = await screen.findByRole('dialog');
-    expect(within(drawer).getByRole('button', { name: /新建对话/ })).toBeTruthy();
+    expect(within(drawer).queryByRole('button', { name: /新建对话/ })).toBeNull();
     fireEvent.click(await within(drawer).findByText('已有会话'));
     expect(await screen.findByText('旧手机消息')).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
-    fireEvent.click(screen.getByRole('button', { name: /新建对话/ }));
+    fireEvent.click(trigger());
+    const reopenDrawer = await screen.findByRole('dialog');
+    fireEvent.click(within(reopenDrawer).getByRole('button', { name: '回到新任务' }));
     expect(screen.queryByText('旧手机消息')).toBeNull();
-    expect(screen.getByText('选中节点后输入提示词，即新建对话')).toBeTruthy();
+    expect(screen.getByText('输入任务即可开始对话')).toBeTruthy();
   });
 
   it('mobile: offline node alert opens the node drawer while preserving the unsent draft', async () => {

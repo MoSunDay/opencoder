@@ -135,7 +135,7 @@ function Row({ row, index, rows, delivery, pendingOps, onDelete, onReorder, onEd
   );
 }
 
-export function QueuePanel({ sessionId, refreshSignal, planActive, onNotice, onEditRow, interruptLatched = false, onSteerSubmitted }) {
+export function QueuePanel({ sessionId, refreshSignal, planActive, onNotice, onEditRow, interruptLatched = false, onSteerSubmitted , hideWhenEmpty = false }) {
   const [rows, setRows] = useState([]);
   const [open, setOpen] = useState(true);
   const [opError, setOpError] = useState('');
@@ -277,6 +277,9 @@ export function QueuePanel({ sessionId, refreshSignal, planActive, onNotice, onE
   };
 
   if (!sessionId || planActive) {
+    return null;
+  }
+  if (hideWhenEmpty && rows.length === 0 && !opError) {
     return null;
   }
   const steerRows = rows.filter((r) => r.delivery === 'steer');

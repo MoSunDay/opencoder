@@ -1,17 +1,24 @@
 /* TUI-parity session status bar & transient pending model-switch banner. */
-.oc-chat-status-wrap { margin-bottom: 8px; }
+.oc-chat-status-wrap { margin-top: 6px; }
+.oc-chat-status-wrap--sheet { margin-top: 0; margin-bottom: 4px; }
 .oc-chat-status-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 10px;
-  border: 1px solid var(--oc-border);
-  border-radius: 8px;
-  background: var(--oc-panel-bg);
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   font-size: 12px;
   min-width: 0;
   overflow: hidden;
+}
+.oc-chat-status-bar--sheet {
+  padding: 6px 10px;
+  border: 1px solid var(--oc-border);
+  border-radius: 8px;
+  background: var(--oc-panel-bg);
 }
 .oc-status-group {
   display: inline-flex;
@@ -29,8 +36,21 @@
   background: var(--oc-primary, #1677ff);
 }
 .oc-status-dot--plan { background: #fa8c16; }
+.oc-status-dot--agent { background: #722ed1; }
 .oc-status-dot--running { animation: oc-status-pulse 1s ease-in-out infinite; }
 @keyframes oc-status-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+.oc-status-mode-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.oc-status-mode-btn:hover .oc-status-agent {
+  filter: brightness(0.95);
+}
 .oc-status-chip { font-size: 11px; line-height: 18px; padding-inline: 6px; flex-shrink: 0; }
 .oc-status-model {
   font-size: 12px;
@@ -48,6 +68,24 @@
   border-radius: 4px;
 }
 .oc-status-model--btn:hover { color: var(--oc-primary, #1677ff); }
+.oc-status-tui-hint {
+  font-size: 11px;
+  color: var(--oc-text-tertiary, #94a3b8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-left: 6px;
+}
+.oc-status-esc-hint {
+  font-size: 11px;
+  font-weight: 500;
+  color: #d46b08;
+  background: rgba(250, 140, 22, 0.14);
+  padding: 1px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .oc-status-compact-btn {
   border: 1px solid #ffccc7;
   background: #fff2f0;
@@ -69,7 +107,7 @@
   flex-shrink: 0;
 }
 .oc-status-run--busy { color: #d46b08; font-weight: 500; }
-.oc-chat-status-bar--narrow { padding: 3px 8px; gap: 6px; }
+.oc-chat-status-bar--narrow { padding: 4px 8px; gap: 6px; }
 .oc-chat-status-bar--narrow .oc-status-model { max-width: 36vw; }
 .oc-chat-pending-models {
   margin-top: 6px;

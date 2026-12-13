@@ -1,4 +1,4 @@
-// chat/chatTopControls.jsx — 会话顶栏控制组（桌面内联 / 移动端收纳进底部快捷设置 Sheet，纯函数无 class）。
+// chat/chatTopControls.jsx — 会话顶栏控制组（桌面轻量单行顶栏 / 移动端收纳进底部快捷设置 Sheet，纯函数无 class）。
 import { useState } from 'react';
 import { Button } from 'antd';
 import { BellOutlined } from '@ant-design/icons';
@@ -42,6 +42,9 @@ export function ChatTopControls({
   pendingModelPicks,
   onOpenLaunch,
   onSuggestCompact,
+  onToggleMode,
+  escHint = '',
+  includeStatusBar = false,
   closeSheet,
 }) {
   const wrap = (fn) => () => {
@@ -69,7 +72,7 @@ export function ChatTopControls({
         busy={busy}
         onOpenLaunch={wrap(onOpenLaunch)}
       />
-      {hasNode ? (
+      {(includeStatusBar || closeSheet) && hasNode ? (
         <SessionStatusBar
           modeKind={modeKind}
           agent={sessionAgent}
@@ -83,13 +86,15 @@ export function ChatTopControls({
           hasSession={Boolean(sessionId)}
           onOpenModel={wrap(onOpenModel)}
           onSuggestCompact={wrap(onSuggestCompact)}
+          onToggleMode={wrap(onToggleMode)}
+          escHint={escHint}
+          placement={closeSheet ? 'sheet' : 'bottom'}
         />
       ) : null}
       {closeSheet ? <NotificationOptInControl /> : null}
     </>
   );
 }
-
 
 function NotificationOptInControl() {
   const [perm, setPerm] = useState(() => getNotificationPermission());
@@ -115,5 +120,42 @@ function NotificationOptInControl() {
         {perm === 'denied' ? '已被浏览器禁止' : (enabled ? '已开启' : '开启通知')}
       </Button>
     </div>
+  );
+}
+
+export function ChatBottomStatusBar({
+  modeKind,
+  sessionAgent,
+  activeModel,
+  usage,
+  busy,
+  connecting,
+  elapsedMs,
+  pendingModelPicks,
+  canEdit,
+  sessionId,
+  onOpenModel,
+  onSuggestCompact,
+  onToggleMode,
+  escHint,
+}) {
+  return (
+    <SessionStatusBar
+      modeKind={modeKind}
+      agent={sessionAgent}
+      model={activeModel}
+      usage={usage}
+      busy={busy}
+      connecting={connecting}
+      elapsedMs={elapsedMs}
+      pendingModelPicks={pendingModelPicks}
+      canEdit={canEdit}
+      hasSession={Boolean(sessionId)}
+      onOpenModel={onOpenModel}
+      onSuggestCompact={onSuggestCompact}
+      onToggleMode={onToggleMode}
+      escHint={escHint}
+      placement="bottom"
+    />
   );
 }

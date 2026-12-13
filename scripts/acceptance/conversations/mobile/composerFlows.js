@@ -126,8 +126,9 @@ async function verifyDraftEnterNewlineAndSend(page, base, evidence) {
   assert(fits(m.sender, m), 'composer left viewport after answer');
   await evidence('mobile-send-answer');
 
-  // Reopen via drawer after starting a fresh dialog with 「新建」.
-  await page.locator('.oc-chat-new-btn-mobile').click();
+  // Reopen via drawer after resetting to a fresh task via drawer 「回到新任务」.
+  await openDrawer(page);
+  await page.locator('.oc-chat-drawer .oc-chat-reset-draft-btn').click();
   await page.waitForFunction(() => document.querySelectorAll('.ant-bubble-start').length === 0);
   await openDrawer(page);
   await page.waitForFunction(() => document.querySelectorAll('.oc-chat-sidebar .ant-conversations-item').length >= 1);

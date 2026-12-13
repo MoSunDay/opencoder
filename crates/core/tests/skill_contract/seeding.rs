@@ -16,6 +16,7 @@ fn seed_in_writes_all_packs_on_fresh_dir() {
         "review",
         "summary",
         "submit",
+        "project-create",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -34,6 +35,11 @@ fn seed_in_writes_all_packs_on_fresh_dir() {
     assert!(task_plan_subagent.join("SKILL.md").exists());
     assert!(task_plan_subagent
         .join("references/subagent-delegation-checklist.md")
+        .exists());
+    let project_create = root.path().join("project-create");
+    assert!(project_create.join("SKILL.md").exists());
+    assert!(project_create
+        .join("references/payload-templates.md")
         .exists());
 }
 

@@ -88,6 +88,21 @@ const BUILTIN_SKILLS: &[(&str, &[(&str, &str)])] = &[
             include_str!("../../assets/skills/submit/SKILL.md"),
         )],
     ),
+    (
+        "project-create",
+        &[
+            (
+                "SKILL.md",
+                include_str!("../../assets/skills/project-create/SKILL.md"),
+            ),
+            (
+                "references/payload-templates.md",
+                include_str!(
+                    "../../assets/skills/project-create/references/payload-templates.md"
+                ),
+            ),
+        ],
+    ),
 ];
 
 /// Dependency-gated skills - hidden until the user runs

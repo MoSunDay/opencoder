@@ -167,6 +167,7 @@ fn seeded_builtin_skills_carry_no_cross_skill_references() {
         "review",
         "submit",
         "summary",
+        "project-create",
         "ssh-pty",
         "chrome-headless",
     ];
@@ -216,6 +217,7 @@ fn seeded_question_tool_docs_live_only_in_the_planning_pair() {
         "review",
         "submit",
         "summary",
+        "project-create",
     ] {
         let body = std::fs::read_to_string(root.path().join(skill).join("SKILL.md")).unwrap();
         assert!(
@@ -268,4 +270,36 @@ fn seeded_submit_skill_consumes_review_logic_recap() {
         body.contains("go-live ready") && body.contains("rules/02") && body.contains("迭代回归"),
         "submit's gate-green premise must cite do-and-done verification + rules/02 iteration gate"
     );
+}
+
+#[test]
+fn seeded_project_create_skill_covers_goal_initiative_todo_hierarchy() {
+    let root = tempfile::tempdir().unwrap();
+    seed_builtin_skills_in(root.path()).expect("seed");
+    let skill_dir = root.path().join("project-create");
+    let body = std::fs::read_to_string(skill_dir.join("SKILL.md")).unwrap();
+    let templates =
+        std::fs::read_to_string(skill_dir.join("references/payload-templates.md")).unwrap();
+
+    assert!(body.contains("name: project-create"));
+    for required in [
+        "opencoder-cli",
+        "project overview",
+        "project goals create",
+        "project initiatives create",
+        "project todos create",
+        "--json @",
+        "/api/auth/status",
+    ] {
+        assert!(
+            body.contains(required),
+            "project-create SKILL.md missing `{required}`"
+        );
+    }
+    for template_key in ["goal_id", "initiative_id", "detail_md", "board_status"] {
+        assert!(
+            templates.contains(template_key),
+            "project-create payload-templates.md missing `{template_key}`"
+        );
+    }
 }

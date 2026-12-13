@@ -7,6 +7,7 @@ import { RowDragHandle, SortableRow, SortableRows } from '../sorting/rows.jsx';
 import { tableLoading, tableRows } from '../../ui/tableLoading.js';
 
 const EMPTY_FILTERS = Object.freeze({});
+const EMPTY_EXTRA_FILTERS = Object.freeze([]);
 
 export function hasFilterValue(column, value) {
   if (column?.kind === 'enum') return Array.isArray(value) && value.length > 0;
@@ -37,24 +38,33 @@ function Filter({ column, rows, value, onApply, onClear }) {
 export function matchesColumn(column, row, filter) {
   const value = column.searchValue(row);
   if (column.kind === 'enum') return !filter?.length || (Array.isArray(value) ? value : [value ?? '未关联']).some((v) => filter.includes(v));
-  if (column.kind === 'number' || column.kind === 'date') return (filter?.[0] == null || value >= filter[0]) && (filter?.[1] == null || value <= (column.kind === 'date' ? dayjs(filter[1]).endOf('day').valueOf() : filter[1]));
+  if (column.kind === 'number' || column.kind === 'date') {
+    if (!hasFilterValue(column, filter)) return true;
+    if (value == null || value === '' || !Number.isFinite(Number(value))) return false;
+    const numeric = Number(value);
+    const min = filter[0] == null ? null : (column.kind === 'date' ? dayjs(filter[0]).startOf('day').valueOf() : filter[0]);
+    const max = filter[1] == null ? null : (column.kind === 'date' ? dayjs(filter[1]).endOf('day').valueOf() : filter[1]);
+    return (min == null || numeric >= min) && (max == null || numeric <= max);
+  }
   return String(value ?? '').toLocaleLowerCase().includes(String(filter ?? '').trim().toLocaleLowerCase());
 }
 export function ProjectTable({
   columns, rows, label, onRowClick, pagination, viewKey, rowSorting,
-  loading = false, defaultFilters = EMPTY_FILTERS, renderToolbar, filteredEmptyText, locale, ...rest
+  loading = false, defaultFilters = EMPTY_FILTERS, extraFilters = EMPTY_EXTRA_FILTERS,
+  renderToolbar, renderToolbarEnd, filteredEmptyText, locale, ...rest
 }) {
   const [view, setView] = useProjectView(`table:${viewKey || label}`, { filters: defaultFilters, page: 1 });
   const { filters, page } = view;
+  const filterDefs = extraFilters.length ? [...columns, ...extraFilters] : columns;
   const setPage = (page) => setView((current) => ({ ...current, page }));
   const setFilter = (key, value) => {
-    const column = columns.find((item) => item.key === key);
+    const column = filterDefs.find((item) => item.key === key);
     if (!column) return;
     setView((current) => ({ ...current, filters: applyFilterValue(current.filters, column, value), page: 1 }));
   };
   const clearFilters = () => setView((current) => ({ ...current, filters: {}, page: 1 }));
-  const shown = rows.filter((row) => columns.every((column) => !Object.prototype.hasOwnProperty.call(filters, column.key) || matchesColumn(column, row, filters[column.key])));
-  const active = columns.some((column) => Object.prototype.hasOwnProperty.call(filters, column.key) && hasFilterValue(column, filters[column.key]));
+  const shown = rows.filter((row) => filterDefs.every((column) => !Object.prototype.hasOwnProperty.call(filters, column.key) || matchesColumn(column, row, filters[column.key])));
+  const active = filterDefs.some((column) => Object.prototype.hasOwnProperty.call(filters, column.key) && hasFilterValue(column, filters[column.key]));
   const mapped = columns.map(({ kind, searchValue, options, ...column }) => searchValue ? {
     ...column,
     filteredValue: Object.prototype.hasOwnProperty.call(filters, column.key) && hasFilterValue({ kind }, filters[column.key]) ? [filters[column.key]] : null,
@@ -71,12 +81,15 @@ export function ProjectTable({
       components={rowSorting ? { body: { row: SortableRow } } : undefined}
       pagination={pagination === false ? false : { current: page, pageSize: 20, showSizeChanger: false, onChange: setPage, hideOnSinglePage: true }}
       onRow={(row) => ({ onClick: () => onRowClick?.(row), className: onRowClick ? 'project-table-row' : '' })} />;
-  const toolbar = renderToolbar ? renderToolbar({ filters, setFilter, clearFilters, active }) : null;
+  const toolbarApi = { filters, setFilter, clearFilters, active };
+  const toolbar = renderToolbar ? renderToolbar(toolbarApi) : null;
+  const toolbarEnd = renderToolbarEnd ? renderToolbarEnd(toolbarApi) : null;
   return <div className="project-table" aria-label={label}>
-    {(toolbar || active) && (
+    {(toolbar || toolbarEnd || active) && (
       <div className="project-table-toolbar">
         {toolbar}
         {active && <Button size="small" onClick={clearFilters}>清除全部列筛选</Button>}
+        {toolbarEnd && <div className="project-table-toolbar-end">{toolbarEnd}</div>}
       </div>
     )}
     {rowSorting ? <SortableRows rows={shown} {...rowSorting}>{table}</SortableRows> : table}

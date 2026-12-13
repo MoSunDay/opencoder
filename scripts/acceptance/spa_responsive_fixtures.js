@@ -56,7 +56,7 @@ const TODO = (id, title, status, ms) => ({ id, initiative_id: ms, title, status,
   created_at: NOW, updated_at: NOW, assignee: 'agent-0', detail_error: null });
 
 const GOAL = (id, title) => ({
-  id, title, status: 'active',
+  id, title, status: 'active', created_at: Date.now(), updated_at: Date.now(),
   milestones: [
     { id: `${id}-m1`, goal_id: id, title: 'M1 冲刺', status: 'in_progress',
       todos: [TODO(`${id}-t1`, '写发布说明', 'done', `${id}-m1`), TODO(`${id}-t2`, '回归测试', 'failed', `${id}-m1`)] },

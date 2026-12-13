@@ -1,17 +1,21 @@
 import { SummaryHistory } from './summary/history.jsx';
 import { peopleColumns } from './people/fields.jsx';
 import { EditButton } from '../ui/permissions.jsx';
-import { Button, Dropdown, Modal, Segmented, Space, Tag } from 'antd';
-import { useState } from 'react';
+import { Button, DatePicker, Dropdown, Modal, Segmented, Space, Tag } from 'antd';
+import { useMemo, useState } from 'react';
 import { apiDel, apiPatch, apiPost } from '../api.js';
 import { MdEditDrawer } from './views/mdDrawer.jsx';
 import { ProjectTable, TableText, dateColumn } from './views/projectTable.jsx';
 import { TodoProgress } from './views/progress.jsx';
 import {
-  DEFAULT_PROJECT_FILTERS,
+  PROJECT_CREATED_RANGE_PRESETS,
+  PROJECT_EXTRA_FILTERS,
   PROJECT_STATUS_FILTER_OPTIONS,
   PROJECT_STATUS_OPTIONS,
   compareProjectsByUpdatedAsc,
+  defaultProjectFilters,
+  projectCreatedRangePickerValue,
+  projectCreatedRangeSelection,
   projectRows,
   projectStatusFilterSelection,
   projectStatusFilterValue,
@@ -23,6 +27,7 @@ export function ProjectsTab({ overview, loading, refresh, onNotice, openProject 
   const [modal, contextHolder] = Modal.useModal();
   const [editing, setEditing] = useState(null);
   const [open, setOpen] = useState(false);
+  const defaultFilters = useMemo(() => defaultProjectFilters(), []);
   const rows = projectRows(overview);
   const save = async (body) => {
     try {
@@ -69,7 +74,8 @@ export function ProjectsTab({ overview, loading, refresh, onNotice, openProject 
       label="项目表格"
       rows={rows}
       columns={columns}
-      defaultFilters={DEFAULT_PROJECT_FILTERS}
+      extraFilters={PROJECT_EXTRA_FILTERS}
+      defaultFilters={defaultFilters}
       renderToolbar={({ filters, setFilter }) => (
         <Space wrap size={8}>
           <EditButton type="primary" onClick={() => { setEditing(null); setOpen(true); }}>新建项目</EditButton>
@@ -80,6 +86,19 @@ export function ProjectsTab({ overview, loading, refresh, onNotice, openProject 
             options={PROJECT_STATUS_FILTER_OPTIONS}
           />
         </Space>
+      )}
+      renderToolbarEnd={({ filters, setFilter }) => (
+        <div className="project-created-filter" role="group" aria-label="项目创建时间筛选">
+          <span className="project-toolbar-label">创建时间</span>
+          <DatePicker.RangePicker
+            className="project-created-range"
+            allowClear
+            presets={PROJECT_CREATED_RANGE_PRESETS}
+            placeholder={['创建开始日期', '创建结束日期']}
+            value={projectCreatedRangePickerValue(filters.created)}
+            onChange={(dates) => setFilter('created', projectCreatedRangeSelection(dates))}
+          />
+        </div>
       )}
       onRowClick={(row) => openProject(row.id)}
       loading={loading}

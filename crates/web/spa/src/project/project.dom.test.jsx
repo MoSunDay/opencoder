@@ -8,7 +8,7 @@ vi.mock('../fleet/detail.jsx', () => ({ ExecutionView: () => null }));
 import { ProjectPanel } from './project.jsx';
 const snapshot = {
   tags: [{ id: 'tag1', scope_type: 'project', scope_id: 'p1', name: '前端' }],
-  goals: [{ id: 'p1', title: '项目甲', status: 'active', updated_at: 1000, initiatives: [{ id: 's1', title: '子项甲', goal_id: 'p1', todos: [
+  goals: [{ id: 'p1', title: '项目甲', status: 'active', created_at: Date.now(), updated_at: Date.now(), initiatives: [{ id: 's1', title: '子项甲', goal_id: 'p1', todos: [
     { id: 't1', title: '子项任务', draft: '说明', board_status: 'todo', initiative_id: 's1', tag_ids: ['tag1'] },
     { id: 't2', title: '完成任务', board_status: 'done', initiative_id: 's1', tag_ids: [] },
   ] }] }], standalone_initiatives: [{ id: 's2', title: '独立子项', todos: [] }],

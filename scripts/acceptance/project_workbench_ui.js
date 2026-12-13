@@ -8,11 +8,14 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const spa = path.resolve(__dirname, '../../crates/web/spa/dist');
 const out = process.env.PROJECT_UI_ARTIFACTS || '/tmp/opencoder-project-ui';
-const todo = (id, title, status, position, tags = []) => ({ id, title, draft: `${title}说明`, board_status: status, position, initiative_id: 'i', tag_ids: tags, created_at: 1000, updated_at: 2000 });
+const DAY_MS = 24 * 60 * 60 * 1000;
+const NOW = Date.now();
+const todo = (id, title, status, position, tags = []) => ({ id, title, draft: `${title}说明`, board_status: status, position, initiative_id: 'i', tag_ids: tags, created_at: NOW - 2 * DAY_MS, updated_at: NOW - DAY_MS });
 const overview = { goals: [
-  { id: 'p', title: '项目浏览器验收', status: 'active', created_at: 1000, updated_at: 2000, initiatives: [{ id: 'i', title: '子项浏览器验收', goal_id: 'p', todos: [todo('a', '可拖动任务', 'todo', 1000, ['local', 'focus']), todo('hidden', '隐藏任务', 'done', 1000), todo('b', '目标任务', 'done', 2000, ['local'])] }] },
-  { id: 'p-newer', title: '近期更新验收项目', status: 'active', created_at: 1200, updated_at: 2500, initiatives: [] },
-  { id: 'p-archived', title: '已归档验收项目', status: 'archived', created_at: 1500, updated_at: 3000, initiatives: [] },
+  { id: 'p', title: '项目浏览器验收', status: 'active', created_at: NOW - 3 * DAY_MS, updated_at: NOW - 2 * DAY_MS, initiatives: [{ id: 'i', title: '子项浏览器验收', goal_id: 'p', todos: [todo('a', '可拖动任务', 'todo', 1000, ['local', 'focus']), todo('hidden', '隐藏任务', 'done', 1000), todo('b', '目标任务', 'done', 2000, ['local'])] }] },
+  { id: 'p-newer', title: '近期更新验收项目', status: 'active', created_at: NOW - DAY_MS, updated_at: NOW - DAY_MS, initiatives: [] },
+  { id: 'p-archived', title: '已归档验收项目', status: 'archived', created_at: NOW - 2 * DAY_MS, updated_at: NOW - 1000, initiatives: [] },
+  { id: 'p-expired', title: '超七天历史项目', status: 'active', created_at: NOW - 10 * DAY_MS, updated_at: NOW - 10000, initiatives: [] },
 ], standalone_initiatives: [{ id: 'solo', title: '独立子项验收', todos: [] }], backlog: [todo('free', '未归属任务', 'backlog', 1000)], tags: [
   { id: 'parent', scope_type: 'project', scope_id: 'p', name: '模块' }, { id: 'local', scope_type: 'initiative', scope_id: 'i', name: '模块' }, { id: 'focus', scope_type: 'project', scope_id: 'p', name: '重点' },
 ] };
@@ -70,7 +73,7 @@ async function main() {
             if (req.method === 'PATCH') Object.assign(overview.tags.find((tag) => tag.id === id), body);
             if (req.method === 'DELETE') overview.tags = overview.tags.filter((tag) => tag.id !== id);
           }
-          if (url.pathname === '/api/project/goals') overview.goals.push({ ...body, id: 'new-project', status: 'active', initiatives: [], updated_at: 2000 });
+          if (url.pathname === '/api/project/goals') { const ts = Date.now(); overview.goals.push({ ...body, id: 'new-project', status: 'active', initiatives: [], created_at: ts, updated_at: ts }); }
           if (id && url.pathname.startsWith('/api/project/goals/')) {
             if (req.method === 'PATCH') Object.assign(overview.goals.find((goal) => goal.id === id), body);
             if (req.method === 'DELETE') overview.goals = overview.goals.filter((goal) => goal.id !== id);
@@ -82,7 +85,7 @@ async function main() {
         if (url.pathname.endsWith('/executions')) return send(200, { assignments: [] });
         return send(200, FIXTURES[url.pathname] || {});
       }
-      const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+      const file = url.pathname.startsWith('/static/') ? url.pathname.slice(1) : 'index.html';
       const bytes = await readFile(path.join(spa, file));
       res.writeHead(200, { 'content-type': file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html' }); res.end(bytes);
     } catch (error) { send(500, { error: error.message }); }
@@ -118,12 +121,27 @@ async function main() {
     assert.deepEqual(await page.locator('.fleet-content .ant-tabs').getByRole('tab').allTextContents(), ['项目', '子项', 'TODO']);
     const projectsTable = page.getByLabel('项目表格', { exact: true });
     const projectRowKeys = () => projectsTable.locator('tbody tr[data-row-key]').evaluateAll((rows) => rows.map((tr) => tr.dataset.rowKey));
-    assert.deepEqual(await projectRowKeys(), ['p-newer', 'p'], 'projects table must default to active rows sorted by updated_at desc');
+    assert.deepEqual(await projectRowKeys(), ['p-newer', 'p'], 'projects table must default to active rows created in last 7 days sorted by updated_at desc');
     const statusFilter = projectsTable.getByLabel('项目状态筛选', { exact: true });
+    const createdFilter = projectsTable.getByRole('group', { name: '项目创建时间筛选', exact: true });
+    const toolbarAlignment = await projectsTable.locator('.project-table-toolbar').evaluate((bar) => {
+      const barRect = bar.getBoundingClientRect();
+      const statusRect = bar.querySelector('[aria-label="项目状态筛选"]').getBoundingClientRect();
+      const createdRect = bar.querySelector('[aria-label="项目创建时间筛选"]').getBoundingClientRect();
+      return { barRight: barRect.right, statusRight: statusRect.right, createdLeft: createdRect.left, createdRight: createdRect.right };
+    });
+    assert(toolbarAlignment.createdLeft > toolbarAlignment.statusRight, `created filter must sit to the right of status toggle: ${JSON.stringify(toolbarAlignment)}`);
+    assert(Math.abs(toolbarAlignment.barRight - toolbarAlignment.createdRight) <= 2, `created filter must align to the right edge of toolbar: ${JSON.stringify(toolbarAlignment)}`);
     await statusFilter.getByText('已归档', { exact: true }).click();
-    assert.deepEqual(await projectRowKeys(), ['p-archived'], 'archived status filter must show archived projects only');
+    assert.deepEqual(await projectRowKeys(), ['p-archived'], 'archived status filter must keep 7-day created range');
     await statusFilter.getByText('全部', { exact: true }).click();
-    assert.deepEqual(await projectRowKeys(), ['p-archived', 'p-newer', 'p'], 'all status filter must keep updated_at desc order');
+    assert.deepEqual(await projectRowKeys(), ['p-archived', 'p-newer', 'p'], 'all status filter must keep 7-day created range and updated_at desc order');
+    await createdFilter.getByPlaceholder('创建开始日期').click();
+    await page.locator('.ant-picker-dropdown:visible .ant-picker-presets').getByText('近 30 天', { exact: true }).click();
+    assert.deepEqual(await projectRowKeys(), ['p-archived', 'p-expired', 'p-newer', 'p'], '30-day preset must reveal projects older than 7 days');
+    await statusFilter.getByText('进行中', { exact: true }).click();
+    assert.deepEqual(await projectRowKeys(), ['p-expired', 'p-newer', 'p'], 'status + created range must compose together');
+    await statusFilter.getByText('全部', { exact: true }).click();
     await projectsTable.getByRole('img', { name: '筛选状态', exact: true }).click();
     const statusDropdown = page.locator('.project-column-filter:visible');
     await statusDropdown.locator('.ant-select').click();
@@ -134,8 +152,10 @@ async function main() {
     assert.deepEqual(await projectRowKeys(), ['p-archived'], 'status column search must filter rows and sync toolbar');
     assert.equal(await statusFilter.getByRole('radio', { name: '已归档', exact: true }).isChecked(), true);
     await projectsTable.getByRole('button', { name: '清除全部列筛选', exact: true }).click();
-    assert.deepEqual(await projectRowKeys(), ['p-archived', 'p-newer', 'p']);
+    assert.deepEqual(await projectRowKeys(), ['p-archived', 'p-expired', 'p-newer', 'p'], 'clearing all filters must clear both status and created time range');
     await statusFilter.getByText('进行中', { exact: true }).click();
+    await createdFilter.getByPlaceholder('创建开始日期').click();
+    await page.locator('.ant-picker-dropdown:visible .ant-picker-presets').getByText('近 7 天', { exact: true }).click();
     assert.deepEqual(await projectRowKeys(), ['p-newer', 'p']);
     let board, project;
     if (dragOnly) {

@@ -12,16 +12,23 @@ it('filters text, multiple tags, inclusive numeric ranges and complete date days
   const number = { kind: 'number', searchValue: (r) => r.progress };
   expect(matchesColumn(number, { progress: 50 }, [50, 100])).toBe(true);
   expect(matchesColumn(number, { progress: 49 }, [50, null])).toBe(false);
+  expect(matchesColumn(number, { progress: null }, [null, 100])).toBe(false);
   const date = { kind: 'date', searchValue: (r) => r.updated };
-  const day = dayjs('2026-09-30').valueOf();
-  expect(matchesColumn(date, { updated: dayjs('2026-09-30T23:59:59').valueOf() }, [day, day])).toBe(true);
-  expect(matchesColumn(date, { updated: dayjs('2026-10-01').valueOf() }, [day, day])).toBe(false);
+  const dayStart = dayjs('2026-09-30T14:30:00').valueOf();
+  const dayEnd = dayjs('2026-09-30T09:15:00').valueOf();
+  expect(matchesColumn(date, { updated: dayjs('2026-09-30T00:00:00').valueOf() }, [dayStart, dayEnd])).toBe(true);
+  expect(matchesColumn(date, { updated: dayjs('2026-09-30T23:59:59').valueOf() }, [dayStart, dayEnd])).toBe(true);
+  expect(matchesColumn(date, { updated: dayjs('2026-09-29T23:59:59').valueOf() }, [dayStart, dayEnd])).toBe(false);
+  expect(matchesColumn(date, { updated: dayjs('2026-10-01T00:00:00').valueOf() }, [dayStart, dayEnd])).toBe(false);
+  expect(matchesColumn(date, { updated: null }, [dayStart, dayEnd])).toBe(false);
+  expect(matchesColumn(date, { updated: null }, [null, null])).toBe(true);
 });
 
 it('detects empty filter values and removes cleared keys immutably', () => {
   const status = { key: 'status', kind: 'enum' };
   const title = { key: 'title' };
   const count = { key: 'count', kind: 'number' };
+  const created = { key: 'created', kind: 'date' };
 
   expect(hasFilterValue(status, ['进行中'])).toBe(true);
   expect(hasFilterValue(status, [])).toBe(false);
@@ -29,10 +36,13 @@ it('detects empty filter values and removes cleared keys immutably', () => {
   expect(hasFilterValue(title, 'abc')).toBe(true);
   expect(hasFilterValue(count, [null, null])).toBe(false);
   expect(hasFilterValue(count, [1, null])).toBe(true);
+  expect(hasFilterValue(created, [null, null])).toBe(false);
+  expect(hasFilterValue(created, [1000, 2000])).toBe(true);
 
-  const initial = { status: ['进行中'], title: '甲' };
+  const initial = { status: ['进行中'], title: '甲', created: [1000, 2000] };
   const clearedStatus = applyFilterValue(initial, status, []);
-  expect(clearedStatus).toEqual({ title: '甲' });
-  expect(initial).toEqual({ status: ['进行中'], title: '甲' });
-  expect(applyFilterValue(clearedStatus, status, ['已归档'])).toEqual({ title: '甲', status: ['已归档'] });
+  expect(clearedStatus).toEqual({ title: '甲', created: [1000, 2000] });
+  expect(initial).toEqual({ status: ['进行中'], title: '甲', created: [1000, 2000] });
+  expect(applyFilterValue(clearedStatus, created, [null, null])).toEqual({ title: '甲' });
+  expect(applyFilterValue(clearedStatus, status, ['已归档'])).toEqual({ title: '甲', created: [1000, 2000], status: ['已归档'] });
 });

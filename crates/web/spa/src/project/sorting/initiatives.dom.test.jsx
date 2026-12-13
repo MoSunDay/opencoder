@@ -59,7 +59,7 @@ it('restores the original order after failure and ignores cancelled or read-only
 it.each(['projects', 'initiatives', 'project-initiatives'])('opens history from %s without opening the row detail, including for viewers', async (kind) => {
   setIdentity({ name: 'viewer', role: 'viewer' });
   const p = props(); const open = vi.fn();
-  const overview = { goals: [{ id: 'p', title: '项目', status: 'active', initiatives: [rows[0]] }], standalone_initiatives: [] };
+  const overview = { goals: [{ id: 'p', title: '项目', status: 'active', created_at: Date.now(), updated_at: Date.now(), initiatives: [rows[0]] }], standalone_initiatives: [] };
   render(kind === 'projects' ? <ProjectsTab overview={overview} refresh={p.refresh} onNotice={p.onNotice} openProject={open} />
     : kind === 'initiatives' ? <InitiativesTab overview={overview} refresh={p.refresh} onNotice={p.onNotice} openInitiative={open} />
       : <ProjectInitiatives {...p} rows={[rows[0]]} openInitiative={open} />);

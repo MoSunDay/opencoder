@@ -9,7 +9,7 @@ const { FIXTURES } = require('../spa_responsive_fixtures');
 const spa = path.resolve(__dirname, '../../../crates/web/spa/dist');
 const task = { id: 'todo-link', title: '链接验收任务', draft: '# 任务要求\n\n正文预览', board_status: 'todo', tag_ids: [] };
 const initiative = { id: 'initiative-link', title: '链接验收子项', todos: [task] };
-const project = { id: 'project-link', title: '链接验收项目', status: 'active', initiatives: [initiative] };
+const project = { id: 'project-link', title: '链接验收项目', status: 'active', created_at: Date.now(), updated_at: Date.now(), initiatives: [initiative] };
 const overview = { goals: [project], standalone_initiatives: [{ id: 'solo-link', title: '独立子项', todos: [{ ...task, id: 'solo-task', title: '独立子项任务' }] }],
   backlog: [{ ...task, id: 'free-link', title: '未归属任务' }], tags: [] };
 
@@ -32,7 +32,7 @@ async function main() {
         if (url.pathname.endsWith('/executions')) return send(200, { assignments: [] });
         return send(200, FIXTURES[url.pathname] || {});
       }
-      const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+      const file = url.pathname.startsWith('/static/') ? url.pathname.slice(1) : 'index.html';
       const bytes = await readFile(path.join(spa, file));
       res.writeHead(200, { 'content-type': file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html' }); res.end(bytes);
     } catch (error) { send(500, { error: error.message }); }

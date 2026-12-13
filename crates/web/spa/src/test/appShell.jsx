@@ -78,7 +78,7 @@ const installFetchRouter = ({ rejectToken, failNodes, withGoal, authEnabled = tr
       // Seed one active goal: GoalsTab's EMPTY branch carries no MdEditModal,
       // so the create-goal modal only exists once a goal is in the list.
       return jsonResponse({
-        goals: [{ id: 'g-seed', title: '既有目标', status: 'active', sort: 0, milestones: [] }],
+        goals: [{ id: 'g-seed', title: '既有目标', status: 'active', sort: 0, created_at: Date.now(), updated_at: Date.now(), milestones: [] }],
         backlog: [],
       });
     }

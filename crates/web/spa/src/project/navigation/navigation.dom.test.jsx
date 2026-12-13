@@ -10,7 +10,7 @@ const api = vi.hoisted(() => ({ apiGet: vi.fn(), apiPatch: vi.fn(), apiPost: vi.
 vi.mock('../../api.js', () => api);
 const todo = { id: 't1', title: '分享任务', draft: '# 任务内容', board_status: 'todo', tag_ids: [] };
 const initiative = { id: 'i1', title: '分享子项', todos: [todo] };
-const overview = { goals: [{ id: 'p1', title: '分享项目', initiatives: [initiative] }], standalone_initiatives: [], backlog: [], tags: [] };
+const overview = { goals: [{ id: 'p1', title: '分享项目', created_at: Date.now(), updated_at: Date.now(), initiatives: [initiative] }], standalone_initiatives: [], backlog: [], tags: [] };
 const mount = () => render(<ConfigProvider theme={{ token: { motion: false } }}><App><DraftGuardProvider><ProjectPanel onNotice={vi.fn()} /></DraftGuardProvider></App></ConfigProvider>);
 // Antd's test build reuses "test-id" across labels. Resolve the actual drawer
 // heading here; real accessible names are checked by the browser acceptance.

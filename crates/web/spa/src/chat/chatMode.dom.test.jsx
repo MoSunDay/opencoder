@@ -79,28 +79,39 @@ describe('Operator-only chat header & fullscreen focus contract', () => {
     }));
   });
 
-  it('toggles fullscreen focus mode via button and syncs fullscreen=1 in the URL while hiding the left sidebar', async () => {
+  it('keeps the task sidebar in fullscreen mode and supports collapsing/expanding it cleanly', async () => {
     const { container } = render(<ChatPanel />);
     await waitFor(() => expect(container.querySelector('.oc-chat-sidebar')).toBeTruthy());
 
+    // Enter fullscreen: task sidebar stays visible, URL syncs fullscreen=1.
     fireEvent.click(screen.getByRole('button', { name: '全屏显示' }));
-    await waitFor(() => expect(container.querySelector('.oc-chat-sidebar')).toBeNull());
-    expect(container.querySelector('.oc-chat-layout--fullscreen')).toBeTruthy();
+    await waitFor(() => expect(container.querySelector('.oc-chat-layout--fullscreen')).toBeTruthy());
+    expect(container.querySelector('.oc-chat-sidebar')).toBeTruthy();
     expect(window.location.hash).toContain('fullscreen=1');
 
-    // Node selector remains accessible in top-left header even in fullscreen focus mode.
+    // Collapse task sidebar via header button -> hidden, expand button appears in toolbar.
+    fireEvent.click(screen.getByRole('button', { name: '收起任务栏' }));
+    await waitFor(() => expect(container.querySelector('.oc-chat-sidebar')).toBeNull());
+    expect(container.querySelector('.oc-chat-layout--sidebar-collapsed')).toBeTruthy();
     expect(container.querySelector('.oc-chat-toolbar-primary [aria-label="执行节点"]')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: '退出全屏' }));
+    // Expand task sidebar back open.
+    fireEvent.click(screen.getByRole('button', { name: '展开任务栏' }));
     await waitFor(() => expect(container.querySelector('.oc-chat-sidebar')).toBeTruthy());
+    expect(container.querySelector('.oc-chat-layout--sidebar-collapsed')).toBeNull();
+
+    // Exit fullscreen removes fullscreen=1 from URL.
+    fireEvent.click(screen.getByRole('button', { name: '退出全屏' }));
+    await waitFor(() => expect(container.querySelector('.oc-chat-layout--fullscreen')).toBeNull());
     expect(window.location.hash).not.toContain('fullscreen=1');
   });
 
-  it('starts in fullscreen focus mode when opened with /agent#chat?fullscreen=1', async () => {
+  it('starts in fullscreen focus mode with task sidebar kept when opened with /agent#chat?fullscreen=1', async () => {
     window.history.replaceState(null, '', '/agent#chat?node=op-node&fullscreen=1');
     const { container } = render(<ChatPanel />);
     await waitFor(() => expect(container.querySelector('.oc-chat-layout--fullscreen')).toBeTruthy());
-    expect(container.querySelector('.oc-chat-sidebar')).toBeNull();
+    expect(container.querySelector('.oc-chat-sidebar')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '收起任务栏' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '退出全屏' })).toBeTruthy();
   });
 });

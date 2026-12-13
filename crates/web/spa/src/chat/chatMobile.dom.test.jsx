@@ -190,18 +190,18 @@ describe('narrow-screen chat toolbar & fullscreen focus', () => {
     await waitFor(() => expect(container.querySelector('.oc-chat-toolbar')).toBeTruthy());
   });
 
-  it('mobile: fullscreen focus hides the left 会话 drawer trigger while keeping node pill and exit button', async () => {
+  it('mobile: fullscreen focus keeps the 会话 task drawer trigger while syncing fullscreen=1 in URL', async () => {
     const { container } = render(<ChatPanel />);
     await waitFor(() => expect(trigger().textContent).toBe('会话 1'));
 
     fireEvent.click(screen.getByRole('button', { name: '全屏显示' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: /^会话 d+$/ })).toBeNull());
-    expect(container.querySelector('.oc-chat-mobile-topbar--fullscreen')).toBeTruthy();
+    await waitFor(() => expect(container.querySelector('.oc-chat-mobile-topbar--fullscreen')).toBeTruthy());
+    expect(trigger().textContent).toBe('会话 1');
     expect(screen.getByRole('button', { name: '会话快捷设置' })).toBeTruthy();
     expect(window.location.hash).toContain('fullscreen=1');
 
     fireEvent.click(screen.getByRole('button', { name: '退出全屏' }));
-    await waitFor(() => expect(trigger().textContent).toBe('会话 1'));
+    await waitFor(() => expect(container.querySelector('.oc-chat-mobile-topbar--fullscreen')).toBeNull());
     expect(window.location.hash).not.toContain('fullscreen=1');
   });
 

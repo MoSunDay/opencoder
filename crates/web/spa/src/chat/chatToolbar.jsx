@@ -1,11 +1,10 @@
 // chat/chatToolbar.jsx — 会话页极简 TUI 顶栏（纯展示组件，无 class）。
 //
 // 仅保留 Operator 链路必需控制：
-//   左：执行节点选择（替代原模式切换位置）+ act / plan 切换；
-//   右：全屏聚焦按钮（桌面端关闭全部左侧栏与平台顶栏，专注 Agent Chat）。
-// 移除模型/子任务/审阅/转 TODO/启动配置等右侧配置按钮，统一通过 TUI / 命令与底部状态栏操作。
+//   左：任务栏展开按钮（任务栏收起时显示）+ 执行节点选择 + act / plan 切换；
+//   右：全屏聚焦按钮（关闭外层平台顶栏与平台导航栏，保留会话任务栏并支持收起）。
 import { Button, Segmented, Select, Tooltip } from 'antd';
-import { FullscreenExitOutlined, FullscreenOutlined } from '@ant-design/icons';
+import { FullscreenExitOutlined, FullscreenOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
 import { explicitNodeOptions } from '../fleet/model.js';
 
 export function ChatToolbar({
@@ -18,6 +17,10 @@ export function ChatToolbar({
   canEdit,
   onAgentChange,
   hasNode,
+  sidebarCollapsed = false,
+  onToggleSidebar,
+  dialogCount = 0,
+  hasRunningDialogs = false,
   fullscreen = false,
   onToggleFullscreen,
   showFullscreenButton = true,
@@ -27,6 +30,20 @@ export function ChatToolbar({
   return (
     <div className="oc-chat-toolbar">
       <div className="oc-chat-toolbar-primary">
+        {sidebarCollapsed && onToggleSidebar && showFullscreenButton ? (
+          <Tooltip title="展开任务栏">
+            <Button
+              size="small"
+              className="oc-chat-tool-btn oc-chat-sidebar-expand-btn"
+              aria-label="展开任务栏"
+              icon={<MenuUnfoldOutlined aria-hidden="true" />}
+              onClick={onToggleSidebar}
+            >
+              {dialogCount > 0 ? `会话 ${dialogCount}` : null}
+              {hasRunningDialogs ? <span className="oc-dialog-running-dot" aria-hidden="true" /> : null}
+            </Button>
+          </Tooltip>
+        ) : null}
         <Select
           ref={nodeSelectRef}
           aria-label="执行节点"
@@ -56,7 +73,7 @@ export function ChatToolbar({
 
       {showFullscreenButton && onToggleFullscreen ? (
         <div className="oc-chat-toolbar-actions">
-          <Tooltip title={fullscreen ? '退出全屏聚焦' : '全屏聚焦 Agent Chat（隐藏左侧边栏）'}>
+          <Tooltip title={fullscreen ? '退出全屏聚焦' : '全屏聚焦（隐藏平台导航，保留任务栏）'}>
             <Button
               size="small"
               className={`oc-chat-tool-btn oc-chat-fullscreen-btn${fullscreen ? ' oc-chat-tool-btn--active' : ''}`}

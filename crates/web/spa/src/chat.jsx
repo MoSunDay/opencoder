@@ -93,6 +93,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const [annoText, setAnnoText] = useState('');
   const [drawerOpenSignal, setDrawerOpenSignal] = useState(0);
   const [quickSettingsSignal, setQuickSettingsSignal] = useState(0);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [questionRefreshSignal, setQuestionRefreshSignal] = useState(0);
   const [hasPendingQuestion, setHasPendingQuestion] = useState(false);
   useRunAttention({ busy, hasPendingQuestion });
@@ -546,8 +547,10 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     if (narrow) setQuickSettingsSignal((v) => v + 1);
     nodeSelectRef.current?.focus?.();
   };
+  const toggleSidebar = () => setSidebarCollapsed((v) => !v);
   const openTaskList = () => {
-    if (narrow && !fullscreen) setDrawerOpenSignal((v) => v + 1);
+    if (narrow) setDrawerOpenSignal((v) => v + 1);
+    else setSidebarCollapsed(false);
   };
 
   const appendDraft = (text) => {
@@ -604,7 +607,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
 
   const topControlProps = {
     nodes, nodeSel, onNodeChange: handleNodeChange, nodeSelectRef, nodeDisabled: busy,
-    sessionAgent, canEdit, onAgentChange: switchAgent, hasNode, fullscreen, onToggleFullscreen: toggleFullscreen,
+    sessionAgent, canEdit, onAgentChange: switchAgent, hasNode, sidebarCollapsed, onToggleSidebar: toggleSidebar, dialogCount: dialogs.length, hasRunningDialogs: runningDialogIds.size > 0, fullscreen, onToggleFullscreen: toggleFullscreen,
     activeModel, usage: stream.usage, busy, connecting, elapsedMs, pendingModelPicks, sessionId: dialogSel,
     onOpenModel: () => setModelOpen(true),
     onSuggestCompact: () => execCommand({ kind: 'compact', cmd: '/compact' }),
@@ -614,7 +617,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const renderTopControls = (closeSheet) => <ChatTopControls {...topControlProps} closeSheet={closeSheet} />;
 
   return (
-    <div className={fullscreen ? 'oc-chat-layout oc-chat-layout--fullscreen' : 'oc-chat-layout'}>
+    <div className={['oc-chat-layout', fullscreen ? 'oc-chat-layout--fullscreen' : '', sidebarCollapsed ? 'oc-chat-layout--sidebar-collapsed' : ''].filter(Boolean).join(' ')}>
       <ChatSidebar
         nodeSel={nodeSel}
         onNewDialog={startNewDialog}
@@ -632,6 +635,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         mobileBusy={busy || connecting}
         mobileCtxWarn={isMobileContextCritical(stream.usage)}
         fullscreen={fullscreen}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={toggleSidebar}
         onToggleFullscreen={toggleFullscreen}
         renderQuickSettings={renderTopControls}
       />

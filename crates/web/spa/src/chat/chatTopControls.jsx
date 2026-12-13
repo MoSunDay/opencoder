@@ -28,6 +28,10 @@ export function ChatTopControls({
   canEdit,
   onAgentChange,
   hasNode,
+  sidebarCollapsed = false,
+  onToggleSidebar,
+  dialogCount = 0,
+  hasRunningDialogs = false,
   fullscreen,
   onToggleFullscreen,
   onOpenModel,
@@ -60,6 +64,10 @@ export function ChatTopControls({
         canEdit={canEdit}
         onAgentChange={onAgentChange}
         hasNode={hasNode}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={onToggleSidebar}
+        dialogCount={dialogCount}
+        hasRunningDialogs={hasRunningDialogs}
         fullscreen={fullscreen}
         onToggleFullscreen={wrap(onToggleFullscreen)}
         showFullscreenButton={!closeSheet}

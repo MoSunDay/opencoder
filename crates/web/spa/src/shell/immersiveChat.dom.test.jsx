@@ -139,7 +139,7 @@ describe('immersive mobile chat shell', () => {
     expect(container.querySelector('.oc-chat-toolbar')).toBeTruthy();
   });
 
-  it('desktop fullscreen focus mode (?fullscreen=1 or button) hides header, left nav, and chat session sidebar', async () => {
+  it('desktop fullscreen focus mode (?fullscreen=1) hides platform header & left nav while keeping collapsible task sidebar', async () => {
     installMatchMedia(false);
     window.history.replaceState(null, '', '/agent#chat?fullscreen=1');
     const { container } = renderShell();
@@ -147,8 +147,14 @@ describe('immersive mobile chat shell', () => {
     await waitFor(() => expect(container.querySelector('.fleet-root--chat-fullscreen')).toBeTruthy());
     expect(container.querySelector('.fleet-header')).toBeNull();
     expect(container.querySelector('.fleet-sidebar')).toBeNull();
-    expect(container.querySelector('.oc-chat-sidebar')).toBeNull();
+    expect(container.querySelector('.oc-chat-sidebar')).toBeTruthy();
     expect(container.querySelector('.oc-chat-toolbar-primary [aria-label="执行节点"]')).toBeTruthy();
+
+    // Task sidebar can be collapsed and expanded cleanly inside fullscreen mode.
+    fireEvent.click(screen.getByRole('button', { name: '收起任务栏' }));
+    await waitFor(() => expect(container.querySelector('.oc-chat-sidebar')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '展开任务栏' }));
+    await waitFor(() => expect(container.querySelector('.oc-chat-sidebar')).toBeTruthy());
 
     fireEvent.click(screen.getByRole('button', { name: '退出全屏' }));
     await waitFor(() => expect(container.querySelector('.fleet-root--chat-fullscreen')).toBeNull());

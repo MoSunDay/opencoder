@@ -1,9 +1,7 @@
-// chat/chatMobileNav.jsx — 会话页侧栏与移动端沉浸式单行顶栏外壳（纯函数组件，无 class）。
+// chat/chatMobileNav.jsx — 会话任务侧栏与移动端沉浸式单行顶栏外壳（纯函数组件，无 class）。
 //
-// ≥768px：非全屏时输出内联侧栏 DialogSidebar；全屏聚焦模式下完全隐藏左侧栏。
-// ≤767px：
-//   - 常规态：[☰ 会话 N] + [节点 · 模式 · 模型 ▾] 快捷胶囊 + [⤢] 全屏聚焦按钮；
-//   - 全屏聚焦态（fullscreen=1）：隐藏左侧抽屉按钮，仅保留 [节点 · 模式 · 模型 ▾] + [⤡] 退出全屏。
+// ≥768px：常规态与全屏态均保留任务侧栏 DialogSidebar，支持点击顶部按钮随时收起/展开。
+// ≤767px：常规态与全屏态均保留左侧「☰ 会话 N」抽屉入口；全屏态下抽屉内隐藏外层平台页面切换，聚焦任务列表。
 import { useEffect, useState } from 'react';
 import { Button, Drawer } from 'antd';
 import { DownOutlined, FullscreenExitOutlined, FullscreenOutlined, MenuOutlined } from '@ant-design/icons';
@@ -23,6 +21,8 @@ export function ChatSidebar({
   mobileBusy = false,
   mobileCtxWarn = false,
   fullscreen = false,
+  sidebarCollapsed = false,
+  onToggleSidebar,
   onToggleFullscreen,
   renderQuickSettings,
   ...rest
@@ -39,11 +39,11 @@ export function ChatSidebar({
   }, [narrow]);
 
   useEffect(() => {
-    if (narrow && openDrawerSignal > 0 && !fullscreen) {
+    if (narrow && openDrawerSignal > 0) {
       setQuickOpen(false);
       setOpen(true);
     }
-  }, [narrow, openDrawerSignal, fullscreen]);
+  }, [narrow, openDrawerSignal]);
 
   useEffect(() => {
     if (narrow && openQuickSettingsSignal > 0) {
@@ -53,13 +53,14 @@ export function ChatSidebar({
   }, [narrow, openQuickSettingsSignal]);
 
   if (!narrow) {
-    if (fullscreen) return null;
+    if (sidebarCollapsed) return null;
     return (
       <DialogSidebar
         dialogs={dialogs}
         runningIds={runningIds}
         onActiveChange={onActiveChange}
         onNewDialog={onNewDialog}
+        onCollapse={onToggleSidebar}
         {...rest}
       />
     );
@@ -79,16 +80,14 @@ export function ChatSidebar({
 
   return (
     <div className={`oc-chat-sidebar-mobile oc-chat-mobile-topbar${fullscreen ? ' oc-chat-mobile-topbar--fullscreen' : ''}`}>
-      {!fullscreen ? (
-        <Button
-          className={`oc-chat-sidebar-trigger${runningIds && runningIds.size > 0 ? ' oc-chat-sidebar-trigger--running' : ''}`}
-          icon={<MenuOutlined aria-hidden="true" />}
-          onClick={() => setOpen(true)}
-        >
-          会话 {count}
-          {runningIds && runningIds.size > 0 ? <span className="oc-dialog-running-dot" aria-hidden="true" /> : null}
-        </Button>
-      ) : null}
+      <Button
+        className={`oc-chat-sidebar-trigger${runningIds && runningIds.size > 0 ? ' oc-chat-sidebar-trigger--running' : ''}`}
+        icon={<MenuOutlined aria-hidden="true" />}
+        onClick={() => setOpen(true)}
+      >
+        会话 {count}
+        {runningIds && runningIds.size > 0 ? <span className="oc-dialog-running-dot" aria-hidden="true" /> : null}
+      </Button>
 
       <button
         type="button"
@@ -122,7 +121,7 @@ export function ChatSidebar({
         destroyOnHidden
       >
         <div className="oc-chat-drawer-body">
-          <MobileDrawerPlatformNav onClose={() => setOpen(false)} />
+          {!fullscreen ? <MobileDrawerPlatformNav onClose={() => setOpen(false)} /> : null}
           <DialogSidebar
             embedded
             dialogs={dialogs}

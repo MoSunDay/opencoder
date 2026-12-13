@@ -1,15 +1,15 @@
 import { EditButton } from './ui/permissions.jsx';
-import { ClearOutlined, DeleteOutlined, FormOutlined } from '@ant-design/icons';
+import { ClearOutlined, DeleteOutlined, FormOutlined, MenuFoldOutlined } from '@ant-design/icons';
 import { Conversations } from '@ant-design/x';
-import { Spin, Tag, Tooltip } from 'antd';
+import { Button, Spin, Tag, Tooltip } from 'antd';
 import { dialogsToItems } from './conversationItems.js';
 
-// Pure session-history sidebar (desktop inline column or mobile left Drawer).
-// Execution-node selection lives in the chat header (chatToolbar.jsx) so it stays
-// reachable even when fullscreen focus mode hides the sidebar completely.
+// Pure session/task-history sidebar (desktop inline column or mobile left Drawer).
+// Stays available in fullscreen mode and supports collapsing via the header button.
 export function DialogSidebar({
   nodeSel,
   onNewDialog,
+  onCollapse,
   dialogs,
   activeKey,
   onActiveChange,
@@ -41,18 +41,32 @@ export function DialogSidebar({
           会话列表
           <span className="oc-chat-sidebar-count">{dialogs.length}</span>
         </span>
-        {activeKey && onNewDialog && nodeSel ? (
-          <Tooltip title="开启新任务（/new）">
-            <EditButton
-              type="text"
-              size="small"
-              aria-label="回到新任务"
-              className="oc-chat-reset-draft-btn"
-              icon={<FormOutlined aria-hidden="true" />}
-              onClick={onNewDialog}
-            />
-          </Tooltip>
-        ) : null}
+        <span className="oc-chat-sidebar-section-actions">
+          {activeKey && onNewDialog && nodeSel ? (
+            <Tooltip title="开启新任务（/new）">
+              <EditButton
+                type="text"
+                size="small"
+                aria-label="回到新任务"
+                className="oc-chat-reset-draft-btn"
+                icon={<FormOutlined aria-hidden="true" />}
+                onClick={onNewDialog}
+              />
+            </Tooltip>
+          ) : null}
+          {!embedded && onCollapse ? (
+            <Tooltip title="收起任务栏">
+              <Button
+                type="text"
+                size="small"
+                aria-label="收起任务栏"
+                className="oc-chat-sidebar-collapse-btn"
+                icon={<MenuFoldOutlined aria-hidden="true" />}
+                onClick={onCollapse}
+              />
+            </Tooltip>
+          ) : null}
+        </span>
       </div>
 
       <div className="oc-chat-sidebar-list">

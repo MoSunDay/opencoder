@@ -373,7 +373,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const liveSubagents = liveSubagentCount(stream.turns);
 
   const {
-    armed: armedClear, remaining: clearRemaining, arm: armClear, cancel: cancelClear, fireEarly: fireClearEarly,
+    armed: armedClear, isArmed: isClearArmed, remaining: clearRemaining, arm: armClear, cancel: cancelClear, fireEarly: fireClearEarly,
   } = useClearConfirm({
     // Expiry path: the TUI fires the armed rest WITHOUT merging composer
     // text (app_loop_confirm.rs::confirm_tick → fire_clear_confirm), so the
@@ -603,7 +603,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const toggleActPlan = () => switchAgent(sessionAgent === 'plan' ? 'act' : 'plan');
   const tuiKeys = useTuiComposerKeys({
     input, setInput, hasImages: attachments.list.length > 0, narrow, mobileInput, nodeReady, modeKind,
-    sessionAgent, busy, liveSubagents, armedClear, cancelArmClear, armClear, menuEntries,
+    sessionAgent, busy, liveSubagents, armedClear, isClearArmed, cancelArmClear, armClear, fireClearEarly, menuEntries,
     onPickCommand: pickCommand, onToggleActPlan: toggleActPlan, onSwitchToPlan: () => switchAgent('plan'),
     onQueue: (draft) => send(draft, 'queue'), onSteer: (draft) => send(draft, 'steer'),
     onInterrupt: interrupt, onNotice: notice,

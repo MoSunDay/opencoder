@@ -80,6 +80,26 @@ async function runDesktopChatE2e(ctx, { base, devName, bobName, dataDir, outDir 
   await until(async () => (await page.locator('.oc-chat-sidebar .ant-conversations-item').count()) === 1, 'dev has 1 dialog');
   await page.screenshot({ path: path.join(outDir, 'e2e-desktop-dev-acl-bash.png') });
 
+  // 3b. Double Shift+Tab in plan mode skips 5s countdown and executes immediately (TUI BackTab parity).
+  const box = page.locator('.ant-sender textarea').first();
+  await box.click();
+  await page.keyboard.press('Control+t');
+  await until(async () => (await page.locator('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-selected').innerText().catch(() => '')) === 'plan', 'switched to plan via Ctrl+T');
+  const t0 = Date.now();
+  await page.keyboard.press('Shift+Tab');
+  const confirmBar = page.locator('[aria-label="clear-confirm"]');
+  await confirmBar.waitFor({ state: 'visible', timeout: 5000 });
+  assert((await confirmBar.innerText()).includes('Shift+Tab 立即执行'), 'clear confirm bar must advertise Shift+Tab');
+  const promptReq = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith('/prompt') && (req.postData() || '').includes('/act_clear_context'), { timeout: 3000 });
+  await page.keyboard.press('Shift+Tab');
+  await promptReq;
+  await confirmBar.waitFor({ state: 'hidden', timeout: 3000 });
+  const elapsedMs = Date.now() - t0;
+  assert(elapsedMs < 4500, `double Shift+Tab must skip 5s countdown, took ${elapsedMs}ms`);
+  await until(async () => (await page.locator('.ant-segmented[aria-label="agent 切换"] .ant-segmented-item-selected').innerText().catch(() => '')) === 'act', 'agent switched plan -> act after double Shift+Tab');
+  await page.locator('.ant-sender-actions-btn-loading-button').waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
+  await pause(250);
+
   // 4. Switch to bob: dev's dialog must NOT leak; bob creates own dialog.
   await selectOperator(page, bobName);
   await until(async () => (await page.locator('.oc-chat-sidebar .ant-conversations-item').count()) === 0, 'bob isolated from dev');

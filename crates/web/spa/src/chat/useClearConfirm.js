@@ -70,5 +70,7 @@ export function useClearConfirm({ onFire, windowMs = CLEAR_CONFIRM_WINDOW_MS, no
     return () => clearInterval(timer);
   }, [armed, now, take, windowMs]);
 
-  return { armed, remaining, arm, cancel, fireEarly };
+  const isArmed = useCallback(() => Boolean(armedRef.current), []);
+
+  return { armed, isArmed, remaining, arm, cancel, fireEarly };
 }

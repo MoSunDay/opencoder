@@ -224,4 +224,57 @@ describe('busy session gate', () => {
     expect(apiPost.mock.calls.some(([p]) => p.endsWith('/compact'))).toBe(false);
     expect(streams()).toBe(1); // only the original run stream — no reset
   });
+
+  it('double Shift+Tab in plan mode skips the 5s countdown and fires immediately (TUI BackTab parity)', async () => {
+    const { container } = await openSession();
+    await switchTo(container, 'plan');
+    await type(container, '保留计划执行');
+
+    // 1st Shift+Tab arms 5s countdown without POSTing.
+    fireEvent.keyDown(composer(container), { key: 'Tab', shiftKey: true });
+    expect(await screen.findByLabelText('clear-confirm')).toBeTruthy();
+    expect(screen.getByText(/Shift\+Tab 立即执行/)).toBeTruthy();
+    expect(promptPosts()).toHaveLength(0);
+
+    // Ctrl+Shift+Tab and key-repeat must NOT trigger early fire (TUI clear_confirm.rs parity).
+    fireEvent.keyDown(composer(container), { key: 'Tab', shiftKey: true, ctrlKey: true });
+    fireEvent.keyDown(composer(container), { key: 'Tab', shiftKey: true, repeat: true });
+    expect(armedBar(container)).toBeTruthy();
+    expect(promptPosts()).toHaveLength(0);
+
+    // Typing extra tail inside the window + 2nd Shift+Tab fires immediately (mergeTyped supersedes rest).
+    await type(container, '补充说明');
+    fireEvent.keyDown(composer(container), { key: 'Tab', shiftKey: true });
+    await waitFor(() => expect(promptPosts()).toHaveLength(1));
+    expect(promptPosts()[0]).toEqual(['/api/sessions/s1/prompt',
+      { prompt: '/act_clear_context 补充说明', delivery: 'steer', input_id: expect.stringMatching(/^input-/) }]);
+    expect(armedBar(container)).toBeNull();
+  });
+
+  it('rapid back-to-back double Shift+Tab and window-level Shift+Tab both fire immediately', async () => {
+    localStorage.clear();
+    openStreamMock.mockImplementation((_url, { onEvent }) => {
+      queueMicrotask(() => onEvent({ event: 'done', data: {} }));
+      return { abort: vi.fn() };
+    });
+    const { container } = await openSession();
+    await switchTo(container, 'plan');
+    await type(container, '快速双击执行');
+
+    // Two synchronous Shift+Tab presses before React re-renders fire immediately via armedRef.
+    fireEvent.keyDown(composer(container), { key: 'Tab', shiftKey: true });
+    fireEvent.keyDown(composer(container), { key: 'Tab', shiftKey: true });
+    await waitFor(() => expect(promptPosts()).toHaveLength(1));
+    expect(promptPosts()[0][1]).toMatchObject({ prompt: '/act_clear_context 快速双击执行', delivery: 'steer' });
+    expect(armedBar(container)).toBeNull();
+
+    // Window-level fallback when focus is outside composer while armed.
+    await type(container, '');
+    fireEvent.keyDown(composer(container), { key: 'Tab', shiftKey: true });
+    expect(await screen.findByLabelText('clear-confirm')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    await waitFor(() => expect(promptPosts()).toHaveLength(2));
+    expect(promptPosts()[1][1]).toMatchObject({ prompt: CLEAR_CMD, delivery: 'steer' });
+    expect(armedBar(container)).toBeNull();
+  });
 });

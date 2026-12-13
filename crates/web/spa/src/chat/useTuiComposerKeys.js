@@ -3,7 +3,7 @@
 // 对齐 crates/tui/src/key_handler.rs：
 //   - 命令浮层（/ $ @ #）：↑/↓ 切换高亮、Enter/Tab 确认、Esc 关闭；
 //   - Ctrl+T：保留上下文在 act / plan 间切换（运行中拒绝并提示）；
-//   - Shift+Tab：act → plan；plan 空闲时武装 5s /act_clear_context 倒计时；
+//   - Shift+Tab：act → plan；plan 空闲时首按武装 5s /act_clear_context 倒计时，再按一次立即执行；
 //   - 运行中双击 Esc（600ms 窗口）：硬中断当前执行，首按给出瞬态提示；
 //   - 运行中或子代理活跃时：Enter 转向追加（桌面端）、Tab 排队；
 //   - 历史提示词回溯：命令浮层关闭且光标位于首行/末行时 ↑/↓ 浏览已提交提示词。
@@ -67,8 +67,10 @@ export function useTuiComposerKeys({
   busy,
   liveSubagents,
   armedClear,
+  isClearArmed,
   cancelArmClear,
   armClear,
+  fireClearEarly,
   menuEntries,
   onPickCommand,
   onToggleActPlan,
@@ -88,6 +90,10 @@ export function useTuiComposerKeys({
   const historyRef = useRef([]);
   const histStateRef = useRef({ index: null, savedDraft: '' });
   const prevInputRef = useRef(input);
+  const latestInputRef = useRef(input);
+  latestInputRef.current = input;
+  const armedHandlersRef = useRef({ cancelArmClear, fireClearEarly, isClearArmed });
+  armedHandlersRef.current = { cancelArmClear, fireClearEarly, isClearArmed };
 
   useEffect(() => {
     if (prevInputRef.current !== input) {
@@ -115,6 +121,36 @@ export function useTuiComposerKeys({
     if (escTimerRef.current) clearTimeout(escTimerRef.current);
   }, []);
 
+  // Window-level fallback while the 5s clear-context countdown is armed:
+  // even if focus moved outside the composer (e.g. PlanReviewDrawer or confirm bar),
+  // a second Shift+Tab fires immediately and Esc cancels (TUI clear_confirm.rs::intercept parity).
+  useEffect(() => {
+    if (!armedClear || typeof window === 'undefined') return undefined;
+    const onWindowKeyDown = (event) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const { cancelArmClear: cancelFn, fireClearEarly: fireFn, isClearArmed: checkArmed } = armedHandlersRef.current;
+      if (checkArmed && !checkArmed()) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelFn?.();
+        return;
+      }
+      if (
+        event.key === 'Tab'
+        && event.shiftKey
+        && !event.ctrlKey
+        && !event.altKey
+        && !event.metaKey
+        && !event.repeat
+      ) {
+        event.preventDefault();
+        fireFn?.(String(latestInputRef.current || '').trim());
+      }
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => window.removeEventListener('keydown', onWindowKeyDown);
+  }, [armedClear]);
+
   const recordSubmitted = useCallback((prompt) => {
     historyRef.current = pushPromptHistory(historyRef.current, prompt);
     histStateRef.current = { index: null, savedDraft: '' };
@@ -131,11 +167,29 @@ export function useTuiComposerKeys({
   const handleKeyDown = (event) => {
     const composing = Boolean(event.nativeEvent && event.nativeEvent.isComposing);
 
-    // 1. Esc cancels an armed clear-context countdown before anything else.
-    if (event.key === 'Escape' && armedClear) {
-      event.preventDefault();
-      cancelArmClear?.();
-      return;
+    const clearArmedNow = isClearArmed ? isClearArmed() : Boolean(armedClear);
+
+    // 1. Armed clear-context guard (TUI clear_confirm.rs::intercept parity):
+    //    Esc cancels and restores draft; a second Shift+Tab fires immediately without waiting 5s.
+    if (clearArmedNow && !composing) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelArmClear?.();
+        return;
+      }
+      if (
+        event.key === 'Tab'
+        && event.shiftKey
+        && !event.ctrlKey
+        && !event.altKey
+        && !event.metaKey
+        && !event.repeat
+      ) {
+        event.preventDefault();
+        fireClearEarly?.(String(input || '').trim());
+        resetHistoryCursor();
+        return;
+      }
     }
 
     // 2. Desktop command menu (/ $ @ #) keyboard navigation (TUI CommandMenu parity).

@@ -20,7 +20,7 @@ export function ClearConfirmBar({ remaining, onConfirm, onCancel }) {
       title={(
         <Space size={8} wrap>
           <span>{clearBannerText(remaining)}</span>
-          <Text type="secondary" style={{ fontSize: 12 }}>Enter 确认 · Esc 取消</Text>
+          <Text type="secondary" style={{ fontSize: 12 }}>Enter / Shift+Tab 立即执行 · Esc 取消</Text>
         </Space>
       )}
       action={(

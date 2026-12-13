@@ -70,6 +70,7 @@ function renderShell() {
 }
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/');
   vi.resetAllMocks();
   localStorage.clear();
   localStorage.setItem('oc_nav_page', JSON.stringify('chat'));

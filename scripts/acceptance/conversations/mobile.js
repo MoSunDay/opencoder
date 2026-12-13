@@ -169,7 +169,7 @@ async function main() {
   });
   await page.addInitScript((value) => localStorage.setItem('oc_token', value), token);
 
-  await page.goto(`${base}/?page=chat`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/agent#chat`, { waitUntil: 'networkidle' });
   await ui.ready(page, 'node-a');
 
   report.scenarios.drawerAutoNode = await verifyDrawerAndAutoNode(page, evidence);

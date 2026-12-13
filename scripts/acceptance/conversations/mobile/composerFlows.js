@@ -107,7 +107,7 @@ async function verifyDraftEnterNewlineAndSend(page, base, evidence) {
   assert.equal(posts, 0, 'mobile Enter must NOT trigger POST /api/sessions');
 
   // Reload page and confirm per-node draft is restored from localStorage.
-  await page.goto(`${base}/?page=chat`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/agent#chat`, { waitUntil: 'networkidle' });
   await page.locator('.oc-chat-mobile-topbar').waitFor({ state: 'visible' });
   await page.waitForFunction(() => !document.querySelector('.ant-sender textarea')?.disabled, { timeout: 30000 });
   await page.waitForFunction(

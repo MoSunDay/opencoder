@@ -196,9 +196,7 @@ pub fn build_app_with_auth(
         );
     }
     if web {
-        app = app
-            .route("/", get(html::index))
-            .route("/static/:name", get(html::static_asset));
+        app = html::attach_routes(app);
     }
     let mut app = app
         .with_state(state.clone())

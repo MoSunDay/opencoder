@@ -13,7 +13,7 @@ let state = {
   // null (never stored) falls back to the build-time embedded base; an
   // explicitly stored '' still means same-origin and wins over the embed.
   base: localStorage.getItem(BASE_KEY) ?? embeddedBase(),
-  page: linkedPage(window.location.search, window.location.hash) || 'nodes', // 'nodes' | 'chat' | 'dag' | 'team' | 'topics'
+  page: linkedPage(window.location.search, window.location.hash, window.location.pathname) || 'nodes', // 'nodes' | 'chat' | 'dag' | 'team' | 'topics'
   nodes: [], // last fleet snapshot shared between tabs
   conn: 'init', // 'init' | 'ok' | 'fail'
   identity: null, // {name, role} from GET /api/me; null until probed

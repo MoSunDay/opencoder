@@ -53,11 +53,10 @@ import { normalizeNotice } from './notice.js';
 import { theme } from './theme.js';
 import { bootUrlCredential } from './boot.js';
 import { DraftGuardProvider, useDraftGuard } from './ontology/navigation/DraftGuard';
-import { linkedPage, withoutExecutionLink } from './fleet/navigation/links.js';
-import { parseChatDeepLink, stripChatDeepLink } from './chat/chatDeepLink.js';
+import { linkedPage } from './fleet/navigation/links.js';
 import { useLinkedLocation } from './fleet/navigation/location.js';
-import { projectLocation } from './project/navigation/links.js';
-import { replaceLocation } from './fleet/navigation/history.js';
+import { pushLocation } from './fleet/navigation/history.js';
+import { buildPageHref } from './shell/router.js';
 
 // zh-CN everywhere: antd built-ins (Modal/Popconfirm buttons) + dayjs
 // relative dates (fromNow lands in iteration 3).
@@ -131,13 +130,18 @@ export function FleetShell() {
   // localStorage 的读写全部在 hook 库内完成，本文件不自管 getItem/setItem。
   const [storedPage, setStoredPage] = useLocalStorage(NAV_STORAGE_KEY, null);
   useLayoutEffect(() => {
-    const deepLink = linkedPage(window.location.search, window.location.hash);
+    const deepLink = linkedPage(window.location.search, window.location.hash, window.location.pathname);
     if (deepLink && deepLink !== page) setState({ page: deepLink });
     if (!deepLink && ALL_PAGES.includes(storedPage) && storedPage !== page) {
       setState({ page: storedPage });
     }
     // 引导只做一次：后续 page 变化由 goPage 单向镜像，恢复不回环。
   }, []);
+  useEffect(() => {
+    if (linkedLocation.page) {
+      setState({ page: linkedLocation.page });
+    }
+  }, [linkedLocation.href]);
   useEffect(() => {
     if (linkedRoutePage && page !== linkedRoutePage) {
       setState({ page: linkedRoutePage });
@@ -171,11 +175,7 @@ export function FleetShell() {
   // the store-only semantics they already had.
   const goPage = (key) => {
     if (key !== shownPage) draftGuard.run(() => {
-      if (linkedLocation.execution || linkedLocation.project || parseChatDeepLink(window.location.search, window.location.hash)) {
-        const cleared = new URL(withoutExecutionLink(window.location.href), window.location.href);
-        const withoutProj = new URL(projectLocation(cleared.href), window.location.href);
-        replaceLocation(stripChatDeepLink(withoutProj.href));
-      }
+      pushLocation(buildPageHref(key, window.location.href));
       setStoredPage(key);
       setState({ page: key });
     });

@@ -17,7 +17,6 @@ pub mod api_nodes;
 pub mod api_nodes_dag;
 pub mod api_nodes_ops;
 pub mod api_ops;
-pub mod api_workspace;
 pub mod api_project;
 pub mod api_project_initiatives;
 pub mod api_project_people;
@@ -38,6 +37,7 @@ pub mod api_todo_template_versions;
 pub mod api_todo_templates;
 pub mod api_todo_util;
 pub mod api_transcript;
+pub mod api_workspace;
 pub mod auth_mw;
 pub mod cmd;
 pub mod control_state;
@@ -59,8 +59,8 @@ pub mod todo_hub;
 use std::sync::Arc;
 
 use anyhow::Result;
-use axum::Router;
 use axum::routing::{delete, get, patch, post, put};
+use axum::Router;
 use opencoder_store::{Store, TursoStore};
 
 use crate::control_state::ControlHub;
@@ -223,9 +223,7 @@ pub fn build_app(state: Arc<AppState>, token: Option<String>, web: bool) -> axum
     let scope_state = state.clone();
     let mut app = Router::<Arc<AppState>>::new();
     if web {
-        app = app
-            .route("/", get(html::index))
-            .route("/static/:name", get(html::static_asset));
+        app = html::attach_routes(app);
     }
     let mut app = app
         .route(
@@ -246,8 +244,9 @@ pub fn build_app(state: Arc<AppState>, token: Option<String>, web: bool) -> axum
         .route("/api/sessions/:id/transcript", get(api_transcript::get))
         .route(
             "/api/sessions/:id/prompt",
-            post(api::post_prompt)
-                .layer(axum::extract::DefaultBodyLimit::max(api_images::IMAGE_BODY_LIMIT)),
+            post(api::post_prompt).layer(axum::extract::DefaultBodyLimit::max(
+                api_images::IMAGE_BODY_LIMIT,
+            )),
         )
         .route("/api/sessions/:id/events", get(api::get_events))
         .route("/api/sessions/:id/seq", get(api::get_event_seq))
@@ -263,8 +262,9 @@ pub fn build_app(state: Arc<AppState>, token: Option<String>, web: bool) -> axum
         )
         .route(
             "/api/sessions/:id/subagents/:task_id/steer",
-            post(api::post_subagent_steer)
-                .layer(axum::extract::DefaultBodyLimit::max(api_images::IMAGE_BODY_LIMIT)),
+            post(api::post_subagent_steer).layer(axum::extract::DefaultBodyLimit::max(
+                api_images::IMAGE_BODY_LIMIT,
+            )),
         )
         .route(
             "/api/sessions/:id/subagents/:task_id/cancel",
@@ -625,7 +625,7 @@ pub use opencoder_core::data_dir_for;
 
 #[cfg(test)]
 mod tests {
-    use super::{AppState, build_app, data_dir_for, handle};
+    use super::{build_app, data_dir_for, handle, AppState};
     use std::path::Path;
     use std::sync::Arc;
 
@@ -714,5 +714,32 @@ mod tests {
             StatusCode::OK,
             "`/` must be served when web is enabled"
         );
+        for path in ["/project", "/agent", "/ontology", "/admin"] {
+            let resp = make_app()
+                .await
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::OK,
+                "`{path}` must serve the SPA shell when web is enabled"
+            );
+            let trail = make_app()
+                .await
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("{path}/?k=1"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(trail.status(), StatusCode::TEMPORARY_REDIRECT);
+            assert_eq!(
+                trail.headers().get(axum::http::header::LOCATION).unwrap(),
+                &format!("{path}?k=1")
+            );
+        }
     }
 }

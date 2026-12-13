@@ -16,14 +16,40 @@ pub struct Ctx {
     pub http: reqwest::Client,
 }
 
+fn strip_spa_category_path(url: &str) -> &str {
+    let scheme_end = match url.find("://") {
+        Some(idx) => idx + 3,
+        None => return url,
+    };
+    let Some(path_offset) = url[scheme_end..].find('/') else {
+        return url;
+    };
+    let path_start = scheme_end + path_offset;
+    let path = &url[path_start..];
+    for &cat in opencoder_core::identity::permissions::SPA_CATEGORY_PATHS {
+        if path == cat || path.ends_with(cat) {
+            return url[..url.len() - cat.len()].trim_end_matches('/');
+        }
+    }
+    url
+}
+
 fn clean_url(value: &str, source: &str) -> Result<String> {
-    let trimmed = value.trim().trim_end_matches('/');
+    let trimmed = value.trim();
     anyhow::ensure!(!trimmed.is_empty(), "{source} contains an empty server URL");
     anyhow::ensure!(
         trimmed.starts_with("http://") || trimmed.starts_with("https://"),
         "{source} must be an http(s) URL, got {trimmed:?}"
     );
-    Ok(trimmed.to_owned())
+    let without_fragment = trimmed.split('#').next().unwrap_or("");
+    let without_query = without_fragment.split('?').next().unwrap_or("");
+    let base = strip_spa_category_path(without_query.trim_end_matches('/'));
+    let scheme_end = base.find("://").map(|i| i + 3).unwrap_or(0);
+    anyhow::ensure!(
+        base.len() > scheme_end,
+        "{source} contains an empty server host, got {trimmed:?}"
+    );
+    Ok(base.to_owned())
 }
 
 fn token_value(value: String, source: &str) -> Result<String> {
@@ -172,5 +198,26 @@ mod tests {
     #[test]
     fn non_http_scheme_rejected() {
         assert!(resolve_with_env(Some("ftp://x"), Some("t"), None, false, no_env).is_err());
+    }
+
+    #[test]
+    fn copied_web_router_and_hash_urls_normalize_to_api_base() {
+        for (raw, want) in [
+            ("http://192.168.31.159:8091/#project=pg-1", "http://192.168.31.159:8091"),
+            ("http://192.168.31.159:8091/project", "http://192.168.31.159:8091"),
+            ("http://192.168.31.159:8091/project/#project=pg-1", "http://192.168.31.159:8091"),
+            ("http://192.168.31.159:8091/project#project=pg-1&todo=pt-2", "http://192.168.31.159:8091"),
+            ("http://192.168.31.159:8091/agent#chat", "http://192.168.31.159:8091"),
+            ("http://192.168.31.159:8091/agent#chat?node=node04&new=1", "http://192.168.31.159:8091"),
+            ("http://192.168.31.159:8091/ontology#entities", "http://192.168.31.159:8091"),
+            ("http://192.168.31.159:8091/admin#users", "http://192.168.31.159:8091"),
+            ("https://proxy.example/console/agent#chat", "https://proxy.example/console"),
+            ("https://proxy.example/console/project#project=pg-1", "https://proxy.example/console"),
+            ("https://proxy.example/console/", "https://proxy.example/console"),
+            ("http://192.168.31.159:8091/myproject", "http://192.168.31.159:8091/myproject"),
+        ] {
+            let (server, _) = resolve_with_env(Some(raw), Some("t"), None, false, no_env).unwrap();
+            assert_eq!(server, want, "raw={raw}");
+        }
     }
 }

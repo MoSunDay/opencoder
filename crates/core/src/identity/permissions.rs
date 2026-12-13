@@ -1,6 +1,18 @@
 //! Shared HTTP authorization, before native routing or session forwarding.
 use super::Role;
 
+/// Top-level SPA category router paths (served with the HTML shell alongside `/`).
+pub const SPA_CATEGORY_PATHS: &[&str] = &["/project", "/agent", "/ontology", "/admin"];
+
+/// True for `/` or any top-level SPA category path (with or without trailing `/`).
+pub fn is_spa_shell_path(path: &str) -> bool {
+    if path == "/" {
+        return true;
+    }
+    let normalized = path.trim_end_matches('/');
+    SPA_CATEGORY_PATHS.contains(&normalized)
+}
+
 fn family(path: &str, root: &str) -> bool {
     path == root
         || path
@@ -21,7 +33,7 @@ pub fn allowed(role: Role, method: &str, path: &str) -> bool {
     if role == Role::Admin {
         return true;
     }
-    if path == "/" || path == "/favicon.ico" || path.starts_with("/static/") {
+    if is_spa_shell_path(path) || path == "/favicon.ico" || path.starts_with("/static/") {
         return matches!(method, "GET" | "HEAD");
     }
     if [
@@ -191,5 +203,30 @@ mod tests {
             }
             assert!(allowed(Role::Admin, "GET", path));
         }
+    }
+
+    #[test]
+    fn spa_category_paths_allow_get_head_only_for_non_admins() {
+        for path in [
+            "/",
+            "/project",
+            "/project/",
+            "/agent",
+            "/agent/",
+            "/ontology",
+            "/ontology/",
+            "/admin",
+            "/admin/",
+        ] {
+            assert!(is_spa_shell_path(path), "expected SPA shell path: {path}");
+            for role in [Role::Viewer, Role::Editor] {
+                assert!(allowed(role, "GET", path), "{role:?} GET {path}");
+                assert!(allowed(role, "HEAD", path), "{role:?} HEAD {path}");
+                assert!(!allowed(role, "POST", path), "{role:?} POST {path}");
+            }
+        }
+        assert!(!is_spa_shell_path("/api/project"));
+        assert!(!is_spa_shell_path("/project/extra"));
+        assert!(!is_spa_shell_path("/admin/users"));
     }
 }

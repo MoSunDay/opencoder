@@ -116,7 +116,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   // 创建链路执行类型：Agent 模式用 agent（节点 kinds 过滤 + newId('agent') +
   // body.kind），其余一律收敛为 Operator 现状（含陌生持久化值）。
   const initialDeepLink = useMemo(() => (
-    typeof window !== 'undefined' ? parseChatDeepLink(window.location.search, window.location.hash) : null
+    typeof window !== 'undefined' ? parseChatDeepLink(window.location.search, window.location.hash, window.location.pathname) : null
   ), []);
   useEffect(() => {
     if (initialDeepLink?.mode && !launchKind && !onCreated && mode !== initialDeepLink.mode) {

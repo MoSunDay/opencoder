@@ -2,7 +2,7 @@
   "name": "OpenCoder Web Agent",
   "short_name": "OpenCoder",
   "description": "OpenCoder Web Agent 移动与桌面控制台",
-  "start_url": "/?page=chat&new=1",
+  "start_url": "/agent#chat?new=1",
   "scope": "/",
   "display": "standalone",
   "background_color": "#f4f6f8",

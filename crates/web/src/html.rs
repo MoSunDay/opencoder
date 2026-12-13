@@ -15,8 +15,10 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderName, StatusCode};
-use axum::response::{Html, IntoResponse, Response};
+use axum::http::{header, HeaderName, StatusCode, Uri};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::get;
+use axum::Router;
 
 use crate::AppState;
 
@@ -30,6 +32,33 @@ const MANIFEST_WEBMANIFEST: &[u8] = include_bytes!("../spa/dist/static/manifest.
 /// SPA shell: the compile-time-embedded `spa/dist/index.html`.
 pub async fn index(State(_state): State<Arc<AppState>>) -> Html<&'static str> {
     Html(INDEX_HTML)
+}
+
+/// Normalize trailing slashes on SPA category paths (`/agent/` → `/agent`) so
+/// relative `./static/*` asset references in `index.html` resolve at the origin
+/// root while preserving query strings (and letting browsers preserve `#hash`).
+pub async fn redirect_without_trailing_slash(uri: Uri) -> Response {
+    let trimmed = uri.path().trim_end_matches('/');
+    let target = if trimmed.is_empty() { "/" } else { trimmed };
+    let location = match uri.query() {
+        Some(q) if !q.is_empty() => format!("{target}?{q}"),
+        _ => target.to_owned(),
+    };
+    Redirect::temporary(&location).into_response()
+}
+
+/// Mount all SPA shell paths (`/`, `/project`, `/agent`, `/ontology`, `/admin`),
+/// their trailing-slash normalizers, and `/static/:name`.
+pub fn attach_routes(app: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
+    let mut router = app
+        .route("/", get(index))
+        .route("/static/:name", get(static_asset));
+    for &path in opencoder_core::identity::permissions::SPA_CATEGORY_PATHS {
+        router = router
+            .route(path, get(index))
+            .route(&format!("{path}/"), get(redirect_without_trailing_slash));
+    }
+    router
 }
 
 /// Whitelisted static build outputs (`/static/:name`). Anything outside the

@@ -55,8 +55,8 @@ describe('chatDeepLink whitelist & builder', () => {
     expect(parseChatDeepLink('?page=chat&brain_run=r1')).toBeNull();
 
     const url = buildChatDeepLink({ origin: 'http://192.168.31.159:8091', pathname: '/', nodeId: 'node-04', modeKind: 'operator', isNew: true });
-    expect(url).toBe('http://192.168.31.159:8091/?page=chat&node=node-04&mode=operator&new=1');
-    expect(stripChatDeepLink(url)).toBe('/');
+    expect(url).toBe('http://192.168.31.159:8091/agent#chat?node=node-04&mode=operator&new=1');
+    expect(stripChatDeepLink(url)).toBe('/agent');
   });
 });
 
@@ -93,7 +93,7 @@ describe('PromoteTodoSheet', () => {
     expect(await screen.findByText(/TODO 已创建 \(pt-new-1\)/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '复制直达深链' }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining('?page=chat&node=node-04&mode=operator&new=1')));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/agent#chat?node=node-04&mode=operator&new=1')));
   });
 
   it('surfaces real overview load error with retry and falls back to latest turn text when draft is empty', async () => {

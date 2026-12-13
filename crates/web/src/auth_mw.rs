@@ -67,7 +67,7 @@ pub async fn server_time() -> impl IntoResponse {
 /// Unauthenticated paths (shell assets, readiness). Also honored by the
 /// control-plane role gate.
 pub fn exempt(path: &str) -> bool {
-    path == "/"
+    opencoder_core::identity::permissions::is_spa_shell_path(path)
         || path.starts_with("/static/")
         || path == "/api/time"
         || path == "/api/auth/status"
@@ -226,6 +226,20 @@ mod tests {
     #[test]
     fn exempt_paths_cover_shell_and_time() {
         assert!(exempt("/"));
+        for path in [
+            "/project",
+            "/project/",
+            "/agent",
+            "/agent/",
+            "/ontology",
+            "/ontology/",
+            "/admin",
+            "/admin/",
+        ] {
+            assert!(exempt(path), "{path} must be exempt so SPA shell loads");
+        }
+        assert!(!exempt("/api/project"));
+        assert!(!exempt("/project/nested"));
         assert!(exempt("/static/app.js"));
         assert!(exempt("/api/time"));
         assert!(!exempt("/api/health"));

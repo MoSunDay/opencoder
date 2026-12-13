@@ -1,5 +1,6 @@
 import { projectLink } from '../../project/navigation/links.js';
 import { parseChatDeepLink } from '../../chat/chatDeepLink.js';
+import { parseCategoryRoute } from '../../shell/router.js';
 
 export function executionHref(id, kind) {
   const query = new URLSearchParams({ execution: id });
@@ -17,12 +18,12 @@ export function executionLink(search, hash = '') {
   return null;
 }
 
-export function linkedPage(search, hash = '') {
+export function linkedPage(search, hash = '', pathname = '') {
   if (executionLink(search, hash)) return 'topics';
   if (projectLink(search, hash)) return 'project';
   if (new URLSearchParams(search).has('brain_run')) return 'brain';
-  if (parseChatDeepLink(search, hash)) return 'chat';
-  return null;
+  if (parseChatDeepLink(search, hash, pathname)) return 'chat';
+  return parseCategoryRoute(pathname, hash);
 }
 
 export function withoutExecutionLink(href) {

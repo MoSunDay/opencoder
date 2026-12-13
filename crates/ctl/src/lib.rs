@@ -31,7 +31,7 @@ pub struct Cli {
     /// Print machine-readable version, commit and fleet protocol metadata.
     #[arg(long)]
     build_info: bool,
-    /// Server base URL (e.g. http://127.0.0.1:8080); env OPENCODER_SERVER_URL.
+    /// Server base URL (e.g. http://127.0.0.1:8080 or copied Web route like /project, /agent#chat); env OPENCODER_SERVER_URL.
     #[arg(long, global = true)]
     server: Option<String>,
     /// Connection defaults file; otherwise ~/.config/opencoder/ctl.json.

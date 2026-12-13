@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 // chat/nodeMemory.js — 执行节点记忆、唯一在线节点自动绑定与不可用说明（纯函数，无 class）。
 import { canUseNode } from '../fleet/model.js';
 
@@ -78,20 +78,32 @@ export function describeNodeUnavailable(nodes = [], nodeSel = null, kind = null,
 }
 
 /// 管理当前选中的执行节点：显式切换时落盘，初始为空且节点列表到达时按记忆/唯一在线规则自动绑定。
+export function findNodeByIdOrName(nodes = [], key = null) {
+  if (!key || !Array.isArray(nodes)) return null;
+  return nodes.find((n) => n && n.id === key) || nodes.find((n) => n && n.name === key) || null;
+}
+
 export function useChatNodeSelection(nodes, modeKind, preferredNodeId = null) {
   const [nodeSel, setNodeSel] = useState(null);
+  const appliedPreferredRef = useRef(null);
   const handleNodeChange = useCallback((nextId) => {
     const clean = nextId || null;
     setNodeSel(clean);
     writeStoredNodeId(clean);
   }, []);
   useEffect(() => {
-    if (nodeSel || !nodes.length) return;
-    if (preferredNodeId && canUseNode(nodes, preferredNodeId, modeKind)) {
-      setNodeSel(preferredNodeId);
-      writeStoredNodeId(preferredNodeId);
-      return;
+    if (!nodes.length) return;
+    if (preferredNodeId && appliedPreferredRef.current !== preferredNodeId) {
+      const matched = findNodeByIdOrName(nodes, preferredNodeId);
+      const targetId = matched?.id || preferredNodeId;
+      if (canUseNode(nodes, targetId, modeKind)) {
+        appliedPreferredRef.current = preferredNodeId;
+        setNodeSel(targetId);
+        writeStoredNodeId(targetId);
+        return;
+      }
     }
+    if (nodeSel) return;
     const autoNode = resolveDefaultNodeId(nodes, modeKind, readStoredNodeId());
     if (autoNode) setNodeSel(autoNode);
   }, [nodes, nodeSel, modeKind, preferredNodeId]);

@@ -95,7 +95,17 @@ pub fn discover() -> Vec<Skill> {
 /// pools in front of it (全局激活 agent 已移除，技能发现只看全局根);
 /// either layer may be absent without affecting the other.
 pub(crate) fn production_skill_roots() -> Vec<PathBuf> {
-    skills_dir().into_iter().collect()
+    let mut roots: Vec<PathBuf> = skills_dir().into_iter().collect();
+    if let Some(exec_skills) = runtime::execution_root() {
+        if let Some(user_skills) = exec_skills.parent().map(|p| p.join("user-skills")) {
+            if std::fs::symlink_metadata(&user_skills)
+                .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+            {
+                roots.push(user_skills);
+            }
+        }
+    }
+    roots
 }
 
 /// Directory-scanning core, factored out so tests can point at a tempdir.

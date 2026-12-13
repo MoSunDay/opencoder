@@ -8,7 +8,7 @@
 use super::{validate_persistent_home, validate_persistent_username};
 use crate::layout::DirectoryLayout;
 use crate::operations::operator_env::{
-    snapshot_path, validate_snapshot, write_snapshot, OperatorEnvKind, OperatorEnvironment,
+    snapshot_path, validate_snapshot, OperatorEnvKind, OperatorEnvironment,
 };
 use anyhow::{bail, ensure, Context, Result};
 use opencoder_core::fleet::{is_forbidden_system_path, OperatorRole, OperatorSpec};
@@ -95,24 +95,7 @@ pub fn resolve_requested_cwd(
     )
 }
 
-#[cfg(target_os = "linux")]
-fn set_group_readable_tree(root: &Path, gid: u32) -> Result<()> {
-    let meta = std::fs::symlink_metadata(root)?;
-    if meta.file_type().is_symlink() {
-        return Ok(());
-    }
-    linux_identity::chown_one(root, &meta, 0, gid)?;
-    if meta.is_dir() {
-        linux_identity::set_mode(root, 0o750)?;
-        for entry in std::fs::read_dir(root)? {
-            let entry = entry?;
-            set_group_readable_tree(&entry.path(), gid)?;
-        }
-    } else if meta.is_file() {
-        linux_identity::set_mode(root, 0o640)?;
-    }
-    Ok(())
-}
+
 
 /// Materialize a session environment on a persistent isolated Linux Operator without
 /// creating any ephemeral `ocop-operator-*` user. Concurrent sessions share the
@@ -202,27 +185,9 @@ pub fn materialize_persistent(
         let op_lock = bootstrap_lock(&spec.id);
         let _guard = op_lock.lock().unwrap_or_else(|e| e.into_inner());
         os::ensure_home_layout(&home, entry.uid, entry.gid)?;
-
-        let tmp_dir = home.join("tmp");
-        std::fs::create_dir_all(&tmp_dir)?;
-        let tmp_meta = std::fs::symlink_metadata(&tmp_dir)?;
-        linux_identity::chown_one(&tmp_dir, &tmp_meta, entry.uid, entry.gid)?;
-        linux_identity::set_mode(&tmp_dir, 0o700)?;
-
-        let snapshot = snapshot_path(&home);
-        if !snapshot.is_file() {
-            write_snapshot(&snapshot, &serde_json::to_string_pretty(config)?)?;
-        }
-        let snap_meta = std::fs::symlink_metadata(&snapshot)?;
-        linux_identity::chown_one(&snapshot, &snap_meta, 0, entry.gid)?;
-        linux_identity::set_mode(&snapshot, 0o440)?;
-        validate_snapshot(&snapshot)?;
-
-        crate::operations::operator_config::freeze_skills(layout, &home)?;
-        let skills_dir = home.join(".opencoder").join("skills");
-        if skills_dir.exists() {
-            set_group_readable_tree(&skills_dir, entry.gid)?;
-        }
+        super::home_layout::materialize_frozen_config_and_skills(
+            layout, config, &home, entry.uid, entry.gid,
+        )?;
     }
 
     let workspace = resolve_requested_cwd(&home, spec, requested_cwd)?;

@@ -122,7 +122,9 @@ pub fn write_managed_marker(home_dir: &Path, marker: &ManagedMarker) -> Result<(
 /// Ensure minimum persistent directory skeleton under `home_dir`:
 /// - `home_dir`: `uid:gid 0700`
 /// - `home_dir/workspace`: `uid:gid 0700`
-/// - `home_dir/.opencoder`: `0:gid 0750`
+/// - `home_dir/tmp`: `uid:gid 0700`
+/// - `home_dir/.opencoder`: `0:gid 0550`
+/// - `home_dir/.opencoder/user-skills`: `uid:gid 0700`
 pub fn ensure_home_layout(home_dir: &Path, uid: u32, gid: u32) -> Result<()> {
     fs::create_dir_all(home_dir).with_context(|| format!("create {}", home_dir.display()))?;
     let home_meta = fs::symlink_metadata(home_dir)?;
@@ -134,17 +136,42 @@ pub fn ensure_home_layout(home_dir: &Path, uid: u32, gid: u32) -> Result<()> {
     linux_identity::chown_one(home_dir, &home_meta, uid, gid)?;
     linux_identity::set_mode(home_dir, 0o700)?;
 
-    let workspace = home_dir.join("workspace");
-    fs::create_dir_all(&workspace)?;
-    let ws_meta = fs::symlink_metadata(&workspace)?;
-    linux_identity::chown_one(&workspace, &ws_meta, uid, gid)?;
-    linux_identity::set_mode(&workspace, 0o700)?;
+    for sub in ["workspace", "tmp"] {
+        let dir = home_dir.join(sub);
+        fs::create_dir_all(&dir)?;
+        let meta = fs::symlink_metadata(&dir)?;
+        anyhow::ensure!(
+            meta.is_dir() && !meta.file_type().is_symlink(),
+            "operator directory {} must be a real directory",
+            dir.display()
+        );
+        linux_identity::chown_one(&dir, &meta, uid, gid)?;
+        linux_identity::set_mode(&dir, 0o700)?;
+    }
 
     let opencoder_dir = home_dir.join(".opencoder");
     fs::create_dir_all(&opencoder_dir)?;
     let oc_meta = fs::symlink_metadata(&opencoder_dir)?;
+    anyhow::ensure!(
+        oc_meta.is_dir() && !oc_meta.file_type().is_symlink(),
+        "operator .opencoder {} must be a real directory",
+        opencoder_dir.display()
+    );
     linux_identity::chown_one(&opencoder_dir, &oc_meta, 0, gid)?;
     linux_identity::set_mode(&opencoder_dir, 0o750)?;
+
+    let user_skills = opencoder_dir.join("user-skills");
+    fs::create_dir_all(&user_skills)?;
+    let us_meta = fs::symlink_metadata(&user_skills)?;
+    anyhow::ensure!(
+        us_meta.is_dir() && !us_meta.file_type().is_symlink(),
+        "operator user-skills {} must be a real directory",
+        user_skills.display()
+    );
+    linux_identity::chown_one(&user_skills, &us_meta, uid, gid)?;
+    linux_identity::set_mode(&user_skills, 0o700)?;
+
+    linux_identity::set_mode(&opencoder_dir, 0o550)?;
     Ok(())
 }
 

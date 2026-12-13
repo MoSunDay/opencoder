@@ -156,3 +156,38 @@ mod tests {
         assert!(freeze(None, &dir.path().join("partial")).is_err());
     }
 }
+
+#[cfg(test)]
+mod user_skills_tests {
+    use super::with_execution;
+    use crate::skill::{discover_all, production_skill_roots};
+    use std::fs;
+
+    #[test]
+    fn operator_user_skills_discovered_without_shadowing_frozen_skills() {
+        let dir = tempfile::tempdir().unwrap();
+        let oc = dir.path().join(".opencoder");
+        let frozen = oc.join("skills");
+        let custom = oc.join("user-skills");
+        fs::create_dir_all(&frozen).unwrap();
+        fs::create_dir_all(&custom).unwrap();
+
+        fs::write(frozen.join("core-pack.md"), "frozen-authoritative").unwrap();
+        fs::write(custom.join("core-pack.md"), "attempted-override").unwrap();
+        fs::write(custom.join("my-helper.md"), "custom-operator-skill").unwrap();
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let roots = with_execution(Some(frozen.clone()), async { production_skill_roots() }).await;
+            assert_eq!(roots, vec![frozen.clone(), custom.clone()]);
+            let found = discover_all(&roots);
+            let core = found.iter().find(|s| s.name == "core-pack").expect("core-pack found");
+            assert_eq!(core.body.trim(), "frozen-authoritative");
+            let helper = found.iter().find(|s| s.name == "my-helper").expect("my-helper found");
+            assert_eq!(helper.body.trim(), "custom-operator-skill");
+        });
+    }
+}

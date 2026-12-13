@@ -5,6 +5,7 @@
 //! strictly refuses to take over or delete unmanaged host accounts or system accounts (UID < 1000).
 
 pub mod exec_env;
+pub mod home_layout;
 mod lifecycle;
 #[cfg(target_os = "linux")]
 pub mod os;

@@ -17,11 +17,13 @@ export function pushLocation(href) {
   const current = entry();
   window.history.replaceState(current.state, '', current.href);
   window.history.pushState({ [key]: current.index + 1 }, '', href);
+  if (acceptedLocation !== null) acceptedLocation = window.location.href;
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
 export function replaceLocation(href) {
   window.history.replaceState(entry().state, '', href);
+  if (acceptedLocation !== null) acceptedLocation = window.location.href;
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 

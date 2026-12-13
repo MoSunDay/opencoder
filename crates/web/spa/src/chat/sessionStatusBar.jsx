@@ -1,7 +1,7 @@
 // chat/sessionStatusBar.jsx — 完全对齐 TUI 底部状态栏（crates/tui/src/render_status.rs）与排队选模瞬态提示（纯函数无 class）。
 //
 // 桌面端布局（输入框正下方，纯等宽终端风）：
-//   左：● [act] · thr ▰▰▰▱▱▱▱▱▱▱ 30% ctx (38.4k/128k)  12s  ⠋ streaming（或 · 空闲）
+//   左：● [act] · thr ▰▰▰▱▱▱▱▱▱▱ 30% ctx (38.4k/128k)  12s  ⠋（或 · 空闲）
 //   右：双击 Esc 闪断提示 / 待切模型 / 可点击当前模型简称（点击打开 /model）
 // 窄屏（≤767px）：单行精简呈现 ● [act] · ctx 30% · 模型简称（严禁横向溢出）。
 import { SwapOutlined } from '@ant-design/icons';
@@ -144,7 +144,7 @@ export function SessionStatusBar({
               <>
                 <span className="oc-tui-timer">{durationText}</span>
                 <TuiSpinner active={busy} />
-                <span>{connecting ? '连接中' : (narrow ? '' : 'streaming')}</span>
+                {connecting ? <span>连接中</span> : null}
               </>
             ) : elapsedMs > 0 ? (
               <span>{narrow ? durationText : `耗时 ${durationText}`}</span>

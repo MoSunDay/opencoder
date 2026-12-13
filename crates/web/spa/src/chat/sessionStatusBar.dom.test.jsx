@@ -76,6 +76,21 @@ describe('SessionStatusBar presentational states', () => {
     const compactBtn = screen.getByRole('button', { name: '建议 /compact' });
     fireEvent.click(compactBtn);
     expect(onCompact).toHaveBeenCalledOnce();
+
+    rerender(
+      <SessionStatusBar
+        modeKind="operator"
+        agent="act"
+        model="openai/gpt-5"
+        usage={{ input: 10_000, output: 5_000, total: 15_000, contextWindow: 200_000 }}
+        busy
+        connecting={false}
+        elapsedMs={12_000}
+        hasSession
+      />,
+    );
+    expect(bar.textContent).toContain('12s');
+    expect(bar.textContent).not.toContain('streaming');
   });
 
   it('collapses secondary details into a compact single-line bar on narrow screens', () => {

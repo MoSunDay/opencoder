@@ -321,3 +321,92 @@
   .oc-chat-composer-dock { max-width: none; }
   .oc-composer-submit-group { padding: 2px; gap: 2px; }
 }
+
+/* Operator 分组选择器与权限/网络策略徽章（05-1） */
+.oc-chat-operator-select {
+  min-width: 196px;
+  max-width: 280px;
+}
+.oc-op-trigger-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+.oc-op-trigger-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.oc-op-trigger-root {
+  flex-shrink: 0;
+  font-size: 10px;
+  line-height: 15px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-weight: 600;
+  color: #cf1322;
+  background: #fff1f0;
+  border: 1px solid #ffa39e;
+}
+.oc-op-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 240px;
+}
+.oc-op-option-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.oc-op-option-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.oc-op-badge,
+.oc-op-net,
+.oc-op-status {
+  display: inline-block;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.oc-op-badge--root {
+  color: #d4380d;
+  background: #fff2e8;
+  border: 1px solid #ffbb96;
+  font-weight: 600;
+}
+.oc-op-badge--isolated {
+  color: #237804;
+  background: #f6ffed;
+  border: 1px solid #b7eb8f;
+}
+.oc-op-net--full {
+  color: #475569;
+  background: rgba(148, 163, 184, 0.14);
+}
+.oc-op-net--deny {
+  color: #9f1239;
+  background: rgba(244, 63, 94, 0.12);
+}
+.oc-op-net--enforced {
+  color: #1d4ed8;
+  background: rgba(59, 130, 246, 0.12);
+}
+.oc-op-status--disabled {
+  color: #64748b;
+  background: rgba(100, 116, 139, 0.15);
+}
+.oc-op-status--err {
+  color: #b91c1c;
+  background: rgba(239, 68, 68, 0.14);
+}

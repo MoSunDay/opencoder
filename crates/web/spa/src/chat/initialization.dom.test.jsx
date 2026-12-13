@@ -26,8 +26,13 @@ beforeEach(() => {
 it.each(['operator', 'agent'])('opens an accepted %s before its first event and subscribes for results', async (kind) => {
   localStorage.setItem('oc_chat_mode', JSON.stringify(kind));
   const { container } = render(<ChatPanel />);
-  fireEvent.mouseDown(screen.getByLabelText('执行节点').closest('.ant-select'));
-  fireEvent.click(await screen.findByText('n1', { selector: '.ant-select-item-option-content' }));
+  fireEvent.mouseDown(screen.getByLabelText('选择 Operator').closest('.ant-select'));
+  const opt = await waitFor(() => {
+    const hit = document.querySelector('.oc-op-option[data-node-id="n1"]');
+    if (!hit) throw new Error('wait n1');
+    return hit.closest('.ant-select-item-option');
+  });
+  fireEvent.click(opt);
   fireEvent.click(await screen.findByText('等待中的会话'));
   await waitFor(() => expect(openStream).toHaveBeenCalledOnce());
   const subscription = openStream.mock.calls[0][0];
@@ -49,8 +54,13 @@ it('reopens a running session with saved messages and resumes after the stored c
     return original(path);
   });
   render(<ChatPanel />);
-  fireEvent.mouseDown(screen.getByLabelText('执行节点').closest('.ant-select'));
-  fireEvent.click(await screen.findByText('n1', { selector: '.ant-select-item-option-content' }));
+  fireEvent.mouseDown(screen.getByLabelText('选择 Operator').closest('.ant-select'));
+  const opt = await waitFor(() => {
+    const hit = document.querySelector('.oc-op-option[data-node-id="n1"]');
+    if (!hit) throw new Error('wait n1');
+    return hit.closest('.ant-select-item-option');
+  });
+  fireEvent.click(opt);
   fireEvent.click(await screen.findByText('等待中的会话'));
   await waitFor(() => expect(openStream).toHaveBeenCalledOnce());
   expect(openStream.mock.calls[0][0]).toMatchObject({ sessionId: 's1', after: 24 });
@@ -60,8 +70,13 @@ it('reopens a running session with saved messages and resumes after the stored c
 it('retries the same creation ID only while the first instruction stays the same', async () => {
   apiPost.mockRejectedValue(new Error('远端暂时不可用'));
   const { container } = render(<ChatPanel />);
-  fireEvent.mouseDown(screen.getByLabelText('执行节点').closest('.ant-select'));
-  fireEvent.click(await screen.findByText('n1', { selector: '.ant-select-item-option-content' }));
+  fireEvent.mouseDown(screen.getByLabelText('选择 Operator').closest('.ant-select'));
+  const opt = await waitFor(() => {
+    const hit = document.querySelector('.oc-op-option[data-node-id="n1"]');
+    if (!hit) throw new Error('wait n1');
+    return hit.closest('.ant-select-item-option');
+  });
+  fireEvent.click(opt);
   const input = container.querySelector('textarea.ant-sender-input');
   for (const [index, prompt] of ['原始需求', '原始需求', '修改后的需求'].entries()) {
     fireEvent.change(input, { target: { value: prompt } });

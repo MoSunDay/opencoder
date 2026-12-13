@@ -424,3 +424,15 @@
     min-height: 40px;
   }
 }
+
+@media (max-width: 767px) {
+  .oc-chat-quick-settings-body .oc-chat-operator-select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .oc-op-option {
+    min-width: 0;
+    max-width: 82vw;
+  }
+}

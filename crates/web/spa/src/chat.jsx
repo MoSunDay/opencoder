@@ -39,11 +39,9 @@ import { useNodes } from './fleet/useNodes.js';
 import { subagentTasksOf, useTranscriptStream } from './chat/useTranscriptStream.js';
 import { consumedEchoText, emptyStream, foldedMessages, turnsFromMessages, usageFromMessages } from './reduce.js';
 import { ChatSidebar } from './chat/chatMobileNav.jsx';
-import {
-  CHAT_NODE_STORAGE_KEY,
-  describeNodeUnavailable,
-  useChatNodeSelection,
-} from './chat/nodeMemory.js';
+import { CHAT_NODE_STORAGE_KEY } from './chat/nodeMemory.js';
+import { CHAT_OPERATOR_STORAGE_KEY, describeOperatorUnavailable } from './chat/operatorMemory.js';
+import { useChatOperators } from './chat/useChatOperators.js';
 import { ChatBottomStatusBar, ChatTopControls, formatMobileTopSummary, isMobileContextCritical } from './chat/chatTopControls.jsx';
 import { useSessionStatus } from './chat/useSessionStatus.js';
 import { useChatCatalogs, useDialogsList } from './chat/useChatCatalogs.js';
@@ -65,7 +63,7 @@ import { err, info, ok, warn } from './notice.js';
 /// 约定）：'operator' | 'agent'，缺省 'operator'。陌生/损坏值在读取处收敛为
 /// operator（modeKind），不写回覆盖。
 export const CHAT_MODE_STORAGE_KEY = 'oc_chat_mode';
-export { CHAT_NODE_STORAGE_KEY };
+export { CHAT_NODE_STORAGE_KEY, CHAT_OPERATOR_STORAGE_KEY };
 
 export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind }) {
   const canEdit = useCanEdit();
@@ -141,7 +139,10 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     }
   }, [fullscreen, shellNav]);
   const modeKind = 'operator';
-  const { nodeSel, handleNodeChange } = useChatNodeSelection(nodes, modeKind, initialDeepLink?.node || null);
+  const {
+    operators, selectGroups: operatorSelectGroups, operatorSel, selectedOperator,
+    nodeSel, operatorReady, operatorsError, handleOperatorChange, handleSelectNodeDefault,
+  } = useChatOperators(nodes, initialDeepLink);
   const { clearCurrentDraft } = useDraftPersistence({ nodeSel, modeKind, dialogSel, input, setInput, initialPrompt });
   const hasNode = !!nodeSel;
   const { skills, agents, workspaceFiles } = useChatCatalogs(nodeSel, onNotice);
@@ -155,7 +156,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   }
   const lane = laneRef.current;
   const isCurrentLane = () => aliveRef.current && laneRef.current === lane;
-  const nodeReady = canUseNode(nodes, nodeSel, modeKind);
+  const nodeReady = operatorReady && canUseNode(nodes, nodeSel, modeKind);
   // Agent 模式「执行 Agent」的可选集：只认 Agent 配置（GET /api/agents）里
   // primary 的注册卡。内置 act/plan/command 是 operator 宿主循环的角色，
   // 不进入 Agent 执行泳道的下拉；agentCatalog（内置在前 + 注册卡）只服务
@@ -612,7 +613,9 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const sayStreaming = (stream.pendingSay || '').trim().length > 0;
 
   const topControlProps = {
-    nodes, nodeSel, onNodeChange: handleNodeChange, nodeSelectRef, nodeDisabled: busy,
+    nodes, nodeSel, onNodeChange: handleSelectNodeDefault,
+    operatorSelectGroups, operators, operatorSel, selectedOperator, onOperatorChange: handleOperatorChange,
+    nodeSelectRef, nodeDisabled: busy,
     sessionAgent, canEdit, onAgentChange: switchAgent, hasNode, sidebarCollapsed, onToggleSidebar: toggleSidebar, dialogCount: dialogs.length, hasRunningDialogs: runningDialogIds.size > 0, fullscreen, onToggleFullscreen: toggleFullscreen,
     activeModel, usage: stream.usage, busy, connecting, elapsedMs, pendingModelPicks, sessionId: dialogSel,
     onOpenModel: () => setModelOpen(true),
@@ -637,7 +640,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         onDelete={canEdit ? deleteDialog : undefined}
         onDeleteAll={canEdit ? deleteAllDialogs : undefined}
         loading={dialogsLoading}
-        mobileTopSummary={formatMobileTopSummary({ nodes, nodeSel, sessionAgent, activeModel })}
+        mobileTopSummary={formatMobileTopSummary({ selectedOperator, nodes, nodeSel, sessionAgent, activeModel })}
         mobileBusy={busy || connecting}
         mobileCtxWarn={isMobileContextCritical(stream.usage)}
         fullscreen={fullscreen}
@@ -656,7 +659,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
             showIcon
             style={{ marginBottom: 10 }}
             title={nodesError || '所选节点当前不可执行，请选择可用节点'}
-            description={describeNodeUnavailable(nodes, nodeSel, modeKind, nodesError)}
+            description={describeOperatorUnavailable(selectedOperator, nodes, operatorsError || nodesError)}
             action={!nodesError && nodeSel ? (
               <Button size="small" onClick={openNodePicker}>切换节点</Button>
             ) : undefined}
@@ -679,7 +682,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
               nodes={nodes} nodeSel={nodeSel} nodeReady={nodeReady} modeKind={modeKind}
               sessionAgent={sessionAgent} selectedAgent={selectedAgent} activeModel={activeModel}
               dialogSel={dialogSel} narrow={narrow} canEdit={canEdit} onQuickCommand={execCommand}
-              onSelectNode={(id) => { handleNodeChange(id); setTimeout(() => composerBoxRef.current?.querySelector('textarea')?.focus(), 0); }}
+              onSelectNode={(id) => { handleSelectNodeDefault(id); setTimeout(() => composerBoxRef.current?.querySelector('textarea')?.focus(), 0); }}
             />
           )}
         />

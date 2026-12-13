@@ -111,8 +111,13 @@ describe('streaming block (compaction_delta → compaction)', () => {
 
 describe('ChatPanel — compacting transcript_reset rebuild', () => {
   const pickNode = async () => {
-    fireEvent.mouseDown(screen.getByLabelText('执行节点').closest('.ant-select'));
-    fireEvent.click(await screen.findByText('Worker', { selector: '.ant-select-item-option-content' }));
+    fireEvent.mouseDown(screen.getByLabelText('选择 Operator').closest('.ant-select'));
+    const el = await waitFor(() => {
+      const hit = document.querySelector('.oc-op-option[data-node-name="Worker"]');
+      if (!hit) throw new Error('wait Worker');
+      return hit.closest('.ant-select-item-option');
+    });
+    fireEvent.click(el);
   };
   const mountChat = async () => {
     setCredentials('smoke-token', '');

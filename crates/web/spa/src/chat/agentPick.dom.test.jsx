@@ -26,8 +26,13 @@ const agents = [
 ];
 
 const pick = async (name) => {
-  fireEvent.mouseDown(screen.getByLabelText('执行节点').closest('.ant-select'));
-  fireEvent.click(await screen.findByText(name, { selector: '.ant-select-item-option-content' }));
+  fireEvent.mouseDown(screen.getByLabelText('选择 Operator').closest('.ant-select'));
+  const el = await waitFor(() => {
+    const hit = document.querySelector(`.oc-op-option[data-node-name="${name}"], .oc-op-option[data-node-id="${name}"]`);
+    if (!hit) throw new Error('wait option ' + name);
+    return hit.closest('.ant-select-item-option');
+  });
+  fireEvent.click(el);
 };
 
 const type = async (container, text) => {

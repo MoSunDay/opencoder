@@ -13,8 +13,9 @@ import { setCredentials, setState } from './store.js';
 import { chatTestState } from './chat/testSupport.js';
 
 const pickNode = async () => {
-  fireEvent.mouseDown(screen.getByLabelText('执行节点').closest('.ant-select'));
-  fireEvent.click(await screen.findByText('Worker', { selector: '.ant-select-item-option-content' }));
+  fireEvent.mouseDown(screen.getByLabelText('选择 Operator').closest('.ant-select'));
+  await waitFor(() => expect(document.querySelector('.oc-op-option[data-node-name="Worker"]')).toBeTruthy());
+  fireEvent.click(document.querySelector('.oc-op-option[data-node-name="Worker"]').closest('.ant-select-item-option'));
 };
 
 const turnsFixture = () => [

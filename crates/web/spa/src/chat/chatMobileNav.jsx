@@ -137,7 +137,7 @@ export function ChatSidebar({
         rootClassName="oc-chat-bottom-sheet oc-chat-quick-settings"
         placement="bottom"
         size="auto"
-        title="节点与模式设置"
+        title="Operator 与模式设置"
         open={quickOpen}
         onClose={() => setQuickOpen(false)}
         destroyOnHidden

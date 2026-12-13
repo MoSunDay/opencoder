@@ -155,11 +155,11 @@ const mountChat = async () => {
 /// `.ant-select-item-option` with a `title` attribute (probed under jsdom).
 const pickSelectOption = async (container, label) => {
   await act(async () => {
-    fireEvent.mouseDown(container.querySelector('[aria-label="执行节点"]').closest('.ant-select'));
+    fireEvent.mouseDown(container.querySelector('[aria-label="选择 Operator"]').closest('.ant-select'));
   });
   const option = await waitFor(() => {
     const all = [...document.querySelectorAll('.ant-select-item-option')];
-    const hit = all.find((o) => o.getAttribute('title') === label || o.textContent === label);
+    const hit = all.find((o) => o.getAttribute('title') === label || o.getAttribute('title')?.startsWith(`${label} /`) || o.textContent === label);
     expect(hit).toBeTruthy();
     return hit;
   });
@@ -263,7 +263,7 @@ describe('Conversations sidebar (T5 two-column chat)', () => {
     setCredentials('smoke-token', '');
     const { container } = render(<App />);
 
-    await screen.findByLabelText('执行节点');
+    await screen.findByLabelText('选择 Operator');
     expect(getState().page).toBe('chat');
     expect(container.querySelector('textarea.ant-sender-input').disabled).toBe(true);
     expect(hits.some((h) => h.url.includes('/dialogs'))).toBe(false);

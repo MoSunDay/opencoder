@@ -9,8 +9,13 @@ vi.mock('../api.js', () => ({ apiGet: vi.fn(), apiPost: vi.fn(), apiDel: vi.fn()
 vi.mock('../sse.js', () => ({ openStream: vi.fn(() => ({ abort: vi.fn() })) }));
 const nodes = ['n1', 'n2'].map((id) => ({ id, name: id, online: true, kinds: ['agent', 'operator'], snapshot: { ready: true } }));
 const pick = async (name) => {
-  fireEvent.mouseDown(screen.getByLabelText('执行节点').closest('.ant-select'));
-  fireEvent.click(await screen.findByText(name, { selector: '.ant-select-item-option-content' }));
+  fireEvent.mouseDown(screen.getByLabelText('选择 Operator').closest('.ant-select'));
+  const el = await waitFor(() => {
+    const hit = document.querySelector(`.oc-op-option[data-node-name="${name}"], .oc-op-option[data-node-id="${name}"]`);
+    if (!hit) throw new Error('wait option ' + name);
+    return hit.closest('.ant-select-item-option');
+  });
+  fireEvent.click(el);
 };
 const send = async (container, prompt) => {
   const input = container.querySelector('textarea.ant-sender-input');
@@ -71,11 +76,15 @@ describe('explicit conversation node selection', () => {
   });
 
   it('disables offline nodes', async () => {
-    apiGet.mockResolvedValueOnce({ nodes: [{ ...nodes[0], online: false }] });
+    apiGet.mockImplementation(async (path) => (path === '/api/nodes' ? { nodes: [{ ...nodes[0], online: false }] } : {}));
     const { container } = render(<ChatPanel />);
-    fireEvent.mouseDown(screen.getByLabelText('执行节点').closest('.ant-select'));
-    const option = await screen.findByText('n1', { selector: '.ant-select-item-option-content' });
-    expect(option.closest('.ant-select-item-option').className).toContain('disabled');
+    fireEvent.mouseDown(screen.getByLabelText('选择 Operator').closest('.ant-select'));
+    const option = await waitFor(() => {
+      const hit = document.querySelector('.oc-op-option[data-node-id="n1"]');
+      if (!hit) throw new Error('wait offline n1');
+      return hit.closest('.ant-select-item-option');
+    });
+    expect(option.className).toContain('disabled');
     fireEvent.click(option);
     expect(container.querySelector('textarea.ant-sender-input').disabled).toBe(true);
     expect(apiPost).not.toHaveBeenCalled();
@@ -188,7 +197,7 @@ describe('explicit conversation node selection', () => {
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
 
     expect(await screen.findByText('所选节点当前不可执行，请选择可用节点')).toBeTruthy();
-    expect(screen.getByText(/节点「n1」当前已离线.*输入草稿已保留/)).toBeTruthy();
+    expect(screen.getByText(/n1.*已离线.*输入草稿已保留/)).toBeTruthy();
     expect(screen.getByRole('button', { name: '切换节点' })).toBeTruthy();
     expect(input.disabled).toBe(true);
     expect(input.value).toBe('unsent important draft');

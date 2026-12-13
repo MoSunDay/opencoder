@@ -20,8 +20,13 @@ const dialogs = [{ session_id: 's1', title: '已有会话', first_created_at: 1,
 const snapshot = { meta: { agent: 'act' }, messages: [] };
 
 const pick = async (name) => {
-  fireEvent.mouseDown(screen.getByLabelText('执行节点').closest('.ant-select'));
-  fireEvent.click(await screen.findByText(name, { selector: '.ant-select-item-option-content' }));
+  fireEvent.mouseDown(screen.getByLabelText('选择 Operator').closest('.ant-select'));
+  const el = await waitFor(() => {
+    const hit = document.querySelector(`.oc-op-option[data-node-name="${name}"], .oc-op-option[data-node-id="${name}"]`);
+    if (!hit) throw new Error('wait option ' + name);
+    return hit.closest('.ant-select-item-option');
+  });
+  fireEvent.click(el);
 };
 
 const selectedSegment = (container, label) => container
@@ -56,8 +61,8 @@ describe('chat top bar', () => {
     await pick('n1');
     await waitFor(() => expect(container.querySelector('.ant-segmented[aria-label="agent 切换"]')).toBeTruthy());
     const toolbar = container.querySelector('.oc-chat-toolbar');
-    expect(toolbar.querySelector('[aria-label="执行节点"]')).toBeTruthy();
-    expect(container.querySelector('.oc-chat-sidebar [aria-label="执行节点"]')).toBeNull();
+    expect(toolbar.querySelector('[aria-label="选择 Operator"]')).toBeTruthy();
+    expect(container.querySelector('.oc-chat-sidebar [aria-label="选择 Operator"]')).toBeNull();
     expect(container.querySelector('.ant-segmented[aria-label="会话模式"]')).toBeNull();
     expect(screen.getByRole('button', { name: '全屏显示' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /模s*型/ })).toBeNull();

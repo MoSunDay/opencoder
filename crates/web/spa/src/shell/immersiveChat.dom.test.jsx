@@ -148,7 +148,7 @@ describe('immersive mobile chat shell', () => {
     expect(container.querySelector('.fleet-header')).toBeNull();
     expect(container.querySelector('.fleet-sidebar')).toBeNull();
     expect(container.querySelector('.oc-chat-sidebar')).toBeTruthy();
-    expect(container.querySelector('.oc-chat-toolbar-primary [aria-label="执行节点"]')).toBeTruthy();
+    expect(container.querySelector('.oc-chat-toolbar-primary [aria-label="选择 Operator"]')).toBeTruthy();
 
     // Task sidebar can be collapsed and expanded cleanly inside fullscreen mode.
     fireEvent.click(screen.getByRole('button', { name: '收起任务栏' }));

@@ -50,8 +50,13 @@ function installMatchMedia(narrow) {
 const trigger = () => screen.getByRole('button', { name: /^会话 \d+$/ });
 const inlineSidebar = () => document.querySelector('.oc-chat-layout > .oc-chat-sidebar');
 const pickNodeIn = async (scope) => {
-  fireEvent.mouseDown(within(scope).getByLabelText('执行节点').closest('.ant-select'));
-  fireEvent.click(await screen.findByText('n1', { selector: '.ant-select-item-option-content' }));
+  fireEvent.mouseDown(within(scope).getByLabelText('选择 Operator').closest('.ant-select'));
+  const el = await waitFor(() => {
+    const hit = document.querySelector('.oc-op-option[data-node-id="n1"]');
+    if (!hit) throw new Error('wait n1 operator');
+    return hit.closest('.ant-select-item-option');
+  });
+  fireEvent.click(el);
 };
 
 let media;
@@ -89,7 +94,7 @@ describe('narrow-screen chat sidebar shell', () => {
     const drawer = await screen.findByRole('dialog');
     expect(drawer.closest('.ant-drawer-left')).toBeTruthy();
     expect(drawer.closest('.ant-drawer').className).toContain('oc-chat-drawer');
-    expect(within(drawer).queryByLabelText('执行节点')).toBeNull();
+    expect(within(drawer).queryByLabelText('选择 Operator')).toBeNull();
     expect(within(drawer).getByRole('button', { name: /删除全部会话/ })).toBeTruthy();
     await within(drawer).findByText('已有会话');
     expect(apiGet).toHaveBeenCalledWith('/api/nodes/n1/dialogs?kind=operator');
@@ -140,7 +145,7 @@ describe('narrow-screen chat sidebar shell', () => {
     expect(screen.queryByRole('button', { name: /^会话 \d+$/ })).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.querySelector('.oc-chat-sidebar-mobile')).toBeNull();
-    expect(screen.getByLabelText('执行节点')).toBeTruthy();
+    expect(screen.getByLabelText('选择 Operator')).toBeTruthy();
     expect(screen.getByRole('button', { name: '全屏显示' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /模s*型/ })).toBeNull();
     await pickNodeIn(document.body);
@@ -171,13 +176,13 @@ describe('narrow-screen chat toolbar & fullscreen focus', () => {
 
   it('mobile: collapses node selector, act/plan and status bar into top bar pill + bottom quick settings sheet without mode/config clutter', async () => {
     const { container } = render(<ChatPanel />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '会话快捷设置' }).textContent).toContain('n1 · act'));
+    await waitFor(() => expect(screen.getByRole('button', { name: '会话快捷设置' }).textContent).toContain('n1 / root · act'));
     expect(container.querySelector('.oc-chat-toolbar')).toBeNull();
     expect(container.querySelector('.oc-chat-status-bar')).toBeNull();
 
     const sheet = await openQuickSettings();
     expect(sheet.closest('.ant-drawer-bottom')).toBeTruthy();
-    expect(within(sheet).getByLabelText('执行节点')).toBeTruthy();
+    expect(within(sheet).getByLabelText('选择 Operator')).toBeTruthy();
     expect(sheet.querySelector('.ant-segmented[aria-label="agent 切换"]')).toBeTruthy();
     expect(sheet.querySelector('.oc-chat-status-bar')).toBeTruthy();
     expect(sheet.querySelector('.ant-segmented[aria-label="会话模式"]')).toBeNull();

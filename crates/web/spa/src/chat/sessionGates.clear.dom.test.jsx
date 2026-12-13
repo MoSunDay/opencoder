@@ -38,8 +38,13 @@ const armedBar = (container) => container.querySelector('[aria-label="clear-conf
 const clicked = (text) => notice.mock.calls.some(([n]) => n.text === text);
 
 const pickNode = async () => {
-  fireEvent.mouseDown(screen.getByLabelText('执行节点').closest('.ant-select'));
-  fireEvent.click(await screen.findByText('n1', { selector: '.ant-select-item-option-content' }));
+  fireEvent.mouseDown(screen.getByLabelText('选择 Operator').closest('.ant-select'));
+  const el = await waitFor(() => {
+    const hit = document.querySelector('.oc-op-option[data-node-id="n1"]');
+    if (!hit) throw new Error('wait n1');
+    return hit.closest('.ant-select-item-option');
+  });
+  fireEvent.click(el);
 };
 
 const type = async (container, text) => {

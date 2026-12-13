@@ -3,13 +3,22 @@ import { useState } from 'react';
 import { Button } from 'antd';
 import { BellOutlined } from '@ant-design/icons';
 import { ChatToolbar } from './chatToolbar.jsx';
+import { formatOperatorTriggerLabel } from './operatorSelectModel.js';
 import { disableNotificationOptIn, getNotificationPermission, isNotificationEnabled, requestNotificationOptIn } from './useRunAttention.js';
 import { SessionStatusBar } from './sessionStatusBar.jsx';
 import { contextHealth, shortModelName } from './sessionStatus.js';
 
-export function formatMobileTopSummary({ nodes, nodeSel, sessionAgent, activeModel }) {
-  const nodeLabel = (nodes || []).find((n) => n.id === nodeSel)?.name || nodeSel || '未选节点';
-  return [nodeLabel, sessionAgent || 'act', shortModelName(activeModel)]
+export function formatMobileTopSummary({
+  selectedOperator,
+  nodes,
+  nodeSel,
+  sessionAgent,
+  activeModel,
+}) {
+  const opLabel = selectedOperator
+    ? formatOperatorTriggerLabel(selectedOperator)
+    : ((nodes || []).find((n) => n.id === nodeSel)?.name || nodeSel || '未选 Operator');
+  return [opLabel, sessionAgent || 'act', shortModelName(activeModel)]
     .filter(Boolean)
     .join(' · ');
 }
@@ -22,6 +31,11 @@ export function ChatTopControls({
   nodes,
   nodeSel,
   onNodeChange,
+  operatorSelectGroups,
+  operators,
+  operatorSel,
+  selectedOperator,
+  onOperatorChange,
   nodeSelectRef,
   nodeDisabled,
   sessionAgent,
@@ -58,6 +72,11 @@ export function ChatTopControls({
         nodes={nodes}
         nodeSel={nodeSel}
         onNodeChange={wrap(onNodeChange)}
+        operatorSelectGroups={operatorSelectGroups}
+        operators={operators}
+        operatorSel={operatorSel}
+        selectedOperator={selectedOperator}
+        onOperatorChange={wrap(onOperatorChange)}
         nodeSelectRef={closeSheet ? undefined : nodeSelectRef}
         nodeDisabled={nodeDisabled}
         sessionAgent={sessionAgent}

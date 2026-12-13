@@ -65,8 +65,8 @@ describe('Operator-only chat header & fullscreen focus contract', () => {
     expect(screen.queryByRole('button', { name: '转 TODO' })).toBeNull();
 
     // Node selector lives inside the top-left of .oc-chat-toolbar, not inside .oc-chat-sidebar.
-    expect(container.querySelector('.oc-chat-toolbar-primary [aria-label="执行节点"]')).toBeTruthy();
-    expect(container.querySelector('.oc-chat-sidebar [aria-label="执行节点"]')).toBeNull();
+    expect(container.querySelector('.oc-chat-toolbar-primary [aria-label="选择 Operator"]')).toBeTruthy();
+    expect(container.querySelector('.oc-chat-sidebar [aria-label="选择 Operator"]')).toBeNull();
 
     // Submitting always creates an operator-kind session (no kind='agent').
     fireEvent.change(textarea, { target: { value: 'hello operator' } });
@@ -93,7 +93,7 @@ describe('Operator-only chat header & fullscreen focus contract', () => {
     fireEvent.click(screen.getByRole('button', { name: '收起任务栏' }));
     await waitFor(() => expect(container.querySelector('.oc-chat-sidebar')).toBeNull());
     expect(container.querySelector('.oc-chat-layout--sidebar-collapsed')).toBeTruthy();
-    expect(container.querySelector('.oc-chat-toolbar-primary [aria-label="执行节点"]')).toBeTruthy();
+    expect(container.querySelector('.oc-chat-toolbar-primary [aria-label="选择 Operator"]')).toBeTruthy();
 
     // Expand task sidebar back open.
     fireEvent.click(screen.getByRole('button', { name: '展开任务栏' }));

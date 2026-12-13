@@ -9,6 +9,7 @@ mod catalog;
 mod counts;
 pub mod handoff;
 mod inventory_meta;
+mod operators;
 mod ownership;
 mod records;
 mod report;

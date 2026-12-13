@@ -13,6 +13,7 @@ impl FleetConnection {
         busy::run_tx(&self.conn, "BEGIN IMMEDIATE", || async {
             self.conn.execute("INSERT INTO fleet_nodes VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET registration=excluded.registration",
                 params![node.id.clone(), serde_json::to_string(node)?]).await?;
+            super::operators::ensure_root_in_tx(&self.conn, &node.id).await?;
             Ok(())
         })
         .await
@@ -106,6 +107,13 @@ impl FleetConnection {
                     )
                     .await
                     .context("delete dispatch receipt")?;
+                self.conn
+                    .execute(
+                        "DELETE FROM fleet_definitions WHERE kind='execution_operator' AND id=?1",
+                        [id.as_str()],
+                    )
+                    .await
+                    .context("delete execution operator binding")?;
             }
             Ok(removed)
         }
@@ -153,6 +161,13 @@ impl FleetConnection {
                 )
                 .await
                 .context("delete dispatch receipt")?;
+            self.conn
+                .execute(
+                    "DELETE FROM fleet_definitions WHERE kind='execution_operator' AND id=?1",
+                    [id],
+                )
+                .await
+                .context("delete execution operator binding")?;
             Ok(true)
         }
         .await;

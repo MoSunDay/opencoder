@@ -38,10 +38,7 @@ pub fn supervisor_main(command: Vec<OsString>, cleanup: Option<RuncCleanup>) -> 
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
-    child_command.process_group(0);
-    if let Some(identity) = &workload.identity {
-        drop_privileges(&mut child_command, identity);
-    }
+    configure_child_session_and_identity(&mut child_command, workload.identity.as_ref());
     let mut child = child_command.spawn().context("spawn supervised workload")?;
     let natural = wait_until_exit_or_stop(&mut child);
     terminate_descendants(std::process::id());
@@ -51,28 +48,26 @@ pub fn supervisor_main(command: Vec<OsString>, cleanup: Option<RuncCleanup>) -> 
     Ok(natural.map(exit_code).unwrap_or(128 + libc::SIGKILL))
 }
 
-/// Drop the workload child to the identity before exec. Ordering is fixed —
-/// setgroups, setgid, then setuid last — so the child can never regain
-/// privileges mid-drop; a restrictive umask closes private-file leakage.
+/// Isolate the workload child into its own `setsid` session/process group (`PGID == SID == pid`)
+/// and drop to `identity` before exec (`setgroups` -> `setgid` -> `setuid` -> `umask(0o077)`).
 /// Only async-signal-safe libc calls run inside the pre_exec closure.
-fn drop_privileges(command: &mut Command, identity: &RunAsIdentity) {
-    let uid = identity.uid;
-    let gid = identity.gid;
-    let groups: Box<[libc::gid_t]> = identity.groups.clone().into_boxed_slice();
+fn configure_child_session_and_identity(
+    command: &mut Command,
+    identity: Option<&RunAsIdentity>,
+) {
+    let creds: Option<(libc::uid_t, libc::gid_t, Box<[libc::gid_t]>)> = identity.map(|id| {
+        (
+            id.uid,
+            id.gid,
+            id.groups.clone().into_boxed_slice(),
+        )
+    });
     unsafe {
         command.pre_exec(move || {
-            // Clear inherited supplementary groups even when empty.
-            if libc::setgroups(groups.len(), groups.as_ptr()) == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            if libc::setgid(gid) == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            if libc::setuid(uid) == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            libc::umask(0o077);
-            Ok(())
+            let arg = creds
+                .as_ref()
+                .map(|(uid, gid, groups)| (*uid, *gid, groups.as_ref()));
+            super::apply_setsid_and_drop_privileges(arg)
         });
     }
 }

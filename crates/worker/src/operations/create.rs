@@ -240,7 +240,17 @@ pub(super) async fn create(worker: &Worker, mut assignment: Assignment) -> Resul
         annotations: if assignment.request.kind == ExecutionKind::Dag {
             json!({"dag_parent":crate::layout::dag::parent(worker, &config, &assignment)?, "dag_config":config.dag})
         } else if assignment.request.kind == ExecutionKind::Operator {
-            super::operator_env::annotations_for(&environment, shared_workspace)
+            let operator_id = assignment
+                .operator_spec()
+                .ok()
+                .flatten()
+                .map(|s| s.id)
+                .or_else(|| assignment.request.operator_id().map(str::to_owned));
+            super::operator_env::annotations_for(
+                &environment,
+                shared_workspace,
+                operator_id.as_deref(),
+            )
         } else if let Some(budget) = brain_budget {
             json!({"brain_context_budget": budget, "brain_workspace":shared_workspace})
         } else {

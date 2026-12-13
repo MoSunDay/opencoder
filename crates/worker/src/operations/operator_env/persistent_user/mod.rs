@@ -4,6 +4,7 @@
 //! stamps a root-owned `.opencoder-operator-managed` marker inside `/home/<user>`, and
 //! strictly refuses to take over or delete unmanaged host accounts or system accounts (UID < 1000).
 
+pub mod exec_env;
 mod lifecycle;
 #[cfg(target_os = "linux")]
 pub mod os;

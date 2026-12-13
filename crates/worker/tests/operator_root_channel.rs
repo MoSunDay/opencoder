@@ -357,6 +357,13 @@ async fn root_operator_end_to_end_discovery_diagnostics_fork_and_delete() {
     assert!(!account_exists(&fork_ephemeral));
 
     // 8. Deleting both root sessions succeeds without touching /root or calling userdel.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while state.fleet.index(&fork_id).await.unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("forked session indexed on control plane");
     for sid in [&session_id, &fork_id] {
         let deleted = api_call(&app, "DELETE", &format!("/api/sessions/{sid}"), Value::Null).await;
         assert_eq!(deleted.status, 200, "delete {sid}: {deleted:?}");

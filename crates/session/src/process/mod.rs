@@ -126,3 +126,36 @@ mod tests {
         child.wait().await.unwrap();
     }
 }
+
+/// Apply isolated session (`setsid`, giving `PGID == SID == child.pid`) and optional
+/// `RunAsIdentity` privilege drop (`setgroups` -> `setgid` -> `setuid` -> `umask(0o077)`).
+///
+/// Must ONLY be called inside a `CommandExt::pre_exec` closure; uses strictly
+/// async-signal-safe libc syscalls. Callers MUST NOT also call `process_group(0)`
+/// on the same `Command` (a process group leader cannot call `setsid`).
+#[cfg(unix)]
+pub(crate) unsafe fn apply_setsid_and_drop_privileges(
+    run_as: Option<(libc::uid_t, libc::gid_t, &[libc::gid_t])>,
+) -> std::io::Result<()> {
+    if libc::setsid() == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if let Some((uid, gid, groups)) = run_as {
+        #[cfg(target_os = "linux")]
+        if libc::setgroups(groups.len(), groups.as_ptr()) == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
+        #[cfg(not(target_os = "linux"))]
+        if libc::setgroups(groups.len() as libc::c_int, groups.as_ptr()) == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if libc::setgid(gid) == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if libc::setuid(uid) == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
+        libc::umask(0o077);
+    }
+    Ok(())
+}

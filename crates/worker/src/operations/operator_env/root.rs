@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 pub const OPERATOR_ENV_VERSION_EPHEMERAL: u64 = 1;
 /// Built-in unrestricted `root` Operator channel (`uid=0`, `HOME=/root`, node `workdir`).
 pub const OPERATOR_ENV_VERSION_ROOT: u64 = 2;
+/// Persistent 1-user = 1-Operator channel (`/home/<user>`, fixed UID, never userdel on session end).
+pub const OPERATOR_ENV_VERSION_PERSISTENT: u64 = 3;
 
 /// Execution environment channel selected for an operator execution.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -25,6 +27,8 @@ pub enum OperatorEnvKind {
     EphemeralIsolated,
     /// Built-in unrestricted `root` Operator (`run_as = None`, `HOME=/root`, node `workdir`).
     Root,
+    /// Persistent 1-user = 1-Operator isolated channel (`HOME=/home/<user>`, fixed UID/GID).
+    PersistentIsolated,
 }
 
 /// Resolve the home directory for a `root` Operator (`spec.home_dir` or `/root`).
@@ -56,6 +60,26 @@ pub fn is_root_record(assignment: &Assignment, annotations: &Value) -> bool {
     is_root_record_parts(spec.as_ref(), annotations)
 }
 
+/// Returns `true` when `spec` selects a persistent isolated Linux Operator.
+pub fn is_persistent_spec(spec: Option<&OperatorSpec>) -> bool {
+    spec.is_some_and(|s| s.role == OperatorRole::Isolated)
+}
+
+/// Returns `true` when a persisted execution record runs on a persistent isolated Operator.
+pub fn is_persistent_record_parts(spec: Option<&OperatorSpec>, annotations: &Value) -> bool {
+    is_persistent_spec(spec)
+        || annotations
+            .get("operator_environment_version")
+            .and_then(Value::as_u64)
+            == Some(OPERATOR_ENV_VERSION_PERSISTENT)
+}
+
+/// Convenience helper checking whether a journal record belongs to a persistent isolated Operator.
+pub fn is_persistent_record(assignment: &Assignment, annotations: &Value) -> bool {
+    let spec = assignment.operator_spec().ok().flatten();
+    is_persistent_record_parts(spec.as_ref(), annotations)
+}
+
 /// Materialize the unrestricted `root` Operator environment without touching disk or
 /// invoking `useradd`/`chown`.
 pub fn materialize_root(spec: &OperatorSpec, node_workdir: &Path) -> OperatorEnvironment {
@@ -71,33 +95,55 @@ pub fn materialize_root(spec: &OperatorSpec, node_workdir: &Path) -> OperatorEnv
 pub fn annotations_for(
     environment: &Option<OperatorEnvironment>,
     shared_workspace: Value,
+    operator_id: Option<&str>,
 ) -> Value {
-    if environment
-        .as_ref()
-        .is_some_and(|env| env.kind == OperatorEnvKind::Root)
-    {
-        json!({
+    match environment.as_ref().map(|env| env.kind) {
+        Some(OperatorEnvKind::Root) => json!({
             "operator_environment_version": OPERATOR_ENV_VERSION_ROOT,
             "operator_role": "root",
+            "operator_id": operator_id,
             "brain_workspace": shared_workspace,
             "operator_identity": Value::Null,
-        })
-    } else {
-        json!({
+        }),
+        Some(OperatorEnvKind::PersistentIsolated) => {
+            let env = environment.as_ref().expect("present");
+            json!({
+                "operator_environment_version": OPERATOR_ENV_VERSION_PERSISTENT,
+                "operator_role": "isolated",
+                "operator_id": operator_id,
+                "operator_home": env.home.to_string_lossy(),
+                "operator_workspace": env.workspace.to_string_lossy(),
+                "brain_workspace": shared_workspace,
+                "operator_identity": super::identity_annotation(environment),
+            })
+        }
+        _ => json!({
             "operator_environment_version": OPERATOR_ENV_VERSION_EPHEMERAL,
             "brain_workspace": shared_workspace,
             "operator_identity": super::identity_annotation(environment),
-        })
+        }),
     }
 }
 
 /// Build record annotations for a forked operator conversation.
-pub fn fork_annotations_for(environment: &Option<OperatorEnvironment>) -> Value {
+pub fn fork_annotations_for(
+    environment: &Option<OperatorEnvironment>,
+    operator_id: Option<&str>,
+) -> Value {
     match environment {
         Some(env) if env.kind == OperatorEnvKind::Root => json!({
             "operator_environment_version": OPERATOR_ENV_VERSION_ROOT,
             "operator_role": "root",
+            "operator_id": operator_id,
             "operator_identity": Value::Null,
+        }),
+        Some(env) if env.kind == OperatorEnvKind::PersistentIsolated => json!({
+            "operator_environment_version": OPERATOR_ENV_VERSION_PERSISTENT,
+            "operator_role": "isolated",
+            "operator_id": operator_id,
+            "operator_home": env.home.to_string_lossy(),
+            "operator_workspace": env.workspace.to_string_lossy(),
+            "operator_identity": super::identity_annotation(environment),
         }),
         Some(_) => json!({
             "operator_environment_version": OPERATOR_ENV_VERSION_EPHEMERAL,
@@ -179,7 +225,7 @@ mod tests {
         assert!(env.run_as.is_none());
         assert_eq!(env.kind, OperatorEnvKind::Root);
 
-        let ann = annotations_for(&Some(env), Value::Null);
+        let ann = annotations_for(&Some(env), Value::Null, Some(&spec.id));
         assert_eq!(ann["operator_environment_version"], OPERATOR_ENV_VERSION_ROOT);
         assert_eq!(ann["operator_role"], "root");
         assert!(ann["operator_identity"].is_null());

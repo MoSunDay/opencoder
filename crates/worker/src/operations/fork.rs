@@ -3,12 +3,45 @@ use anyhow::Result;
 use opencoder_core::{fleet::*, message::now_ms};
 use serde_json::{json, Value};
 pub(super) async fn fork(worker: &Worker, parent: &str) -> Result<RpcReply> {
-    let (legacy, parent_kind, codex, runtime, environment_version, parent_definition, parent_root) = {
+    let (
+        legacy,
+        parent_kind,
+        codex,
+        runtime,
+        environment_version,
+        parent_definition,
+        parent_root,
+        parent_persistent,
+        parent_operator_id,
+        parent_workspace,
+    ) = {
         let journal = worker.inner.journal.lock().await;
         let record = journal.get(parent).await?;
         let is_root = record
             .as_ref()
             .is_some_and(|r| super::operator_env::is_root_record(&r.assignment, &r.annotations));
+        let is_persistent = record.as_ref().is_some_and(|r| {
+            super::operator_env::is_persistent_record(&r.assignment, &r.annotations)
+        });
+        let op_id = record.as_ref().and_then(|r| {
+            r.assignment
+                .operator_spec()
+                .ok()
+                .flatten()
+                .map(|s| s.id)
+                .or_else(|| {
+                    r.annotations
+                        .get("operator_id")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+        });
+        let ws = record.as_ref().and_then(|r| {
+            r.annotations
+                .get("operator_workspace")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
         (
             journal.uses_legacy(parent),
             record
@@ -24,6 +57,9 @@ pub(super) async fn fork(worker: &Worker, parent: &str) -> Result<RpcReply> {
                 .as_ref()
                 .and_then(|r| r.assignment.definition.clone()),
             is_root,
+            is_persistent,
+            op_id,
+            ws,
         )
     };
     anyhow::ensure!(
@@ -53,6 +89,15 @@ pub(super) async fn fork(worker: &Worker, parent: &str) -> Result<RpcReply> {
             &spec,
             &node_workdir,
         ))
+    } else if parent_kind == ExecutionKind::Operator && parent_persistent {
+        let spec = opencoder_core::fleet::operator_spec_from_definition(parent_definition.as_ref())?
+            .ok_or_else(|| anyhow::anyhow!("persistent operator fork missing operator_spec"))?;
+        Some(super::operator_env::persistent_user::exec_env::materialize_persistent(
+            &worker.inner.layout,
+            &config,
+            &spec,
+            parent_workspace.as_deref(),
+        )?)
     } else {
         super::operator_env::fork_environment(
             &worker.inner.layout,
@@ -105,7 +150,10 @@ pub(super) async fn fork(worker: &Worker, parent: &str) -> Result<RpcReply> {
         node_id: Some(index.node_id.clone()),
     };
     worker.inner.journal.lock().await.save(Record {
-        annotations: super::operator_env::fork_annotations_for(&environment),
+        annotations: super::operator_env::fork_annotations_for(
+            &environment,
+            parent_operator_id.as_deref(),
+        ),
         queue: None,
         assignment: Assignment {
             private_context: None,
@@ -113,7 +161,11 @@ pub(super) async fn fork(worker: &Worker, parent: &str) -> Result<RpcReply> {
             codex,
             index,
             request,
-            definition: if parent_root { parent_definition } else { None },
+            definition: if parent_root || parent_persistent {
+                parent_definition
+            } else {
+                None
+            },
         },
         result: Value::Null,
         error: None,

@@ -125,7 +125,25 @@ async fn run_program(
         .stderr(Stdio::piped());
     crate::process::configure_owned_command(&mut command, lease.is_some());
     #[cfg(unix)]
-    command.process_group(0);
+    if lease.is_some() {
+        command.process_group(0);
+    } else {
+        let creds: Option<(libc::uid_t, libc::gid_t, Box<[libc::gid_t]>)> = run_as.map(|id| {
+            (
+                id.uid,
+                id.gid,
+                id.groups.clone().into_boxed_slice(),
+            )
+        });
+        unsafe {
+            command.pre_exec(move || {
+                let arg = creds
+                    .as_ref()
+                    .map(|(uid, gid, groups)| (*uid, *gid, groups.as_ref()));
+                crate::process::apply_setsid_and_drop_privileges(arg)
+            });
+        }
+    }
     let child = command.spawn()?;
     #[cfg(unix)]
     let _group = DirectGroup(if lease.is_none() { child.id() } else { None });

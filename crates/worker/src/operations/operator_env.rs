@@ -44,7 +44,7 @@ pub mod persistent_user;
 pub mod root;
 pub use root::{
     annotations_for, builtin_root_status, builtin_root_summary, fork_annotations_for,
-    is_root_record, node_operators_report, OperatorEnvKind,
+    is_persistent_record, is_root_record, node_operators_report, OperatorEnvKind,
 };
 
 fn snapshot_path(home: &Path) -> PathBuf {
@@ -115,11 +115,33 @@ pub fn materialize_for_spec(
     spec: Option<&OperatorSpec>,
     node_workdir: &Path,
 ) -> Result<Option<OperatorEnvironment>> {
+    materialize_for_spec_with_cwd(layout, kind, id, config, spec, node_workdir, None)
+}
+
+/// Materialize an operator environment honoring an explicit frozen [`OperatorSpec`]
+/// and optional session working directory override (`requested_cwd`).
+pub fn materialize_for_spec_with_cwd(
+    layout: &DirectoryLayout,
+    kind: ExecutionKind,
+    id: &str,
+    config: &opencoder_core::Config,
+    spec: Option<&OperatorSpec>,
+    node_workdir: &Path,
+    requested_cwd: Option<&str>,
+) -> Result<Option<OperatorEnvironment>> {
     if kind != ExecutionKind::Operator {
         return Ok(None);
     }
-    if let Some(spec) = spec.filter(|s| s.role == OperatorRole::Root) {
-        return Ok(Some(root::materialize_root(spec, node_workdir)));
+    if let Some(spec) = spec {
+        return match spec.role {
+            OperatorRole::Root => Ok(Some(root::materialize_root(spec, node_workdir))),
+            OperatorRole::Isolated => Ok(Some(persistent_user::exec_env::materialize_persistent(
+                layout,
+                config,
+                spec,
+                requested_cwd,
+            )?)),
+        };
     }
     materialize(layout, kind, id, config)
 }
@@ -146,15 +168,18 @@ pub fn release_identity(layout: &DirectoryLayout, kind: ExecutionKind, id: &str)
     linux_identity::release(&home, &workspace, id)
 }
 
-/// Terminal-state / deletion identity release aware of the built-in `root` channel:
-/// `OperatorRole::Root` executions never provisioned an ephemeral account and MUST
-/// NOT invoke `userdel` or `chown`.
+/// Terminal-state / deletion identity release aware of built-in `root` and persistent
+/// isolated Operators: ONLY legacy ephemeral `v1` (`ocop-operator-*`) accounts are
+/// released; `Root` (v2) and `PersistentIsolated` (v3) NEVER invoke `userdel` or `chown`
+/// when an individual session completes or is deleted.
 #[cfg(target_os = "linux")]
 pub(crate) fn release_identity_for_record(
     layout: &DirectoryLayout,
     record: &crate::journal::Record,
 ) -> Result<()> {
-    if is_root_record(&record.assignment, &record.annotations) {
+    if is_root_record(&record.assignment, &record.annotations)
+        || is_persistent_record(&record.assignment, &record.annotations)
+    {
         return Ok(());
     }
     release_identity(
@@ -165,7 +190,7 @@ pub(crate) fn release_identity_for_record(
 }
 
 /// Spec-aware identity release for callers/tests without a full journal record:
-/// `OperatorRole::Root` is always a no-op (never invokes `userdel` or `chown`).
+/// both `OperatorRole::Root` and persistent `OperatorRole::Isolated` are no-ops.
 #[cfg(target_os = "linux")]
 pub fn release_identity_for_spec(
     layout: &DirectoryLayout,
@@ -173,7 +198,7 @@ pub fn release_identity_for_spec(
     id: &str,
     spec: Option<&OperatorSpec>,
 ) -> Result<()> {
-    if root::is_root_spec(spec) {
+    if root::is_root_spec(spec) || root::is_persistent_spec(spec) {
         return Ok(());
     }
     release_identity(layout, kind, id)
@@ -317,6 +342,12 @@ pub(crate) fn resolve_for_record(
             kind: OperatorEnvKind::Root,
         }));
     }
+    if root::is_persistent_record_parts(spec, annotations) {
+        return Ok(Some(persistent_user::exec_env::resolve_persistent(
+            annotations,
+            spec,
+        )?));
+    }
     resolve(
         layout,
         kind,
@@ -363,6 +394,14 @@ pub fn env_pairs_for_kind(
 ) -> Vec<(String, String)> {
     match kind {
         OperatorEnvKind::Root => vec![("HOME".into(), home.to_string_lossy().into_owned())],
+        OperatorEnvKind::PersistentIsolated => {
+            let home_str = home.to_string_lossy().into_owned();
+            let mut pairs = vec![("HOME".into(), home_str.clone())];
+            if cfg!(target_os = "linux") {
+                pairs.push(("TMPDIR".into(), format!("{home_str}/tmp")));
+            }
+            pairs
+        }
         OperatorEnvKind::EphemeralIsolated => env_pairs(home, access),
     }
 }

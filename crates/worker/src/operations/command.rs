@@ -117,10 +117,13 @@ pub(super) async fn command(
             let Some(mut record) = journal.get(id).await? else {
                 return Ok(RpcReply::error(404, "execution not found"));
             };
-            const OWNED: [&str; 6] = [
+            const OWNED: [&str; 9] = [
                 "operator_environment_version",
                 "operator_role",
                 "operator_identity",
+                "operator_id",
+                "operator_home",
+                "operator_workspace",
                 "brain_workspace",
                 "layered_artifacts",
                 "execution_io_version",

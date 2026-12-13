@@ -29,12 +29,19 @@ pub(super) fn materialize_operator_environment(
         .operator_spec()
         .map_err(|error| anyhow::anyhow!("invalid frozen operator_spec: {error}"))?;
     let node_workdir = crate::brain::workdir::node_workdir(worker);
-    super::super::operator_env::materialize_for_spec(
+    let requested_cwd = assignment
+        .request
+        .input
+        .get("workdir")
+        .or_else(|| assignment.request.input.get("cwd"))
+        .and_then(|v| v.as_str());
+    super::super::operator_env::materialize_for_spec_with_cwd(
         &worker.inner.layout,
         assignment.request.kind,
         &assignment.index.id,
         config,
         spec.as_ref(),
         &node_workdir,
+        requested_cwd,
     )
 }

@@ -163,12 +163,20 @@ impl Tool for ShellTool {
 
         #[cfg(unix)]
         if lease.is_none() {
+            let creds: Option<(libc::uid_t, libc::gid_t, Box<[libc::gid_t]>)> =
+                self.run_as.as_ref().map(|id| {
+                    (
+                        id.uid,
+                        id.gid,
+                        id.groups.clone().into_boxed_slice(),
+                    )
+                });
             unsafe {
-                cmd.pre_exec(|| {
-                    if libc::setsid() == -1 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    Ok(())
+                cmd.pre_exec(move || {
+                    let arg = creds
+                        .as_ref()
+                        .map(|(uid, gid, groups)| (*uid, *gid, groups.as_ref()));
+                    crate::process::apply_setsid_and_drop_privileges(arg)
                 });
             }
         }

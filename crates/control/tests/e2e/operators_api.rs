@@ -227,3 +227,131 @@ async fn operators_api_enforces_rbac_and_offline_node_503() {
         .await;
     assert_eq!(status, 503);
 }
+
+#[tokio::test]
+async fn session_create_and_dialog_lists_bind_and_filter_by_operator_id() {
+    let h = Harness::new().await;
+    let editor = create_role_token(&h, "e2", "editor").await;
+
+    // Provision isolated operator `alice` on node-e2e.
+    h.node.set_maintenance(
+        "operator_provision",
+        200,
+        json!({"ok": true, "uid": 1088, "gid": 1088, "home_dir": "/home/op-alice"}),
+    );
+    let (status, alice) = h
+        .req(
+            Method::POST,
+            "/api/nodes/node-e2e/operators",
+            Some(json!({"name": "alice"})),
+        )
+        .await;
+    assert_eq!(status, 200, "{alice}");
+    let alice_id = alice["id"].as_str().unwrap().to_owned();
+    let root_id = root_operator_id("node-e2e");
+
+    // 1. Cross-node mismatch fails with 400.
+    let (status, _) = h
+        .req(
+            Method::POST,
+            "/api/sessions",
+            Some(json!({"node_id": "node-other", "operator_id": alice_id, "prompt": "hi"})),
+        )
+        .await;
+    assert_eq!(status, 400);
+
+    // 2. Editor cannot launch root Operator session (403), but CAN launch isolated Operator session (200).
+    let r = h
+        .req_raw(
+            Method::POST,
+            "/api/sessions",
+            Some(json!({"operator_id": root_id, "prompt": "whoami"})),
+            Some(&editor),
+        )
+        .await;
+    assert_eq!(r.status(), 403);
+
+    let r = h
+        .req_raw(
+            Method::POST,
+            "/api/sessions",
+            Some(json!({"operator_id": alice_id, "prompt": "hello alice"})),
+            Some(&editor),
+        )
+        .await;
+    assert_eq!(r.status(), 200);
+    let s_alice: Value = r.json().await.unwrap();
+    let s_alice_id = s_alice["id"].as_str().unwrap().to_owned();
+    assert_eq!(s_alice["operator_id"], json!(alice_id));
+
+    // Frozen Assignment must contain the full OperatorSpec.
+    let frozen = h
+        .state
+        .fleet
+        .assignment(&s_alice_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let frozen_spec = frozen.operator_spec().unwrap().unwrap();
+    assert_eq!(frozen_spec.id, alice_id);
+    assert_eq!(frozen_spec.uid, Some(1088));
+
+    // 3. Admin can launch root Operator session.
+    let (status, s_root) = h
+        .req(
+            Method::POST,
+            "/api/sessions",
+            Some(json!({"operator_id": root_id, "prompt": "root check"})),
+        )
+        .await;
+    assert_eq!(status, 200, "{s_root}");
+    let s_root_id = s_root["id"].as_str().unwrap().to_owned();
+    assert_eq!(s_root["operator_id"], json!(root_id));
+
+    // 4. Filter GET /api/sessions and GET /api/nodes/:node/dialogs by operator_id.
+    h.node.set_command(&s_alice_id, "summary", 200, json!({"id": s_alice_id, "title": "alice chat"}));
+    h.node.set_command(&s_root_id, "summary", 200, json!({"id": s_root_id, "title": "root chat"}));
+
+    let (status, filtered) = h
+        .req(
+            Method::GET,
+            &format!("/api/nodes/node-e2e/dialogs?operator_id={alice_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{filtered}");
+    let dialogs = filtered["dialogs"].as_array().unwrap();
+    assert_eq!(dialogs.len(), 1);
+    assert_eq!(dialogs[0]["session_id"], json!(s_alice_id));
+    assert_eq!(dialogs[0]["operator_id"], json!(alice_id));
+
+    // Filter by node-scoped name `root` also works.
+    let (status, root_dialogs) = h
+        .req(Method::GET, "/api/nodes/node-e2e/dialogs?operator_id=root", None)
+        .await;
+    assert_eq!(status, 200, "{root_dialogs}");
+    let r_list = root_dialogs["dialogs"].as_array().unwrap();
+    assert_eq!(r_list.len(), 1);
+    assert_eq!(r_list[0]["session_id"], json!(s_root_id));
+    assert_eq!(r_list[0]["operator_id"], json!(root_id));
+
+    // 5. Disabled operator rejects new session with 409.
+    h.node
+        .set_maintenance("operator_update", 200, json!({"ok": true}));
+    let (status, _) = h
+        .req(
+            Method::PATCH,
+            &format!("/api/nodes/node-e2e/operators/{alice_id}"),
+            Some(json!({"enabled": false})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    let (status, _) = h
+        .req(
+            Method::POST,
+            "/api/sessions",
+            Some(json!({"operator_id": alice_id, "prompt": "blocked"})),
+        )
+        .await;
+    assert_eq!(status, 409);
+}

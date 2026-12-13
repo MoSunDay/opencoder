@@ -5,9 +5,9 @@ use crate::{
 use axum::{
     extract::{Path, Query, State},
     response::Response,
-    Json,
+    Extension, Json,
 };
-use opencoder_core::fleet::*;
+use opencoder_core::{fleet::*, identity::Identity};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -220,8 +220,9 @@ pub async fn patch_config(
 }
 pub async fn task(
     State(state): State<Arc<AppState>>,
+    identity: Option<Extension<Identity>>,
     Path(node): Path<String>,
-    Json(body): Json<Value>,
+    Json(mut body): Json<Value>,
 ) -> Response {
     let sid = body["session_id"].as_str();
     let id = sid
@@ -245,6 +246,24 @@ pub async fn task(
         )
         .await
     } else {
+        let op_ref = body["operator_id"].as_str().map(str::to_owned);
+        let resolved_op = match super::super::operators::resolve_for_session_create(
+            &state,
+            &identity,
+            ExecutionKind::Operator,
+            Some(&node),
+            op_ref.as_deref(),
+        )
+        .await
+        {
+            Ok(spec) => spec,
+            Err(reply) => return response(reply),
+        };
+        if let Some(ref spec) = resolved_op {
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("operator_id".into(), json!(spec.id));
+            }
+        }
         executions::submit(
             &state,
             CreateExecution {
@@ -273,7 +292,7 @@ pub async fn dialogs(
         Ok(kind) => kind,
         Err(error) => return super::super::error_400(error),
     };
-    match super::super::session::summaries(&state, Some(&node), kind).await {
+    match super::super::session::summaries(&state, Some(&node), kind, query.operator_id.as_deref()).await {
         Ok(rows) => response(RpcReply::ok(json!({
             "dialogs": rows
                 .into_iter()
@@ -286,6 +305,7 @@ pub async fn dialogs(
                         "status": r["status"],
                         "kind": r["kind"],
                         "node_id": r["node_id"],
+                        "operator_id": r["operator_id"],
                         "execution_ref": r["execution_ref"],
                         "detail_error": r["detail_error"],
                     })
@@ -324,7 +344,7 @@ pub async fn clear_dialogs(
         Ok(rows) => rows,
         Err(e) => return response(RpcReply::error(500, e.to_string())),
     };
-    let visible = match super::super::session::visible_dialog_ids(&state, &node, kind).await {
+    let visible = match super::super::session::visible_dialog_ids(&state, &node, kind, query.operator_id.as_deref()).await {
         Ok(ids) => ids,
         Err(e) => return response(RpcReply::error(500, e.to_string())),
     };

@@ -4,8 +4,9 @@ use crate::AppState;
 use axum::{
     extract::{Query, Request, State},
     response::Response,
-    Json,
+    Extension, Json,
 };
+use opencoder_core::identity::Identity;
 use futures::StreamExt;
 use opencoder_core::fleet::*;
 use serde_json::{json, Value};
@@ -14,6 +15,8 @@ use std::{collections::HashSet, sync::Arc};
 #[derive(Debug, Default, serde::Deserialize)]
 pub struct SessionKindQuery {
     pub kind: Option<String>,
+    /// Optional Operator filter (ID or node-scoped name) for dialog/session lists.
+    pub operator_id: Option<String>,
     /// Read-only preview for the destructive compat dialogs endpoint. The
     /// flag is ignored by list routes and never changes the default lane.
     pub dry_run: Option<bool>,
@@ -43,19 +46,42 @@ pub(crate) fn requested_query_kind(value: Option<&str>) -> Result<ExecutionKind,
     }
 }
 
-pub async fn create(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> Response {
+pub async fn create(
+    State(state): State<Arc<AppState>>,
+    identity: Option<Extension<Identity>>,
+    Json(mut body): Json<Value>,
+) -> Response {
     let kind = match requested_kind(&body) {
         Ok(kind) => kind,
         Err(error) => return error_400(error),
     };
-    // Validate attachments before creating an execution or writing to
-    // control.db / the node journal: matches opencoder_web's pre-write guard.
     if let Err(error) = opencoder_core::image_input::validate_images_json(body.get("images")) {
         return error_400(error);
     }
-    // A caller-supplied id keeps its verbatim prefix; the prefix/kind
-    // mismatch is `CreateExecution::validate`'s job (same message as the
-    // generic POST /api/executions route).
+    let requested_node = body["node_id"].as_str().map(str::to_owned);
+    let requested_op = body["operator_id"].as_str().map(str::to_owned);
+    let resolved_op = match super::operators::resolve_for_session_create(
+        &state,
+        &identity,
+        kind,
+        requested_node.as_deref(),
+        requested_op.as_deref(),
+    )
+    .await
+    {
+        Ok(spec) => spec,
+        Err(reply) => return response(reply),
+    };
+    let effective_node = resolved_op
+        .as_ref()
+        .map(|spec| spec.node_id.clone())
+        .or(requested_node);
+    if let Some(ref spec) = resolved_op {
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("operator_id".into(), json!(spec.id));
+            obj.insert("node_id".into(), json!(spec.node_id));
+        }
+    }
     let id = body["id"]
         .as_str()
         .map(str::to_owned)
@@ -65,13 +91,17 @@ pub async fn create(State(state): State<Arc<AppState>>, Json(body): Json<Value>)
         kind,
         target: body["agent"].as_str().map(str::to_owned),
         input: body.clone(),
-        node_id: body["node_id"].as_str().map(str::to_owned),
+        node_id: effective_node,
     };
     let reply = super::executions::submit(&state, request).await;
     if reply.status != 202 {
         return response(reply);
     }
-    response(RpcReply::ok(json!({"id":id,"execution":reply.body})))
+    let mut out = json!({"id": id, "execution": reply.body});
+    if let Some(spec) = resolved_op {
+        out["operator_id"] = json!(spec.id);
+    }
+    response(RpcReply::ok(out))
 }
 
 pub async fn list(
@@ -82,7 +112,7 @@ pub async fn list(
         Ok(kind) => kind,
         Err(error) => return error_400(error),
     };
-    match summaries(&state, None, kind).await {
+    match summaries(&state, None, kind, query.operator_id.as_deref()).await {
         Ok(sessions) => response(RpcReply::ok(json!({"sessions":sessions}))),
         Err(e) => error_500(e.to_string()),
     }
@@ -91,10 +121,28 @@ pub async fn summaries(
     state: &Arc<AppState>,
     node: Option<&str>,
     kind: ExecutionKind,
+    operator_filter: Option<&str>,
 ) -> anyhow::Result<Vec<Value>> {
     // Operator and Agent are separate conversation lanes. The caller chooses
     // one kind; no other execution family can leak into either lane.
-    let indexes = state.fleet.indexes(node, Some(kind), 500).await?;
+    let indexes = match operator_filter.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(op_ref) => match super::operators::resolve_filter_id(state, node, op_ref).await? {
+            Some(op_id) => {
+                let mut rows = state
+                    .fleet
+                    .indexes_by_operator(&op_id, Some(kind), 500)
+                    .await?;
+                if let Some(node_id) = node {
+                    rows.retain(|ix| ix.node_id == node_id);
+                }
+                rows
+            }
+            None => Vec::new(),
+        },
+        None => state.fleet.indexes(node, Some(kind), 500).await?,
+    };
+    let ids: Vec<String> = indexes.iter().map(|ix| ix.id.clone()).collect();
+    let op_map = std::sync::Arc::new(state.fleet.execution_operators_map(&ids).await?);
     // Filter internal indexes before waking historical runtimes. Bound detail
     // reads while preserving index order, so hundreds of dialogs do not add
     // their round-trip latency serially on every sidebar refresh.
@@ -103,7 +151,9 @@ pub async fn summaries(
             .into_iter()
             .filter(|index| index.kind != ExecutionKind::Agent || index.id.starts_with("agent-")),
     )
-    .map(|index| async move {
+    .map(|index| {
+        let op_map = op_map.clone();
+        async move {
         let reply = state
             .hub
             .call(
@@ -132,7 +182,11 @@ pub async fn summaries(
         meta["kind"] = json!(index.kind);
         meta["execution_ref"] = json!({"id":index.id,"kind":index.kind});
         meta["node_id"] = json!(index.node_id);
+        if let Some(op_id) = op_map.get(&index.id) {
+            meta["operator_id"] = json!(op_id);
+        }
         Some(meta)
+        }
     })
     .buffered(16)
     .filter_map(futures::future::ready)
@@ -171,8 +225,9 @@ pub(crate) async fn visible_dialog_ids(
     state: &Arc<AppState>,
     node: &str,
     kind: ExecutionKind,
+    operator_filter: Option<&str>,
 ) -> anyhow::Result<HashSet<String>> {
-    Ok(summaries(state, Some(node), kind)
+    Ok(summaries(state, Some(node), kind, operator_filter)
         .await?
         .into_iter()
         .filter_map(|row| row["id"].as_str().map(str::to_owned))

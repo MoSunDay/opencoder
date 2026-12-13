@@ -319,6 +319,36 @@ async fn submit_inner(
     {
         return Ok(RpcReply::error(400, error.to_string()));
     }
+    let mut assignment = assignment;
+    let mut frozen_operator: Option<OperatorSpec> = None;
+    if assignment.request.kind == ExecutionKind::Operator {
+        if let Some(op_id) = assignment.request.operator_id().map(str::to_owned) {
+            let _ = state
+                .fleet
+                .ensure_root_operator(&assignment.index.node_id)
+                .await;
+            let Some(spec) = state.fleet.get_operator(&op_id).await? else {
+                return Ok(RpcReply::error(404, format!("operator not found: {op_id}")));
+            };
+            if spec.node_id != assignment.index.node_id {
+                return Ok(RpcReply::error(400, "operator belongs to a different node"));
+            }
+            if !spec.enabled {
+                return Ok(RpcReply::error(
+                    409,
+                    format!("operator '{}' is disabled", spec.name),
+                ));
+            }
+            if let Some(ref err) = spec.health_error {
+                return Ok(RpcReply::error(
+                    409,
+                    format!("operator '{}' is unhealthy: {err}", spec.name),
+                ));
+            }
+            assignment.set_operator_spec(&spec)?;
+            frozen_operator = Some(spec);
+        }
+    }
     let managed = assignment.request.input.get("_resource_request").is_some();
     if !managed {
         // Keep ordinary admission's reservation before persistence so other
@@ -329,6 +359,17 @@ async fn submit_inner(
         .fleet
         .prepare_assignment(&assignment, &fingerprint)
         .await?;
+    if let Some(ref spec) = frozen_operator {
+        state
+            .fleet
+            .bind_execution_operator(
+                &assignment.index.id,
+                &spec.id,
+                &assignment.index.node_id,
+                assignment.index.created_at,
+            )
+            .await?;
+    }
     // The durable assignment now protects every referenced definition/resource.
     drop(catalog_lock);
     // Pending resource admission is durable in the existing dispatch outbox.

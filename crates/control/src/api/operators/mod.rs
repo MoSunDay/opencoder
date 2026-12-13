@@ -3,7 +3,9 @@
 //! `GET /api/nodes/:id/operators/:op/status`) and shared DTOs/helpers.
 
 mod mutate;
+mod resolve;
 pub use mutate::{create, delete, update};
+pub use resolve::{resolve_filter_id, resolve_for_session_create};
 
 use super::{error_404, error_500, response};
 use crate::AppState;

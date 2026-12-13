@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Button, Input, Select, Space } from 'antd';
 import { ResponsiveSheet } from '../ui/responsiveSheet.jsx';
 import { EditButton } from '../ui/permissions.jsx';
@@ -13,7 +14,7 @@ import { PromoteTodoSheet } from './promoteTodoSheet.jsx';
 // picker, the Operator launch configuration, the annotation input and the
 // question modal. Presentational only — every piece of state stays owned by
 // ChatPanel, passed through props.
-export function ChatDialogs({
+export const ChatDialogs = memo(function ChatDialogs({
   modelOpen, sessionId, nodeId, onCloseModel, onModelPicked, notice,
   launchOpen, onCloseLaunch, onOkLaunch,
   operatorHarness, setOperatorHarness, operatorEnvs, setOperatorEnvs,
@@ -27,7 +28,7 @@ export function ChatDialogs({
 }) {
   return (
     <>
-      <ModelModal open={modelOpen} sessionId={sessionId} nodeId={nodeId} onClose={onCloseModel} onPicked={onModelPicked} onNotice={notice} />
+      {modelOpen ? <ModelModal open sessionId={sessionId} nodeId={nodeId} onClose={onCloseModel} onPicked={onModelPicked} onNotice={notice} /> : null}
 
       <ResponsiveSheet
         title="Operator 启动配置"
@@ -64,59 +65,69 @@ export function ChatDialogs({
         </Space>
       </ResponsiveSheet>
 
-      <ConfigEnvDrawer
-        open={Boolean(configDrawerTab)}
-        initialTab={configDrawerTab || 'config'}
-        nodeId={nodeId}
-        busy={Boolean(configBusy)}
-        onClose={onCloseConfigDrawer}
-        onNotice={notice}
-      />
+      {configDrawerTab ? (
+        <ConfigEnvDrawer
+          open
+          initialTab={configDrawerTab || 'config'}
+          nodeId={nodeId}
+          busy={Boolean(configBusy)}
+          onClose={onCloseConfigDrawer}
+          onNotice={notice}
+        />
+      ) : null}
 
-      <SubtasksDrawer
-        open={Boolean(subtasksOpen)}
-        sessionId={sessionId}
-        liveTurns={liveTurns}
-        onClose={onCloseSubtasks}
-        onNotice={notice}
-        onAppendSummary={onAppendSubtaskSummary}
-      />
+      {subtasksOpen ? (
+        <SubtasksDrawer
+          open
+          sessionId={sessionId}
+          liveTurns={liveTurns}
+          onClose={onCloseSubtasks}
+          onNotice={notice}
+          onAppendSummary={onAppendSubtaskSummary}
+        />
+      ) : null}
 
-      <ExtensionsDrawer
-        open={Boolean(extDrawerTab)}
-        initialTab={extDrawerTab || 'skill'}
-        nodeId={nodeId}
-        onClose={onCloseExtDrawer}
-        onNotice={notice}
-        onInsertSkill={onInsertSkill}
-      />
+      {extDrawerTab ? (
+        <ExtensionsDrawer
+          open
+          initialTab={extDrawerTab || 'skill'}
+          nodeId={nodeId}
+          onClose={onCloseExtDrawer}
+          onNotice={notice}
+          onInsertSkill={onInsertSkill}
+        />
+      ) : null}
 
-      <PlanReviewDrawer
-        open={Boolean(reviewOpen)}
-        nodeId={nodeId}
-        sessionId={sessionId}
-        sessionAgent={sessionAgent}
-        busy={Boolean(configBusy)}
-        liveSubagents={liveSubagents}
-        turns={liveTurns}
-        workspaceFiles={workspaceFiles}
-        onClose={onCloseReview}
-        onInsertPath={onInsertPath}
-        onConfirmPlanClear={onConfirmPlanClear}
-      />
+      {reviewOpen ? (
+        <PlanReviewDrawer
+          open
+          nodeId={nodeId}
+          sessionId={sessionId}
+          sessionAgent={sessionAgent}
+          busy={Boolean(configBusy)}
+          liveSubagents={liveSubagents}
+          turns={liveTurns}
+          workspaceFiles={workspaceFiles}
+          onClose={onCloseReview}
+          onInsertPath={onInsertPath}
+          onConfirmPlanClear={onConfirmPlanClear}
+        />
+      ) : null}
 
-      <PromoteTodoSheet
-        open={Boolean(promoteTodoOpen)}
-        nodeId={nodeId}
-        modeKind={modeKind}
-        sessionAgent={sessionAgent}
-        draftText={draftText}
-        turns={liveTurns}
-        onClose={onClosePromoteTodo}
-        onNotice={notice}
-      />
+      {promoteTodoOpen ? (
+        <PromoteTodoSheet
+          open
+          nodeId={nodeId}
+          modeKind={modeKind}
+          sessionAgent={sessionAgent}
+          draftText={draftText}
+          turns={liveTurns}
+          onClose={onClosePromoteTodo}
+          onNotice={notice}
+        />
+      ) : null}
 
       <QuestionModal sessionId={questionSessionId} active={questionActive} refreshSignal={questionRefreshSignal} onQuestionChange={onQuestionChange} />
     </>
   );
-}
+});

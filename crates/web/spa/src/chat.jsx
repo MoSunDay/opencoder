@@ -38,6 +38,7 @@ import { canUseNode, newId } from './fleet/model.js';
 import { useNodes } from './fleet/useNodes.js';
 import { subagentTasksOf, useTranscriptStream } from './chat/useTranscriptStream.js';
 import { consumedEchoText, emptyStream, foldedMessages, turnsFromMessages, usageFromMessages } from './reduce.js';
+import { lastTurnDurationFromMessages, tokensTotalFromMessages } from './transcript/tuiMetrics.js';
 import { ChatSidebar } from './chat/chatMobileNav.jsx';
 import { CHAT_NODE_STORAGE_KEY } from './chat/nodeMemory.js';
 import { CHAT_OPERATOR_STORAGE_KEY, describeOperatorUnavailable } from './chat/operatorMemory.js';
@@ -150,7 +151,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const hasNode = !!nodeSel;
   const { skills, agents, workspaceFiles } = useChatCatalogs(nodeSel, onNotice);
   const {
-    activeModel, contextLimit, compactionThreshold, pendingModelPicks, elapsedMs,
+    activeModel, contextLimit, compactionThreshold, pendingModelPicks, runStartedAt, frozenElapsedMs,
     resetSessionStatus, syncSessionMeta, handleModelPicked, handleModelEvent,
   } = useSessionStatus({ nodeSel, dialogSel, modeKind, agent: sessionAgent, busy });
   const laneRef = useRef({ node: nodeSel, operator: effectiveOpId, kind: modeKind });
@@ -164,9 +165,9 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   // primary 的注册卡。内置 act/plan/command 是 operator 宿主循环的角色，
   // 不进入 Agent 执行泳道的下拉；agentCatalog（内置在前 + 注册卡）只服务
   // Operator 模式的切换面（`@` 菜单与选中兜底）。
-  const registeredAgents = (agents || []).filter((a) => a && a.primary);
-  const agentCatalog = mergeBuiltinPrimaryAgentCards(registeredAgents);
-  const selectedAgent = registeredAgents.find((agent) => agent.name === sessionAgent);
+  const registeredAgents = useMemo(() => (agents || []).filter((a) => a && a.primary), [agents]);
+  const agentCatalog = useMemo(() => mergeBuiltinPrimaryAgentCards(registeredAgents), [registeredAgents]);
+  const selectedAgent = useMemo(() => registeredAgents.find((agent) => agent.name === sessionAgent), [registeredAgents, sessionAgent]);
 
   const selectionRef = useRef({ node: nodeSel, operator: effectiveOpId, kind: modeKind, dialog: dialogSel });
   selectionRef.current = { node: nodeSel, operator: effectiveOpId, kind: modeKind, dialog: dialogSel };
@@ -280,7 +281,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     const echo = consumedEchoText(prompt);
     await openSessionStream(sid, after, [...stream.turns, ...(echo
       ? [{ kind: 'text', role: 'user', text: echo, optimistic: true }]
-      : [])], stream.usage);
+      : [])], stream.usage, stream.tokensTotal || 0);
   };
 
   /// The one dispatch lane: busy POSTs onto the live session (steer/queue
@@ -510,16 +511,24 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         syncSessionMeta(j && j.meta);
         const agentLane = modeKind === 'agent' ? registeredAgents : agentCatalog;
         setSessionAgent(agentLane.some((item) => item.name === agent) ? agent : agentLane[0]?.name || '');
-        // Mirror TUI resume: fold compacted history and take latest active round usage.
+        // Mirror TUI resume: fold compacted history, latest active round ctx, lifetime tok cost & last turn duration.
         const folded = turnsFromMessages(foldedMessages(msgs, j && j.meta), subagents);
         const latestUsage = usageFromMessages(msgs, j && j.meta);
-        setStream({ ...emptyStream(), turns: folded, usage: latestUsage });
+        const totalTok = tokensTotalFromMessages(msgs, subagents, 0);
+        const lastTurnMs = lastTurnDurationFromMessages(msgs);
+        setStream({
+          ...emptyStream(),
+          turns: folded,
+          usage: latestUsage,
+          tokensTotal: totalTok,
+          lastTurnMs: lastTurnMs > 0 ? lastTurnMs : null,
+        });
         if (j.initializing || j.draining) {
           if (cursorError) throw cursorError;
           clearBackgroundRunning(sid);
           setBusy(true);
           setConnecting(true);
-          await openSessionStream(sid, j.initializing ? 0 : q?.seq || 0, folded, latestUsage);
+          await openSessionStream(sid, j.initializing ? 0 : q?.seq || 0, folded, latestUsage, totalTok);
         } else {
           clearBackgroundRunning(sid);
         }
@@ -568,11 +577,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     composerBoxRef.current?.querySelector('textarea')?.focus();
   };
 
-  const notice = (msg) => {
-    if (onNotice) {
-      onNotice(msg);
-    }
-  };
+  const notice = useCallback((msg) => { if (onNotice) onNotice(msg); }, [onNotice]);
 
   // The command lane (execCommand / switchAgent / pickCommand / annotation /
   // delete / interrupt) lives in chat/useSessionCommands.js and reaches the
@@ -599,9 +604,9 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   // 注册卡（act/plan 切换与自定义 Agent 提及）。The switch endpoint
   // (POST /api/sessions/:id/agent) rejects non-primary names, so the menu
   // only ever offers switchable agents.
-  const menuEntries = hasNode
-    ? commandsForInput(input, skills, modeKind === 'agent' ? registeredAgents : agentCatalog, workspaceFiles)
-    : [];
+  const menuEntries = useMemo(() => (
+    hasNode ? commandsForInput(input, skills, modeKind === 'agent' ? registeredAgents : agentCatalog, workspaceFiles) : []
+  ), [hasNode, input, skills, modeKind, registeredAgents, agentCatalog, workspaceFiles]);
   const toggleActPlan = () => switchAgent(sessionAgent === 'plan' ? 'act' : 'plan');
   const tuiKeys = useTuiComposerKeys({
     input, setInput, hasImages: attachments.list.length > 0, narrow, mobileInput, nodeReady, modeKind,
@@ -620,7 +625,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     operatorSelectGroups, operators, operatorSel, selectedOperator, onOperatorChange: handleOperatorChange,
     nodeSelectRef, nodeDisabled: busy,
     sessionAgent, canEdit, onAgentChange: switchAgent, hasNode, sidebarCollapsed, onToggleSidebar: toggleSidebar, dialogCount: dialogs.length, hasRunningDialogs: runningDialogIds.size > 0, fullscreen, onToggleFullscreen: toggleFullscreen,
-    activeModel, usage: stream.usage, contextLimit, compactionThreshold, busy, connecting, elapsedMs, pendingModelPicks, sessionId: dialogSel,
+    activeModel, usage: stream.usage, contextLimit, compactionThreshold, busy, connecting, runStartedAt, frozenElapsedMs, pendingModelPicks, sessionId: dialogSel,
     onOpenModel: () => setModelOpen(true),
     onSuggestCompact: () => execCommand({ kind: 'compact', cmd: '/compact' }),
     onToggleMode: toggleActPlan,
@@ -676,13 +681,15 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           autoStick={autoStick}
           kbLink={kbLink}
           connecting={connecting}
+          busy={busy}
           stream={stream}
           sayStreaming={sayStreaming}
           dialogSel={dialogSel}
           onNotice={notice}
           streamLink={streamLink}
           onRetryConnection={retryConnection}
-          renderEmpty={() => (
+          showFooter={hasNode}
+          renderEmpty={(stream.turns?.length || stream.error || sayStreaming) ? undefined : () => (
             <ChatWelcome
               nodes={nodes} nodeSel={nodeSel} selectedOperator={selectedOperator} nodeReady={nodeReady} modeKind={modeKind}
               sessionAgent={sessionAgent} selectedAgent={selectedAgent} activeModel={activeModel}

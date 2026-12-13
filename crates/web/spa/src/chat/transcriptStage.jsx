@@ -1,10 +1,13 @@
-// chat/transcriptStage.jsx — 转录滚动舞台、欢迎空态、连接态提示条与回底悬浮按钮（纯函数组件，无 class）。
+// chat/transcriptStage.jsx — 转录滚动舞台、欢迎空态、连接态提示条、TUI 底边消耗统计与回底悬浮按钮（纯函数 + memo，无 class）。
+import { memo, useCallback, useMemo } from 'react';
 import { Spin } from 'antd';
 import { ArrowDownOutlined } from '@ant-design/icons';
 import { TranscriptView } from '../transcript.jsx';
 import { StreamingSay, TurnLiveRegion } from '../stepsBlock.jsx';
+import { countSubagents } from '../transcript/tuiMetrics.js';
+import { TranscriptFooterBar } from './transcriptFooterBar.jsx';
 
-export function StreamLinkBar({ status, onRetry }) {
+export const StreamLinkBar = memo(function StreamLinkBar({ status, onRetry }) {
   if (status !== 'reconnecting' && status !== 'synced' && status !== 'offline') return null;
   if (status === 'offline') {
     return (
@@ -31,9 +34,9 @@ export function StreamLinkBar({ status, onRetry }) {
       <span>{synced ? '已同步最新进度' : '重连中…'}</span>
     </div>
   );
-}
+});
 
-export function ScrollToBottomFab({ visible, hasUnread, onClick }) {
+export const ScrollToBottomFab = memo(function ScrollToBottomFab({ visible, hasUnread, onClick }) {
   if (!visible) return null;
   return (
     <button
@@ -47,14 +50,15 @@ export function ScrollToBottomFab({ visible, hasUnread, onClick }) {
       <span>{hasUnread ? '新消息' : '回到底部'}</span>
     </button>
   );
-}
+});
 
-export function TranscriptStage({
+export const TranscriptStage = memo(function TranscriptStage({
   scrollRef,
   contentRef,
   autoStick,
   kbLink,
   connecting,
+  busy = false,
   stream,
   sayStreaming,
   dialogSel,
@@ -62,16 +66,22 @@ export function TranscriptStage({
   streamLink = 'idle',
   onRetryConnection,
   renderEmpty,
+  showFooter = true,
 }) {
-  const handleScroll = (e) => {
+  const handleScroll = useCallback((e) => {
     autoStick.onScroll(e);
     kbLink.onTranscriptScroll(e);
-  };
+  }, [autoStick, kbLink]);
+
+  const scrollBottomSmooth = useCallback(() => {
+    autoStick.scrollToBottom({ smooth: true });
+  }, [autoStick]);
 
   const hasContent = (stream.turns && stream.turns.length > 0)
     || Boolean(stream.error)
     || Boolean(stream.pendingSay && stream.pendingSay.trim());
   const showCustomEmpty = Boolean(!hasContent && !connecting && renderEmpty);
+  const subs = useMemo(() => countSubagents(stream.turns), [stream.turns]);
 
   return (
     <div className="oc-chat-transcript-stage">
@@ -94,6 +104,7 @@ export function TranscriptStage({
                 error={stream.error}
                 sayStreaming={sayStreaming}
                 autoScroll={false}
+                showUsageFooter={false}
                 emptyText={dialogSel ? '该对话暂无消息，输入提示词开始' : '选中节点后输入提示词，即新建对话'}
                 sessionId={dialogSel}
                 onNotice={onNotice}
@@ -108,8 +119,25 @@ export function TranscriptStage({
       <ScrollToBottomFab
         visible={autoStick.showFab}
         hasUnread={autoStick.hasUnreadBelow}
-        onClick={() => autoStick.scrollToBottom({ smooth: true })}
+        onClick={scrollBottomSmooth}
       />
+
+      {showFooter ? (
+        <TranscriptFooterBar
+          tokensTotal={stream.tokensTotal || 0}
+          busy={busy}
+          roundStartedAt={stream.roundStartedAt}
+          frozenRoundMs={stream.frozenRoundMs || 0}
+          turnStartedAt={stream.turnStartedAt}
+          lastTurnMs={stream.lastTurnMs || 0}
+          subagentDone={subs.done}
+          subagentTotal={subs.total}
+          followLocked={autoStick.locked}
+          hasUnreadBelow={autoStick.hasUnreadBelow}
+          showFab={autoStick.showFab}
+          onScrollToBottom={scrollBottomSmooth}
+        />
+      ) : null}
     </div>
   );
-}
+});

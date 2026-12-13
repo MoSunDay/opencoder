@@ -4,16 +4,18 @@
 //   左：● [act] · thr ▰▰▰▱▱▱▱▱▱▱ 30% ctx (38.4k/128k)  12s  ⠋（或 · 空闲）
 //   右：双击 Esc 闪断提示 / 待切模型 / 可点击当前模型简称（点击打开 /model）
 // 窄屏（≤767px）：单行精简呈现 ● [act] · ctx 30% · 模型简称（严禁横向溢出）。
+import { memo } from 'react';
 import { SwapOutlined } from '@ant-design/icons';
 import { Tag, Tooltip } from 'antd';
 import { MONO_VAR } from '../ui/mono.js';
 import { formatOperatorStatusChip } from './operatorIdentity.js';
+import { ElapsedDuration } from '../ui/elapsedDuration.jsx';
 import { TuiSpinner } from '../ui/tuiSpinner.jsx';
 import { NARROW_SCREEN_QUERY, useMediaQuery } from '../ui/useMediaQuery.js';
 import { contextHealth, formatRunDuration, shortModelName, tuiContextMeter } from './sessionStatus.js';
 import './chatStatus.css';
 
-export function PendingModelNotice({ picks = [] }) {
+export const PendingModelNotice = memo(function PendingModelNotice({ picks = [] }) {
   if (!Array.isArray(picks) || picks.length === 0) return null;
   return (
     <div className="oc-chat-pending-models" role="status" aria-live="polite" aria-label="排队模型切换提示">
@@ -27,9 +29,9 @@ export function PendingModelNotice({ picks = [] }) {
       ))}
     </div>
   );
-}
+});
 
-export function SessionStatusBar({
+export const SessionStatusBar = memo(function SessionStatusBar({
   modeKind = 'operator',
   agent = 'act',
   model = '',
@@ -39,6 +41,8 @@ export function SessionStatusBar({
   busy = false,
   connecting = false,
   elapsedMs = 0,
+  runStartedAt = null,
+  frozenElapsedMs = 0,
   pendingModelPicks = [],
   onOpenModel,
   onSuggestCompact,
@@ -160,12 +164,20 @@ export function SessionStatusBar({
           <span className={`oc-status-run${busy ? ' oc-status-run--busy' : ''}`}>
             {busy ? (
               <>
-                <span className="oc-tui-timer">{durationText}</span>
+                {runStartedAt != null ? (
+                  <ElapsedDuration running startedAt={runStartedAt} frozenMs={frozenElapsedMs} className="oc-tui-timer" />
+                ) : (
+                  <span className="oc-tui-timer">{durationText}</span>
+                )}
                 <TuiSpinner active={busy} />
                 {connecting ? <span>连接中</span> : null}
               </>
-            ) : elapsedMs > 0 ? (
-              <span>{narrow ? durationText : `耗时 ${durationText}`}</span>
+            ) : (frozenElapsedMs > 0 || elapsedMs > 0) ? (
+              <span>
+                {narrow
+                  ? formatRunDuration(frozenElapsedMs > 0 ? frozenElapsedMs : elapsedMs)
+                  : `耗时 ${formatRunDuration(frozenElapsedMs > 0 ? frozenElapsedMs : elapsedMs)}`}
+              </span>
             ) : !narrow ? (
               <span className="oc-tui-idle">· 空闲</span>
             ) : null}
@@ -208,4 +220,4 @@ export function SessionStatusBar({
       </div>
     </div>
   );
-}
+});

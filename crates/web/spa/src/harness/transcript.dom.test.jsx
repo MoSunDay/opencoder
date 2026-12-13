@@ -20,7 +20,7 @@ function drill() {
   fireEvent.click(screen.getByText('Step(1)'));
   expect(screen.getByText('Inspect the resource')).toBeTruthy();
   fireEvent.click(screen.getByText('1 Function call'));
-  fireEvent.click(screen.getByText('🔧 bash'));
+  fireEvent.click(screen.getByText('bash'));
   expect(screen.getByText('FILE_RESULT')).toBeTruthy();
 }
 it('renders normalized Codex items in the existing collapsed ladder', () => {

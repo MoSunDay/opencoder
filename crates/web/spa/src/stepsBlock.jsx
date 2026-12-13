@@ -62,11 +62,13 @@
 // (identical rows everywhere). The import is one-way (transcript →
 // stepsBlock), no cycle.
 
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, memo, useContext, useEffect, useMemo, useState } from 'react';
 import { Collapse, Tag, Typography } from 'antd';
 import { fmtDuration } from './format.js';
+import { formatRunDuration } from './chat/sessionStatus.js';
 import { ladderTurnRunning, settledSteps, turnHasSay } from './steps/ladder.js';
 import { sayPresentation } from './transcript/markdown.js';
+import { summarizeToolInput } from './transcript/toolSummary.js';
 import { MONO_VAR } from './ui/mono.js';
 import { TuiSpinner } from './ui/tuiSpinner.jsx';
 
@@ -91,7 +93,7 @@ export const SayStreamingContext = createContext(false);
 /// collapse, renders even with empty text so a reasoning-only frame still
 /// leaves a visible trace (old ThinkTurn feel). NOT used inside steps —
 /// step thinking renders directly (see StepCollapse).
-export function ThinkContent({ turn }) {
+export const ThinkContent = memo(function ThinkContent({ turn }) {
   return (
     <Collapse
       expandIcon={disclosureIcon}
@@ -113,7 +115,7 @@ export function ThinkContent({ turn }) {
       }]}
     />
   );
-}
+});
 
 /// Tool row: 🔧 name · duration, red error tag, input/output paragraphs
 /// inside the collapse (old ToolTurn, minus the outer margins the bubble
@@ -123,8 +125,14 @@ export function ThinkContent({ turn }) {
 /// a small processing `running` tag rides the label (TUI per-call spinner
 /// parity); it disappears once the output lands. The collapse stays
 /// UNCONTROLLED at every call site: its disclosure is pure local state.
-export function ToolContent({ turn }) {
+export const ToolContent = memo(function ToolContent({ turn }) {
   const dur = fmtDuration(turn.durationMs);
+  const name = turn.name || 'tool';
+  const summary = useMemo(() => summarizeToolInput(turn.input, name), [turn.input, name]);
+  const hasOutput = typeof turn.output === 'string' && turn.output.length > 0;
+  const outputText = turn.output === null
+    ? '执行中…'
+    : (hasOutput ? turn.output : '(无输出)');
   return (
     <Collapse
       className="oc-tui-tool-collapse"
@@ -135,8 +143,9 @@ export function ToolContent({ turn }) {
         key: 'tool',
         label: (
           <span className="oc-tui-tool-label" style={{ fontFamily: MONO_VAR, fontSize: 12 }}>
-            🔧 {turn.name || 'tool'}
-            {dur ? <Text type="secondary"> · {dur}</Text> : null}
+            <span className="oc-tui-tool-name">{name}</span>
+            {summary ? <span className="oc-tui-tool-summary">{summary}</span> : null}
+            {dur ? <span className="oc-tui-tool-dur"> · {dur}</span> : null}
             {turn.isError ? <Tag color="red" style={{ marginLeft: 8 }}>error</Tag> : null}
             {turn.output === null ? (
               <span className="oc-tui-running" style={{ marginLeft: 8 }}>
@@ -147,27 +156,17 @@ export function ToolContent({ turn }) {
           </span>
         ),
         children: (
-          <>
-            {turn.input ? (
-              <Paragraph className="oc-tool-block-pre" style={{ fontFamily: MONO_VAR, fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginBottom: 4 }}>
-                <Text type="secondary">input:</Text>
-                {'\n'}
-                {turn.input}
-              </Paragraph>
-            ) : null}
-            {turn.output ? (
-              <Paragraph className="oc-tool-block-pre" style={{ fontFamily: MONO_VAR, fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginBottom: 0 }}>
-                <Text type="secondary">output:</Text>
-                {'\n'}
-                {turn.output}
-              </Paragraph>
-            ) : null}
-          </>
+          <Paragraph
+            className={`oc-tool-block-pre oc-tui-tool-output${turn.isError ? ' oc-tui-tool-output--err' : ''}`}
+            style={{ fontFamily: MONO_VAR, fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginBottom: 0 }}
+          >
+            {outputText}
+          </Paragraph>
         ),
       }]}
     />
   );
-}
+});
 
 /// Step thinking, L2: a small `💭 Thinking` label line + the text DIRECTLY
 /// as a mono grey paragraph — no collapse of its own (drilling into the
@@ -238,7 +237,7 @@ function StepBody({ step, flatCalls = false }) {
 /// One step row (L1 → L2): label `❯ Step(k)` (+ red error tag when any of
 /// the step's calls failed), children = the shared StepBody. Uncontrolled:
 /// the user opens it and streaming rerenders leave the state alone.
-function StepCollapse({ step, index }) {
+const StepCollapse = memo(function StepCollapse({ step, index }) {
   const k = index + 1;
   const list = (step && Array.isArray(step.calls)) ? step.calls : [];
   const failed = list.some((c) => c && c.isError);
@@ -260,7 +259,7 @@ function StepCollapse({ step, index }) {
       }]}
     />
   );
-}
+});
 
 /// The STREAMING SAY — the reducer's pendingSay rendered INSIDE the
 /// transcript scroll flow (BEFORE the live region): plain raw text (mono 12,
@@ -274,7 +273,7 @@ export function sayStreamingOf(pendingSay) {
   return typeof pendingSay === 'string' && pendingSay.trim().length > 0;
 }
 
-export function StreamingSay({ text }) {
+export const StreamingSay = memo(function StreamingSay({ text }) {
   if (!text) return null;
   return (
     <div data-turn-streaming-say-wrap className="oc-tui-streaming-say-wrap">
@@ -295,7 +294,7 @@ export function StreamingSay({ text }) {
       </div>
     </div>
   );
-}
+});
 
 /// The TURN LIVE REGION component — chat.jsx mounts it INSIDE the transcript
 /// scroll container, right AFTER the message list, so it SHARES the scrollbar
@@ -314,11 +313,11 @@ export function StreamingSay({ text }) {
 /// running turn's array position: streaming rerenders keep the collapse
 /// state, while a new turn (or a settle followed by a new run) remounts
 /// expanded.
-export function TurnLiveRegion({ turns, sayStreaming = false }) {
+export const TurnLiveRegion = memo(function TurnLiveRegion({ turns, sayStreaming = false }) {
   const found = findRunningStepsTurn(turns, sayStreaming);
   if (!found || !found.step) return null;
   return <LiveRegionBody key={found.index} step={found.step} />;
-}
+});
 
 /// Expanded by default. The header button toggles the body; Ctrl/Cmd+L
 /// collapses it like TUI `collapse_all_collapsible`, without touching
@@ -422,7 +421,7 @@ function findRunningStepsTurn(turns, sayStreaming) {
 /// Say text: only the first non-blank line (preview) rides in the label —
 /// the full Say body renders outside, as this component's sibling (see the
 /// header comment).
-export function StepsContent({ turn, preview }) {
+export const StepsContent = memo(function StepsContent({ turn, preview }) {
   const sayStreaming = useContext(SayStreamingContext);
   const steps = turn && Array.isArray(turn.steps) ? turn.steps : [];
   const calls = steps.flatMap((s) => ((s && Array.isArray(s.calls)) ? s.calls : []));
@@ -475,6 +474,9 @@ export function StepsContent({ turn, preview }) {
               style={{ fontFamily: MONO_VAR, fontSize: 13 }}
             >
               {headerText}
+              {!running && hasSay && typeof turn.turnDurationMs === 'number' && turn.turnDurationMs >= 1000 ? (
+                <span className="oc-tui-turn-dur"> · {formatRunDuration(turn.turnDurationMs)}</span>
+              ) : null}
               {running ? (
                 <span className="oc-tui-running" style={{ marginLeft: 12 }}>
                   <TuiSpinner />
@@ -491,4 +493,4 @@ export function StepsContent({ turn, preview }) {
       />
     </>
   );
-}
+});

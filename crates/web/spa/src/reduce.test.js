@@ -351,13 +351,13 @@ describe('reduceFrame', () => {
     let s = reduceFrame(emptyStream(), parent, 0);
     const sidecar = { event: 'sidecar_usage', data: { id: 'sidecar-1', input_tokens: 9000, output_tokens: 100, total_tokens: 9100 } };
     const after = reduceFrame(s, sidecar, 1);
-    expect(after).toBe(s);
     expect(after.usage).toEqual({ input: 600, output: 100, total: 700, contextWindow: 200000 });
-    // Edge: before any parent round the footer stays absent (null → no empty
-    // chip), the sidecar's window must not conjure one.
+    expect(after.tokensTotal).toBe(9800);
+    // Edge: before any parent round the ctx usage stays null while lifetime tok cost still records sidecar spend.
     const fresh = emptyStream();
-    expect(reduceFrame(fresh, sidecar, 0)).toBe(fresh);
-    expect(fresh.usage).toBeNull();
+    const afterFresh = reduceFrame(fresh, sidecar, 0);
+    expect(afterFresh.usage).toBeNull();
+    expect(afterFresh.tokensTotal).toBe(9100);
   });
 
   it('treats a lag-marked error as a re-sync signal, not a terminal failure', () => {

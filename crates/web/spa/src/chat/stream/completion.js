@@ -1,4 +1,5 @@
 import { carrySubagentLive, ensurePendingEcho, snapshotTurns, usageFromMessages } from '../../reduce.js';
+import { lastTurnDurationFromMessages, tokensTotalFromMessages } from '../../transcript/tuiMetrics.js';
 
 // A fleet stream can finish without a session-level done/error event (for
 // example, initialization failed before the runner started). Read the
@@ -24,6 +25,13 @@ export function completionState(previous, detail, snapshot, subagents) {
       ? carrySubagentLive(ensurePendingEcho(rebuilt.turns, previous.pendingEcho, { dropEcho: rebuilt.compactedPrompt }), previous.turns)
       : previous.turns,
     usage: messages.length ? usageFromMessages(messages, snapshot?.meta) : previous.usage,
+    tokensTotal: messages.length
+      ? tokensTotalFromMessages(messages, subagents, previous.tokensTotal || 0)
+      : (previous.tokensTotal || 0),
+    roundStartedAt: null,
+    frozenRoundMs: null,
+    turnStartedAt: null,
+    lastTurnMs: (messages.length ? lastTurnDurationFromMessages(messages) : 0) || previous.lastTurnMs || null,
     pendingEcho: null,
   };
 }

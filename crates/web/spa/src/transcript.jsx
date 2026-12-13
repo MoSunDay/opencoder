@@ -45,7 +45,7 @@
 // UsageFooter / StatusTag (moved from render.jsx verbatim in spirit) stay
 // below the list; the empty-state hint keeps the old wording contract.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Bubble } from '@ant-design/x';
 import { Collapse, Empty, Tag, Typography } from 'antd';
 import { isEmptyTranscript, itemsFromTurns, subagentKey, usageLine } from './bubbleItems.js';
@@ -125,7 +125,7 @@ function TextContent({ turn, hideHeader = false }) {
 /// Say — header row and Say body stay contiguous — the same order the TUI
 /// flattens (`chat_steps.rs::render_order` hoists the section above the
 /// pair); parts from the first Say text on keep their place below the body.
-function AssistantTurnContent({ turn }) {
+const AssistantTurnContent = memo(function AssistantTurnContent({ turn }) {
   const say = turn && Array.isArray(turn.say) ? turn.say : [];
   // Streaming keeps the compact raw preview. Completed answers render the
   // complete Markdown document below the ladder; no line is stripped from
@@ -192,7 +192,7 @@ function AssistantTurnContent({ turn }) {
       ) : null}
     </div>
   );
-}
+});
 
 /// Reasoning and tool rows live in stepsBlock.jsx (ThinkContent /
 /// ToolContent, moved there verbatim when the step ladder landed) — the
@@ -355,8 +355,11 @@ export function EmptyHint({ text }) {
   return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text} style={{ marginBlock: 24 }} />;
 }
 
-export function TranscriptView({ turns, usage, status, error, emptyText, active = true, autoScroll = true, sayStreaming = false, sessionId, onNotice }) {
-  const empty = isEmptyTranscript(turns, usage);
+export const TranscriptView = memo(function TranscriptView({
+  turns, usage, status, error, emptyText, active = true, autoScroll = true,
+  sayStreaming = false, sessionId, onNotice, showUsageFooter = true,
+}) {
+  const empty = isEmptyTranscript(turns, showUsageFooter ? usage : null);
   // Collapse-all epoch: Ctrl/Cmd+L (or the ⤒ link) bumps the key on
   // Bubble.List, remounting every bubble so the uncontrolled Collapses
   // reset closed — step rows and call rows alike. Say bubbles remount
@@ -384,9 +387,11 @@ export function TranscriptView({ turns, usage, status, error, emptyText, active 
     return () => window.removeEventListener('keydown', onKey);
   }, [collapseAll, active]);
   const fold = useMemo(() => ({ open: subagentsOpen, toggle: () => setSubagentsOpen((v) => !v) }), [subagentsOpen]);
+  const cancelCtx = useMemo(() => (sessionId ? { sessionId, onNotice } : null), [sessionId, onNotice]);
+  const bubbleItems = useMemo(() => itemsFromTurns(turns, sayStreaming), [turns, sayStreaming]);
   // Cancel context pass-through (header): null without a session → no link.
   return (
-    <SubagentCancelContext.Provider value={sessionId ? { sessionId, onNotice } : null}>
+    <SubagentCancelContext.Provider value={cancelCtx}>
       <div className="oc-transcript-root">
         {empty ? (
           <EmptyHint text={emptyText || '暂无消息'} />
@@ -408,17 +413,17 @@ export function TranscriptView({ turns, usage, status, error, emptyText, active 
                   seals — TUI chat_flatten.rs parity. A ladder left with zero
                   rows drops its (empty) bubble too (itemsFromTurns). */}
               <SayStreamingContext.Provider value={sayStreaming === true}>
-                <Bubble.List key={epoch} items={itemsFromTurns(turns, sayStreaming)} role={BUBBLE_ROLES} autoScroll={autoScroll} />
+                <Bubble.List key={epoch} items={bubbleItems} role={BUBBLE_ROLES} autoScroll={autoScroll} />
               </SayStreamingContext.Provider>
             </SubagentFoldContext.Provider>
           </>
         )}
-        <UsageFooter usage={usage} />
+        {showUsageFooter ? <UsageFooter usage={usage} /> : null}
         <StatusTag status={status} error={error} />
       </div>
     </SubagentCancelContext.Provider>
   );
-}
+});
 
 /// The console transcript FLOW shared by the execution replays (fleet detail,
 /// DAG agent step) and shaped exactly like chat.jsx's scroll container: the

@@ -8,7 +8,7 @@
 // and attaches a lightweight language + copy button header to fenced code blocks
 // (using LAN-safe clipboard fallback).
 
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { copyText } from '../ui/clipboard.js';
@@ -23,7 +23,7 @@ function extractCodeLang(pre) {
 
 /// <Markdown text={md}/> — empty/absent text renders an em-dash placeholder
 /// (the panel convention for "nothing here yet"), anything else renders GFM.
-export function Markdown({ text }) {
+export const Markdown = memo(function Markdown({ text }) {
   const containerRef = useRef(null);
   const html = useMemo(() => {
     try { return DOMPurify.sanitize(marked.parse(String(text || ''), { gfm: true, breaks: true, async: false })); }
@@ -103,4 +103,4 @@ export function Markdown({ text }) {
   }
   if (html === null) return <div className="md-body" style={{ whiteSpace: 'pre-wrap' }}>{String(text)}</div>;
   return <div ref={containerRef} className="md-body" dangerouslySetInnerHTML={{ __html: html }} />;
-}
+});

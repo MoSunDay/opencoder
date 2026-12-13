@@ -1,5 +1,5 @@
 // chat/chatTopControls.jsx — 会话顶栏控制组与底部 TUI 状态栏装配（纯函数无 class）。
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Button, Tooltip } from 'antd';
 import { BellOutlined, FullscreenExitOutlined, FullscreenOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
 import { ChatToolbar } from './chatToolbar.jsx';
@@ -57,6 +57,8 @@ export function ChatTopControls({
   contextLimit = null,
   compactionThreshold = null,
   elapsedMs,
+  runStartedAt = null,
+  frozenElapsedMs = 0,
   pendingModelPicks,
   onSuggestCompact,
   onToggleMode,
@@ -105,6 +107,8 @@ export function ChatTopControls({
           busy={busy}
           connecting={connecting}
           elapsedMs={elapsedMs}
+          runStartedAt={runStartedAt}
+          frozenElapsedMs={frozenElapsedMs}
           pendingModelPicks={pendingModelPicks}
           canEdit={canEdit}
           hasSession={Boolean(sessionId)}
@@ -120,7 +124,7 @@ export function ChatTopControls({
   );
 }
 
-export function ChatBottomStatusBar({
+export const ChatBottomStatusBar = memo(function ChatBottomStatusBar({
   selectedOperator = null,
   sessionAgent,
   activeModel,
@@ -130,6 +134,8 @@ export function ChatBottomStatusBar({
   busy,
   connecting,
   elapsedMs,
+  runStartedAt = null,
+  frozenElapsedMs = 0,
   pendingModelPicks,
   canEdit,
   sessionId,
@@ -150,6 +156,8 @@ export function ChatBottomStatusBar({
       busy={busy}
       connecting={connecting}
       elapsedMs={elapsedMs}
+      runStartedAt={runStartedAt}
+      frozenElapsedMs={frozenElapsedMs}
       pendingModelPicks={pendingModelPicks}
       canEdit={canEdit}
       hasSession={Boolean(sessionId)}
@@ -160,7 +168,7 @@ export function ChatBottomStatusBar({
       placement="bottom"
     />
   );
-}
+});
 
 function NotificationOptInControl() {
   const [perm, setPerm] = useState(() => getNotificationPermission());

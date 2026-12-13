@@ -104,7 +104,7 @@ describe('StepsContent three-level drill-down', () => {
     expect(screen.queryByText(/Step\(2\)/)).toBeNull();
     expect(screen.queryByText('💭 Thinking')).toBeNull();
     expect(screen.queryByText(/Function call/)).toBeNull();
-    expect(screen.queryByText(/🔧 bash/)).toBeNull();
+    expect(screen.queryByText('bash')).toBeNull();
     expect(screen.queryByText('ls -la')).toBeNull();
     expect(screen.queryByText('total 8')).toBeNull();
   });
@@ -118,7 +118,7 @@ describe('StepsContent three-level drill-down', () => {
     expect(screen.queryByText('💭 Thinking')).toBeNull();
     expect(screen.queryByText('look at the repo first')).toBeNull();
     expect(screen.queryByText(/Function call/)).toBeNull();
-    expect(screen.queryByText(/🔧 bash/)).toBeNull();
+    expect(screen.queryByText('bash')).toBeNull();
   });
 
   it('clicking a step row shows thinking + calls aggregate, not call rows', () => {
@@ -128,19 +128,23 @@ describe('StepsContent three-level drill-down', () => {
     expect(screen.getByText('💭 Thinking')).toBeTruthy();
     expect(screen.getByText('look at the repo first')).toBeTruthy();
     expect(screen.getByText('1 Function call')).toBeTruthy();
-    expect(screen.queryByText(/🔧 bash/)).toBeNull();
+    expect(screen.queryByText('bash')).toBeNull();
     expect(screen.queryByText('ls -la')).toBeNull();
     expect(screen.queryByText('total 8')).toBeNull();
   });
 
-  it('clicking a single call row expands its exact input/output', () => {
+  it('shows executed command inline in collapsed call row and expands only result on click (TUI parity)', () => {
     mount();
     fireEvent.click(screen.getByText('2 Steps'));
     fireEvent.click(screen.getByText(/Step\(1\)/));
     fireEvent.click(screen.getByText('1 Function call'));
-    fireEvent.click(screen.getByText(/🔧 bash/));
+    // Collapsed header already reveals WHAT ran; output stays hidden until clicked.
+    expect(screen.getByText('bash')).toBeTruthy();
     expect(screen.getByText('ls -la')).toBeTruthy();
+    expect(screen.queryByText('total 8')).toBeNull();
+    fireEvent.click(screen.getByText('bash'));
     expect(screen.getByText('total 8')).toBeTruthy();
+    expect(screen.queryByText('input:')).toBeNull();
   });
 
   it('keeps user disclosure state when new output rerenders the turn', () => {
@@ -154,7 +158,7 @@ describe('StepsContent three-level drill-down', () => {
     fireEvent.click(screen.getByText('2 Steps'));
     fireEvent.click(screen.getByText(/Step\(1\)/));
     fireEvent.click(screen.getByText('1 Function call'));
-    fireEvent.click(screen.getByText(/🔧 bash/));
+    fireEvent.click(screen.getByText('bash'));
 
     const updated = stepsTurn();
     updated.progressActive = false;
@@ -165,7 +169,7 @@ describe('StepsContent three-level drill-down', () => {
 
     expect(screen.getByText(/Step\(1\)/)).toBeTruthy();
     expect(screen.getByText('1 Function call')).toBeTruthy();
-    expect(screen.getByText(/🔧 bash/)).toBeTruthy();
+    expect(screen.getByText('bash')).toBeTruthy();
     expect(screen.getByText('new streamed output')).toBeTruthy();
 
     fireEvent.click(screen.getByText('2 Steps'));
@@ -186,13 +190,13 @@ describe('StepsContent three-level drill-down', () => {
     fireEvent.click(screen.getByText('2 Steps'));
     fireEvent.click(screen.getByText(/Step\(1\)/));
     fireEvent.click(screen.getByText('1 Function call'));
-    fireEvent.click(screen.getByText(/🔧 bash/));
+    fireEvent.click(screen.getByText('bash'));
     expect(screen.getByText('total 8')).toBeTruthy();
     fireEvent.keyDown(window, { key: 'l', ctrlKey: true });
     expect(screen.getByText('2 Steps')).toBeTruthy();
     expect(screen.queryByText(/Step\(1\)/)).toBeNull();
     expect(screen.queryByText('look at the repo first')).toBeNull();
-    expect(screen.queryByText(/🔧 bash/)).toBeNull();
+    expect(screen.queryByText('bash')).toBeNull();
     expect(screen.queryByText('total 8')).toBeNull();
   });
 
@@ -201,11 +205,11 @@ describe('StepsContent three-level drill-down', () => {
     fireEvent.click(screen.getByText('2 Steps'));
     fireEvent.click(screen.getByText(/Step\(2\)/));
     fireEvent.click(screen.getByText('1 Function call'));
-    expect(screen.getByText(/🔧 read/)).toBeTruthy();
+    expect(screen.getByText('read')).toBeTruthy();
     fireEvent.click(screen.getByText('⤒ 收起'));
     expect(screen.getByText('2 Steps')).toBeTruthy();
     expect(screen.queryByText(/Step\(2\)/)).toBeNull();
-    expect(screen.queryByText(/🔧 read/)).toBeNull();
+    expect(screen.queryByText('read')).toBeNull();
   });
 
   it('shows progress with a 12px gap even after calls finish, until Say starts', () => {
@@ -317,11 +321,11 @@ describe('StepsContent three-level drill-down', () => {
     fireEvent.click(screen.getByText('1 Step'));
     fireEvent.click(screen.getByText(/Step\(1\)/));
     expect(screen.getByText('2 Function calls')).toBeTruthy();
-    expect(screen.queryByText(/🔧 bash/)).toBeNull();
-    expect(screen.queryByText(/🔧 read/)).toBeNull();
+    expect(screen.queryByText('bash')).toBeNull();
+    expect(screen.queryByText('read')).toBeNull();
     fireEvent.click(screen.getByText('2 Function calls'));
-    expect(screen.getByText(/🔧 bash/)).toBeTruthy();
-    expect(screen.getByText(/🔧 read/)).toBeTruthy();
+    expect(screen.getByText('bash')).toBeTruthy();
+    expect(screen.getByText('read')).toBeTruthy();
   });
 
   it('renders the subagent section above the ladder/Say pair inside ONE bubble', () => {
@@ -438,7 +442,7 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     const region = screen.getByText('reading the entrypoint')
       .closest('[data-turn-live-region]');
     expect(region).toBeTruthy();
-    expect(within(region).getByText(/🔧 read/)).toBeTruthy();
+    expect(within(region).getByText('read')).toBeTruthy();
     expect(within(region).queryByText(/Step\(/)).toBeNull();
     expect(within(region).queryByText('look at the repo first')).toBeNull();
     expect(screen.queryByText('look at the repo first')).toBeNull();
@@ -462,7 +466,7 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
       .closest('[data-turn-live-body]');
     expect(body).toBeTruthy();
     expect(body.style.display).not.toBe('none');
-    expect(within(body).getByText(/🔧 read/)).toBeTruthy();
+    expect(within(body).getByText('read')).toBeTruthy();
   });
 
   it('clicking the streaming header collapses to ▸ streaming and hides the mounted body', () => {
@@ -480,8 +484,8 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
 
   it('re-expanding keeps a call row that was open before the collapse', () => {
     mountWithLiveRegion([runningTurn()]);
-    fireEvent.click(screen.getByText(/🔧 read/));
-    const callItem = screen.getByText(/🔧 read/).closest('.ant-collapse-item');
+    fireEvent.click(screen.getByText('read'));
+    const callItem = screen.getByText('read').closest('.ant-collapse-item');
     expect(callItem.classList.contains('ant-collapse-item-active')).toBe(true);
     expect(screen.getByText(/src\/main\.rs/)).toBeTruthy();
 
@@ -489,7 +493,7 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     expect(screen.getByText('▸ streaming')).toBeTruthy();
     fireEvent.click(screen.getByText('▸ streaming'));
     expect(screen.getByText('> streaming')).toBeTruthy();
-    const restored = screen.getByText(/🔧 read/).closest('.ant-collapse-item');
+    const restored = screen.getByText('read').closest('.ant-collapse-item');
     expect(restored).toBe(callItem);
     expect(restored.classList.contains('ant-collapse-item-active')).toBe(true);
     expect(screen.getByText(/src\/main\.rs/)).toBeTruthy();
@@ -544,7 +548,7 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     expect(itemActive('2 Steps')).toBe(false);
     const region = screen.getByText('fresh reasoning')
       .closest('[data-turn-live-region]');
-    expect(within(region).getByText(/🔧 grep/)).toBeTruthy();
+    expect(within(region).getByText('grep')).toBeTruthy();
     expect(within(region).queryByText(/Step\(/)).toBeNull();
     // Only the LAST step streams: the previous one folded away.
     expect(within(region).queryByText('reading the entrypoint')).toBeNull();
@@ -559,7 +563,7 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     expect(itemActive('1 Step')).toBe(false);
     expect(screen.queryByText('2 Steps')).toBeNull();
     expect(screen.getByText('reading the entrypoint')).toBeTruthy();
-    expect(screen.getByText(/🔧 read/)).toBeTruthy();
+    expect(screen.getByText('read')).toBeTruthy();
   });
 
   it('streaming Say rides the transcript flow BELOW the list — never inside the live region', () => {
@@ -574,7 +578,7 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     expect(screen.queryByText('⬥ live')).toBeNull();
     expect(screen.queryByText('> streaming')).toBeNull();
     expect(screen.queryByText('▸ streaming')).toBeNull();
-    expect(screen.queryByText(/🔧/)).toBeNull();
+    expect(document.querySelector('.oc-tui-tool-collapse')).toBeNull();
     expect(screen.queryByText('💭 Thinking')).toBeNull();
   });
 
@@ -588,7 +592,7 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     expect(screen.getByText('answering while the call runs').closest('[data-turn-streaming-say]')).toBeTruthy();
     expect(container.querySelector('[data-turn-live-region]')).toBeNull();
     expect(screen.queryByText('reading the entrypoint')).toBeNull();
-    expect(screen.queryByText(/🔧 read/)).toBeNull();
+    expect(screen.queryByText('read')).toBeNull();
     expect(screen.queryByText('1 Step')).toBeNull();
     expect(screen.queryByText('2 Steps')).toBeNull();
     expect(screen.queryByText('running')).toBeNull();
@@ -620,7 +624,7 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     expect(itemActive('2 Steps')).toBe(false);
     expect(screen.queryByText(/Step\(2\)/)).toBeNull();
     expect(screen.queryByText('reading the entrypoint')).toBeNull();
-    expect(screen.queryByText(/🔧 read/)).toBeNull();
+    expect(screen.queryByText('read')).toBeNull();
     expect(screen.queryByText('running')).toBeNull();
     expect(screen.queryByText('⬥ live')).toBeNull();
     expect(screen.queryByText('> streaming')).toBeNull();
@@ -643,7 +647,7 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     const region = screen.getByText('reading the entrypoint')
       .closest('[data-turn-live-region]');
     expect(region).toBeTruthy();
-    expect(within(region).getByText(/🔧 read/)).toBeTruthy();
+    expect(within(region).getByText('read')).toBeTruthy();
 
     const still = runningTurn();
     still.steps[1].calls[0].output = 'updated streamed output';
@@ -654,7 +658,7 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     expect(screen.getAllByText(/Step\(1\)/)).toHaveLength(1);
     expect(screen.queryByText(/Step\(2\)/)).toBeNull();
     expect(screen.getByText('reading the entrypoint')).toBeTruthy();
-    expect(screen.getByText(/🔧 read/)).toBeTruthy();
+    expect(screen.getByText('read')).toBeTruthy();
   });
 
   it('running tag appears on live region call rows, not on finished ones', () => {
@@ -668,9 +672,9 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     expect(screen.getAllByText('running')).toHaveLength(2);
     // The live rows are the SAME ToolContent collapses as the ladder's L3;
     // the running tag rides the label row of the running call only.
-    const grepRow = screen.getByText(/🔧 grep/).closest('.ant-collapse-item');
+    const grepRow = screen.getByText('grep').closest('.ant-collapse-item');
     expect(within(grepRow).getByText('running')).toBeTruthy();
-    const readRow = screen.getByText(/🔧 read/).closest('.ant-collapse-item');
+    const readRow = screen.getByText('read').closest('.ant-collapse-item');
     expect(readRow.textContent).not.toContain('running');
   });
 
@@ -687,14 +691,15 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     const region = screen.getByText('reading the entrypoint')
       .closest('[data-turn-live-region]');
     expect(region).toBeTruthy();
-    const bashRow = screen.getByText(/🔧 bash/).closest('.ant-collapse-item');
+    const bashRow = screen.getByText('bash').closest('.ant-collapse-item');
     expect(region.contains(bashRow)).toBeTruthy();
-    expect(within(region).queryByText('DISTINCTIVE-LIVE-INPUT')).toBeNull();
+    // TUI parity: collapsed call header shows WHAT ran inline, while result panel stays closed.
+    expect(within(region).getByText('DISTINCTIVE-LIVE-INPUT')).toBeTruthy();
     expect(
       bashRow.classList.contains('ant-collapse-item-active'),
     ).toBe(false);
-    fireEvent.click(screen.getByText(/🔧 bash/));
-    expect(screen.getByText('DISTINCTIVE-LIVE-INPUT')).toBeTruthy();
+    fireEvent.click(screen.getByText('bash'));
+    expect(within(region).getByText('执行中…')).toBeTruthy();
   });
 
   it('live call results stay collapsed until opened', () => {
@@ -705,7 +710,7 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
     // ToolContent collapse in the live region — ladder L3 parity; the
     // output is not in the DOM until the user opens the call's row.
     expect(screen.queryByText(/SECRET-LIVE-OUT/)).toBeNull();
-    fireEvent.click(screen.getByText(/🔧 read/));
+    fireEvent.click(screen.getByText('read'));
     expect(screen.getByText(/SECRET-LIVE-OUT/)).toBeTruthy();
   });
 
@@ -714,7 +719,7 @@ describe('turn live region (below the list, inside the transcript scroll flow)',
       kind: 'tool', role: 'assistant', id: 't1', name: 'task',
       input: '', output: null, isError: false, durationMs: 0, startedAt: 0,
     }]);
-    expect(screen.getByText(/🔧 task/)).toBeTruthy();
+    expect(screen.getByText('task')).toBeTruthy();
     expect(screen.getByText('running')).toBeTruthy();
   });
 });

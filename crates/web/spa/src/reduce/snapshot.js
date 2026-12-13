@@ -12,6 +12,7 @@ import {
   backfillStepsCall,
 } from '../steps/reducer.js';
 import { imageUrlOf } from '../ui/imageSrc.js';
+import { lastTurnDurationFromMessages, tokensTotalFromMessages } from '../transcript/tuiMetrics.js';
 
 export function emptyStream() {
   // pendingSay: the STREAMING Say buffer while text_delta chunks arrive.
@@ -30,7 +31,20 @@ export function emptyStream() {
   // yet). Resync (sse.js onResync → resyncState) sets it from the /seq head
   // so a replay at/below the watermark can never double-fold; live broadcast
   // frames carry no seq and never move it.
-  return { turns: [], usage: null, status: 'idle', error: null, pendingSay: '', pendingEcho: null, applySeq: null };
+  return {
+    turns: [],
+    usage: null,
+    tokensTotal: 0,
+    roundStartedAt: null,
+    frozenRoundMs: null,
+    turnStartedAt: null,
+    lastTurnMs: null,
+    status: 'idle',
+    error: null,
+    pendingSay: '',
+    pendingEcho: null,
+    applySeq: null,
+  };
 }
 
 /// Mirror of `opencoder_session::compaction::SUMMARY_PREFIX` — the marker a
@@ -210,6 +224,7 @@ export function turnsFromMessages(messages, subagents) {
   const tasks = taskRecordsById(subagents);
   const taskResultIds = new Set();
   let pendingThink = '';
+  let activeTurnStartTs = null;
   const blocksOf = (m) => (m && m.blocks) || [];
   for (let mi = 0; mi < list.length; mi += 1) {
     const m = list[mi];
@@ -221,6 +236,10 @@ export function turnsFromMessages(messages, subagents) {
       continue;
     }
     const role = (m && m.role) || 'assistant';
+    const msgTs = num(m && m.created_at);
+    if (role === 'user' && !(m && m.synthetic) && msgTs !== null && msgTs > 0) {
+      activeTurnStartTs = msgTs;
+    }
     // Echo contract (mirrors the TUI replay): synthetic user messages are
     // internal and skipped, UNLESS they carry a verbatim `display` text —
     // skill triggers record the raw `$name` input there. Real user turns
@@ -276,7 +295,15 @@ export function turnsFromMessages(messages, subagents) {
           turns.push({ kind: 'text', role, text: displayText });
           continue;
         }
-        turns.push(...blockToTurns(role, b));
+        const created = blockToTurns(role, b);
+        if (role === 'assistant' && activeTurnStartTs !== null && msgTs !== null && msgTs >= activeTurnStartTs) {
+          for (const ct of created) {
+            if (ct && ct.kind === 'text' && ct.role === 'assistant' && !ct.image) {
+              ct.turnDurationMs = msgTs - activeTurnStartTs;
+            }
+          }
+        }
+        turns.push(...created);
         continue;
       }
       if (bkind === 'tool_use') {
@@ -322,7 +349,7 @@ export function turnsFromMessages(messages, subagents) {
           output: null,
           isError: false,
           durationMs: null,
-          startedAt: null,
+          startedAt: msgTs !== null && msgTs > 0 ? msgTs : null,
         });
         continue;
       }
@@ -335,7 +362,12 @@ export function turnsFromMessages(messages, subagents) {
           continue;
         }
         const out = fmtValue(b && b.output !== undefined && b.output !== null ? b.output : b.content);
-        const patch = (c) => ({ ...c, output: out, isError: !!(b && b.is_error) });
+        const patch = (c) => {
+          const inferredDur = c.durationMs == null && c.startedAt != null && msgTs !== null && msgTs >= c.startedAt
+            ? msgTs - c.startedAt
+            : c.durationMs;
+          return { ...c, output: out, isError: !!(b && b.is_error), durationMs: inferredDur };
+        };
         // Same-message results land in the round buffer before the step is
         // flushed; older groups backfill by id newest-first; task rows keep
         // the legacy flat path.
@@ -512,10 +544,11 @@ export function ensurePendingEcho(turns, echo, options) {
 /// only at turn end) and converges on the done → snapshot reload. The
 /// OPTIONAL `subagents` task records restore the 🤖 blocks (snapshotTurns).
 /// Pure.
-export function resyncState({ messages, meta, draining, headSeq, pendingEcho, subagents }) {
+export function resyncState({ messages, meta, draining, headSeq, pendingEcho, subagents, preserveTokensTotal = 0 }) {
   const msgs = Array.isArray(messages) ? messages : [];
   const echo = typeof pendingEcho === 'string' ? pendingEcho : null;
   const snapshot = snapshotTurns(msgs, meta, subagents);
+  const lastTurnMs = lastTurnDurationFromMessages(msgs);
   return {
     ...emptyStream(),
     status: draining ? 'streaming' : 'done',
@@ -524,6 +557,8 @@ export function resyncState({ messages, meta, draining, headSeq, pendingEcho, su
     // turn must not resurrect it). Clear-context rebuilds keep both.
     turns: ensurePendingEcho(snapshot.turns, echo, { dropEcho: snapshot.compactedPrompt }),
     usage: usageFromMessages(msgs, meta),
+    tokensTotal: tokensTotalFromMessages(msgs, subagents, preserveTokensTotal),
+    lastTurnMs: lastTurnMs > 0 ? lastTurnMs : null,
     applySeq: Number.isFinite(headSeq) ? headSeq : null,
     pendingEcho: draining && !snapshot.compactedPrompt ? echo : null,
   };

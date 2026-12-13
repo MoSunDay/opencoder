@@ -6,6 +6,9 @@ import { carrySubagentLive, emptyStream, ensurePendingEcho, reduceFrame, resyncS
 import { err } from '../notice.js';
 import { appliedNotice } from './modelNotice.js';
 import { completionState } from './stream/completion.js';
+import { lastTurnDurationFromMessages, tokensTotalFromMessages } from '../transcript/tuiMetrics.js';
+
+const BATCHABLE_DELTAS = new Set(['text_delta', 'reasoning_delta', 'compaction_delta']);
 
 const SYNCED_BANNER_MS = 2500;
 
@@ -122,6 +125,8 @@ export function useTranscriptStream({
             // snapshot itself carries the echo → no-op, behavior unchanged.
             turns: ensurePendingEcho(carrySubagentLive(snapshot.turns, s.turns), s.pendingEcho, { dropEcho: snapshot.compactedPrompt }),
             usage: usageFromMessages(msgs, j && j.meta),
+            tokensTotal: tokensTotalFromMessages(msgs, subagents, s.tokensTotal || 0),
+            lastTurnMs: lastTurnDurationFromMessages(msgs) || s.lastTurnMs || null,
           };
         });
       }
@@ -130,7 +135,7 @@ export function useTranscriptStream({
     }
   }, [onNotice, onMetaLoaded, selectionRef, aliveRef, setStream]);
 
-  const startStream = useCallback(({ path, sessionId, after, initialTurns, initialUsage, preserveState = false }) => {
+  const startStream = useCallback(({ path, sessionId, after, initialTurns, initialUsage, initialTokensTotal = 0, preserveState = false }) => {
     const owner = selectionRef.current.node;
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && aliveRef.current
@@ -159,18 +164,66 @@ export function useTranscriptStream({
         ...emptyStream(),
         turns: initialTurns || [],
         usage: initialUsage || null,
+        tokensTotal: initialTokensTotal || 0,
+        turnStartedAt: Date.now(),
         pendingEcho: initialPendingEcho,
         status: 'streaming',
       });
     } else {
       setStream((s) => ({ ...s, status: 'streaming' }));
     }
+    // Leading-edge + rAF delta coalescing: first token lands immediately (0ms latency),
+    // bursts within the same animation frame fold in ONE setStream call (<=60fps), and
+    // any boundary frame flushes buffered deltas synchronously first to preserve order.
+    let deltaQueue = [];
+    let deltaRaf = 0;
+    let coolingDown = false;
+    const cancelDeltaBatch = () => {
+      if (deltaRaf && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(deltaRaf);
+      }
+      deltaRaf = 0;
+      coolingDown = false;
+      deltaQueue = [];
+    };
+    const flushDeltas = () => {
+      if (deltaRaf && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(deltaRaf);
+      }
+      deltaRaf = 0;
+      coolingDown = false;
+      if (deltaQueue.length === 0) return;
+      const batch = deltaQueue;
+      deltaQueue = [];
+      if (!current()) return;
+      setStream((s) => {
+        let next = s;
+        for (let i = 0; i < batch.length; i += 1) {
+          next = reduceFrame(next, batch[i].frame, batch[i].ts);
+        }
+        return next;
+      });
+    };
+    const armCooldown = () => {
+      if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return;
+      coolingDown = true;
+      deltaRaf = window.requestAnimationFrame(() => {
+        deltaRaf = 0;
+        coolingDown = false;
+        if (deltaQueue.length > 0) {
+          flushDeltas();
+          armCooldown();
+        }
+      });
+    };
+
     const handle = openStream({
       path,
       sessionId,
       signal: controller.signal,
       after: after || 0,
       onEnd: async () => {
+        flushDeltas();
         if (!current()) return;
         needsResumeRef.current = false;
         setConnecting(false);
@@ -209,7 +262,18 @@ export function useTranscriptStream({
       onFrame: (f) => {
         if (!current()) return;
         setConnecting(false);
-        setStream((s) => reduceFrame(s, f, Date.now()));
+        const now = Date.now();
+        if (f && BATCHABLE_DELTAS.has(f.event)) {
+          if (!coolingDown) {
+            setStream((s) => reduceFrame(s, f, now));
+            armCooldown();
+          } else {
+            deltaQueue.push({ frame: f, ts: now });
+          }
+          return;
+        }
+        flushDeltas();
+        setStream((s) => reduceFrame(s, f, now));
         if (f && (f.event === 'done' || (f.event === 'error' && !(f.data && Number.isFinite(f.data.lag))))) {
           needsResumeRef.current = false;
           if (streamLinkRef.current === 'reconnecting' || streamLinkRef.current === 'live') {
@@ -289,6 +353,7 @@ export function useTranscriptStream({
               headSeq: head,
               pendingEcho: s.pendingEcho,
               subagents,
+              preserveTokensTotal: s.tokensTotal || 0,
             });
             // Same rebuild contract as the done reload: a 🤖 block the live
             // fold already filled keeps its child events across the rebuild.
@@ -309,6 +374,7 @@ export function useTranscriptStream({
     // including when a newer stream belongs to the same session and node.
     streamRef.current = {
       abort: () => {
+        cancelDeltaBatch();
         controller.abort();
         handle?.abort?.();
       },
@@ -320,7 +386,7 @@ export function useTranscriptStream({
   }, [onNotice, onAgentSwitched, onModelEvent, onMetaLoaded, reloadAfterDone, selectionRef, aliveRef, setStream, setBusy, setConnecting, setQueueVersion, streamRef, clearSyncedTimer, updateStreamLink, flashSynced]);
 
   /// seq head → authenticated /events stream (prompt + 压缩 share the open path).
-  const openSessionStream = useCallback(async (sid, after, initialTurns, initialUsage) => {
+  const openSessionStream = useCallback(async (sid, after, initialTurns, initialUsage, initialTokensTotal = 0) => {
     let head = after;
     if (head === undefined) {
       const q = await apiGet('/api/sessions/' + encodeURIComponent(sid) + '/seq');
@@ -332,6 +398,7 @@ export function useTranscriptStream({
       after: head,
       initialTurns,
       initialUsage,
+      initialTokensTotal,
     });
   }, [startStream]);
 
@@ -386,6 +453,7 @@ export function useTranscriptStream({
             headSeq: head,
             pendingEcho: s.pendingEcho,
             subagents,
+            preserveTokensTotal: s.tokensTotal || 0,
           });
           return { ...next, turns: carrySubagentLive(next.turns, s.turns) };
         });

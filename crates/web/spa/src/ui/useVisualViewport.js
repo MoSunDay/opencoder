@@ -3,7 +3,7 @@
 // 监听 window.visualViewport 的 resize / scroll，通过 rAF 节流向根节点写入
 // `--oc-vvh`、`--oc-vv-offset-top` 与 `html.oc-keyboard-open` 类；
 // 不支持 visualViewport 的环境自动降级为 CSS `100dvh`（零报错）。
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 export const KEYBOARD_OPEN_THRESHOLD_PX = 120;
 export const NEAR_BOTTOM_THRESHOLD_PX = 96;
@@ -155,12 +155,10 @@ export function useTranscriptKeyboardLink({ enabled, viewport, scrollRef }) {
   const touchStartRef = useRef(null);
   const prevOpenRef = useRef(false);
 
-  const onTranscriptScroll = () => {
-    nearBottomRef.current = isNearBottom(scrollRef.current);
-  };
+  const kbOpen = Boolean(viewport?.keyboardOpen);
 
   useEffect(() => {
-    const isOpen = Boolean(enabled && viewport && viewport.keyboardOpen);
+    const isOpen = Boolean(enabled && kbOpen);
     const justOpened = isOpen && !prevOpenRef.current;
     prevOpenRef.current = isOpen;
     if (!isOpen || (!justOpened && !nearBottomRef.current)) return;
@@ -176,48 +174,45 @@ export function useTranscriptKeyboardLink({ enabled, viewport, scrollRef }) {
     } else {
       el.scrollTop = el.scrollHeight;
     }
-  }, [enabled, viewport?.keyboardOpen, viewport?.height, scrollRef]);
+  }, [enabled, kbOpen, viewport?.height, scrollRef]);
 
-  const blurActiveComposer = () => {
-    const active = typeof document !== 'undefined' ? document.activeElement : null;
-    if (active && typeof active.blur === 'function' && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
-      active.blur();
-    }
-  };
-
-  const onTranscriptTouchStart = (e) => {
-    if (!enabled || !viewport?.keyboardOpen) return;
-    const t = e.touches && e.touches[0];
-    if (!t) return;
-    touchStartRef.current = { x: t.clientX, y: t.clientY };
-  };
-
-  const onTranscriptTouchEnd = (e) => {
-    const start = touchStartRef.current;
-    touchStartRef.current = null;
-    if (!start || !enabled || !viewport?.keyboardOpen) return;
-    const t = e.changedTouches && e.changedTouches[0];
-    if (!t) return;
-    if (shouldDismissKeyboardOnSwipe({ deltaX: t.clientX - start.x, deltaY: t.clientY - start.y })) {
-      blurActiveComposer();
-    }
-  };
-
-  const onTranscriptClick = (e) => {
-    if (!enabled || !viewport?.keyboardOpen) return;
-    const sel = typeof window !== 'undefined' ? window.getSelection?.()?.toString() : '';
-    if (sel) return;
-    const target = e.target;
-    if (target && typeof target.closest === 'function' && target.closest('button, a, input, textarea, [role="button"], pre, code, .ant-collapse-header')) {
-      return;
-    }
-    blurActiveComposer();
-  };
-
-  return {
-    onTranscriptScroll,
-    onTranscriptTouchStart,
-    onTranscriptTouchEnd,
-    onTranscriptClick,
-  };
+  return useMemo(() => {
+    const blurActiveComposer = () => {
+      const active = typeof document !== 'undefined' ? document.activeElement : null;
+      if (active && typeof active.blur === 'function' && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
+        active.blur();
+      }
+    };
+    return {
+      onTranscriptScroll: () => {
+        nearBottomRef.current = isNearBottom(scrollRef.current);
+      },
+      onTranscriptTouchStart: (e) => {
+        if (!enabled || !kbOpen) return;
+        const t = e.touches && e.touches[0];
+        if (!t) return;
+        touchStartRef.current = { x: t.clientX, y: t.clientY };
+      },
+      onTranscriptTouchEnd: (e) => {
+        const start = touchStartRef.current;
+        touchStartRef.current = null;
+        if (!start || !enabled || !kbOpen) return;
+        const t = e.changedTouches && e.changedTouches[0];
+        if (!t) return;
+        if (shouldDismissKeyboardOnSwipe({ deltaX: t.clientX - start.x, deltaY: t.clientY - start.y })) {
+          blurActiveComposer();
+        }
+      },
+      onTranscriptClick: (e) => {
+        if (!enabled || !kbOpen) return;
+        const sel = typeof window !== 'undefined' ? window.getSelection?.()?.toString() : '';
+        if (sel) return;
+        const target = e.target;
+        if (target && typeof target.closest === 'function' && target.closest('button, a, input, textarea, [role="button"], pre, code, .ant-collapse-header')) {
+          return;
+        }
+        blurActiveComposer();
+      },
+    };
+  }, [enabled, kbOpen, scrollRef]);
 }

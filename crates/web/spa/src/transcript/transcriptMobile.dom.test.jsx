@@ -98,8 +98,9 @@ describe('Transcript mobile typography, copy actions, and touch step folding', (
     fireEvent.click(screen.getByText(/1 step/i));
     fireEvent.click(screen.getByText(/Step\(1\)/));
     fireEvent.click(screen.getByText(/1 Function call/i));
-    fireEvent.click(screen.getByText(/🔧 bash/));
-    expect(container.querySelectorAll('.oc-tool-block-pre').length).toBe(2);
+    fireEvent.click(screen.getByText('bash'));
+    expect(container.querySelector('.oc-tui-tool-summary').textContent).toContain('echo ');
+    expect(container.querySelectorAll('.oc-tool-block-pre').length).toBe(1);
     fireEvent.click(collapseAll);
     expect(screen.queryByText(/Step\(1\)/)).toBeNull();
   });

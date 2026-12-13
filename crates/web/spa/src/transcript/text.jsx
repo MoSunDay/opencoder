@@ -1,4 +1,5 @@
-import { Fragment, useMemo } from 'react';
+import { Fragment, memo, useMemo } from 'react';
+import { formatRunDuration } from '../chat/sessionStatus.js';
 import { textRows } from './markdown.js';
 import { Markdown } from '../project/markdown.jsx';
 import { CopyButton } from '../ui/copyButton.jsx';
@@ -24,11 +25,15 @@ export function TextRows({ rows }) {
   );
 }
 
-export function AssistantText({ turn, hideHeader = false }) {
+export const AssistantText = memo(function AssistantText({ turn, hideHeader = false }) {
   const rows = useMemo(() => textRows(turn.text, true), [turn.text]);
+  const durLabel = !turn.open && typeof turn.turnDurationMs === 'number' && turn.turnDurationMs >= 1000
+    ? formatRunDuration(turn.turnDurationMs)
+    : '';
   const header = !hideHeader ? (
     <div className="oc-tui-say-standalone-header" style={{ fontFamily: MONO_VAR }}>
       {'❯ Say:'}
+      {durLabel ? <span className="oc-tui-turn-dur"> · {durLabel}</span> : null}
     </div>
   ) : null;
   if (turn.open === true) {
@@ -55,4 +60,4 @@ export function AssistantText({ turn, hideHeader = false }) {
       </div>
     </div>
   );
-}
+});

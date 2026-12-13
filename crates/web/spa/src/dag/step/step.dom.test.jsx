@@ -47,7 +47,7 @@ it('folds agent child-session frames into a TUI say/tool transcript', async () =
   // While the ladder runs its ONLY step is in flight: no `N Steps` row yet —
   // the live region below the list streams the call row (TUI settled_steps).
   expect(screen.queryByText(/1 Step/)).toBeNull();
-  const region = screen.getByText('🔧 bash').closest('[data-turn-live-region]');
+  const region = screen.getByText('bash').closest('[data-turn-live-region]');
   expect(region).toBeTruthy();
   // The terminal frame settles the ladder; drill it: L0 turn → L1 step →
   // L2 calls aggregate → tool row.
@@ -58,7 +58,7 @@ it('folds agent child-session frames into a TUI say/tool transcript', async () =
   fireEvent.click(screen.getByText(/1 Step/));
   fireEvent.click(screen.getByText('Step(1)'));
   fireEvent.click(screen.getByText('1 Function call'));
-  expect(screen.getByText('🔧 bash')).toBeTruthy();
+  expect(screen.getByText('bash')).toBeTruthy();
   expect(document.querySelector('[data-turn-live-region]')).toBeNull();
 });
 

@@ -495,3 +495,92 @@
 .oc-assistant-say .oc-msg-actions:focus-within {
   opacity: 1;
 }
+
+/* TUI function call header (`▸ name summary · dur`) & result-only expanded body */
+.oc-tui-tool-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  line-height: 1.45;
+  max-width: 100%;
+  min-width: 0;
+}
+.oc-tui-tool-name {
+  font-weight: 700;
+  color: var(--oc-primary, #1677ff);
+  flex-shrink: 0;
+}
+.oc-tui-tool-summary {
+  color: var(--oc-text-secondary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.oc-tui-tool-dur,
+.oc-tui-turn-dur {
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--oc-text-tertiary);
+}
+.oc-tui-tool-output {
+  color: var(--oc-text-secondary);
+}
+.oc-tui-tool-output--err {
+  color: var(--oc-error);
+}
+
+/* TUI transcript bottom info bar (`[tok cost] · [call cost] · [turn] · [sub]` + 跟随态) */
+.oc-tui-transcript-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  max-width: 920px;
+  margin: 2px auto 0;
+  padding: 4px 6px 2px;
+  border-top: 1px solid var(--oc-border);
+  font-size: 11.5px;
+  line-height: 1.4;
+  min-width: 0;
+  user-select: none;
+  flex-shrink: 0;
+}
+.oc-tui-transcript-footer-left,
+.oc-tui-transcript-footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.oc-tui-cost-chip {
+  color: #d46b08;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.oc-tui-cost-chip--muted {
+  color: var(--oc-text-tertiary);
+  font-weight: 400;
+}
+.oc-tui-follow-live {
+  color: var(--oc-primary, #1677ff);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.oc-tui-follow-btn {
+  border: 0;
+  background: transparent;
+  padding: 0 4px;
+  color: var(--oc-text-secondary);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.oc-tui-follow-btn:hover {
+  color: var(--oc-primary, #1677ff);
+}
+.oc-tui-follow-btn--unread {
+  color: var(--oc-primary, #1677ff);
+  font-weight: 600;
+}

@@ -183,13 +183,29 @@ function foldFrame(state, frame, nowMs) {
       // sub-turn, so its Say lands BEFORE the snapshot is taken — a later
       // attempt_reset rolls back to a state that already owns the sealed Say.
       const flushed = flushPendingSay(state);
-      return { ...flushed, attemptTurns: flushed.turns };
+      const started = num(data.started_at_ms);
+      const anchor = started !== null && started > 0 ? started : nowMs;
+      return {
+        ...flushed,
+        attemptTurns: flushed.turns,
+        roundStartedAt: anchor,
+        frozenRoundMs: null,
+        turnStartedAt: flushed.turnStartedAt != null ? flushed.turnStartedAt : anchor,
+      };
     }
     case 'llm_round_end': {
       // Round end seals the sub-turn: the streaming Say lands now (TUI
       // parity — a Say reaches the transcript when its round ends).
       const flushed = flushPendingSay(state);
-      return { ...flushed, attemptTurns: null };
+      const frozen = state.roundStartedAt != null
+        ? Math.max(0, nowMs - state.roundStartedAt)
+        : state.frozenRoundMs;
+      return {
+        ...flushed,
+        attemptTurns: null,
+        roundStartedAt: null,
+        frozenRoundMs: frozen,
+      };
     }
     case 'llm_attempt_reset': {
       // Restore the round-start snapshot AND drop the discarded attempt's
@@ -215,7 +231,14 @@ function foldFrame(state, frame, nowMs) {
       // activity / terminal settle / new input — see
       // flushPendingSay), not per-chunk: settleTurnProgress runs once, then
       // appendDelta appends/extends the FULL Say.
-      return { ...state, pendingSay: (state.pendingSay || '') + text };
+      const nextRoundStart = state.roundStartedAt != null ? state.roundStartedAt : nowMs;
+      const nextTurnStart = state.turnStartedAt != null ? state.turnStartedAt : nowMs;
+      return {
+        ...state,
+        pendingSay: (state.pendingSay || '') + text,
+        roundStartedAt: nextRoundStart,
+        turnStartedAt: nextTurnStart,
+      };
     }
     case 'reasoning_delta': {
       // Streams straight into the steps ladder (think-only step) — a
@@ -227,7 +250,12 @@ function foldFrame(state, frame, nowMs) {
         return state;
       }
       const flushed = flushPendingSay(state);
-      return withTurns(flushed, appendThinkDelta(flushed.turns, text));
+      const nextRoundStart = flushed.roundStartedAt != null ? flushed.roundStartedAt : nowMs;
+      const nextTurnStart = flushed.turnStartedAt != null ? flushed.turnStartedAt : nowMs;
+      return withTurns(
+        { ...flushed, roundStartedAt: nextRoundStart, turnStartedAt: nextTurnStart },
+        appendThinkDelta(flushed.turns, text),
+      );
     }
     case 'tool_start':
     case 'tool_update': {
@@ -308,16 +336,24 @@ function foldFrame(state, frame, nowMs) {
     }
     case 'llm_usage': {
       const next = usageOf(data);
-      return next.total > 0 ? { ...state, usage: next } : state;
+      if (!(next.total > 0)) return state;
+      return {
+        ...state,
+        usage: next,
+        tokensTotal: (state.tokensTotal || 0) + next.total,
+      };
     }
-    // Sidecar cost channel (session runner/sidecar.rs): the child's spend is
-    // tagged `sidecar_usage` precisely so it never lands on the footer — that
-    // footer is the parent's latest-round usage and its context % would show
-    // the sidecar's borrowed window (TUI chat.rs parity: cost-only, ctx
-    // untouched). The web footer is a per-round snapshot, not a lifetime
-    // accumulator, so there is nothing to add it to here: explicit no-op.
-    case 'sidecar_usage':
-      return state;
+    // Sidecar cost channel (session runner/sidecar.rs): TUI chat.rs parity —
+    // joins session-lifetime `[tok cost]` (`tokensTotal`) while leaving parent
+    // `usage` (`ctx`) untouched.
+    case 'sidecar_usage': {
+      const next = usageOf(data);
+      if (!(next.total > 0)) return state;
+      return {
+        ...state,
+        tokensTotal: (state.tokensTotal || 0) + next.total,
+      };
+    }
     case 'queue_consumed':
     case 'steer_consumed': {
       const text = typeof data.text === 'string' ? data.text : '';
@@ -341,14 +377,14 @@ function foldFrame(state, frame, nowMs) {
         && last.text === text && last.optimistic === true) {
         const authoritative = { ...last };
         delete authoritative.optimistic;
-        return withTurns({ ...base, pendingEcho: text },
+        return withTurns({ ...base, pendingEcho: text, turnStartedAt: nowMs },
           settled.slice(0, -1).concat([authoritative]));
       }
       const turns = settled.slice();
       turns.push({ kind: 'text', role: 'user', text });
       // Remember the echo (TUI pending_turn_echo): a mid-run transcript_reset
       // rebuilds from a store snapshot that has not recorded it yet.
-      return withTurns({ ...base, pendingEcho: text }, turns);
+      return withTurns({ ...base, pendingEcho: text, turnStartedAt: nowMs }, turns);
     }
     case 'status': {
       const text = typeof data.status === 'string' ? data.status : '';
@@ -435,7 +471,11 @@ function foldFrame(state, frame, nowMs) {
         usage: child.usage || t.usage,
         status: child.status === 'done' || child.status === 'error' ? child.status : t.status,
       };
-      return withTurns(state, turns);
+      const childDeltaTok = nested.event === 'llm_usage' ? usageOf(nested.data).total : 0;
+      const nextState = childDeltaTok > 0
+        ? { ...state, tokensTotal: (state.tokensTotal || 0) + childDeltaTok }
+        : state;
+      return withTurns(nextState, turns);
     }
     case 'subagent_end': {
       const idx = subagentIndex(state.turns, data.id);
@@ -483,8 +523,9 @@ function foldFrame(state, frame, nowMs) {
       // Terminal settle: the streaming Say lands first (flushPendingSay),
       // then the boundary freezes the ladder and retires every running hint.
       const flushed = flushPendingSay(state);
+      const turnMs = state.turnStartedAt != null ? Math.max(0, nowMs - state.turnStartedAt) : state.lastTurnMs;
       return withTurns(
-        flushed,
+        { ...flushed, roundStartedAt: null, frozenRoundMs: null, turnStartedAt: null, lastTurnMs: turnMs },
         settleTerminal(flushed.turns).concat([{ kind: 'sys', text: '⏹ interrupted' }]),
       );
     }
@@ -509,11 +550,23 @@ function foldFrame(state, frame, nowMs) {
       // (TUI parity — a bare /act_clear_context mid-run must not resurrect
       // the previous turn's prompt).
       const flushed = flushPendingSay(state);
+      const turnMs = state.turnStartedAt != null ? Math.max(0, nowMs - state.turnStartedAt) : state.lastTurnMs;
+      const finalTurns = closeOpenText(flushPendingThink(settleTerminal(flushed.turns)));
+      if (turnMs != null && turnMs > 0 && finalTurns.length > 0) {
+        const last = finalTurns[finalTurns.length - 1];
+        if (last && last.role === 'assistant' && last.turnDurationMs == null) {
+          finalTurns[finalTurns.length - 1] = { ...last, turnDurationMs: turnMs };
+        }
+      }
       return {
         ...flushed,
         status: 'done',
         pendingEcho: null,
-        turns: closeOpenText(flushPendingThink(settleTerminal(flushed.turns))),
+        roundStartedAt: null,
+        frozenRoundMs: null,
+        turnStartedAt: null,
+        lastTurnMs: turnMs,
+        turns: finalTurns,
       };
     }
     case 'error': {
@@ -527,11 +580,16 @@ function foldFrame(state, frame, nowMs) {
       }
       // Terminal settle: the streaming Say lands first (flushPendingSay).
       const flushed = flushPendingSay(state);
+      const turnMs = state.turnStartedAt != null ? Math.max(0, nowMs - state.turnStartedAt) : state.lastTurnMs;
       return {
         ...flushed,
         status: 'error',
         error: String(data.error || data.message || 'error'),
         pendingEcho: null,
+        roundStartedAt: null,
+        frozenRoundMs: null,
+        turnStartedAt: null,
+        lastTurnMs: turnMs,
         turns: closeOpenText(flushPendingThink(settleTerminal(flushed.turns))),
       };
     }

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { EditButton } from './ui/permissions.jsx';
 import {
   ClearOutlined,
@@ -14,7 +15,7 @@ import { dialogsToItems } from './conversationItems.js';
 // Session/task-history sidebar (desktop inline column or mobile left Drawer).
 // Desktop hosts the Operator selector at the top and the fullscreen/collapse
 // actions in the header so the message transcript area has zero top bar.
-export function DialogSidebar({
+export const DialogSidebar = memo(function DialogSidebar({
   nodeSel,
   onNewDialog,
   onCollapse,
@@ -135,4 +136,4 @@ export function DialogSidebar({
       </div>
     </div>
   );
-}
+});

@@ -43,7 +43,8 @@ describe('TranscriptView on Bubble.List', () => {
     expect(container.querySelectorAll('.oc-bubble-model .ant-bubble-content')).toHaveLength(3);
     expect(container.querySelectorAll('.oc-bubble-sys')).toHaveLength(1);
     expect(screen.getByText('error')).toBeTruthy();
-    expect(screen.getByText(/🔧 bash/)).toBeTruthy();
+    expect(screen.getByText('bash')).toBeTruthy();
+    expect(screen.getByText('npm test')).toBeTruthy();
     expect(screen.getByText(/▲ in 10/)).toBeTruthy();
     expect(screen.getByText(/上下文 15%/)).toBeTruthy();
     expect(screen.queryByText('streaming…')).toBeNull();

@@ -95,6 +95,20 @@ async function runDesktopChatE2e(ctx, { base, devName, bobName, dataDir, outDir 
     const st = await page.locator('.oc-chat-status-bar').first().innerText().catch(() => '');
     return st.includes('ctx (16/128k)');
   }, 'bottom status bar shows latest-round ctx (16/128k)');
+  // TUI transcript bottom info bar shows lifetime [tok cost 0.001m] (18+16 = 34 tokens floored at 0.001m).
+  await until(async () => {
+    const ft = await page.locator('.oc-tui-transcript-footer').first().innerText().catch(() => '');
+    return ft.includes('[tok cost 0.001m]');
+  }, 'transcript footer bar shows [tok cost 0.001m]');
+  // TUI function call format: collapsed call row displays executed bash command inline; clicking reveals ONLY result.
+  await page.locator('.oc-tui-say-header').first().click();
+  await page.locator('.oc-tui-step-row').first().click();
+  await page.locator('.oc-tui-calls-header').first().click();
+  const toolSummary = await page.locator('.oc-tui-tool-summary').first().innerText();
+  assert(toolSummary.includes('id -un'), `expected inline bash command in function call header, got: ${toolSummary}`);
+  await page.locator('.oc-tui-tool-name').first().click();
+  const toolOut = await page.locator('.oc-tui-tool-output').first().innerText();
+  assert(toolOut.includes(`WHO=${devName} W=ok R=denied`), `expected tool output on click, got: ${toolOut}`);
   await page.screenshot({ path: path.join(outDir, 'e2e-desktop-dev-acl-bash.png') });
 
   // 3b. Double Shift+Tab in plan mode skips 5s countdown and executes immediately (TUI BackTab parity).

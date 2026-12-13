@@ -150,8 +150,17 @@ export function itemsFromTurns(turns, sayStreaming = false) {
       // terminal boundary retires the flag. Stays false without any flag
       // (snapshot replay turns never carry one).
       const sayActive = stepParts.some((part) => part.sayStreaming === true);
+      const turnDurationMs = say.reduce((acc, p) => (
+        p && typeof p.turnDurationMs === 'number' && p.turnDurationMs > 0 ? p.turnDurationMs : acc
+      ), null);
       const content = {
-        kind: 'assistant_turn', role: 'assistant', steps, say, progressActive, sayActive,
+        kind: 'assistant_turn',
+        role: 'assistant',
+        steps,
+        say,
+        progressActive,
+        sayActive,
+        ...(turnDurationMs ? { turnDurationMs } : {}),
       };
       if (!(say.length === 0 && hiddenLadder(content))) {
         items.push({ key: 'assistant-turn:' + positions[index], role: 'assistantTurn', content });

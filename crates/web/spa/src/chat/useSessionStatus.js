@@ -1,4 +1,6 @@
-// chat/useSessionStatus.js — 会话状态条动态状态 hook（模型、上下文上限/压缩阈值、排队选模瞬态、运行计时）。
+// chat/useSessionStatus.js — 会话状态条动态状态 hook（模型、上下文上限/压缩阈值、排队选模瞬态、运行计时锚点）。
+// 性能优化：仅保存稳定的 runStartedAt / frozenElapsedMs 锚点，1Hz 计时 tick 下沉到叶子 ElapsedDuration 组件，
+// 避免运行中每秒触发 ChatPanel + TranscriptView 整树重渲染。
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet } from '../api.js';
 import { enqueuePendingModelPick, reconcilePendingModelPick } from './sessionStatus.js';
@@ -25,7 +27,8 @@ export function useSessionStatus({ nodeSel, dialogSel, modeKind, agent = '', bus
   const [sessionModel, setSessionModel] = useState('');
   const [sessionBudget, setSessionBudget] = useState(EMPTY_SESSION_BUDGET);
   const [pendingModelPicks, setPendingModelPicks] = useState([]);
-  const [elapsedMs, setElapsedMs] = useState(0);
+  const [runStartedAt, setRunStartedAt] = useState(null);
+  const [frozenElapsedMs, setFrozenElapsedMs] = useState(0);
   const startedAtRef = useRef(null);
   const prevBusyRef = useRef(false);
 
@@ -54,33 +57,32 @@ export function useSessionStatus({ nodeSel, dialogSel, modeKind, agent = '', bus
     return () => { alive = false; };
   }, [nodeSel]);
 
-  // 节点或模式切换时重置会话级模型、预算覆写、瞬态排队选模与计时器。
+  // 节点或模式切换时重置会话级模型、预算覆写、瞬态排队选模与计时锚点。
   useEffect(() => {
     setSessionModel('');
     setSessionBudget(EMPTY_SESSION_BUDGET);
     setPendingModelPicks([]);
-    setElapsedMs(0);
+    setRunStartedAt(null);
+    setFrozenElapsedMs(0);
     startedAtRef.current = null;
     prevBusyRef.current = false;
   }, [nodeSel, modeKind]);
 
-  // 运行计时器：busy 翻 true 起秒级递增，busy 翻 false 冻结末轮耗时（TUI display_task_ms 口径）。
+  // 仅在 busy 状态边沿切换时更新计时锚点（TUI display_task_ms 口径，无根组件 setInterval）。
   useEffect(() => {
     if (busy) {
       if (!prevBusyRef.current || startedAtRef.current === null) {
-        startedAtRef.current = Date.now();
-        setElapsedMs(0);
+        const now = Date.now();
+        startedAtRef.current = now;
+        setRunStartedAt(now);
+        setFrozenElapsedMs(0);
       }
       prevBusyRef.current = true;
-      const id = setInterval(() => {
-        if (startedAtRef.current !== null) {
-          setElapsedMs(Math.max(0, Date.now() - startedAtRef.current));
-        }
-      }, 1000);
-      return () => clearInterval(id);
+      return undefined;
     }
     if (prevBusyRef.current && startedAtRef.current !== null) {
-      setElapsedMs(Math.max(0, Date.now() - startedAtRef.current));
+      setFrozenElapsedMs(Math.max(0, Date.now() - startedAtRef.current));
+      setRunStartedAt(null);
     }
     prevBusyRef.current = false;
     return undefined;
@@ -91,7 +93,8 @@ export function useSessionStatus({ nodeSel, dialogSel, modeKind, agent = '', bus
     setSessionModel('');
     setSessionBudget(EMPTY_SESSION_BUDGET);
     setPendingModelPicks([]);
-    setElapsedMs(0);
+    setRunStartedAt(null);
+    setFrozenElapsedMs(0);
     startedAtRef.current = null;
     prevBusyRef.current = false;
   }, []);
@@ -150,7 +153,8 @@ export function useSessionStatus({ nodeSel, dialogSel, modeKind, agent = '', bus
     contextLimit,
     compactionThreshold,
     pendingModelPicks,
-    elapsedMs,
+    runStartedAt,
+    frozenElapsedMs,
     resetSessionStatus,
     syncSessionMeta,
     handleModelPicked,

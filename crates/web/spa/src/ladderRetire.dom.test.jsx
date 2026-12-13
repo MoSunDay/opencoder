@@ -58,7 +58,7 @@ describe('in-flight step (settled_steps)', () => {
     expect(screen.queryByText(/Steps?$/)).toBeNull();
     const region = container.querySelector('[data-turn-live-region]');
     expect(region).toBeTruthy();
-    expect(within(region).getByText(/🔧 bash/)).toBeTruthy();
+    expect(within(region).getByText('bash')).toBeTruthy();
     // Exactly ONE running hint: the live call row's (no L0 tag exists).
     expect(screen.getAllByText('running')).toHaveLength(1);
   });
@@ -78,13 +78,13 @@ describe('in-flight step (settled_steps)', () => {
     fireEvent.click(screen.getByText(/Step\(1\)/));
     expect(screen.getByText('1 Function call')).toBeTruthy();
     fireEvent.click(screen.getByText('1 Function call'));
-    expect(screen.getByText(/🔧 bash/)).toBeTruthy();
+    expect(screen.getByText('bash')).toBeTruthy();
     // The in-flight step streams in the region instead — never in the bubble.
     const region = mounted.container.querySelector('[data-turn-live-region]');
-    expect(within(region).getByText(/🔧 read/)).toBeTruthy();
+    expect(within(region).getByText('read')).toBeTruthy();
     expect(within(region).getByText('now read the entrypoint')).toBeTruthy();
     const bubble = mounted.container.querySelector('.ant-bubble');
-    expect(within(bubble).queryByText(/🔧 read/)).toBeNull();
+    expect(within(bubble).queryByText('read')).toBeNull();
     expect(within(bubble).queryByText('now read the entrypoint')).toBeNull();
     // L0 tag + the open call row's tag.
     expect(screen.getAllByText('running')).toHaveLength(2);
@@ -114,7 +114,7 @@ describe('Say streaming retires the ladder and the region (chat_flatten.rs)', ()
     expect(mounted.container.querySelectorAll('.ant-bubble')).toHaveLength(0);
     expect(mounted.container.querySelector('[data-turn-live-region]')).toBeNull();
     expect(screen.queryByText('1 Step')).toBeNull();
-    expect(screen.queryByText(/🔧 read/)).toBeNull();
+    expect(screen.queryByText('read')).toBeNull();
     expect(screen.queryByText('running')).toBeNull();
     // No 💬 Say marker on any live surface.
     expect(screen.queryByText(/💬 Say/)).toBeNull();
@@ -136,7 +136,7 @@ describe('Say streaming retires the ladder and the region (chat_flatten.rs)', ()
     // region alone (ONE `Say(n steps):` row in the whole transcript; the only
     // running hint is the open call row's).
     const region = mounted.container.querySelector('[data-turn-live-region]');
-    expect(within(region).getByText(/🔧 grep/)).toBeTruthy();
+    expect(within(region).getByText('grep')).toBeTruthy();
     expect(screen.getAllByText('running')).toHaveLength(1);
     expect(screen.queryByText('1 Step')).toBeNull();
     expect(screen.getAllByText(/^Say\(\d+ steps?\):$/)).toHaveLength(1);

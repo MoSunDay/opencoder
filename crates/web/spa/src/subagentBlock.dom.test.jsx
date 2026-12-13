@@ -287,10 +287,11 @@ describe('SubagentContent in the transcript', () => {
     // collapse, and the console usage footer.
     expect(modal().querySelector('.ant-bubble-list')).toBeTruthy();
     expect(within(modal()).getByText('child says hi')).toBeTruthy();
-    expect(within(modal()).getByText(/🔧 bash/)).toBeTruthy();
-    fireEvent.click(within(modal()).getByText(/🔧 bash/).closest('.ant-collapse-header'));
+    expect(within(modal()).getByText('bash')).toBeTruthy();
+    expect(within(modal()).getByText('ls')).toBeTruthy();
+    fireEvent.click(within(modal()).getByText('bash').closest('.ant-collapse-header'));
     expect(within(modal()).getByText('a.txt')).toBeTruthy();
-    expect(within(modal()).getByText('input:')).toBeTruthy();
+    expect(within(modal()).queryByText('input:')).toBeNull();
     // The footer chip is the console's usage line (usageLine), not the
     // compact list's 'Σ n tokens'.
     expect(within(modal()).getByText(/▲ in 3\s+▼ out 4\s+Σ 7$/)).toBeTruthy();

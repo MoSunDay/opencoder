@@ -22,7 +22,7 @@ const flush=async()=>{for(let i=0;i<8;i++)await act(async()=>{await Promise.reso
 function Harness({value=snapshot,active=true}){const [selected,onSelect]=useState('');return <ConversationWorkspace id="wf" snapshot={value} selected={selected} onSelect={onSelect} active={active}/>;}
 const select=id=>fireEvent.click(document.querySelector(`[data-todo-id="${id}"]`));
 const parent=()=>fireEvent.click(screen.getByRole('button',{name:'父 Agent',exact:true}));
-const expand=scope=>{for(const label of ['1 Step','Step(1)','1 Function call','🔧 bash'])fireEvent.click(within(scope).getByText(label));};
+const expand=scope=>{for(const label of ['Say(1 step):','Step(1)','1 Function call','bash'])fireEvent.click(within(scope).getByText(label));};
 let nodeDetail;
 beforeEach(()=>{
   vi.useFakeTimers();vi.clearAllMocks();nodeDetail=structuredClone(detail);

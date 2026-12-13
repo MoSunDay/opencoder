@@ -47,8 +47,8 @@ export function PlanReviewDrawer({
   const [previewError, setPreviewError] = useState('');
   const previewReqRef = useRef(0);
 
-  const planText = useMemo(() => extractPlanText(turns), [turns]);
-  const changes = useMemo(() => extractToolChanges(turns), [turns]);
+  const planText = useMemo(() => (open ? extractPlanText(turns) : ''), [open, turns]);
+  const changes = useMemo(() => (open ? extractToolChanges(turns) : []), [open, turns]);
   const clearState = planClearActionState({
     sessionAgent,
     busy,

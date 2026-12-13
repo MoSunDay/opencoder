@@ -6,7 +6,7 @@
 //   - 仅当用户主动向上滚动离开底部区间（>96px）时解除跟随并展示「↓ 回到底部 / 新消息」按钮，
 //     绝不因为内容变高或异步 scroll 事件误解除跟随；
 //   - 滑回底部、点击按钮、发送新任务或切换会话时立即重新锁定跟随。
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 export const STICK_THRESHOLD_PX = 96;
 
@@ -18,7 +18,8 @@ export function distanceFromBottom(el) {
 function stepSignature(turn) {
   const steps = Array.isArray(turn.steps) ? turn.steps : [];
   const lastStep = steps.length ? steps[steps.length - 1] : null;
-  const thinkLen = lastStep && typeof lastStep.think === 'string' ? lastStep.think.length : 0;
+  const thinkText = lastStep && (typeof lastStep.thinking === 'string' ? lastStep.thinking : (typeof lastStep.think === 'string' ? lastStep.think : ''));
+  const thinkLen = thinkText.length;
   const calls = lastStep && Array.isArray(lastStep.calls) ? lastStep.calls : [];
   let callDigest = 0;
   for (let i = 0; i < calls.length; i += 1) {
@@ -70,24 +71,31 @@ export function useAutoStickScroll({ scrollRef, contentRef, turns, pendingSay = 
 
   const signature = computeScrollSignature(turns, pendingSay, status);
 
-  const pinToBottom = useCallback(() => {
+  const pinToBottom = useCallback((immediate = true) => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
-    lastScrollTopRef.current = el.scrollTop;
-    lastScrollHeightRef.current = el.scrollHeight || 0;
-    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = window.requestAnimationFrame(() => {
+    const applyScroll = (node) => {
+      node.scrollTop = node.scrollHeight;
+      lastScrollTopRef.current = node.scrollTop;
+      lastScrollHeightRef.current = node.scrollHeight || 0;
+    };
+    const hasRaf = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function';
+    if (immediate || !hasRaf) {
+      if (rafRef.current && hasRaf) {
+        window.cancelAnimationFrame(rafRef.current);
         rafRef.current = 0;
-        const cur = scrollRef.current;
-        if (cur && lockedRef.current) {
-          cur.scrollTop = cur.scrollHeight;
-          lastScrollTopRef.current = cur.scrollTop;
-          lastScrollHeightRef.current = cur.scrollHeight || 0;
-        }
-      });
+      }
+      applyScroll(el);
+      return;
     }
+    if (rafRef.current) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = 0;
+      const cur = scrollRef.current;
+      if (cur && lockedRef.current) {
+        applyScroll(cur);
+      }
+    });
   }, [scrollRef]);
 
   useEffect(() => () => {
@@ -104,7 +112,7 @@ export function useAutoStickScroll({ scrollRef, contentRef, turns, pendingSay = 
     lastScrollHeightRef.current = 0;
     sigRef.current = signature;
     setState({ locked: true, showFab: false, hasUnreadBelow: false });
-    pinToBottom();
+    pinToBottom(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey]);
 
@@ -134,7 +142,7 @@ export function useAutoStickScroll({ scrollRef, contentRef, turns, pendingSay = 
     if (!inner || typeof ResizeObserver === 'undefined') return undefined;
     const ro = new ResizeObserver(() => {
       if (lockedRef.current) {
-        pinToBottom();
+        pinToBottom(false);
       }
     });
     ro.observe(inner);
@@ -214,11 +222,11 @@ export function useAutoStickScroll({ scrollRef, contentRef, turns, pendingSay = 
     }
   }, [scrollRef]);
 
-  return {
+  return useMemo(() => ({
     locked: state.locked,
     showFab: state.showFab,
     hasUnreadBelow: state.hasUnreadBelow,
     onScroll,
     scrollToBottom,
-  };
+  }), [state.locked, state.showFab, state.hasUnreadBelow, onScroll, scrollToBottom]);
 }

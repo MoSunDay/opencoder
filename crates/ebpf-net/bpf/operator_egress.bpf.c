@@ -183,4 +183,94 @@ int op_sock_ops(struct bpf_sock_ops *skops) {
     return 1;
 }
 
+static __always_inline void emit_skb_audit(
+    __u32 uid,
+    __u8 family,
+    __u8 proto,
+    __u8 reason,
+    const __u32 dst_ip[4]
+) {
+    struct audit_event *ev = bpf_ringbuf_reserve(&OP_AUDIT_RINGBUF, sizeof(*ev), 0);
+    if (!ev)
+        return;
+    ev->ts_ns = bpf_ktime_get_ns();
+    ev->uid = uid;
+    ev->pid = 0;
+    ev->family = family;
+    ev->proto = proto;
+    ev->action = AUDIT_ACTION_DENY;
+    ev->reason = reason;
+    ev->dst_port = 0;
+    ev->_pad = 0;
+    ev->dst_ip[0] = dst_ip[0];
+    ev->dst_ip[1] = dst_ip[1];
+    ev->dst_ip[2] = dst_ip[2];
+    ev->dst_ip[3] = dst_ip[3];
+    ev->comm[0] = 's'; ev->comm[1] = 'k'; ev->comm[2] = 'b'; ev->comm[3] = '\0';
+    bpf_ringbuf_submit(ev, 0);
+}
+
+/* Blocks unprivileged ICMP/ICMPv6 ping sockets & any non-TCP/UDP egress packets. */
+SEC("cgroup_skb/egress")
+int op_cgroup_egress(struct __sk_buff *skb) {
+    __u32 uid = bpf_get_socket_uid(skb);
+    if (uid == 0)
+        return 1;
+    struct op_policy_val *policy = bpf_map_lookup_elem(&OP_POLICY_MAP, &uid);
+    if (!policy || policy->mode == POLICY_MODE_FULL)
+        return 1;
+
+    if (skb->protocol == bpf_htons(ETH_P_IP)) {
+        __u8 hdr[20];
+        if (bpf_skb_load_bytes(skb, 0, hdr, sizeof(hdr)) < 0)
+            return 1;
+        __u8 proto = hdr[9];
+        __u32 dst_ip4 = 0;
+        __builtin_memcpy(&dst_ip4, &hdr[16], sizeof(dst_ip4));
+        if (proto == IPPROTO_TCP || proto == IPPROTO_UDP) {
+            if (policy->mode == POLICY_MODE_DENY_ALL) {
+                if ((policy->flags & FLAG_ALLOW_LOOPBACK) && is_loopback_v4(dst_ip4))
+                    return 1;
+                __u32 ip[4] = { dst_ip4, 0, 0, 0 };
+                emit_skb_audit(uid, 4, proto, AUDIT_REASON_DENY_ALL, ip);
+                return 0;
+            }
+            return 1;
+        }
+        if (policy->mode == POLICY_MODE_DENY_ALL && (policy->flags & FLAG_ALLOW_LOOPBACK) && is_loopback_v4(dst_ip4))
+            return 1;
+        __u32 ip[4] = { dst_ip4, 0, 0, 0 };
+        __u8 reason = (policy->mode == POLICY_MODE_DENY_ALL) ? AUDIT_REASON_DENY_ALL : AUDIT_REASON_UNSUPPORTED_PROTO;
+        emit_skb_audit(uid, 4, proto, reason, ip);
+        return 0;
+    }
+
+    if (skb->protocol == bpf_htons(ETH_P_IPV6)) {
+        __u8 hdr6[40];
+        if (bpf_skb_load_bytes(skb, 0, hdr6, sizeof(hdr6)) < 0)
+            return 1;
+        __u8 proto = hdr6[6];
+        __u32 dst_ip6[4];
+        __builtin_memcpy(dst_ip6, &hdr6[24], sizeof(dst_ip6));
+        if (proto == IPPROTO_TCP || proto == IPPROTO_UDP) {
+            if (policy->mode == POLICY_MODE_DENY_ALL) {
+                int lo = is_ipv4_mapped_v6(dst_ip6) ? is_loopback_v4(dst_ip6[3]) : is_loopback_v6(dst_ip6);
+                if ((policy->flags & FLAG_ALLOW_LOOPBACK) && lo)
+                    return 1;
+                emit_skb_audit(uid, 6, proto, AUDIT_REASON_DENY_ALL, dst_ip6);
+                return 0;
+            }
+            return 1;
+        }
+        int lo = is_ipv4_mapped_v6(dst_ip6) ? is_loopback_v4(dst_ip6[3]) : is_loopback_v6(dst_ip6);
+        if (policy->mode == POLICY_MODE_DENY_ALL && (policy->flags & FLAG_ALLOW_LOOPBACK) && lo)
+            return 1;
+        __u8 reason = (policy->mode == POLICY_MODE_DENY_ALL) ? AUDIT_REASON_DENY_ALL : AUDIT_REASON_UNSUPPORTED_PROTO;
+        emit_skb_audit(uid, 6, proto, reason, dst_ip6);
+        return 0;
+    }
+
+    return 1;
+}
+
 char _license[] SEC("license") = "Dual MIT/GPL";

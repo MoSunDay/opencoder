@@ -39,8 +39,10 @@ pub const AUDIT_REASON_L7_REDIRECT: u8 = 9;
 pub const AUDIT_REASON_LOOPBACK_ALLOW: u8 = 10;
 pub const AUDIT_REASON_UNSUPPORTED_PROTO: u8 = 11;
 
+pub const IPPROTO_ICMP: u8 = 1;
 pub const IPPROTO_TCP: u8 = 6;
 pub const IPPROTO_UDP: u8 = 17;
+pub const IPPROTO_ICMPV6: u8 = 58;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[repr(C)]
@@ -253,8 +255,10 @@ pub fn audit_reason_str(reason: u8) -> &'static str {
 
 pub fn audit_proto_str(proto: u8) -> &'static str {
     match proto {
+        IPPROTO_ICMP => "icmp",
         IPPROTO_TCP => "tcp",
         IPPROTO_UDP => "udp",
+        IPPROTO_ICMPV6 => "icmpv6",
         _ => "other",
     }
 }

@@ -1,6 +1,8 @@
 #![cfg(target_os = "linux")]
 #![allow(dead_code)]
 
+pub mod h2_probe;
+
 use bytes::Bytes;
 use http::{Request, Response, StatusCode};
 use http_body_util::Full;
@@ -124,6 +126,9 @@ pub async fn start_h2c_upstream() -> (u16, JoinHandle<()>) {
                         .get("content-type")
                         .and_then(|v| v.to_str().ok())
                         .is_some_and(|v| v.starts_with("application/grpc"));
+                    if req.uri().path().starts_with("/api/slow") {
+                        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+                    }
                     let body = format!("h2c:{}", req.uri().path());
                     let mut b = Response::builder().status(StatusCode::OK);
                     if is_grpc {
@@ -188,6 +193,9 @@ pub async fn start_https_upstream(sans: &[&str]) -> (u16, String, JoinHandle<()>
                 };
                 let is_h2 = tls.get_ref().1.alpn_protocol() == Some(b"h2".as_slice());
                 let svc = service_fn(|req: Request<Incoming>| async move {
+                    if req.uri().path().starts_with("/api/slow") {
+                        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+                    }
                     let body = format!("tls:{}", req.uri().path());
                     Ok::<_, Infallible>(
                         Response::builder()
@@ -209,4 +217,73 @@ pub async fn start_https_upstream(sans: &[&str]) -> (u16, String, JoinHandle<()>
         }
     });
     (port, ca_pem, task)
+}
+
+/// Run any command inside `cgroup` as `uid` with all proxy env vars stripped.
+pub fn run_cmd_in_cgroup(cgroup: &Path, uid: u32, bin: &str, args: &[&str]) -> Output {
+    let procs_path = cgroup.join("cgroup.procs");
+    let mut cmd = Command::new(bin);
+    cmd.args(args)
+        .env_remove("HTTP_PROXY")
+        .env_remove("HTTPS_PROXY")
+        .env_remove("ALL_PROXY")
+        .env_remove("http_proxy")
+        .env_remove("https_proxy")
+        .env_remove("all_proxy");
+    unsafe {
+        cmd.pre_exec(move || {
+            let pid_bytes = format!("{}\n", libc::getpid());
+            std::fs::write(&procs_path, pid_bytes)?;
+            if uid != 0 && (libc::setgid(uid) != 0 || libc::setuid(uid) != 0) {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    cmd.output().expect("spawn command in test cgroup")
+}
+
+/// Detect the egress network interface routing toward `dst_ip` (e.g. `enp4s0`).
+pub fn detect_egress_iface(dst_ip: &str) -> Option<String> {
+    let out = Command::new("ip").args(["route", "get", dst_ip]).output().ok()?;
+    let txt = String::from_utf8_lossy(&out.stdout);
+    let mut parts = txt.split_whitespace();
+    while let Some(tok) = parts.next() {
+        if tok == "dev" {
+            return parts.next().map(str::to_owned);
+        }
+    }
+    None
+}
+
+pub fn py_sock(cgroup: &Path, uid: u32, code: &str) -> String {
+    let out = run_cmd_in_cgroup(cgroup, uid, "python3", &["-c", code]);
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+pub fn tcp_code(host: &str, port: u16) -> String {
+    format!(
+        "import socket\ns=socket.socket(socket.AF_INET,socket.SOCK_STREAM)\ns.settimeout(1)\n\
+         try:\n s.connect(('{host}',{port}))\n print('OK')\n\
+         except OSError as e:\n print(f'ERR:{{e.errno}}')\nfinally:\n s.close()\n"
+    )
+}
+
+pub fn udp_code(host: &str, port: u16) -> String {
+    format!(
+        "import socket\ns=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)\ns.settimeout(1)\n\
+         try:\n s.sendto(b'q',('{host}',{port}))\n print('OK')\n\
+         except OSError as e:\n print(f'ERR:{{e.errno}}')\nfinally:\n s.close()\n"
+    )
+}
+
+pub fn icmp_code(host: &str) -> String {
+    format!(
+        "import socket,struct\n\
+         s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM,socket.IPPROTO_ICMP)\ns.settimeout(1)\n\
+         pkt=struct.pack('!BBHHH',8,0,0,1,1)\n\
+         try:\n s.sendto(pkt,('{host}',0))\n print('OK')\n\
+         except OSError as e:\n print(f'ERR:{{e.errno}}')\nfinally:\n s.close()\n"
+    )
 }

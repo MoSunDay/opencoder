@@ -132,7 +132,7 @@ fn real_kernel_verifier_attach_l4_enforcement_and_ringbuf_audit() {
     let health = engine.health();
     assert!(health.btf_available);
     assert!(health.cgroup_v2);
-    assert_eq!(health.attached_hooks.len(), 9);
+    assert_eq!(health.attached_hooks.len(), 10);
     assert!(health.last_error.is_none());
 
     // Local TCP/UDP fixtures on 127.0.0.2 & 127.0.0.1 for zero-internet deterministic tests.

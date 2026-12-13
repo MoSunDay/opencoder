@@ -15,7 +15,7 @@ use crate::probe::{probe_ebpf_environment, EbpfProbeReport};
 use anyhow::{anyhow, Context, Result};
 use aya::maps::{lpm_trie::Key as LpmKey, HashMap as BpfHashMap, LpmTrie, MapData, RingBuf};
 use aya::programs::links::{FdLink, PinnedLink};
-use aya::programs::{CgroupAttachMode, CgroupSockAddr, SockOps};
+use aya::programs::{CgroupAttachMode, CgroupSkb, CgroupSkbAttachType, CgroupSockAddr, SockOps};
 use aya::{Ebpf, EbpfLoader};
 use opencoder_core::fleet::{EbpfHealth, EgressPolicy};
 use std::collections::{BTreeMap, BTreeSet};
@@ -143,8 +143,8 @@ impl EbpfNetEngine {
         let cgroup_file = File::open(&cgroup_path)
             .with_context(|| format!("open cgroup v2 directory {}", cgroup_path.display()))?;
 
-        let mut attached_hooks = Vec::with_capacity(CGROUP_HOOK_PROGRAMS.len() + 1);
-        let mut links = Vec::with_capacity(CGROUP_HOOK_PROGRAMS.len() + 1);
+        let mut attached_hooks = Vec::with_capacity(CGROUP_HOOK_PROGRAMS.len() + 2);
+        let mut links = Vec::with_capacity(CGROUP_HOOK_PROGRAMS.len() + 2);
 
         for &(prog_name, hook_label) in CGROUP_HOOK_PROGRAMS {
             let prog = ebpf
@@ -195,6 +195,33 @@ impl EbpfNetEngine {
                 "op_sock_ops",
             )?);
             attached_hooks.push("sockops".into());
+        }
+
+        {
+            let prog = ebpf
+                .program_mut("op_cgroup_egress")
+                .ok_or_else(|| anyhow!("missing BPF program 'op_cgroup_egress' in ELF"))?;
+            let skb_prog: &mut CgroupSkb = prog
+                .try_into()
+                .context("program 'op_cgroup_egress' is not CgroupSkb")?;
+            skb_prog
+                .load()
+                .context("kernel BPF verifier rejected 'op_cgroup_egress'")?;
+            let link_id = skb_prog
+                .attach(&cgroup_file, CgroupSkbAttachType::Egress, CgroupAttachMode::Single)
+                .with_context(|| {
+                    format!("attach 'op_cgroup_egress' to {}", cgroup_path.display())
+                })?;
+            let owned = skb_prog.take_link(link_id)?;
+            let fd_link: FdLink = owned
+                .try_into()
+                .map_err(|e| anyhow!("convert 'op_cgroup_egress' link to FdLink: {e}"))?;
+            links.push(replace_pin(
+                fd_link,
+                effective_pin_dir.as_deref(),
+                "op_cgroup_egress",
+            )?);
+            attached_hooks.push("cgroup_skb/egress".into());
         }
 
         let peer_map_owned = ebpf

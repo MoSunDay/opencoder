@@ -166,7 +166,7 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
     let node_id = worker.registration().id;
 
     // 1. Verify startup health & all 9 bpffs pinned links exist.
-    assert_eq!(count_pin_files(&pin_dir), 9);
+    assert_eq!(count_pin_files(&pin_dir), 10);
     let report = worker
         .handle(NodeOperation::Maintenance {
             command: ExecutionCommand {
@@ -178,7 +178,7 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
     assert_eq!(report.status, 200);
     assert_eq!(report.body["ebpf_health"]["btf_available"], true);
     assert_eq!(report.body["ebpf_health"]["cgroup_v2"], true);
-    assert_eq!(report.body["ebpf_health"]["attached_hooks"].as_array().unwrap().len(), 9);
+    assert_eq!(report.body["ebpf_health"]["attached_hooks"].as_array().unwrap().len(), 10);
     assert!(report.body["ebpf_health"]["l7_proxy_port"].as_u64().is_some());
 
     // 2. Provision Operator A (DenyAll) and Operator B (Full).
@@ -294,7 +294,7 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
     // 4. Simulate SIGKILL crash (leave 9 stale bpffs pinned links behind) & restart < 1s!
     worker.keep_ebpf_pins_on_drop();
     drop(worker);
-    assert_eq!(count_pin_files(&pin_dir), 9, "stale bpffs pins simulate crashed daemon");
+    assert_eq!(count_pin_files(&pin_dir), 10, "stale bpffs pins simulate crashed daemon");
 
     let t0 = Instant::now();
     let restarted = Worker::open_with_runtime(
@@ -317,7 +317,7 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
         "eBPF restart recovery + reconciliation took {elapsed:?} (>= 1s)"
     );
     // Strictly 9 pinned links (stale pins atomically replaced, zero leak!).
-    assert_eq!(count_pin_files(&pin_dir), 9);
+    assert_eq!(count_pin_files(&pin_dir), 10);
     // Persisted DenyAll policy immediately enforced after restart!
     assert_eq!(tcp_probe(&cgroup, uid_a, "198.51.100.1", 443), format!("ERR:{}", libc::EPERM));
 

@@ -269,6 +269,9 @@ pub struct NodeSnapshot {
     pub ready: bool,
     #[serde(default)]
     pub resource_error: Option<String>,
+    /// Live Operators reported by this node (always includes built-in `root`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub operators: Vec<super::OperatorSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

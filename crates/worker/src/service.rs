@@ -35,6 +35,9 @@ impl NodeService for Worker {
             max_runs: self.inner.scheduling.get().max_runs as u64,
             ready: error.is_none(),
             resource_error: error,
+            operators: vec![crate::operations::operator_env::builtin_root_summary(
+                &self.inner.registration.id,
+            )],
         };
         // A failed probe keeps both fields `None`: unknown, never zero.
         if let Some((capacity, available)) = opencoder_node::fleet::memory::probe() {
@@ -98,6 +101,17 @@ mod tests {
             snapshot.memory_capacity_bytes,
             probed.map(|(capacity, _)| capacity)
         );
+        let root_op = snapshot
+            .operators
+            .iter()
+            .find(|op| op.role == OperatorRole::Root)
+            .expect("heartbeat snapshot must declare built-in root Operator");
+        assert_eq!(root_op.id, root_operator_id(&worker.registration().id));
+        assert_eq!(root_op.name, "root");
+        assert_eq!(root_op.linux_username, "root");
+        assert_eq!(root_op.uid, Some(0));
+        assert_eq!(root_op.home_dir, "/root");
+        assert_eq!(root_op.egress_mode, EgressMode::Full);
         assert_eq!(snapshot.memory_available_bytes.is_some(), probed.is_some());
         assert!(snapshot
             .memory_available_bytes

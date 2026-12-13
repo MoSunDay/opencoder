@@ -13,13 +13,13 @@ pub(super) async fn ensure(
     input: &Value,
     config: &Config,
     how_append: Option<&str>,
-    config_home: Option<&Path>,
+    operator_home: Option<(&Path, crate::operations::operator_env::OperatorEnvKind)>,
 ) -> Result<()> {
     let selection = input
         .get("harness")
         .map(|v| serde_json::from_value(v.clone()))
         .transpose()?;
-    let mut envs = launch_environment(input, how_append, config_home, config.operator.access)?;
+    let mut envs = launch_environment(input, how_append, operator_home, config.operator.access)?;
     let mut identity = None;
     if let Some(record) = worker.inner.journal.lock().await.get(id).await? {
         envs.extend(crate::brain::workspace::envs(&record)?);
@@ -76,7 +76,7 @@ pub(super) async fn ensure(
 fn launch_environment(
     input: &Value,
     how_append: Option<&str>,
-    config_home: Option<&Path>,
+    operator_home: Option<(&Path, crate::operations::operator_env::OperatorEnvKind)>,
     access: opencoder_core::config::OperatorAccessMode,
 ) -> Result<BTreeMap<String, String>> {
     let mut envs: BTreeMap<String, String> = input
@@ -91,8 +91,10 @@ fn launch_environment(
     }
     // Frozen operator HOME wins over user and managed environment values;
     // the tier's TMPDIR rides along (read-only runs get none).
-    if let Some(home) = config_home {
-        envs.extend(crate::operations::operator_env::env_pairs(home, access));
+    if let Some((home, env_kind)) = operator_home {
+        envs.extend(crate::operations::operator_env::env_pairs_for_kind(
+            home, access, env_kind,
+        ));
     }
     Ok(envs)
 }

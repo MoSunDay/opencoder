@@ -73,13 +73,14 @@ impl Host {
         store.initialize_capacity(max_runs).await?;
         let capacity = store.capacity().await?;
         let (changes, _) = tokio::sync::watch::channel(0);
+        let id_for_root = id.clone();
         let host = Arc::new(Self {
             data_dir: data.to_path_buf(),
             store,
             registration: NodeRegistration {
                 protocol_version: PROTOCOL_VERSION,
                 maintenance_agent_id: format!("maintainer-{id}"),
-                id,
+                id: id.clone(),
                 name,
                 version: opencoder_core::version::VERSION_LONG.into(),
                 kinds: opencoder_core::platform::execution_kinds(true),
@@ -103,6 +104,9 @@ impl Host {
                 queue_order: QueueOrder::Fifo,
                 ready: false,
                 resource_error: None,
+                operators: vec![
+                    opencoder_core::fleet::OperatorSpec::builtin_root(&id_for_root, 0).summary()
+                ],
             }),
             sequence: AtomicU64::new(0),
             changes,

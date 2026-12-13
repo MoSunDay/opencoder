@@ -229,3 +229,43 @@ fn create_execution_and_assignment_carry_operator_identity_backward_compatibly()
     assignment.set_operator_spec(&spec).unwrap();
     assert_eq!(assignment.operator_spec().unwrap(), Some(spec));
 }
+
+#[test]
+fn node_snapshot_operators_round_trip_and_default_when_absent() {
+    use crate::fleet::{NodeSnapshot, QueueOrder};
+    let root = OperatorSpec::builtin_root("node04", 1).summary();
+    let snap = NodeSnapshot {
+        pending_runs: 0,
+        queue_order: QueueOrder::Fifo,
+        generation: "g-1".into(),
+        sequence: 1,
+        cpu_capacity: 4.0,
+        memory_capacity_bytes: None,
+        memory_available_bytes: None,
+        active_agent_loops: 0,
+        active_runs: 0,
+        max_runs: 4,
+        ready: true,
+        resource_error: None,
+        operators: vec![root.clone()],
+    };
+    let wire = serde_json::to_value(&snap).unwrap();
+    assert_eq!(wire["operators"][0]["role"], "root");
+    assert_eq!(wire["operators"][0]["linux_username"], "root");
+    assert_eq!(wire["operators"][0]["uid"], 0);
+    assert_eq!(wire["operators"][0]["egress_mode"], "full");
+    let decoded: NodeSnapshot = serde_json::from_value(wire).unwrap();
+    assert_eq!(decoded.operators, vec![root]);
+
+    let legacy_wire = serde_json::json!({
+        "generation": "g-legacy",
+        "sequence": 2,
+        "cpu_capacity": 2.0,
+        "active_agent_loops": 0,
+        "active_runs": 0,
+        "max_runs": 2,
+        "ready": true
+    });
+    let legacy: NodeSnapshot = serde_json::from_value(legacy_wire).unwrap();
+    assert!(legacy.operators.is_empty());
+}

@@ -71,6 +71,50 @@ async fn run_unscoped(worker: &Worker, command: ExecutionCommand) -> Result<RpcR
         "status" => Ok(RpcReply::ok(
             json!({"node":worker.registration(),"snapshot":worker.snapshot()}),
         )),
+        "operators_status" => Ok(RpcReply::ok(json!(
+            super::operator_env::node_operators_report(&worker.inner.registration.id)
+        ))),
+        "operator_status" => {
+            let node_id = &worker.inner.registration.id;
+            let role = command.input["role"].as_str().unwrap_or("");
+            let linux_username = command.input["linux_username"].as_str().unwrap_or("");
+            let id = command.input["id"].as_str().unwrap_or("");
+            if role == "root"
+                || linux_username == "root"
+                || id == root_operator_id(node_id)
+            {
+                return Ok(RpcReply::ok(super::operator_env::builtin_root_status(
+                    node_id,
+                    command.input["home_dir"].as_str(),
+                )));
+            }
+            let home_dir = command.input["home_dir"].as_str().unwrap_or("");
+            #[cfg(target_os = "linux")]
+            let account = (!linux_username.is_empty())
+                .then(|| super::operator_env::linux_identity::lookup(linux_username))
+                .flatten();
+            #[cfg(not(target_os = "linux"))]
+            let account: Option<()> = None;
+            #[cfg(target_os = "linux")]
+            let (exists, uid, gid) = match account {
+                Some(ref info) => (true, Some(info.uid), Some(info.gid)),
+                None => (false, None, None),
+            };
+            #[cfg(not(target_os = "linux"))]
+            let (exists, uid, gid): (bool, Option<u32>, Option<u32>) = (false, None, None);
+            Ok(RpcReply::ok(json!({
+                "id": id,
+                "node_id": node_id,
+                "role": if role.is_empty() { "isolated" } else { role },
+                "linux_username": linux_username,
+                "exists": exists,
+                "uid": uid,
+                "gid": gid,
+                "home_dir": home_dir,
+                "home_exists": !home_dir.is_empty() && std::path::Path::new(home_dir).is_dir(),
+                "ebpf_health": EbpfHealth::default(),
+            })))
+        }
         "executions" => Ok(RpcReply::ok(json!({"executions":worker.indexes().await?}))),
         "inspect" => {
             let execution = match parse_execution_ref(&command.input) {

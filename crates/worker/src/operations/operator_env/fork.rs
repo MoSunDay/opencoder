@@ -39,6 +39,7 @@ pub fn fork_environment(
         home,
         workspace,
         run_as,
+        kind: super::OperatorEnvKind::EphemeralIsolated,
     }))
 }
 

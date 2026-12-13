@@ -182,19 +182,11 @@ pub(super) async fn create(worker: &Worker, mut assignment: Assignment) -> Resul
     // paths re-run prepare for in-flight records, and materializing there
     // would flip a legacy execution's workdir mid-flight.
     let environment = match preparation::blocking(|| {
-        super::operator_env::materialize(
-            &worker.inner.layout,
-            assignment.request.kind,
-            &assignment.index.id,
-            &config,
-        )
+        prepare::materialize_operator_environment(worker, &assignment, &config)
     }) {
         Ok(environment) => environment,
         Err(error) => {
-            return Ok(RpcReply::error(
-                400,
-                format!("execution preflight: {error:#}"),
-            ));
+            return Ok(RpcReply::error(400, format!("execution preflight: {error:#}")));
         }
     };
     timing.mark("operator_materialization");
@@ -248,8 +240,7 @@ pub(super) async fn create(worker: &Worker, mut assignment: Assignment) -> Resul
         annotations: if assignment.request.kind == ExecutionKind::Dag {
             json!({"dag_parent":crate::layout::dag::parent(worker, &config, &assignment)?, "dag_config":config.dag})
         } else if assignment.request.kind == ExecutionKind::Operator {
-            json!({"operator_environment_version": 1, "brain_workspace":shared_workspace,
-                "operator_identity": super::operator_env::identity_annotation(&environment)})
+            super::operator_env::annotations_for(&environment, shared_workspace)
         } else if let Some(budget) = brain_budget {
             json!({"brain_context_budget": budget, "brain_workspace":shared_workspace})
         } else {

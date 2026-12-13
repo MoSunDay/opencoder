@@ -117,8 +117,10 @@ pub(super) async fn command(
             let Some(mut record) = journal.get(id).await? else {
                 return Ok(RpcReply::error(404, "execution not found"));
             };
-            const OWNED: [&str; 4] = [
+            const OWNED: [&str; 6] = [
                 "operator_environment_version",
+                "operator_role",
+                "operator_identity",
                 "brain_workspace",
                 "layered_artifacts",
                 "execution_io_version",
@@ -591,15 +593,13 @@ async fn delete_session(
         opencoder_session::mcp::cleanup(id).await;
     }
     #[cfg(target_os = "linux")]
-    if current
+    if let Some(record) = current
         .as_ref()
-        .is_some_and(|record| record.assignment.index.kind == ExecutionKind::Operator)
+        .filter(|record| record.assignment.index.kind == ExecutionKind::Operator)
     {
-        if let Err(error) = super::operator_env::release_identity(
-            &worker.inner.layout,
-            ExecutionKind::Operator,
-            id,
-        ) {
+        if let Err(error) =
+            super::operator_env::release_identity_for_record(&worker.inner.layout, record)
+        {
             tracing::warn!(%id, %error, "operator identity release failed during session delete");
         }
     }

@@ -102,6 +102,7 @@ mod tests {
             max_runs: 2,
             ready,
             resource_error: None,
+            operators: Vec::new(),
         }
     }
 

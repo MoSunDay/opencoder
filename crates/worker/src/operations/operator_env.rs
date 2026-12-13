@@ -29,7 +29,7 @@
 
 use crate::layout::DirectoryLayout;
 use anyhow::{ensure, Context, Result};
-use opencoder_core::fleet::ExecutionKind;
+use opencoder_core::fleet::{ExecutionKind, OperatorRole, OperatorSpec};
 use serde_json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -39,6 +39,11 @@ pub mod linux_identity;
 
 mod fork;
 pub use fork::fork_environment;
+pub mod root;
+pub use root::{
+    annotations_for, builtin_root_status, builtin_root_summary, fork_annotations_for,
+    is_root_record, node_operators_report, OperatorEnvKind,
+};
 
 fn snapshot_path(home: &Path) -> PathBuf {
     home.join(".opencoder").join("config.json")
@@ -46,13 +51,15 @@ fn snapshot_path(home: &Path) -> PathBuf {
 
 /// Materialized operator environment: the private home/workspace plus, on
 /// Linux, the provisioned per-execution identity for later privilege drop.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OperatorEnvironment {
     pub home: PathBuf,
     pub workspace: PathBuf,
-    /// Linux-only identity; `None` on other platforms, when provisioning is
+    /// Linux-only identity; `None` on other platforms, for `Root`, when provisioning is
     /// disabled, and for resumed environments (the harness runtime carries
     /// it after initialization).
     pub run_as: Option<opencoder_core::platform::RunAsIdentity>,
+    pub kind: OperatorEnvKind,
 }
 
 /// Materialize the per-execution home + workspace for a FRESH operator
@@ -88,7 +95,31 @@ pub fn materialize(
         home,
         workspace,
         run_as,
+        kind: OperatorEnvKind::EphemeralIsolated,
     }))
+}
+
+/// Materialize an operator environment honoring an explicit frozen [`OperatorSpec`].
+///
+/// When `spec` has `OperatorRole::Root`, returns the built-in unrestricted root
+/// channel (`run_as = None`, `HOME = /root`, `workspace = node_workdir`) without
+/// creating per-execution isolated directories, rewriting snapshots, or invoking
+/// `useradd`/`chown`.
+pub fn materialize_for_spec(
+    layout: &DirectoryLayout,
+    kind: ExecutionKind,
+    id: &str,
+    config: &opencoder_core::Config,
+    spec: Option<&OperatorSpec>,
+    node_workdir: &Path,
+) -> Result<Option<OperatorEnvironment>> {
+    if kind != ExecutionKind::Operator {
+        return Ok(None);
+    }
+    if let Some(spec) = spec.filter(|s| s.role == OperatorRole::Root) {
+        return Ok(Some(root::materialize_root(spec, node_workdir)));
+    }
+    materialize(layout, kind, id, config)
 }
 
 /// Record-annotation payload persisting the provisioned identity
@@ -111,6 +142,39 @@ pub fn release_identity(layout: &DirectoryLayout, kind: ExecutionKind, id: &str)
     let home = layout.home_dir(kind, id)?;
     let workspace = layout.workspace_dir(kind, id)?;
     linux_identity::release(&home, &workspace, id)
+}
+
+/// Terminal-state / deletion identity release aware of the built-in `root` channel:
+/// `OperatorRole::Root` executions never provisioned an ephemeral account and MUST
+/// NOT invoke `userdel` or `chown`.
+#[cfg(target_os = "linux")]
+pub(crate) fn release_identity_for_record(
+    layout: &DirectoryLayout,
+    record: &crate::journal::Record,
+) -> Result<()> {
+    if is_root_record(&record.assignment, &record.annotations) {
+        return Ok(());
+    }
+    release_identity(
+        layout,
+        record.assignment.index.kind,
+        &record.assignment.index.id,
+    )
+}
+
+/// Spec-aware identity release for callers/tests without a full journal record:
+/// `OperatorRole::Root` is always a no-op (never invokes `userdel` or `chown`).
+#[cfg(target_os = "linux")]
+pub fn release_identity_for_spec(
+    layout: &DirectoryLayout,
+    kind: ExecutionKind,
+    id: &str,
+    spec: Option<&OperatorSpec>,
+) -> Result<()> {
+    if root::is_root_spec(spec) {
+        return Ok(());
+    }
+    release_identity(layout, kind, id)
 }
 
 fn create_directories(
@@ -225,7 +289,38 @@ pub(crate) fn resolve(
         home,
         workspace,
         run_as: None,
+        kind: OperatorEnvKind::EphemeralIsolated,
     }))
+}
+
+/// Resolve an execution's operator environment from its persisted annotations and
+/// frozen [`OperatorSpec`], handling both the built-in `root` channel (v2) and
+/// ephemeral isolated executions (v1).
+pub(crate) fn resolve_for_record(
+    layout: &DirectoryLayout,
+    kind: ExecutionKind,
+    id: &str,
+    annotations: &Value,
+    spec: Option<&OperatorSpec>,
+    node_workdir: &Path,
+) -> Result<Option<OperatorEnvironment>> {
+    if kind != ExecutionKind::Operator {
+        return Ok(None);
+    }
+    if root::is_root_record_parts(spec, annotations) {
+        return Ok(Some(OperatorEnvironment {
+            home: root::root_home_dir(spec),
+            workspace: node_workdir.to_path_buf(),
+            run_as: None,
+            kind: OperatorEnvKind::Root,
+        }));
+    }
+    resolve(
+        layout,
+        kind,
+        id,
+        annotations.get("operator_environment_version"),
+    )
 }
 
 /// HOME (and on Linux, the tier's TMPDIR) env pairs for harness injection:
@@ -254,6 +349,20 @@ pub fn env_pairs(
         ]);
     }
     pairs
+}
+
+/// Environment pairs honoring the operator channel kind: `Root` sets `HOME=/root`
+/// while preserving the host's default `TMPDIR` (never pointing at a nonexistent
+/// `/root/tmp`).
+pub fn env_pairs_for_kind(
+    home: &Path,
+    access: opencoder_core::config::OperatorAccessMode,
+    kind: OperatorEnvKind,
+) -> Vec<(String, String)> {
+    match kind {
+        OperatorEnvKind::Root => vec![("HOME".into(), home.to_string_lossy().into_owned())],
+        OperatorEnvKind::EphemeralIsolated => env_pairs(home, access),
+    }
 }
 
 #[cfg(test)]

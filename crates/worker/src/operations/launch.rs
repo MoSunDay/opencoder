@@ -152,11 +152,12 @@ pub(super) async fn launch_locked(
         if record.assignment.index.kind == opencoder_core::fleet::ExecutionKind::Operator
             && terminal
         {
-            if let Err(error) = crate::operations::operator_env::release_identity(
-                &worker.inner.layout,
-                record.assignment.index.kind,
-                &record.assignment.index.id,
-            ) {
+            if let Err(error) =
+                crate::operations::operator_env::release_identity_for_record(
+                    &worker.inner.layout,
+                    &record,
+                )
+            {
                 tracing::warn!(%id, %error, "operator identity release failed");
             }
         }

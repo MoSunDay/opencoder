@@ -27,6 +27,7 @@ fn snapshot(generation: &str, sequence: u64) -> NodeSnapshot {
         max_runs: 2,
         ready: true,
         resource_error: None,
+        operators: Vec::new(),
     }
 }
 

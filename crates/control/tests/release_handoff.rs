@@ -63,6 +63,7 @@ impl NodeService for Node {
             queue_order: QueueOrder::Fifo,
             ready: true,
             resource_error: None,
+            operators: Vec::new(),
         }
     }
     fn changes(&self) -> tokio::sync::watch::Receiver<u64> {

@@ -66,6 +66,7 @@ fn report(records: Vec<ExecutionIndex>, sequence: u64) -> PreparedReport {
         queue_order: Default::default(),
         ready: true,
         resource_error: None,
+        operators: Vec::new(),
     };
     PreparedReport {
         snapshot,

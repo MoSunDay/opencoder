@@ -59,6 +59,7 @@ impl NodeService for Service {
             ready: self.open.load(Ordering::SeqCst),
             resource_error: (!self.open.load(Ordering::SeqCst))
                 .then(|| "node admission is frozen".into()),
+            operators: Vec::new(),
         }
     }
 

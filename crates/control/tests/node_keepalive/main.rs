@@ -63,6 +63,7 @@ impl NodeService for SlowInventory {
             max_runs: 2,
             ready: true,
             resource_error: None,
+            operators: Vec::new(),
         }
     }
     fn changes(&self) -> watch::Receiver<u64> {

@@ -160,6 +160,7 @@ pub(super) fn snapshot(sequence: u64) -> NodeSnapshot {
         queue_order: Default::default(),
         ready: true,
         resource_error: None,
+        operators: Vec::new(),
     }
 }
 pub(super) fn index(status: ExecutionStatus) -> ExecutionIndex {

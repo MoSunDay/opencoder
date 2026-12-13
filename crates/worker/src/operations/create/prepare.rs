@@ -19,3 +19,22 @@ pub(super) async fn prepare_create(
     })
     .await
 }
+
+pub(super) fn materialize_operator_environment(
+    worker: &Worker,
+    assignment: &Assignment,
+    config: &Config,
+) -> Result<Option<super::super::operator_env::OperatorEnvironment>> {
+    let spec = assignment
+        .operator_spec()
+        .map_err(|error| anyhow::anyhow!("invalid frozen operator_spec: {error}"))?;
+    let node_workdir = crate::brain::workdir::node_workdir(worker);
+    super::super::operator_env::materialize_for_spec(
+        &worker.inner.layout,
+        assignment.request.kind,
+        &assignment.index.id,
+        config,
+        spec.as_ref(),
+        &node_workdir,
+    )
+}

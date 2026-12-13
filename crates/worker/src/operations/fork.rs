@@ -3,9 +3,12 @@ use anyhow::Result;
 use opencoder_core::{fleet::*, message::now_ms};
 use serde_json::{json, Value};
 pub(super) async fn fork(worker: &Worker, parent: &str) -> Result<RpcReply> {
-    let (legacy, parent_kind, codex, runtime, environment_version) = {
+    let (legacy, parent_kind, codex, runtime, environment_version, parent_definition, parent_root) = {
         let journal = worker.inner.journal.lock().await;
         let record = journal.get(parent).await?;
+        let is_root = record
+            .as_ref()
+            .is_some_and(|r| super::operator_env::is_root_record(&r.assignment, &r.annotations));
         (
             journal.uses_legacy(parent),
             record
@@ -17,6 +20,10 @@ pub(super) async fn fork(worker: &Worker, parent: &str) -> Result<RpcReply> {
             record
                 .as_ref()
                 .and_then(|r| r.annotations.get("operator_environment_version").cloned()),
+            record
+                .as_ref()
+                .and_then(|r| r.assignment.definition.clone()),
+            is_root,
         )
     };
     anyhow::ensure!(
@@ -36,14 +43,26 @@ pub(super) async fn fork(worker: &Worker, parent: &str) -> Result<RpcReply> {
             &worker.inner.layout.resources_dir(parent_kind, &id)?,
         )?;
     }
-    let environment = super::operator_env::fork_environment(
-        &worker.inner.layout,
-        parent_kind,
-        parent,
-        &id,
-        environment_version.as_ref(),
-        &config,
-    )?;
+    let environment = if parent_kind == ExecutionKind::Operator && parent_root {
+        let spec = opencoder_core::fleet::operator_spec_from_definition(parent_definition.as_ref())
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| OperatorSpec::builtin_root(&worker.inner.registration.id, now_ms()));
+        let node_workdir = crate::brain::workdir::node_workdir(worker);
+        Some(super::operator_env::root::materialize_root(
+            &spec,
+            &node_workdir,
+        ))
+    } else {
+        super::operator_env::fork_environment(
+            &worker.inner.layout,
+            parent_kind,
+            parent,
+            &id,
+            environment_version.as_ref(),
+            &config,
+        )?
+    };
     opencoder_session::fork::fork_session_in(
         worker.inner.state.store.as_ref(),
         parent,
@@ -53,9 +72,10 @@ pub(super) async fn fork(worker: &Worker, parent: &str) -> Result<RpcReply> {
     .await?;
     if let Some(env) = &environment {
         if let Some(mut harness) = worker.inner.state.store.harness_runtime(&id).await? {
-            harness.envs.extend(super::operator_env::env_pairs(
+            harness.envs.extend(super::operator_env::env_pairs_for_kind(
                 &env.home,
                 config.operator.access,
+                env.kind,
             ));
             // The fork provisioned a fresh Linux account; the copied runtime
             // must not keep the parent's identity (initialization only
@@ -85,12 +105,7 @@ pub(super) async fn fork(worker: &Worker, parent: &str) -> Result<RpcReply> {
         node_id: Some(index.node_id.clone()),
     };
     worker.inner.journal.lock().await.save(Record {
-        annotations: if environment.is_some() {
-            json!({"operator_environment_version": 1,
-                "operator_identity": super::operator_env::identity_annotation(&environment)})
-        } else {
-            Value::Null
-        },
+        annotations: super::operator_env::fork_annotations_for(&environment),
         queue: None,
         assignment: Assignment {
             private_context: None,
@@ -98,7 +113,7 @@ pub(super) async fn fork(worker: &Worker, parent: &str) -> Result<RpcReply> {
             codex,
             index,
             request,
-            definition: None,
+            definition: if parent_root { parent_definition } else { None },
         },
         result: Value::Null,
         error: None,

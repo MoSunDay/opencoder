@@ -76,7 +76,8 @@ pub(super) async fn run(
     // Operator isolation: the execution's frozen (workspace, config-home)
     // pair when materialized; other kinds keep node/brain workdir resolution
     // with live config discovery.
-    let (session_workdir, config_home) = crate::brain::workdir::session_dirs(worker, record)?;
+    let (session_workdir, config_home, env_kind) =
+        crate::brain::workdir::session_env(worker, record)?;
     let fresh = worker.inner.state.store.get_session(id).await?.is_none();
     let before = worker
         .inner
@@ -110,7 +111,7 @@ pub(super) async fn run(
         input,
         &config,
         how_append.as_deref(),
-        config_home.as_deref(),
+        config_home.as_deref().map(|home| (home, env_kind)),
     )
     .await?;
     let mut initial_driver_ensured = false;

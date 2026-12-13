@@ -48,6 +48,7 @@ impl NodeService for Service {
             max_runs: 2,
             ready: true,
             resource_error: None,
+            operators: Vec::new(),
         }
     }
 
@@ -238,6 +239,7 @@ impl NodeService for SlowIndexes {
             max_runs: 1,
             ready: true,
             resource_error: None,
+            operators: Vec::new(),
         }
     }
 

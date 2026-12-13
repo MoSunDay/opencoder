@@ -40,18 +40,30 @@ fn with_workdir(
     })
 }
 
-fn operator_env(worker: &Worker, record: &Record) -> Result<Option<(PathBuf, PathBuf)>> {
-    let env = crate::operations::operator_env::resolve(
+fn operator_env(
+    worker: &Worker,
+    record: &Record,
+) -> Result<Option<crate::operations::operator_env::OperatorEnvironment>> {
+    let spec = record
+        .assignment
+        .operator_spec()
+        .map_err(|error| anyhow::anyhow!("invalid frozen operator_spec: {error}"))?;
+    let node_dir = node_workdir(worker);
+    let env = crate::operations::operator_env::resolve_for_record(
         &worker.inner.layout,
         record.assignment.request.kind,
         &record.assignment.index.id,
-        record.annotations.get("operator_environment_version"),
+        &record.annotations,
+        spec.as_ref(),
+        &node_dir,
     )?;
     Ok(match env {
-        Some(env) => Some((
-            env.home,
-            super::workspace::workdir(record)?.unwrap_or(env.workspace),
-        )),
+        Some(mut env) => {
+            if let Some(workspace) = super::workspace::workdir(record)? {
+                env.workspace = workspace;
+            }
+            Some(env)
+        }
         None => None,
     })
 }
@@ -60,8 +72,8 @@ pub fn for_record(worker: &Worker, record: &Record) -> Result<PathBuf> {
     if let Some(path) = super::workspace::workdir(record)? {
         return Ok(path);
     }
-    if let Some((_, workspace)) = operator_env(worker, record)? {
-        return Ok(workspace);
+    if let Some(env) = operator_env(worker, record)? {
+        return Ok(env.workspace);
     }
     // Historical Brain Operators keep their existing isolated workspace.
     if !managed(record) {
@@ -77,31 +89,48 @@ pub fn for_record(worker: &Worker, record: &Record) -> Result<PathBuf> {
 }
 
 /// Skill-discovery root for an execution: the frozen operator pool under
-/// the execution home, or `None` (node-level discovery) for every other
-/// kind. Scoped into the workload via `skill::with_execution`.
+/// the execution home for isolated operators, or `None` (node-level discovery)
+/// for `root` operators and every other kind. Scoped into the workload via
+/// `skill::with_execution`.
 pub(crate) fn execution_skill_root(worker: &Worker, record: &Record) -> Option<PathBuf> {
     operator_env(worker, record)
         .ok()
         .flatten()
-        .map(|(home, _)| home.join(".opencoder").join("skills"))
+        .filter(|env| env.kind != crate::operations::operator_env::OperatorEnvKind::Root)
+        .map(|env| env.home.join(".opencoder").join("skills"))
 }
 
-pub(crate) fn session_dirs(worker: &Worker, record: &Record) -> Result<(PathBuf, Option<PathBuf>)> {
-    if let Some((home, workspace)) = operator_env(worker, record)? {
-        return Ok((workspace, Some(home)));
+pub(crate) fn session_env(
+    worker: &Worker,
+    record: &Record,
+) -> Result<(
+    PathBuf,
+    Option<PathBuf>,
+    crate::operations::operator_env::OperatorEnvKind,
+)> {
+    if let Some(env) = operator_env(worker, record)? {
+        return Ok((env.workspace, Some(env.home), env.kind));
     }
-    Ok((for_record(worker, record)?, None))
+    Ok((
+        for_record(worker, record)?,
+        None,
+        crate::operations::operator_env::OperatorEnvKind::EphemeralIsolated,
+    ))
 }
 
-/// Reuse frozen admission settings for every follow-up and explicit resume.
+/// Reuse frozen admission settings for isolated operator follow-ups and resumes;
+/// built-in `root` operators keep live node operator configuration.
 pub(crate) fn execution_config(worker: &Worker, record: &Record) -> Result<Option<Config>> {
-    if let Some((home, workspace)) = operator_env(worker, record)? {
-        // Versioned operator executions are "snapshot is final": env
+    if let Some(env) = operator_env(worker, record)? {
+        if env.kind == crate::operations::operator_env::OperatorEnvKind::Root {
+            return Ok(None);
+        }
+        // Versioned isolated operator executions are "snapshot is final": env
         // overlays never re-enter after creation (see
         // `Config::load_with_home_frozen`).
         return Ok(Some(Config::load_with_home_frozen(
-            &workspace,
-            Some(&home),
+            &env.workspace,
+            Some(&env.home),
         )?));
     }
     if managed(record) {
@@ -127,8 +156,12 @@ pub async fn native_state(
     {
         let journal = worker.inner.journal.lock().await;
         if let Some(record) = journal.get(id).await? {
-            if let Some((home, workspace)) = operator_env(worker, &record)? {
-                return Ok((with_workdir(state, workspace, Some(home)), None));
+            if let Some(env) = operator_env(worker, &record)? {
+                if env.kind == crate::operations::operator_env::OperatorEnvKind::Root {
+                    let config = worker.configuration_for(record.assignment.request.kind)?;
+                    return Ok((with_workdir(state, env.workspace, None), Some(config)));
+                }
+                return Ok((with_workdir(state, env.workspace, Some(env.home)), None));
             }
             if managed(&record) {
                 // Keep admitted model/provider settings in process. They do

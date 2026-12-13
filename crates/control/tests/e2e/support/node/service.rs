@@ -51,6 +51,7 @@ impl NodeService for MockNode {
                 .snapshot_ready
                 .unwrap_or_else(|| self.open.load(Ordering::SeqCst)),
             resource_error: None,
+            operators: Vec::new(),
         }
     }
 

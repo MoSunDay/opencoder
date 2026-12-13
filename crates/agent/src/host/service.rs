@@ -385,6 +385,12 @@ impl NodeService for Host {
             snapshot.memory_capacity_bytes = Some(capacity);
             snapshot.memory_available_bytes = Some(available);
         }
+        if snapshot.operators.is_empty() {
+            snapshot.operators = vec![
+                opencoder_core::fleet::OperatorSpec::builtin_root(&self.registration.id, 0)
+                    .summary(),
+            ];
+        }
         snapshot
     }
     fn changes(&self) -> tokio::sync::watch::Receiver<u64> {

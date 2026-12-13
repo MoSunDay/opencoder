@@ -46,6 +46,7 @@ impl NodeService for Inventory {
             queue_order: Default::default(),
             ready: true,
             resource_error: None,
+            operators: Vec::new(),
         }
     }
     fn changes(&self) -> watch::Receiver<u64> {

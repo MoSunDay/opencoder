@@ -113,6 +113,7 @@ mod tests {
             queue_order: Default::default(),
             ready: true,
             resource_error: None,
+            operators: Vec::new(),
         }
     }
     async fn attach(state: &AppState, generation: &str) -> mpsc::Receiver<SocketCommand> {

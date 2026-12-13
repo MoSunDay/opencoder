@@ -81,6 +81,7 @@ fn hello(registration_id: &str) -> NodeFrame {
             queue_order: Default::default(),
             ready: true,
             resource_error: None,
+            operators: Vec::new(),
         },
     }
 }

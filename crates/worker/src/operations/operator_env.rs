@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 pub mod linux_identity;
 
+pub mod acl;
 mod fork;
 pub use fork::fork_environment;
 pub mod maintenance;

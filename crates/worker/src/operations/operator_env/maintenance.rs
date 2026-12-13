@@ -2,7 +2,7 @@
 //! `operator_provision`, `operator_update`, `operator_delete`, `operator_status`,
 //! and `operators_status`.
 
-use super::{builtin_root_status, builtin_root_summary, persistent_user};
+use super::{acl, builtin_root_status, builtin_root_summary, persistent_user};
 use crate::Worker;
 use anyhow::Result;
 use opencoder_core::fleet::{
@@ -85,7 +85,23 @@ async fn handle_provision(worker: &Worker, input: &Value) -> Result<RpcReply> {
         ));
     }
     let mut spec_to_store = req.spec.clone();
-    let res = tokio::task::spawn_blocking(move || persistent_user::provision(&req.spec)).await?;
+    let data_dir = worker.inner.data_dir.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        for grant in &req.spec.path_grants {
+            acl::validate_grant_target_on_disk(grant, &data_dir)?;
+        }
+        if !req.spec.path_grants.is_empty() && acl::locate_setfacl().is_none() {
+            return Err(persistent_user::PersistentUserError::Internal(anyhow::anyhow!(
+                "setfacl is not installed on node; cannot apply path_grants"
+            )));
+        }
+        let ok = persistent_user::provision(&req.spec)?;
+        if !req.spec.path_grants.is_empty() {
+            acl::reconcile_grants(&ok.linux_username, &[], &req.spec.path_grants, &data_dir)?;
+        }
+        Ok(ok)
+    })
+    .await?;
     Ok(match res {
         Ok(ok) => {
             spec_to_store.uid = Some(ok.uid);
@@ -129,7 +145,19 @@ async fn handle_update(worker: &Worker, input: &Value) -> Result<RpcReply> {
         }
     };
     let mut spec_to_store = req.spec.clone();
-    let res = tokio::task::spawn_blocking(move || persistent_user::update(&req)).await?;
+    let data_dir = worker.inner.data_dir.clone();
+    let res: std::result::Result<_, persistent_user::PersistentUserError> =
+        tokio::task::spawn_blocking(move || {
+            let ok = persistent_user::update(&req)?;
+        acl::reconcile_grants(
+            &ok.linux_username,
+            &req.previous_path_grants,
+            &req.spec.path_grants,
+            &data_dir,
+        )?;
+        Ok(ok)
+    })
+    .await?;
     Ok(match res {
         Ok(ok) => {
             spec_to_store.uid = Some(ok.uid);
@@ -183,7 +211,12 @@ async fn handle_delete(worker: &Worker, input: &Value) -> Result<RpcReply> {
         ));
     }
     let del_id = req.id.clone();
-    let res = tokio::task::spawn_blocking(move || persistent_user::delete(&req)).await?;
+    let data_dir = worker.inner.data_dir.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        acl::revoke_all_grants(&req.linux_username, &req.path_grants, &data_dir);
+        persistent_user::delete(&req)
+    })
+    .await?;
     Ok(match res {
         Ok(ok) => {
             let snapshot = {

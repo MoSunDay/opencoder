@@ -38,6 +38,9 @@ pub enum ExecCmd {
         /// Request body: inline JSON or @file with JSON content.
         #[arg(long, required = true)]
         json: String,
+        /// Target Operator ID for operator executions (`input.operator_id`).
+        #[arg(long, value_name = "OPERATOR_ID")]
+        operator: Option<String>,
     },
     /// Inspect one execution by id.
     Get { id: String },
@@ -159,8 +162,10 @@ pub fn plan(sub: &ExecCmd) -> Result<RequestPlan> {
                 )
                 .with_opt("cursor_id", cursor_id.clone())
         }
-        ExecCmd::Create { json } => {
-            RequestPlan::post("/api/executions").with_opt_body(parse_body(Some(json))?)
+        ExecCmd::Create { json, operator } => {
+            let body = parse_body(Some(json))?.expect("required body");
+            RequestPlan::post("/api/executions")
+                .with_body(inject_exec_operator(body, operator.as_deref())?)
         }
         ExecCmd::Result { id } => RequestPlan::get(format!(
             "/api/executions/{}/result",
@@ -251,6 +256,34 @@ async fn run_artifact(ctx: &Ctx, request: RequestPlan, dest: &std::path::Path) -
             Ok(1)
         }
     }
+}
+
+fn inject_exec_operator(
+    mut body: serde_json::Value,
+    operator: Option<&str>,
+) -> Result<serde_json::Value> {
+    let Some(raw) = operator else {
+        return Ok(body);
+    };
+    let op = raw.trim();
+    anyhow::ensure!(!op.is_empty(), "--operator must not be empty");
+    let root = body
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("--operator requires --json to be a JSON object"))?;
+    let input = root
+        .entry("input".to_owned())
+        .or_insert_with(|| serde_json::json!({}));
+    if input.is_null() {
+        *input = serde_json::json!({});
+    }
+    let input_obj = input
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("--operator requires body.input to be a JSON object"))?;
+    input_obj.insert(
+        "operator_id".to_owned(),
+        serde_json::Value::String(op.to_owned()),
+    );
+    Ok(body)
 }
 
 #[cfg(test)]

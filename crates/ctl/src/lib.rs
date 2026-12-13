@@ -77,6 +77,9 @@ pub enum Command {
     /// Nodes, models, skills and node-local task admin.
     #[command(subcommand)]
     Nodes(cmd::nodes::NodesCmd),
+    /// Node Operators: Linux-user isolation, POSIX ACLs and eBPF L4/L7 policies.
+    #[command(subcommand)]
+    Operators(cmd::operators::OperatorsCmd),
     /// DAG definitions, dispatch and runs.
     #[command(subcommand)]
     Dag(cmd::dag::DagCmd),
@@ -152,6 +155,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<i32> {
         Command::Exec(sub) => cmd::executions::run(&ctx, sub).await,
         Command::Session(sub) => cmd::sessions::run(&ctx, sub).await,
         Command::Nodes(sub) => cmd::nodes::run(&ctx, sub).await,
+        Command::Operators(sub) => cmd::operators::run(&ctx, sub).await,
         Command::Dag(sub) => cmd::dag::run(&ctx, sub).await,
         Command::Todo(sub) => cmd::todo::run(&ctx, sub).await,
         Command::Project(sub) => cmd::project::run(&ctx, sub).await,

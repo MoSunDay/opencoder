@@ -2,7 +2,8 @@ use super::Capability;
 
 /// Every public CLI domain must have a platform catalog entry.
 pub const CLI_DOMAINS: &[&str] = &[
-    "storage", "health", "ready", "time", "drain", "exec", "session", "nodes", "dag", "todo",
+    "storage", "health", "ready", "time", "drain", "exec", "session", "nodes", "operators", "dag",
+    "todo",
     "project", "brain", "teams", "agents", "schedule", "ontology", "raw",
 ];
 
@@ -60,6 +61,12 @@ query 为只读查询，backup 复制一致快照；checkpoint 执行 TRUNCATE �
         "节点管理",
         "查询节点、模型、技能与调度配置",
         &["/api/nodes"],
+    ),
+    (
+        "operators",
+        "节点 Operator 与隔离管理",
+        "按节点管理内置 root 与隔离 Linux 用户 Operator、POSIX ACL 目录授权与 eBPF L4/L7 网络策略",
+        &["/api/operators"],
     ),
     (
         "dag",

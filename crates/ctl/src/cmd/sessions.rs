@@ -29,6 +29,9 @@ pub enum SessionCmd {
         /// Request body: inline JSON or @file.
         #[arg(long)]
         json: String,
+        /// Target Operator ID (or name) to bind to this session (`operator_id`).
+        #[arg(long, value_name = "OPERATOR_ID")]
+        operator: Option<String>,
     },
     /// Fetch one session's meta + messages (relay GET).
     Get {
@@ -190,8 +193,9 @@ pub fn plan(sub: &SessionCmd) -> Result<RequestPlan> {
     Ok(match sub {
         // ── native control-plane routes ─────────────────────────────
         SessionCmd::List => RequestPlan::get(SESSIONS),
-        SessionCmd::Create { json } => {
-            RequestPlan::post(SESSIONS).with_body(parse_body(Some(json))?.expect("required body"))
+        SessionCmd::Create { json, operator } => {
+            let body = parse_body(Some(json))?.expect("required body");
+            RequestPlan::post(SESSIONS).with_body(inject_session_operator(body, operator.as_deref())?)
         }
         SessionCmd::Events { id, after } => {
             RequestPlan::get(format!("{SESSIONS}/{id}/events")).with("after", after.to_string())
@@ -251,4 +255,23 @@ pub async fn run(ctx: &Ctx, sub: SessionCmd) -> Result<i32> {
         return exec_stream(ctx, request).await;
     }
     exec_plan(ctx, plan(&sub)?).await
+}
+
+fn inject_session_operator(
+    mut body: serde_json::Value,
+    operator: Option<&str>,
+) -> Result<serde_json::Value> {
+    let Some(raw) = operator else {
+        return Ok(body);
+    };
+    let op = raw.trim();
+    anyhow::ensure!(!op.is_empty(), "--operator must not be empty");
+    let map = body
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("--operator requires --json to be a JSON object"))?;
+    map.insert(
+        "operator_id".to_owned(),
+        serde_json::Value::String(op.to_owned()),
+    );
+    Ok(body)
 }

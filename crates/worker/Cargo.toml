@@ -18,6 +18,7 @@ opencoder-todos.workspace = true
 opencoder-project.workspace = true
 opencoder-dag.workspace = true
 opencoder-dag-binary.workspace = true
+opencoder-ebpf-net.workspace = true
 base64.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true

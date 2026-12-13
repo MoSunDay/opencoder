@@ -8,6 +8,8 @@ pub mod probe;
 
 #[cfg(target_os = "linux")]
 pub mod engine;
+#[cfg(target_os = "linux")]
+pub mod runtime;
 
 #[cfg(test)]
 mod compiler_tests;
@@ -30,3 +32,5 @@ pub use probe::{probe_ebpf_environment, EbpfProbeReport, DEFAULT_BPFFS_PATH, DEF
 pub use engine::{EbpfNetEngine, PeerOrigDstLookup, CGROUP_HOOK_PROGRAMS};
 #[cfg(target_os = "linux")]
 pub use l7::{L7ProxyServer, L7ServerConfig};
+#[cfg(target_os = "linux")]
+pub use runtime::{AuditStats, EbpfRuntime, EbpfRuntimeConfig};

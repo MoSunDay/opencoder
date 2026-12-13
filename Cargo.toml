@@ -78,6 +78,7 @@ opencoder-dag-runtime = { path = "crates/dag-runtime" }
 opencoder-control = { path = "crates/control" }
 opencoder-ontology = { path = "crates/ontology" }
 opencoder-worker = { path = "crates/worker" }
+opencoder-ebpf-net = { path = "crates/ebpf-net" }
 opencoder-agents  = { path = "crates/agents" }
 opencoder-brain  = { path = "crates/brain" }
 opencoder-team   = { path = "crates/team" }

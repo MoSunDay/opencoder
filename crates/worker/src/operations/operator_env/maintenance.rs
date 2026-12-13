@@ -6,7 +6,7 @@ use super::{acl, builtin_root_status, builtin_root_summary, persistent_user};
 use crate::Worker;
 use anyhow::Result;
 use opencoder_core::fleet::{
-    root_operator_id, DeleteOperatorRequest, EbpfHealth, ExecutionCommand, OperatorNodeReport,
+    root_operator_id, DeleteOperatorRequest, ExecutionCommand, OperatorNodeReport,
     OperatorSpec, ProvisionOperatorRequest, RpcReply, UpdateOperatorRequest,
 };
 use serde_json::{json, Value};
@@ -35,7 +35,7 @@ fn current_report(worker: &Worker) -> OperatorNodeReport {
     }
     OperatorNodeReport {
         operators,
-        ebpf_health: EbpfHealth::default(),
+        ebpf_health: worker.inner.ebpf.health(),
     }
 }
 
@@ -51,17 +51,32 @@ async fn handle_status(worker: &Worker, input: &Value) -> Result<RpcReply> {
     let linux_username = input["linux_username"].as_str().unwrap_or("").to_owned();
     let id = input["id"].as_str().unwrap_or("").to_owned();
     let home_dir = input["home_dir"].as_str().unwrap_or("").to_owned();
+    let limit = input["audit_limit"]
+        .as_u64()
+        .map(|n| (n as usize).clamp(1, 500))
+        .unwrap_or(50);
     if role == "root" || linux_username == "root" || id == root_operator_id(&node_id) {
-        return Ok(RpcReply::ok(builtin_root_status(
+        let mut body = builtin_root_status(
             &node_id,
             (!home_dir.is_empty()).then_some(home_dir.as_str()),
-        )));
+        );
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("ebpf_health".into(), json!(worker.inner.ebpf.health()));
+        }
+        return Ok(RpcReply::ok(body));
     }
+    let op_id_for_audit = id.clone();
     let expected_uid = input["uid"].as_u64().and_then(|v| u32::try_from(v).ok());
-    let body = tokio::task::spawn_blocking(move || {
+    let mut body = tokio::task::spawn_blocking(move || {
         persistent_user::status(&node_id, &id, &linux_username, expected_uid, &home_dir)
     })
     .await?;
+    let telemetry = worker.inner.ebpf.telemetry_for(&op_id_for_audit, limit);
+    if let (Some(dst), Some(src)) = (body.as_object_mut(), telemetry.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
     Ok(RpcReply::ok(body))
 }
 
@@ -83,6 +98,9 @@ async fn handle_provision(worker: &Worker, input: &Value) -> Result<RpcReply> {
                 req.spec.node_id, worker.inner.registration.id
             ),
         ));
+    }
+    if let Err(err) = worker.inner.ebpf.require_ready_for_policy(&req.spec) {
+        return Ok(RpcReply::error(503, err));
     }
     let mut spec_to_store = req.spec.clone();
     let data_dir = worker.inner.data_dir.clone();
@@ -108,6 +126,9 @@ async fn handle_provision(worker: &Worker, input: &Value) -> Result<RpcReply> {
             spec_to_store.gid = Some(ok.gid);
             spec_to_store.home_dir = ok.home_dir.clone();
             spec_to_store.health_error = ok.health_error.clone();
+            if let Err(err) = worker.inner.ebpf.sync_operator(&spec_to_store) {
+                return Ok(RpcReply::error(503, err));
+            }
             let snapshot = {
                 let mut guard = worker
                     .inner
@@ -144,6 +165,9 @@ async fn handle_update(worker: &Worker, input: &Value) -> Result<RpcReply> {
             ));
         }
     };
+    if let Err(err) = worker.inner.ebpf.require_ready_for_policy(&req.spec) {
+        return Ok(RpcReply::error(503, err));
+    }
     let mut spec_to_store = req.spec.clone();
     let data_dir = worker.inner.data_dir.clone();
     let res: std::result::Result<_, persistent_user::PersistentUserError> =
@@ -165,6 +189,9 @@ async fn handle_update(worker: &Worker, input: &Value) -> Result<RpcReply> {
             spec_to_store.home_dir = ok.home_dir.clone();
             spec_to_store.enabled = ok.enabled;
             spec_to_store.health_error = ok.health_error.clone();
+            if let Err(err) = worker.inner.ebpf.sync_operator(&spec_to_store) {
+                return Ok(RpcReply::error(503, err));
+            }
             let snapshot = {
                 let mut guard = worker
                     .inner
@@ -211,6 +238,12 @@ async fn handle_delete(worker: &Worker, input: &Value) -> Result<RpcReply> {
         ));
     }
     let del_id = req.id.clone();
+    let existing_uid = worker
+        .inner
+        .operators
+        .lock()
+        .ok()
+        .and_then(|g| g.iter().find(|o| o.id == del_id).and_then(|o| o.uid));
     let data_dir = worker.inner.data_dir.clone();
     let res = tokio::task::spawn_blocking(move || {
         acl::revoke_all_grants(&req.linux_username, &req.path_grants, &data_dir);
@@ -219,6 +252,7 @@ async fn handle_delete(worker: &Worker, input: &Value) -> Result<RpcReply> {
     .await?;
     Ok(match res {
         Ok(ok) => {
+            worker.inner.ebpf.remove_operator(existing_uid, &del_id);
             let snapshot = {
                 let mut guard = worker
                     .inner
@@ -269,6 +303,8 @@ async fn handle_reconcile(worker: &Worker, input: &Value) -> Result<RpcReply> {
     .await?;
     #[cfg(not(target_os = "linux"))]
     let reconciled = incoming;
+    let mut reconciled = reconciled;
+    worker.inner.ebpf.reconcile_all(&mut reconciled);
     {
         let mut guard = worker
             .inner

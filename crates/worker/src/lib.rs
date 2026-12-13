@@ -38,7 +38,7 @@ pub mod linux_identity {
         release_identity, release_identity_for_spec, OperatorEnvKind, OperatorEnvironment,
     };
 }
-pub use runtime::{DrainPolicy, HealthReader, HostBinding, StorageCapacity, WorkerRuntime};
+pub use runtime::{DrainPolicy, EbpfWorkerConfig, HealthReader, HostBinding, StorageCapacity, WorkerRuntime};
 pub use state::{Worker, WorkerOptions};
 
 mod maintenance_tools;

@@ -65,6 +65,7 @@ pub(crate) struct Inner {
     pub maintenance: std::sync::Mutex<HashMap<String, opencoder_session::extensions::Registration>>,
     pub config_cache: std::sync::Mutex<Option<(config_cache::ConfigKey, Arc<Config>)>>,
     pub operators: std::sync::Mutex<Vec<OperatorSpec>>,
+    pub ebpf: crate::operations::operator_env::ebpf::NodeEbpfState,
     _lock: NodeLock,
 }
 
@@ -240,6 +241,13 @@ impl Worker {
             );
         #[cfg(not(target_os = "linux"))]
         let reconciled_operators = persisted_operators;
+        let (ebpf, reconciled_operators) =
+            crate::operations::operator_env::ebpf::NodeEbpfState::initialize(
+                &id,
+                &runtime.ebpf,
+                reconciled_operators,
+            )
+            .await;
         let pending = journal
             .summaries
             .values()
@@ -285,12 +293,19 @@ impl Worker {
                 maintenance: std::sync::Mutex::new(HashMap::new()),
                 config_cache: std::sync::Mutex::new(None),
                 operators: std::sync::Mutex::new(reconciled_operators),
+                ebpf,
                 _lock: lock,
             }),
         };
         crate::operations::queue::start_scheduler(&worker);
         Ok(worker)
     }
+    #[cfg(target_os = "linux")]
+    #[doc(hidden)]
+    pub fn keep_ebpf_pins_on_drop(&self) {
+        self.inner.ebpf.keep_pins_on_drop();
+    }
+
     pub async fn shutdown(&self) -> Result<()> {
         self.inner.stopping.cancel();
         let _admission = self.inner.admission.lock().await;
@@ -306,6 +321,7 @@ impl Worker {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         self.wait_for_cleanup(deadline).await?;
+        self.inner.ebpf.shutdown();
         Ok(())
     }
 

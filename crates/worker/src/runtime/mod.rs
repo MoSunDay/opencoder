@@ -12,7 +12,7 @@ pub(crate) use admission::AdmissionState;
 pub(crate) use health::capacity_error;
 pub use health::{HealthReader, StorageCapacity};
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, Debug)]
 pub struct DrainPolicy {
@@ -29,10 +29,28 @@ impl Default for DrainPolicy {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct EbpfWorkerConfig {
+    pub enabled: bool,
+    pub cgroup_path: PathBuf,
+    pub pin_dir: Option<PathBuf>,
+}
+
+impl Default for EbpfWorkerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: cfg!(target_os = "linux"),
+            cgroup_path: PathBuf::from(opencoder_ebpf_net::DEFAULT_CGROUP_V2_PATH),
+            pin_dir: None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct WorkerRuntime {
     pub drain: DrainPolicy,
     pub health: HealthReader,
+    pub ebpf: EbpfWorkerConfig,
 }
 
 impl Default for WorkerRuntime {
@@ -40,6 +58,7 @@ impl Default for WorkerRuntime {
         Self {
             drain: DrainPolicy::default(),
             health: Arc::new(health::read_storage_capacity),
+            ebpf: EbpfWorkerConfig::default(),
         }
     }
 }

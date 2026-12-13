@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 pub mod linux_identity;
 
 pub mod acl;
+pub(crate) mod ebpf;
 mod fork;
 pub use fork::fork_environment;
 pub mod maintenance;

@@ -101,6 +101,7 @@ pub fn drain_options(root: &std::path::Path) -> WorkerOptions {
 
 pub fn drain_runtime(low: Arc<AtomicBool>) -> WorkerRuntime {
     WorkerRuntime {
+        ebpf: Default::default(),
         drain: DrainPolicy {
             natural_grace: Duration::from_millis(20),
             cleanup_grace: Duration::from_secs(2),

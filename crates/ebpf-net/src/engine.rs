@@ -1,5 +1,5 @@
-//! Linux eBPF CO-RE loader, cgroup v2 hook manager, LPM Trie rule manager,
-//! and RingBuf audit reader built on pure-Rust `aya`.
+//! Linux eBPF CO-RE loader, cgroup v2 hook manager, bpffs `BPF_LINK` pin/replace,
+//! LPM Trie rule manager, and RingBuf audit reader built on pure-Rust `aya`.
 
 #![cfg(target_os = "linux")]
 
@@ -14,8 +14,7 @@ use crate::compiler::{
 use crate::probe::{probe_ebpf_environment, EbpfProbeReport};
 use anyhow::{anyhow, Context, Result};
 use aya::maps::{lpm_trie::Key as LpmKey, HashMap as BpfHashMap, LpmTrie, MapData, RingBuf};
-use aya::programs::cgroup_sock_addr::CgroupSockAddrLinkId;
-use aya::programs::sock_ops::SockOpsLinkId;
+use aya::programs::links::{FdLink, PinnedLink};
 use aya::programs::{CgroupAttachMode, CgroupSockAddr, SockOps};
 use aya::{Ebpf, EbpfLoader};
 use opencoder_core::fleet::{EbpfHealth, EgressPolicy};
@@ -35,7 +34,7 @@ static EBPF_ELF_ALIGNED: AlignedBpfObject<
     "/operator_egress.bpf.o"
 )));
 
-/// All six cgroup v2 socket hooks compiled into `operator_egress.bpf.o`.
+/// All eight cgroup_sock_addr hooks compiled into `operator_egress.bpf.o`.
 pub const CGROUP_HOOK_PROGRAMS: &[(&str, &str)] = &[
     ("op_connect4", "cgroup/connect4"),
     ("op_connect6", "cgroup/connect6"),
@@ -56,7 +55,10 @@ impl PeerOrigDstLookup {
     /// Atomically look up and remove the kernel-recorded original destination for `peer`.
     pub fn take(&self, peer: SocketAddr) -> Result<Option<OrigDstVal>> {
         let key = PeerTupleKey::from_peer_addr(peer);
-        let mut guard = self.map.lock().map_err(|_| anyhow!("peer orig_dst lock poisoned"))?;
+        let mut guard = self
+            .map
+            .lock()
+            .map_err(|_| anyhow!("peer orig_dst lock poisoned"))?;
         match guard.get(&key, 0) {
             Ok(val) => {
                 let _ = guard.remove(&key);
@@ -73,30 +75,66 @@ struct UidTrackedKeys {
     v6: Vec<CompiledLpmV6Key>,
 }
 
+enum OwnedLink {
+    Unpinned(#[allow(dead_code)] FdLink),
+    Pinned(PinnedLink),
+}
+
+fn replace_pin(fd_link: FdLink, pin_dir: Option<&Path>, prog_name: &str) -> Result<OwnedLink> {
+    let Some(dir) = pin_dir else {
+        return Ok(OwnedLink::Unpinned(fd_link));
+    };
+    std::fs::create_dir_all(dir)
+        .with_context(|| format!("create bpffs pin directory {}", dir.display()))?;
+    let pin_path = dir.join(format!("link_{prog_name}"));
+    if pin_path.exists() {
+        // Removing the stale bpffs pin entry immediately drops the previous
+        // (e.g. crashed daemon's) kernel bpf_link refcount to 0 after our new link
+        // is already attached — zero enforcement gap and zero leaked links.
+        let _ = std::fs::remove_file(&pin_path);
+    }
+    let pinned = fd_link
+        .pin(&pin_path)
+        .with_context(|| format!("pin BPF link '{}' to {}", prog_name, pin_path.display()))?;
+    Ok(OwnedLink::Pinned(pinned))
+}
+
 /// Live Linux eBPF CO-RE L4/L7-redirect isolation engine bound to a cgroup v2 directory.
 pub struct EbpfNetEngine {
     ebpf: Ebpf,
     cgroup_path: PathBuf,
+    pin_dir: Option<PathBuf>,
+    unpin_on_drop: bool,
     compile_opts: CompileOptions,
     probe: EbpfProbeReport,
     attached_hooks: Vec<String>,
-    _link_ids: Vec<(&'static str, CgroupSockAddrLinkId)>,
-    _sock_ops_link: SockOpsLinkId,
+    links: Vec<OwnedLink>,
     peer_orig_dst: Arc<PeerOrigDstLookup>,
     tracked_uids: BTreeMap<u32, UidTrackedKeys>,
     l7_ports: BTreeSet<u16>,
 }
 
 impl EbpfNetEngine {
-    /// Load the embedded CO-RE eBPF ELF, verify against the running Linux kernel,
-    /// attach all six `cgroup/connect|sendmsg|recvmsg` hooks to `cgroup_path`,
-    /// and populate default L7 redirect ports (`80, 443, 8080, 8443`).
+    /// Load CO-RE eBPF ELF and attach all 9 hooks without bpffs pinning (ephemeral).
     pub fn attach(cgroup_path: impl AsRef<Path>, compile_opts: CompileOptions) -> Result<Self> {
+        Self::attach_with_pin(cgroup_path, None, compile_opts)
+    }
+
+    /// Load CO-RE eBPF ELF, attach all 9 hooks to `cgroup_path`, and optionally pin
+    /// all `BPF_LINK`s under `pin_dir` (idempotently replacing any stale pins left
+    /// behind by a crashed daemon so old BPF links never leak).
+    pub fn attach_with_pin(
+        cgroup_path: impl AsRef<Path>,
+        pin_dir: Option<PathBuf>,
+        compile_opts: CompileOptions,
+    ) -> Result<Self> {
         let cgroup_path = cgroup_path.as_ref().to_path_buf();
         let probe = probe_ebpf_environment(&cgroup_path);
         if let Some(err) = &probe.error {
             return Err(anyhow!("eBPF environment check failed: {err}"));
         }
+
+        let effective_pin_dir = pin_dir.filter(|_| probe.bpffs_mounted);
 
         let mut ebpf = EbpfLoader::new()
             .load(&EBPF_ELF_ALIGNED.0)
@@ -105,8 +143,8 @@ impl EbpfNetEngine {
         let cgroup_file = File::open(&cgroup_path)
             .with_context(|| format!("open cgroup v2 directory {}", cgroup_path.display()))?;
 
-        let mut attached_hooks = Vec::with_capacity(CGROUP_HOOK_PROGRAMS.len());
-        let mut link_ids = Vec::with_capacity(CGROUP_HOOK_PROGRAMS.len());
+        let mut attached_hooks = Vec::with_capacity(CGROUP_HOOK_PROGRAMS.len() + 1);
+        let mut links = Vec::with_capacity(CGROUP_HOOK_PROGRAMS.len() + 1);
 
         for &(prog_name, hook_label) in CGROUP_HOOK_PROGRAMS {
             let prog = ebpf
@@ -126,11 +164,15 @@ impl EbpfNetEngine {
                         cgroup_path.display()
                     )
                 })?;
+            let owned = sock_prog.take_link(link_id)?;
+            let fd_link: FdLink = owned
+                .try_into()
+                .map_err(|e| anyhow!("convert '{prog_name}' link to FdLink: {e}"))?;
+            links.push(replace_pin(fd_link, effective_pin_dir.as_deref(), prog_name)?);
             attached_hooks.push(hook_label.to_owned());
-            link_ids.push((prog_name, link_id));
         }
 
-        let sock_ops_link = {
+        {
             let prog = ebpf
                 .program_mut("op_sock_ops")
                 .ok_or_else(|| anyhow!("missing BPF program 'op_sock_ops' in ELF"))?;
@@ -140,12 +182,20 @@ impl EbpfNetEngine {
             sock_ops
                 .load()
                 .context("kernel BPF verifier rejected 'op_sock_ops'")?;
-            let id = sock_ops
+            let link_id = sock_ops
                 .attach(&cgroup_file, CgroupAttachMode::Single)
                 .with_context(|| format!("attach 'op_sock_ops' to {}", cgroup_path.display()))?;
+            let owned = sock_ops.take_link(link_id)?;
+            let fd_link: FdLink = owned
+                .try_into()
+                .map_err(|e| anyhow!("convert 'op_sock_ops' link to FdLink: {e}"))?;
+            links.push(replace_pin(
+                fd_link,
+                effective_pin_dir.as_deref(),
+                "op_sock_ops",
+            )?);
             attached_hooks.push("sockops".into());
-            id
-        };
+        }
 
         let peer_map_owned = ebpf
             .take_map("OP_PEER_ORIG_DST")
@@ -157,17 +207,36 @@ impl EbpfNetEngine {
         let mut engine = Self {
             ebpf,
             cgroup_path,
+            pin_dir: effective_pin_dir,
+            unpin_on_drop: true,
             compile_opts,
             probe,
             attached_hooks,
-            _link_ids: link_ids,
-            _sock_ops_link: sock_ops_link,
+            links,
             peer_orig_dst,
             tracked_uids: BTreeMap::new(),
             l7_ports: BTreeSet::new(),
         };
         engine.set_l7_ports(DEFAULT_L7_PORTS)?;
         Ok(engine)
+    }
+
+    /// Leave bpffs pinned links intact when dropped (used by crash-recovery tests).
+    pub fn keep_pins_on_drop(&mut self) {
+        self.unpin_on_drop = false;
+    }
+
+    pub fn pin_dir(&self) -> Option<&Path> {
+        self.pin_dir.as_deref()
+    }
+
+    /// Extract ownership of `OP_AUDIT_RINGBUF` for background epoll-driven async consumption.
+    pub fn take_audit_ringbuf(&mut self) -> Result<RingBuf<MapData>> {
+        let map = self
+            .ebpf
+            .take_map("OP_AUDIT_RINGBUF")
+            .ok_or_else(|| anyhow!("OP_AUDIT_RINGBUF already taken or missing"))?;
+        Ok(RingBuf::try_from(map)?)
     }
 
     /// Shared handle for the L7 proxy to look up kernel-recorded original destinations.
@@ -185,6 +254,10 @@ impl EbpfNetEngine {
 
     pub fn set_compile_options(&mut self, opts: CompileOptions) {
         self.compile_opts = opts;
+    }
+
+    pub fn tracked_uids(&self) -> Vec<u32> {
+        self.tracked_uids.keys().copied().collect()
     }
 
     /// Replace the set of TCP destination ports eligible for transparent L7 redirection.
@@ -205,9 +278,7 @@ impl EbpfNetEngine {
         Ok(())
     }
 
-    /// Compile and atomically apply an Operator's [`EgressPolicy`] for `uid`.
-    /// Updates LPM Trie rules first and then atomically flips `OP_POLICY_MAP[uid]`,
-    /// removing any stale LPM keys left over from a previous policy revision.
+    /// Compile and atomically apply an Operator's [`EgressPolicy`] for `uid` (O(1) hot update).
     pub fn apply_policy(&mut self, uid: u32, policy: &EgressPolicy) -> Result<CompiledUidPolicy> {
         let compiled = compile_operator_policy(uid, policy, &self.compile_opts)
             .map_err(|e| anyhow!(e))?;
@@ -226,7 +297,6 @@ impl EbpfNetEngine {
         let new_v6_keys: BTreeSet<CompiledLpmV6Key> =
             compiled.v6_rules.iter().map(|(k, _)| *k).collect();
 
-        // 1. Insert/update all new IPv4 & IPv6 LPM Trie entries before updating OP_POLICY_MAP.
         {
             let mut v4_map: LpmTrie<_, LpmV4Data, L4RuleVal> = LpmTrie::try_from(
                 self.ebpf
@@ -248,7 +318,6 @@ impl EbpfNetEngine {
             }
         }
 
-        // 2. Atomically flip OP_POLICY_MAP[uid].
         {
             let mut policy_map: BpfHashMap<_, u32, PolicyVal> = BpfHashMap::try_from(
                 self.ebpf
@@ -258,7 +327,6 @@ impl EbpfNetEngine {
             policy_map.insert(&compiled.uid, &compiled.policy, 0)?;
         }
 
-        // 3. Remove stale LPM keys from the previous policy revision.
         if let Some(prev) = self.tracked_uids.get(&compiled.uid) {
             let stale_v4: Vec<CompiledLpmV4Key> = prev
                 .v4
@@ -382,5 +450,20 @@ impl EbpfNetEngine {
             health.l7_proxy_port = Some(self.compile_opts.l7_redirect_port);
         }
         health
+    }
+}
+
+impl Drop for EbpfNetEngine {
+    fn drop(&mut self) {
+        if self.unpin_on_drop {
+            for link in self.links.drain(..) {
+                if let OwnedLink::Pinned(pinned) = link {
+                    let _ = pinned.unpin();
+                }
+            }
+            if let Some(dir) = &self.pin_dir {
+                let _ = std::fs::remove_dir(dir);
+            }
+        }
     }
 }

@@ -71,7 +71,10 @@ pub(crate) async fn execute_as(
             content.replacen(&old_string, &new_string, 1)
         };
         match std::fs::write(&full, updated) {
-            Ok(()) => ToolOutput::ok(format!("edited {} ({count} replacement(s))", full.display())),
+            Ok(()) => ToolOutput::ok(format!(
+                "edited {} ({count} replacement(s))",
+                full.display()
+            )),
             Err(e) => ToolOutput::err(format!("write {}: {e}", full.display())),
         }
     })

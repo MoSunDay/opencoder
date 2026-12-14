@@ -292,7 +292,8 @@ async fn dialogs_clear_rejects_cross_lane_ids_and_protects_internal_sessions() {
 }
 
 #[tokio::test]
-async fn delete_session_http_forgets_journal_handles_interrupted_uninitialized_and_refuses_active() {
+async fn delete_session_http_forgets_journal_handles_interrupted_uninitialized_and_refuses_active()
+{
     let _config = isolated_config();
     let dir = tempfile::tempdir().unwrap();
     let node = worker(dir.path(), mock()).await;
@@ -340,8 +341,15 @@ async fn delete_session_http_forgets_journal_handles_interrupted_uninitialized_a
     let store = TursoStore::open(dir.path().join("node/runtime.db"))
         .await
         .unwrap();
-    assert!(store.get_session("operator-del-normal").await.unwrap().is_none());
-    store.delete_session("operator-del-interrupted").await.unwrap();
+    assert!(store
+        .get_session("operator-del-normal")
+        .await
+        .unwrap()
+        .is_none());
+    store
+        .delete_session("operator-del-interrupted")
+        .await
+        .unwrap();
     drop(store);
     let rec_path = dir
         .path()
@@ -369,7 +377,10 @@ async fn delete_session_http_forgets_journal_handles_interrupted_uninitialized_a
         })
         .await;
     assert_eq!(reply.status, 200, "{reply:?}");
-    assert!(!rec_path.exists(), "interrupted journal record must be forgotten");
+    assert!(
+        !rec_path.exists(),
+        "interrupted journal record must be forgotten"
+    );
 
     // 3. Actively running session is refused with 409 and keeps its journal record.
     let create = node

@@ -136,13 +136,8 @@ async fn run_program(
     if lease.is_some() {
         command.process_group(0);
     } else {
-        let creds: Option<(libc::uid_t, libc::gid_t, Box<[libc::gid_t]>)> = run_as.map(|id| {
-            (
-                id.uid,
-                id.gid,
-                id.groups.clone().into_boxed_slice(),
-            )
-        });
+        let creds: Option<(libc::uid_t, libc::gid_t, Box<[libc::gid_t]>)> =
+            run_as.map(|id| (id.uid, id.gid, id.groups.clone().into_boxed_slice()));
         unsafe {
             command.pre_exec(move || {
                 let arg = creds

@@ -63,8 +63,8 @@ pub fn harden_node_sensitive_paths(node_data_dir: &Path) {
 /// Ensure a managed Operator's `/home/<operator>` directory has zero `g+rwx`/`o+rwx`
 /// leakage (`0700`) and warn if its parent directory has dangerous world-write bits.
 pub fn enforce_operator_home_0700(home_dir: &Path, expected_uid: u32) -> Result<(), String> {
-    let meta = fs::symlink_metadata(home_dir)
-        .map_err(|e| format!("stat {}: {e}", home_dir.display()))?;
+    let meta =
+        fs::symlink_metadata(home_dir).map_err(|e| format!("stat {}: {e}", home_dir.display()))?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return Err(format!("{} is not a real directory", home_dir.display()));
     }
@@ -125,7 +125,11 @@ mod tests {
         harden_node_sensitive_paths(&node_v2);
 
         let m_node = fs::symlink_metadata(&node_v2).unwrap().permissions().mode() & 0o777;
-        let m_srv = fs::symlink_metadata(&server_v2).unwrap().permissions().mode() & 0o777;
+        let m_srv = fs::symlink_metadata(&server_v2)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
         assert_eq!(m_node, 0o700);
         assert_eq!(m_srv, 0o700);
     }

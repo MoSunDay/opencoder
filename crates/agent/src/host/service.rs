@@ -386,10 +386,11 @@ impl NodeService for Host {
             snapshot.memory_available_bytes = Some(available);
         }
         if snapshot.operators.is_empty() {
-            snapshot.operators = vec![
-                opencoder_core::fleet::OperatorSpec::builtin_root(&self.registration.id, 0)
-                    .summary(),
-            ];
+            snapshot.operators =
+                vec![
+                    opencoder_core::fleet::OperatorSpec::builtin_root(&self.registration.id, 0)
+                        .summary(),
+                ];
         }
         snapshot
     }

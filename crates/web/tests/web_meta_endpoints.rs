@@ -280,7 +280,6 @@ async fn models_endpoint_dedupes_default_and_named_provider_ids() {
     );
 }
 
-
 #[tokio::test]
 async fn models_and_session_expose_context_limit_and_compaction_threshold() {
     let ctx = app().await;
@@ -305,7 +304,10 @@ async fn models_and_session_expose_context_limit_and_compaction_threshold() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(models_body["context_limit"], json!(1_000_000));
     assert_eq!(models_body["compaction_threshold"], json!(120_000));
-    assert_eq!(models_body["mode_context_limits"]["shared"], json!(1_000_000));
+    assert_eq!(
+        models_body["mode_context_limits"]["shared"],
+        json!(1_000_000)
+    );
     assert_eq!(models_body["mode_context_limits"]["act"], json!(400_000));
     assert_eq!(models_body["mode_context_limits"]["plan"], json!(600_000));
 

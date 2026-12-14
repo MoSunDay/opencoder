@@ -33,12 +33,14 @@ pub mod linux_identity {
     };
     pub use crate::operations::operator_env::persistent_user;
     pub use crate::operations::operator_env::{
-        builtin_root_summary, env_pairs, env_pairs_for_kind, fork_environment,
-        identity_annotation, materialize, materialize_for_spec, node_operators_report,
-        release_identity, release_identity_for_spec, OperatorEnvKind, OperatorEnvironment,
+        builtin_root_summary, env_pairs, env_pairs_for_kind, fork_environment, identity_annotation,
+        materialize, materialize_for_spec, node_operators_report, release_identity,
+        release_identity_for_spec, OperatorEnvKind, OperatorEnvironment,
     };
 }
-pub use runtime::{DrainPolicy, EbpfWorkerConfig, HealthReader, HostBinding, StorageCapacity, WorkerRuntime};
+pub use runtime::{
+    DrainPolicy, EbpfWorkerConfig, HealthReader, HostBinding, StorageCapacity, WorkerRuntime,
+};
 pub use state::{Worker, WorkerOptions};
 
 mod maintenance_tools;

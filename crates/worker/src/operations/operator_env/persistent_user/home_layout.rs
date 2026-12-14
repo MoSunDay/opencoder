@@ -101,7 +101,9 @@ pub fn verify_no_control_plane_secret_leaked(
     for &secret in forbidden_values {
         let trimmed = secret.trim();
         if trimmed.len() >= 8 && snapshot_json.contains(trimmed) {
-            bail!("refusing to write operator config snapshot: control-plane secret value detected");
+            bail!(
+                "refusing to write operator config snapshot: control-plane secret value detected"
+            );
         }
     }
     let parsed: serde_json::Value =
@@ -253,9 +255,15 @@ mod tests {
         cfg.agent.nfs.enabled = true;
 
         let mut codex = CodexSettings::default();
-        codex.envs.insert("OPENCODER_SERVER_TOKEN".into(), "secret-admin-9999".into());
-        codex.envs.insert("OPENCODER_ADMIN_TOKEN".into(), "admin-tok-8888".into());
-        codex.envs.insert("OPENCODER_OPERATOR_ALICE_KEY".into(), "alice-secret".into());
+        codex
+            .envs
+            .insert("OPENCODER_SERVER_TOKEN".into(), "secret-admin-9999".into());
+        codex
+            .envs
+            .insert("OPENCODER_ADMIN_TOKEN".into(), "admin-tok-8888".into());
+        codex
+            .envs
+            .insert("OPENCODER_OPERATOR_ALICE_KEY".into(), "alice-secret".into());
         codex.envs.insert("SAFE_TOOL_FLAG".into(), "enabled".into());
         cfg.agent.codex = Some(codex.clone());
         cfg.agent.runtime.profiles.insert(
@@ -271,7 +279,8 @@ mod tests {
             .insert("legacy_admin_secret".into(), serde_json::json!("leaked"));
 
         let mut mcp = McpServerConfig::default();
-        mcp.env.insert("OPENCODER_NODE_TOKEN".into(), "node-secret-7777".into());
+        mcp.env
+            .insert("OPENCODER_NODE_TOKEN".into(), "node-secret-7777".into());
         mcp.env.insert("SAFE_MCP_VAR".into(), "ok".into());
         cfg.mcp_servers.insert("tools".into(), mcp);
 
@@ -285,12 +294,20 @@ mod tests {
         let clean_codex = clean.agent.codex.as_ref().unwrap();
         assert!(!clean_codex.envs.contains_key("OPENCODER_SERVER_TOKEN"));
         assert!(!clean_codex.envs.contains_key("OPENCODER_ADMIN_TOKEN"));
-        assert!(!clean_codex.envs.contains_key("OPENCODER_OPERATOR_ALICE_KEY"));
-        assert_eq!(clean_codex.envs.get("SAFE_TOOL_FLAG").map(String::as_str), Some("enabled"));
+        assert!(!clean_codex
+            .envs
+            .contains_key("OPENCODER_OPERATOR_ALICE_KEY"));
+        assert_eq!(
+            clean_codex.envs.get("SAFE_TOOL_FLAG").map(String::as_str),
+            Some("enabled")
+        );
 
         let clean_mcp = clean.mcp_servers.get("tools").unwrap();
         assert!(!clean_mcp.env.contains_key("OPENCODER_NODE_TOKEN"));
-        assert_eq!(clean_mcp.env.get("SAFE_MCP_VAR").map(String::as_str), Some("ok"));
+        assert_eq!(
+            clean_mcp.env.get("SAFE_MCP_VAR").map(String::as_str),
+            Some("ok")
+        );
 
         let json = serde_json::to_string_pretty(&clean).unwrap();
         verify_no_control_plane_secret_leaked(&json, &["secret-admin-9999", "node-secret-7777"])

@@ -104,13 +104,19 @@ fn root_operator_materialization_skips_useradd_isolated_dirs_and_release_userdel
     assert_eq!(env.kind, identity::OperatorEnvKind::Root);
     assert_eq!(env.home, Path::new("/root"));
     assert_eq!(env.workspace, node_workdir);
-    assert!(env.run_as.is_none(), "root operator must never drop privileges");
+    assert!(
+        env.run_as.is_none(),
+        "root operator must never drop privileges"
+    );
     assert!(
         !account_exists(&derived_ephemeral),
         "root operator must never trigger useradd for {derived_ephemeral}"
     );
     assert!(
-        !layout.home_dir(ExecutionKind::Operator, &exec_id).unwrap().exists(),
+        !layout
+            .home_dir(ExecutionKind::Operator, &exec_id)
+            .unwrap()
+            .exists(),
         "root operator must not create per-execution isolated home dir"
     );
     assert!(
@@ -129,13 +135,8 @@ fn root_operator_materialization_skips_useradd_isolated_dirs_and_release_userdel
     assert_eq!(pairs, vec![("HOME".to_string(), "/root".to_string())]);
 
     // Release must be a strict no-op (never invokes userdel or touches /root).
-    identity::release_identity_for_spec(
-        &layout,
-        ExecutionKind::Operator,
-        &exec_id,
-        Some(&spec),
-    )
-    .unwrap();
+    identity::release_identity_for_spec(&layout, ExecutionKind::Operator, &exec_id, Some(&spec))
+        .unwrap();
 }
 
 #[tokio::test]
@@ -209,7 +210,8 @@ async fn root_operator_end_to_end_discovery_diagnostics_fork_and_delete() {
     let root_op_id = root_operator_id(&node_id);
 
     let service: Arc<dyn NodeService> = Arc::new(node.clone());
-    let channel = tokio::spawn(async move { opencoder_node::fleet::run(&url, "test", service).await });
+    let channel =
+        tokio::spawn(async move { opencoder_node::fleet::run(&url, "test", service).await });
 
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -252,11 +254,20 @@ async fn root_operator_end_to_end_discovery_diagnostics_fork_and_delete() {
         .find(|row| row["id"] == node_id)
         .expect("registered node present");
     assert_eq!(node_row["snapshot"]["operators"][0]["role"], "root");
-    assert_eq!(node_row["snapshot"]["operators"][0]["linux_username"], "root");
+    assert_eq!(
+        node_row["snapshot"]["operators"][0]["linux_username"],
+        "root"
+    );
     assert_eq!(node_row["snapshot"]["operators"][0]["uid"], 0);
     assert_eq!(node_row["snapshot"]["operators"][0]["egress_mode"], "full");
 
-    let ops = api_call(&app, "GET", &format!("/api/nodes/{node_id}/operators"), Value::Null).await;
+    let ops = api_call(
+        &app,
+        "GET",
+        &format!("/api/nodes/{node_id}/operators"),
+        Value::Null,
+    )
+    .await;
     assert_eq!(ops.status, 200, "{ops:?}");
     let listed_root = ops.body["operators"]
         .as_array()

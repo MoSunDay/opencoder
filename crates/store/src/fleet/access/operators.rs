@@ -15,9 +15,7 @@ impl FleetStore {
     pub async fn upsert_operator(&self, spec: &OperatorSpec) -> Result<()> {
         let spec = spec.to_owned();
         self.db
-            .write(move |conn| async move {
-                FleetConnection { conn }.upsert_operator(&spec).await
-            })
+            .write(move |conn| async move { FleetConnection { conn }.upsert_operator(&spec).await })
             .await
     }
 

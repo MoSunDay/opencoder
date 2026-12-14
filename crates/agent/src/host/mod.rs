@@ -105,7 +105,7 @@ impl Host {
                 ready: false,
                 resource_error: None,
                 operators: vec![
-                    opencoder_core::fleet::OperatorSpec::builtin_root(&id_for_root, 0).summary()
+                    opencoder_core::fleet::OperatorSpec::builtin_root(&id_for_root, 0).summary(),
                 ],
             }),
             sequence: AtomicU64::new(0),

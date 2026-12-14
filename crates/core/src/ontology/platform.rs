@@ -2,9 +2,24 @@ use super::Capability;
 
 /// Every public CLI domain must have a platform catalog entry.
 pub const CLI_DOMAINS: &[&str] = &[
-    "storage", "health", "ready", "time", "drain", "exec", "session", "nodes", "operators", "dag",
+    "storage",
+    "health",
+    "ready",
+    "time",
+    "drain",
+    "exec",
+    "session",
+    "nodes",
+    "operators",
+    "dag",
     "todo",
-    "project", "brain", "teams", "agents", "schedule", "ontology", "raw",
+    "project",
+    "brain",
+    "teams",
+    "agents",
+    "schedule",
+    "ontology",
+    "raw",
 ];
 
 // Longest prefix wins. New public HTTP families belong here before use.

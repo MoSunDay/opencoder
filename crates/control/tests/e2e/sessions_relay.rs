@@ -493,8 +493,12 @@ async fn delete_session_cleans_control_index_and_handles_orphaned_interrupted_ro
     let h = Harness::new().await;
 
     // 1. Normal DELETE succeeds and removes execution_index so repeat DELETE returns 404.
-    h.put_index("operator-del-1", ExecutionKind::Operator, ExecutionStatus::Idle)
-        .await;
+    h.put_index(
+        "operator-del-1",
+        ExecutionKind::Operator,
+        ExecutionStatus::Idle,
+    )
+    .await;
     h.node.set_command(
         "operator-del-1",
         "http",
@@ -567,9 +571,7 @@ async fn delete_session_cleans_control_index_and_handles_orphaned_interrupted_ro
     // 4. Non-session execution kind is refused with 400 and keeps index intact.
     h.put_index("dag-del-1", ExecutionKind::Dag, ExecutionStatus::Done)
         .await;
-    let (status, body) = h
-        .req(Method::DELETE, "/api/sessions/dag-del-1", None)
-        .await;
+    let (status, body) = h.req(Method::DELETE, "/api/sessions/dag-del-1", None).await;
     assert_eq!(status, 400, "{body}");
     let (status, list_body) = h.req(Method::GET, "/api/executions", None).await;
     assert_eq!(status, 200, "{list_body}");

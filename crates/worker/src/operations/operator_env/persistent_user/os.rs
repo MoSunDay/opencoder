@@ -60,7 +60,9 @@ pub fn marker_path(home_dir: &Path) -> PathBuf {
 
 /// Read and verify the root-owned regular marker file inside `home_dir`.
 /// Refuses symlinks and non-root-owned files to prevent forgery.
-pub fn read_managed_marker(home_dir: &Path) -> std::result::Result<Option<ManagedMarker>, PersistentUserError> {
+pub fn read_managed_marker(
+    home_dir: &Path,
+) -> std::result::Result<Option<ManagedMarker>, PersistentUserError> {
     let path = marker_path(home_dir);
     let meta = match fs::symlink_metadata(&path) {
         Ok(m) => m,
@@ -82,10 +84,7 @@ pub fn read_managed_marker(home_dir: &Path) -> std::result::Result<Option<Manage
     }
     let raw = fs::read_to_string(&path).map_err(|e| PersistentUserError::Internal(e.into()))?;
     let marker: ManagedMarker = serde_json::from_str(&raw).map_err(|e| {
-        PersistentUserError::Forbidden(format!(
-            "managed marker {} is corrupt: {e}",
-            path.display()
-        ))
+        PersistentUserError::Forbidden(format!("managed marker {} is corrupt: {e}", path.display()))
     })?;
     Ok(Some(marker))
 }
@@ -274,7 +273,10 @@ pub fn archive_home_dir(home_dir: &Path, now_ms: i64) -> Result<Option<PathBuf>>
     let parent = home_dir.parent().context("home_dir has no parent")?;
     let mut archive = parent.join(format!("{file_name}.archived-{now_ms}"));
     if archive.exists() {
-        archive = parent.join(format!("{file_name}.archived-{now_ms}-{}", ulid::Ulid::new()));
+        archive = parent.join(format!(
+            "{file_name}.archived-{now_ms}-{}",
+            ulid::Ulid::new()
+        ));
     }
     fs::rename(home_dir, &archive)
         .with_context(|| format!("archive {} -> {}", home_dir.display(), archive.display()))?;
@@ -295,8 +297,7 @@ pub fn remove_managed_home(home_dir: &Path) -> Result<()> {
         "refusing to remove non-directory {}",
         home_dir.display()
     );
-    fs::remove_dir_all(home_dir)
-        .with_context(|| format!("remove {}", home_dir.display()))?;
+    fs::remove_dir_all(home_dir).with_context(|| format!("remove {}", home_dir.display()))?;
     Ok(())
 }
 

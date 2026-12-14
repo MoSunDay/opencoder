@@ -24,7 +24,10 @@ struct TestCgroup {
 impl TestCgroup {
     fn create() -> Self {
         let id = ulid::Ulid::new().to_string().to_ascii_lowercase();
-        let path = PathBuf::from(format!("/sys/fs/cgroup/opencoder-ebpf-test-{}", &id[id.len() - 10..]));
+        let path = PathBuf::from(format!(
+            "/sys/fs/cgroup/opencoder-ebpf-test-{}",
+            &id[id.len() - 10..]
+        ));
         std::fs::create_dir(&path).expect("create isolated test cgroup v2");
         Self { path }
     }
@@ -68,7 +71,11 @@ fn run_socket_probe(cgroup: &Path, uid: u32, py_code: &str) -> String {
 }
 
 fn tcp_connect_probe_script(host: &str, port: u16, ipv6: bool) -> String {
-    let family = if ipv6 { "socket.AF_INET6" } else { "socket.AF_INET" };
+    let family = if ipv6 {
+        "socket.AF_INET6"
+    } else {
+        "socket.AF_INET"
+    };
     format!(
         concat!(
             "import socket\n",
@@ -89,7 +96,11 @@ fn tcp_connect_probe_script(host: &str, port: u16, ipv6: bool) -> String {
 }
 
 fn udp_send_probe_script(host: &str, port: u16, ipv6: bool) -> String {
-    let family = if ipv6 { "socket.AF_INET6" } else { "socket.AF_INET" };
+    let family = if ipv6 {
+        "socket.AF_INET6"
+    } else {
+        "socket.AF_INET"
+    };
     format!(
         concat!(
             "import socket\n",
@@ -300,19 +311,27 @@ fn real_kernel_verifier_attach_l4_enforcement_and_ringbuf_audit() {
 
     let events = engine.drain_audit_events().unwrap();
     assert!(
-        events.iter().any(|e| e.reason == AUDIT_REASON_PORT_NOT_ALLOWED && e.dst_port == denied_port),
+        events
+            .iter()
+            .any(|e| e.reason == AUDIT_REASON_PORT_NOT_ALLOWED && e.dst_port == denied_port),
         "expected PORT_NOT_ALLOWED audit event: {events:?}"
     );
     assert!(
-        events.iter().any(|e| e.reason == AUDIT_REASON_BLOCK_SSRF && e.family == 4),
+        events
+            .iter()
+            .any(|e| e.reason == AUDIT_REASON_BLOCK_SSRF && e.family == 4),
         "expected IPv4 BLOCK_SSRF audit event: {events:?}"
     );
     assert!(
-        events.iter().any(|e| e.reason == AUDIT_REASON_BLOCK_SSRF && e.family == 6),
+        events
+            .iter()
+            .any(|e| e.reason == AUDIT_REASON_BLOCK_SSRF && e.family == 6),
         "expected IPv4-mapped IPv6 BLOCK_SSRF audit event: {events:?}"
     );
     assert!(
-        events.iter().any(|e| e.reason == AUDIT_REASON_BLOCK_QUIC && e.dst_port == 443),
+        events
+            .iter()
+            .any(|e| e.reason == AUDIT_REASON_BLOCK_QUIC && e.dst_port == 443),
         "expected BLOCK_QUIC audit event: {events:?}"
     );
 

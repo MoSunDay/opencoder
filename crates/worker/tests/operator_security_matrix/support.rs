@@ -1,8 +1,8 @@
 //! Reusable Linux isolation guards, API helpers, and probe scripts for `06-2`.
 #![cfg(target_os = "linux")]
 
-use opencoder_node::fleet::NodeService;
 use opencoder_core::fleet::{ExecutionKind, ExecutionRef, NodeOperation, RpcReply};
+use opencoder_node::fleet::NodeService;
 use opencoder_worker::linux_identity::persistent_user;
 use opencoder_worker::Worker;
 use serde_json::Value;
@@ -129,8 +129,10 @@ pub fn iptables_snapshot() -> String {
                 .lines()
                 .filter(|line| !line.starts_with('#'))
                 .collect::<Vec<_>>()
-                .join("
-")
+                .join(
+                    "
+",
+                )
         })
         .unwrap_or_default()
 }

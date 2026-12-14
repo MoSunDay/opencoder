@@ -51,8 +51,11 @@ async fn operators_crud_node_relay_guards_and_rollback_on_node_failure() {
     assert_eq!(status, 400);
 
     // 2. If node provisioning fails (500), control plane does NOT persist dirty operator state.
-    h.node
-        .set_maintenance("operator_provision", 500, json!({"error": "useradd failed"}));
+    h.node.set_maintenance(
+        "operator_provision",
+        500,
+        json!({"error": "useradd failed"}),
+    );
     let (status, body) = h
         .req(
             Method::POST,
@@ -134,8 +137,12 @@ async fn operators_crud_node_relay_guards_and_rollback_on_node_failure() {
     assert_eq!(st_body["ebpf_attached"], json!(true));
 
     // 6. Active execution blocks deletion with 409.
-    h.put_index("operator-live-1", ExecutionKind::Operator, ExecutionStatus::Running)
-        .await;
+    h.put_index(
+        "operator-live-1",
+        ExecutionKind::Operator,
+        ExecutionStatus::Running,
+    )
+    .await;
     h.state
         .fleet
         .bind_execution_operator("operator-live-1", &op_id, "node-e2e", 1)
@@ -151,7 +158,13 @@ async fn operators_crud_node_relay_guards_and_rollback_on_node_failure() {
     assert_eq!(status, 409);
 
     // Once execution settles, DELETE succeeds and removes operator from FleetStore.
-    let mut settled = h.state.fleet.index("operator-live-1").await.unwrap().unwrap();
+    let mut settled = h
+        .state
+        .fleet
+        .index("operator-live-1")
+        .await
+        .unwrap()
+        .unwrap();
     settled.status = ExecutionStatus::Idle;
     h.state.fleet.put_index(&settled).await.unwrap();
     h.node
@@ -310,8 +323,18 @@ async fn session_create_and_dialog_lists_bind_and_filter_by_operator_id() {
     assert_eq!(s_root["operator_id"], json!(root_id));
 
     // 4. Filter GET /api/sessions and GET /api/nodes/:node/dialogs by operator_id.
-    h.node.set_command(&s_alice_id, "summary", 200, json!({"id": s_alice_id, "title": "alice chat"}));
-    h.node.set_command(&s_root_id, "summary", 200, json!({"id": s_root_id, "title": "root chat"}));
+    h.node.set_command(
+        &s_alice_id,
+        "summary",
+        200,
+        json!({"id": s_alice_id, "title": "alice chat"}),
+    );
+    h.node.set_command(
+        &s_root_id,
+        "summary",
+        200,
+        json!({"id": s_root_id, "title": "root chat"}),
+    );
 
     let (status, filtered) = h
         .req(
@@ -328,7 +351,11 @@ async fn session_create_and_dialog_lists_bind_and_filter_by_operator_id() {
 
     // Filter by node-scoped name `root` also works.
     let (status, root_dialogs) = h
-        .req(Method::GET, "/api/nodes/node-e2e/dialogs?operator_id=root", None)
+        .req(
+            Method::GET,
+            "/api/nodes/node-e2e/dialogs?operator_id=root",
+            None,
+        )
         .await;
     assert_eq!(status, 200, "{root_dialogs}");
     let r_list = root_dialogs["dialogs"].as_array().unwrap();
@@ -435,8 +462,14 @@ async fn legacy_unbound_sessions_visible_and_deletable_under_root_operator() {
         .iter()
         .filter_map(|s| s["id"].as_str())
         .collect();
-    assert!(root_ids.contains(&legacy_sid), "missing legacy session: {root_ids:?}");
-    assert!(!root_ids.contains(&dev_sid.as_str()), "dev session leaked into root: {root_ids:?}");
+    assert!(
+        root_ids.contains(&legacy_sid),
+        "missing legacy session: {root_ids:?}"
+    );
+    assert!(
+        !root_ids.contains(&dev_sid.as_str()),
+        "dev session leaked into root: {root_ids:?}"
+    );
 
     // 2. Filtering by developer Operator strictly excludes the legacy unbound session.
     let (status, dev_dialogs) = h

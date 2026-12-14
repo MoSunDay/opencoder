@@ -223,9 +223,8 @@ impl FleetConnection {
             .await?;
         match rows.next().await? {
             Some(row) => {
-                let b: ExecutionOperatorBinding =
-                    serde_json::from_str(&row.get::<String>(0)?)
-                        .context("decode execution_operator binding")?;
+                let b: ExecutionOperatorBinding = serde_json::from_str(&row.get::<String>(0)?)
+                    .context("decode execution_operator binding")?;
                 Ok(Some(b.operator_id))
             }
             None => Ok(None),
@@ -258,10 +257,7 @@ impl FleetConnection {
                    ON d.kind=?1 AND d.id=e.id
                  WHERE (?2 IS NULL OR e.kind=?2)
                  ORDER BY e.created_at DESC, e.id ASC",
-                params![
-                    KIND_EXECUTION_OPERATOR,
-                    kind.map(|v| v.prefix().to_owned()),
-                ],
+                params![KIND_EXECUTION_OPERATOR, kind.map(|v| v.prefix().to_owned()),],
             )
             .await?;
         let mut out = Vec::new();

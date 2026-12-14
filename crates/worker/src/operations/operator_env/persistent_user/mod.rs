@@ -63,10 +63,9 @@ impl PersistentUserError {
 
     pub fn message(&self) -> String {
         match self {
-            Self::BadRequest(m)
-            | Self::Forbidden(m)
-            | Self::NotFound(m)
-            | Self::Conflict(m) => m.clone(),
+            Self::BadRequest(m) | Self::Forbidden(m) | Self::NotFound(m) | Self::Conflict(m) => {
+                m.clone()
+            }
             Self::Internal(err) => format!("{err:#}"),
         }
     }
@@ -74,7 +73,9 @@ impl PersistentUserError {
 
 /// Validate a persistent Operator Linux username:
 /// `^[a-z][a-z0-9_-]{1,28}$`, non-reserved, and never colliding with ephemeral `ocop-*`.
-pub fn validate_persistent_username(username: &str) -> std::result::Result<(), PersistentUserError> {
+pub fn validate_persistent_username(
+    username: &str,
+) -> std::result::Result<(), PersistentUserError> {
     let bytes = username.as_bytes();
     if !(2..=29).contains(&bytes.len()) {
         return Err(PersistentUserError::BadRequest(format!(

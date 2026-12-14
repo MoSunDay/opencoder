@@ -34,10 +34,7 @@ pub fn normalize_grant_path(raw: &str) -> String {
 /// Pure diff computation: grants present in `previous` but absent from `next` are
 /// revoked; every grant in `next` is applied (handling both additions and `ro <-> rw` changes).
 pub fn compute_acl_diff(previous: &[PathGrant], next: &[PathGrant]) -> AclDiff {
-    let next_paths: BTreeSet<String> = next
-        .iter()
-        .map(|g| normalize_grant_path(&g.path))
-        .collect();
+    let next_paths: BTreeSet<String> = next.iter().map(|g| normalize_grant_path(&g.path)).collect();
     let to_revoke = previous
         .iter()
         .filter(|g| !next_paths.contains(&normalize_grant_path(&g.path)))
@@ -138,7 +135,10 @@ pub fn validate_grant_target_on_disk(
     let canon_str = canonical.to_string_lossy();
     validate_grant_path_pure(&canon_str, &forbidden)?;
     // Refuse granting another managed Operator's home directory tree.
-    if canonical.join(super::persistent_user::MANAGED_MARKER_FILE).exists() {
+    if canonical
+        .join(super::persistent_user::MANAGED_MARKER_FILE)
+        .exists()
+    {
         return Err(PersistentUserError::BadRequest(format!(
             "path_grant '{}' cannot target a managed Operator home directory",
             canonical.display()
@@ -372,12 +372,24 @@ mod tests {
     #[test]
     fn compute_acl_diff_identifies_removed_and_kept_or_changed_grants() {
         let prev = vec![
-            PathGrant { path: "/srv/ro-old/".into(), mode: PathGrantMode::Ro },
-            PathGrant { path: "/srv/shared".into(), mode: PathGrantMode::Rw },
+            PathGrant {
+                path: "/srv/ro-old/".into(),
+                mode: PathGrantMode::Ro,
+            },
+            PathGrant {
+                path: "/srv/shared".into(),
+                mode: PathGrantMode::Rw,
+            },
         ];
         let next = vec![
-            PathGrant { path: "/srv/shared".into(), mode: PathGrantMode::Ro },
-            PathGrant { path: "/srv/new-rw".into(), mode: PathGrantMode::Rw },
+            PathGrant {
+                path: "/srv/shared".into(),
+                mode: PathGrantMode::Ro,
+            },
+            PathGrant {
+                path: "/srv/new-rw".into(),
+                mode: PathGrantMode::Rw,
+            },
         ];
         let diff = compute_acl_diff(&prev, &next);
         assert_eq!(diff.to_revoke.len(), 1);

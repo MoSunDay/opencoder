@@ -54,9 +54,7 @@ impl Drop for UserCleanup {
 struct EphemeralGuard(String);
 impl Drop for EphemeralGuard {
     fn drop(&mut self) {
-        let _ = std::process::Command::new("userdel")
-            .arg(&self.0)
-            .output();
+        let _ = std::process::Command::new("userdel").arg(&self.0).output();
     }
 }
 
@@ -186,11 +184,18 @@ async fn node_restart_sweeps_stale_ephemeral_and_flags_drifted_operator_fail_clo
     let stale_ephemeral_user = identity::username_for(&stale_exec_id).unwrap();
     let _eph_guard = EphemeralGuard(stale_ephemeral_user.clone());
     let layout = DirectoryLayout::new(node_data.clone(), None).unwrap();
-    let stale_home = layout.home_dir(ExecutionKind::Operator, &stale_exec_id).unwrap();
+    let stale_home = layout
+        .home_dir(ExecutionKind::Operator, &stale_exec_id)
+        .unwrap();
     std::fs::create_dir_all(&stale_home).unwrap();
     let _ = identity::provision(&stale_home, &stale_exec_id, &[]).unwrap();
     // Simulate an orphaned stale legacy `ocop-*` whose execution directory was already removed.
-    std::fs::remove_dir_all(layout.execution_dir(ExecutionKind::Operator, &stale_exec_id).unwrap()).unwrap();
+    std::fs::remove_dir_all(
+        layout
+            .execution_dir(ExecutionKind::Operator, &stale_exec_id)
+            .unwrap(),
+    )
+    .unwrap();
     assert!(identity::lookup(&stale_ephemeral_user).is_some());
 
     // Stop Boot #1 cleanly (release node data lock + disconnect socket).
@@ -249,9 +254,17 @@ async fn node_restart_sweeps_stale_ephemeral_and_flags_drifted_operator_fail_clo
 
     // 2. Node snapshot immediately marks `good_user` healthy and `drift_user` unhealthy.
     let snap2 = node2.snapshot();
-    let good_snap = snap2.operators.iter().find(|o| o.id == good_id).expect("good op in snapshot");
+    let good_snap = snap2
+        .operators
+        .iter()
+        .find(|o| o.id == good_id)
+        .expect("good op in snapshot");
     assert!(good_snap.health_error.is_none(), "{good_snap:?}");
-    let drift_snap = snap2.operators.iter().find(|o| o.id == drift_id).expect("drift op in snapshot");
+    let drift_snap = snap2
+        .operators
+        .iter()
+        .find(|o| o.id == drift_id)
+        .expect("drift op in snapshot");
     assert!(
         drift_snap
             .health_error
@@ -295,7 +308,10 @@ async fn node_restart_sweeps_stale_ephemeral_and_flags_drifted_operator_fail_clo
         json!({"node_id": node_id, "operator_id": drift_id, "prompt": "should fail"}),
     )
     .await;
-    assert_eq!(blocked.status, 409, "drifted operator must be blocked fail-closed: {blocked:?}");
+    assert_eq!(
+        blocked.status, 409,
+        "drifted operator must be blocked fail-closed: {blocked:?}"
+    );
 
     // Healthy operator is immediately usable after restart!
     let ok_sess = api_call(

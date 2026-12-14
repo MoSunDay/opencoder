@@ -23,7 +23,10 @@ pub async fn run_single_conn_concurrent_h2(
     if let Some(pem) = ca_pem {
         let cfg = build_upstream_tls_config(&[pem.to_owned()], vec![b"h2".to_vec()]).unwrap();
         let sn = ServerName::try_from(host.to_owned()).unwrap();
-        let tls = TlsConnector::from(cfg).connect(sn, tcp).await.expect("tls h2 handshake");
+        let tls = TlsConnector::from(cfg)
+            .connect(sn, tcp)
+            .await
+            .expect("tls h2 handshake");
         assert_eq!(tls.get_ref().1.alpn_protocol(), Some(b"h2".as_slice()));
         drive_two_streams(tls, "https", host).await
     } else {

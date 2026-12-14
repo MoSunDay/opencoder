@@ -107,7 +107,9 @@ pub async fn get_models(State(state): State<Arc<AppState>>) -> Response {
             }
         }
     }
-    let shared_limit = config.effective_for_mode(ConfigMode::Shared).context_limit();
+    let shared_limit = config
+        .effective_for_mode(ConfigMode::Shared)
+        .context_limit();
     let act_limit = config.effective_for_mode(ConfigMode::Act).context_limit();
     let plan_limit = config.effective_for_mode(ConfigMode::Plan).context_limit();
     Json(json!({
@@ -141,7 +143,10 @@ pub(crate) fn context_budget_for_config(
         (ConfigMode::Act | ConfigMode::Plan, false) => config.clone(),
         _ => config.effective_for_mode(mode),
     };
-    (effective.context_limit(), config.compaction.context_threshold)
+    (
+        effective.context_limit(),
+        config.compaction.context_threshold,
+    )
 }
 
 /// Resolve a session's effective context budget and inject `context_limit`

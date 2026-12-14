@@ -245,7 +245,10 @@ pub fn run_cmd_in_cgroup(cgroup: &Path, uid: u32, bin: &str, args: &[&str]) -> O
 
 /// Detect the egress network interface routing toward `dst_ip` (e.g. `enp4s0`).
 pub fn detect_egress_iface(dst_ip: &str) -> Option<String> {
-    let out = Command::new("ip").args(["route", "get", dst_ip]).output().ok()?;
+    let out = Command::new("ip")
+        .args(["route", "get", dst_ip])
+        .output()
+        .ok()?;
     let txt = String::from_utf8_lossy(&out.stdout);
     let mut parts = txt.split_whitespace();
     while let Some(tok) = parts.next() {

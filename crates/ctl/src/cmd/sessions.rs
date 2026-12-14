@@ -195,7 +195,8 @@ pub fn plan(sub: &SessionCmd) -> Result<RequestPlan> {
         SessionCmd::List => RequestPlan::get(SESSIONS),
         SessionCmd::Create { json, operator } => {
             let body = parse_body(Some(json))?.expect("required body");
-            RequestPlan::post(SESSIONS).with_body(inject_session_operator(body, operator.as_deref())?)
+            RequestPlan::post(SESSIONS)
+                .with_body(inject_session_operator(body, operator.as_deref())?)
         }
         SessionCmd::Events { id, after } => {
             RequestPlan::get(format!("{SESSIONS}/{id}/events")).with("after", after.to_string())

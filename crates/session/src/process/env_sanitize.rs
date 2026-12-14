@@ -169,7 +169,10 @@ mod tests {
             ("OPENCODER_SERVER_TOKEN".into(), "secret-tok-123".into()),
             ("OPENCODER_ADMIN_TOKEN".into(), "admin-tok-456".into()),
             ("SSH_AUTH_SOCK".into(), "/root/.ssh/agent".into()),
-            ("DATABASE_URL".into(), "postgres://root:pw@localhost/db".into()),
+            (
+                "DATABASE_URL".into(),
+                "postgres://root:pw@localhost/db".into(),
+            ),
             ("AWS_SECRET_ACCESS_KEY".into(), "aws-secret".into()),
         ];
         let explicit = vec![
@@ -181,7 +184,10 @@ mod tests {
         let env = build_isolated_env(&id(), host, explicit);
 
         assert_eq!(env.get("HOME").map(String::as_str), Some("/home/op-alice"));
-        assert_eq!(env.get("TMPDIR").map(String::as_str), Some("/home/op-alice/tmp"));
+        assert_eq!(
+            env.get("TMPDIR").map(String::as_str),
+            Some("/home/op-alice/tmp")
+        );
         assert_eq!(env.get("USER").map(String::as_str), Some("op-alice"));
         assert_eq!(env.get("LOGNAME").map(String::as_str), Some("op-alice"));
         assert_eq!(env.get("PATH").map(String::as_str), Some("/usr/bin:/bin"));

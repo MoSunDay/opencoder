@@ -59,7 +59,10 @@ struct ScriptedByPrompt {
 
 impl ScriptedByPrompt {
     fn new(entries: Vec<(&str, Vec<Vec<LlmEvent>>)>) -> Self {
-        let map = entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+        let map = entries
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect();
         Self {
             scripts: Mutex::new(map),
         }
@@ -183,7 +186,8 @@ async fn concurrent_sessions_on_same_persistent_operator_isolate_pgids_and_prese
     let a_done = home_dir.join("workspace/sub-a/a-done.txt");
     let b_start = home_dir.join("workspace/b-start.txt");
 
-    let meta_snippet = "PGID=$(ps -o pgid= -p $$ | tr -d ' '); SID=$(ps -o sid= -p $$ | tr -d ' '); \
+    let meta_snippet =
+        "PGID=$(ps -o pgid= -p $$ | tr -d ' '); SID=$(ps -o sid= -p $$ | tr -d ' '); \
         printf 'UID=%s\\nGID=%s\\nHOME=%s\\nPWD=%s\\nPID=%s\\nPGID=%s\\nSID=%s\\n' \
         \"$(id -u)\" \"$(id -g)\" \"$HOME\" \"$PWD\" \"$$\" \"$PGID\" \"$SID\"";
     let cmd_a = format!(
@@ -326,9 +330,18 @@ async fn concurrent_sessions_on_same_persistent_operator_isolate_pgids_and_prese
 
     let done_b = wait_settled(&node, &sid_b).await;
     let done_a = wait_settled(&node, &sid_a).await;
-    assert_eq!(done_a["execution"]["status"], "idle", "A must survive B cancel: {done_a}");
-    assert!(matches!(done_b["execution"]["status"].as_str(), Some("idle" | "cancelled" | "interrupted")));
-    assert_eq!(std::fs::read_to_string(&a_done).unwrap().trim(), "ALIVE_AFTER_B");
+    assert_eq!(
+        done_a["execution"]["status"], "idle",
+        "A must survive B cancel: {done_a}"
+    );
+    assert!(matches!(
+        done_b["execution"]["status"].as_str(),
+        Some("idle" | "cancelled" | "interrupted")
+    ));
+    assert_eq!(
+        std::fs::read_to_string(&a_done).unwrap().trim(),
+        "ALIVE_AFTER_B"
+    );
 
     let kv_a = parse_kv(&std::fs::read_to_string(&a_start).unwrap());
     let kv_b = parse_kv(&std::fs::read_to_string(&b_start).unwrap());
@@ -339,18 +352,40 @@ async fn concurrent_sessions_on_same_persistent_operator_isolate_pgids_and_prese
     assert_eq!(kv_a["HOME"], home_dir.display().to_string());
     assert_eq!(kv_b["HOME"], home_dir.display().to_string());
     assert_eq!(kv_a["PWD"], sub_a.display().to_string());
-    assert_eq!(kv_b["PWD"], home_dir.join("workspace").display().to_string());
+    assert_eq!(
+        kv_b["PWD"],
+        home_dir.join("workspace").display().to_string()
+    );
     assert_eq!(kv_a["PGID"], kv_a["SID"], "A runs in its own setsid group");
     assert_eq!(kv_b["PGID"], kv_b["SID"], "B runs in its own setsid group");
-    assert_ne!(kv_a["PGID"], kv_b["PGID"], "concurrent sessions must own distinct PGIDs");
+    assert_ne!(
+        kv_a["PGID"], kv_b["PGID"],
+        "concurrent sessions must own distinct PGIDs"
+    );
     assert!(!account_exists(&identity::username_for(&sid_a).unwrap()));
     assert!(!account_exists(&identity::username_for(&sid_b).unwrap()));
 
     // Delete Session B, fork Session A, delete Session A + fork -> persistent user MUST stay intact!
-    assert_eq!(api_call(&app, "DELETE", &format!("/api/sessions/{sid_b}"), Value::Null).await.status, 200);
+    assert_eq!(
+        api_call(
+            &app,
+            "DELETE",
+            &format!("/api/sessions/{sid_b}"),
+            Value::Null
+        )
+        .await
+        .status,
+        200
+    );
     assert!(persistent_user::os::passwd_entry(&username).is_some());
 
-    let fork_a = api_call(&app, "POST", &format!("/api/sessions/{sid_a}/fork"), Value::Null).await;
+    let fork_a = api_call(
+        &app,
+        "POST",
+        &format!("/api/sessions/{sid_a}/fork"),
+        Value::Null,
+    )
+    .await;
     assert_eq!(fork_a.status, 200, "{fork_a:?}");
     let fork_id = fork_a.body["id"].as_str().unwrap().to_owned();
     assert!(!account_exists(&identity::username_for(&fork_id).unwrap()));
@@ -363,13 +398,25 @@ async fn concurrent_sessions_on_same_persistent_operator_isolate_pgids_and_prese
     .await
     .expect("forked session indexed on control plane");
     for sid in [&sid_a, &fork_id] {
-        assert_eq!(api_call(&app, "DELETE", &format!("/api/sessions/{sid}"), Value::Null).await.status, 200);
+        assert_eq!(
+            api_call(&app, "DELETE", &format!("/api/sessions/{sid}"), Value::Null)
+                .await
+                .status,
+            200
+        );
     }
     let live = persistent_user::os::passwd_entry(&username)
         .expect("persistent Linux user MUST survive all session terminations & deletes");
     assert_eq!(live.uid, op_uid);
     assert!(a_done.is_file());
-    assert_eq!(std::fs::symlink_metadata(&home_dir).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(
+        std::fs::symlink_metadata(&home_dir)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
 
     let del_op = api_call(
         &app,

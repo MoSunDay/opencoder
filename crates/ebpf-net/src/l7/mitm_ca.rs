@@ -28,9 +28,10 @@ impl MitmCaAuthority {
     pub fn generate(label: &str) -> Result<Self> {
         let mut params = CertificateParams::default();
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        params
-            .distinguished_name
-            .push(DnType::CommonName, format!("OpenCoder Operator CA ({label})"));
+        params.distinguished_name.push(
+            DnType::CommonName,
+            format!("OpenCoder Operator CA ({label})"),
+        );
         params
             .distinguished_name
             .push(DnType::OrganizationName, "OpenCoder eBPF L7");
@@ -56,7 +57,10 @@ impl MitmCaAuthority {
         &self.ca_cert_pem
     }
 
-    fn get_or_sign_leaf(&self, sni: &str) -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>)> {
+    fn get_or_sign_leaf(
+        &self,
+        sni: &str,
+    ) -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>)> {
         let key_name = sni.to_ascii_lowercase();
         if let Ok(cache) = self.leaf_cache.lock() {
             if let Some(hit) = cache.get(&key_name) {

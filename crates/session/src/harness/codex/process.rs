@@ -128,17 +128,13 @@ pub(super) fn spawn_with_context(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(identity) = &session.harness.run_as {
-        let explicit = session
-            .env_passthrough
-            .iter()
-            .cloned()
-            .chain(
-                session
-                    .harness
-                    .envs
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone())),
-            );
+        let explicit = session.env_passthrough.iter().cloned().chain(
+            session
+                .harness
+                .envs
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
         let isolated_env =
             crate::process::env_sanitize::build_isolated_env(identity, std::env::vars(), explicit);
         cmd.env_clear().envs(isolated_env);
@@ -173,14 +169,11 @@ pub(super) fn spawn_with_context(
     if lease.is_some() {
         cmd.process_group(0);
     } else {
-        let creds: Option<(libc::uid_t, libc::gid_t, Box<[libc::gid_t]>)> =
-            session.harness.run_as.as_ref().map(|id| {
-                (
-                    id.uid,
-                    id.gid,
-                    id.groups.clone().into_boxed_slice(),
-                )
-            });
+        let creds: Option<(libc::uid_t, libc::gid_t, Box<[libc::gid_t]>)> = session
+            .harness
+            .run_as
+            .as_ref()
+            .map(|id| (id.uid, id.gid, id.groups.clone().into_boxed_slice()));
         unsafe {
             cmd.pre_exec(move || {
                 let arg = creds

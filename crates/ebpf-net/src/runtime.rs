@@ -103,11 +103,8 @@ impl EbpfRuntime {
         });
 
         let rb = engine.take_audit_ringbuf()?;
-        let ringbuf_task = spawn_ringbuf_consumer(
-            rb,
-            Arc::clone(&uid_to_operator),
-            Arc::clone(&audit),
-        )?;
+        let ringbuf_task =
+            spawn_ringbuf_consumer(rb, Arc::clone(&uid_to_operator), Arc::clone(&audit))?;
 
         Ok(Self {
             engine: Mutex::new(engine),

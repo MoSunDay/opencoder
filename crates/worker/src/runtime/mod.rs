@@ -39,7 +39,10 @@ pub struct EbpfWorkerConfig {
 impl Default for EbpfWorkerConfig {
     fn default() -> Self {
         let enabled = match std::env::var("OPENCODER_EBPF_ENABLED") {
-            Ok(v) => !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off"),
+            Ok(v) => !matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "off"
+            ),
             Err(_) => cfg!(target_os = "linux"),
         };
         let cgroup_path = std::env::var("OPENCODER_EBPF_CGROUP_PATH")
@@ -119,7 +122,12 @@ mod ebpf_cgroup_tests {
             ),
             Some("system.slice/system-opencoder\x2dagent.slice/opencoder-agent@node04.service")
         );
-        assert_eq!(parse_proc_self_cgroup_v2_rel("0::/
-"), None);
+        assert_eq!(
+            parse_proc_self_cgroup_v2_rel(
+                "0::/
+"
+            ),
+            None
+        );
     }
 }

@@ -25,8 +25,8 @@ fn abi_struct_sizes_match_kernel_c_layout() {
 
 #[test]
 fn root_uid_rejects_non_full_policies() {
-    let err = compile_operator_policy(0, &EgressPolicy::DenyAll, &CompileOptions::default())
-        .unwrap_err();
+    let err =
+        compile_operator_policy(0, &EgressPolicy::DenyAll, &CompileOptions::default()).unwrap_err();
     assert!(err.contains("uid 0"));
 
     let ok = compile_operator_policy(0, &EgressPolicy::Full, &CompileOptions::default()).unwrap();
@@ -70,7 +70,13 @@ fn enforced_ssrf_blocks_metadata_while_more_specific_cidr_overrides_cleanly() {
                 "10.20.30.99/24".into(),
                 "2001:db8::/32".into(),
             ],
-            ports: vec![PortRange::single(443), PortRange { start: 8000, end: 8080 }],
+            ports: vec![
+                PortRange::single(443),
+                PortRange {
+                    start: 8000,
+                    end: 8080,
+                },
+            ],
             proto: L4Proto::Both,
             allow_dns: true,
             block_private_ssrf: true,

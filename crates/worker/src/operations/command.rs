@@ -572,9 +572,7 @@ async fn delete_session(
         || current.as_ref().is_some_and(|record| {
             matches!(
                 record.assignment.index.status,
-                ExecutionStatus::Pending
-                    | ExecutionStatus::Running
-                    | ExecutionStatus::Cancelling
+                ExecutionStatus::Pending | ExecutionStatus::Running | ExecutionStatus::Cancelling
             )
         })
     {

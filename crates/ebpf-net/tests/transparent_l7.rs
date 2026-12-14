@@ -153,15 +153,30 @@ async fn ebpf_transparent_l7_enforces_http1_http2_h2c_grpc_sni_and_mitm_without_
         &cgroup.path,
         TEST_L7_UID,
         &[
-            "-sS", "--http1.1", "--resolve", &res_h1, "-w", "|%{http_code}",
+            "-sS",
+            "--http1.1",
+            "--resolve",
+            &res_h1,
+            "-w",
+            "|%{http_code}",
             &format!("http://api.example.com:{h1_port}/api/allowed"),
         ],
     );
     assert_eq!(out_str(&h1_ok), "h1:/api/allowed|200");
 
     for extra in [
-        vec!["-X", "POST", "--resolve", &res_h1, &format!("http://api.example.com:{h1_port}/api/allowed")],
-        vec!["--resolve", &res_h1, &format!("http://api.example.com:{h1_port}/admin")],
+        vec![
+            "-X",
+            "POST",
+            "--resolve",
+            &res_h1,
+            &format!("http://api.example.com:{h1_port}/api/allowed"),
+        ],
+        vec![
+            "--resolve",
+            &res_h1,
+            &format!("http://api.example.com:{h1_port}/admin"),
+        ],
         vec![&format!("http://127.0.0.2:{h1_port}/api/allowed")],
     ] {
         let mut args = vec!["-sS", "--http1.1", "-o", "/dev/null", "-w", "%{http_code}"];
@@ -178,15 +193,28 @@ async fn ebpf_transparent_l7_enforces_http1_http2_h2c_grpc_sni_and_mitm_without_
         &cgroup.path,
         TEST_L7_UID,
         &[
-            "-sS", "--http2-prior-knowledge", "--resolve", &res_h2c,
-            "-w", "%{http_version}:%{http_code}:%{num_connects}\n",
-            "-o", "/dev/null", &u_ok,
-            "-o", "/dev/null", &u_deny,
-            "-o", "/dev/null", &u_ok,
+            "-sS",
+            "--http2-prior-knowledge",
+            "--resolve",
+            &res_h2c,
+            "-w",
+            "%{http_version}:%{http_code}:%{num_connects}\n",
+            "-o",
+            "/dev/null",
+            &u_ok,
+            "-o",
+            "/dev/null",
+            &u_deny,
+            "-o",
+            "/dev/null",
+            &u_ok,
         ],
     );
     assert!(out_h2c.status.success(), "{out_h2c:?}");
-    let h2c_lines: Vec<&str> = std::str::from_utf8(&out_h2c.stdout).unwrap().lines().collect();
+    let h2c_lines: Vec<&str> = std::str::from_utf8(&out_h2c.stdout)
+        .unwrap()
+        .lines()
+        .collect();
     assert_eq!(h2c_lines, vec!["2:200:1", "2:403:0", "2:200:0"]);
 
     // C. gRPC over HTTP/2 (h2c): allowed service 200, admin service 403 + grpc-status: 7
@@ -195,9 +223,16 @@ async fn ebpf_transparent_l7_enforces_http1_http2_h2c_grpc_sni_and_mitm_without_
         &cgroup.path,
         TEST_L7_UID,
         &[
-            "-sS", "--http2-prior-knowledge", "-X", "POST",
-            "-H", "content-type: application/grpc", "--resolve", &res_grpc,
-            "-w", "|%{http_code}",
+            "-sS",
+            "--http2-prior-knowledge",
+            "-X",
+            "POST",
+            "-H",
+            "content-type: application/grpc",
+            "--resolve",
+            &res_grpc,
+            "-w",
+            "|%{http_code}",
             &format!("http://grpc.example.com:{h2c_port}/acme.v1.Reader/GetItem"),
         ],
     );
@@ -207,14 +242,26 @@ async fn ebpf_transparent_l7_enforces_http1_http2_h2c_grpc_sni_and_mitm_without_
         &cgroup.path,
         TEST_L7_UID,
         &[
-            "-sS", "-i", "--http2-prior-knowledge", "-X", "POST",
-            "-H", "content-type: application/grpc", "--resolve", &res_grpc,
+            "-sS",
+            "-i",
+            "--http2-prior-knowledge",
+            "-X",
+            "POST",
+            "-H",
+            "content-type: application/grpc",
+            "--resolve",
+            &res_grpc,
             &format!("http://grpc.example.com:{h2c_port}/acme.v1.Admin/DropAll"),
         ],
     );
     let grpc_deny_txt = String::from_utf8_lossy(&grpc_deny.stdout);
     assert!(grpc_deny_txt.contains("403"), "{grpc_deny_txt}");
-    assert!(grpc_deny_txt.to_ascii_lowercase().contains("grpc-status: 7"), "{grpc_deny_txt}");
+    assert!(
+        grpc_deny_txt
+            .to_ascii_lowercase()
+            .contains("grpc-status: 7"),
+        "{grpc_deny_txt}"
+    );
 
     // D. HTTPS SniOnly: allowed SNI passthrough (h2), disallowed SNI & bare IP rejected
     let res_sni = format!("sni.example.com:{tls_port}:127.0.0.2");
@@ -222,8 +269,14 @@ async fn ebpf_transparent_l7_enforces_http1_http2_h2c_grpc_sni_and_mitm_without_
         &cgroup.path,
         TEST_L7_UID,
         &[
-            "-sS", "--http2", "--cacert", upstream_ca.to_str().unwrap(),
-            "--resolve", &res_sni, "-w", "|%{http_version}:%{http_code}",
+            "-sS",
+            "--http2",
+            "--cacert",
+            upstream_ca.to_str().unwrap(),
+            "--resolve",
+            &res_sni,
+            "-w",
+            "|%{http_version}:%{http_code}",
             &format!("https://sni.example.com:{tls_port}/sni-ok"),
         ],
     );
@@ -234,18 +287,29 @@ async fn ebpf_transparent_l7_enforces_http1_http2_h2c_grpc_sni_and_mitm_without_
         &cgroup.path,
         TEST_L7_UID,
         &[
-            "-sS", "--http2", "--cacert", upstream_ca.to_str().unwrap(),
-            "--resolve", &res_evil, &format!("https://evil.example.com:{tls_port}/secret"),
+            "-sS",
+            "--http2",
+            "--cacert",
+            upstream_ca.to_str().unwrap(),
+            "--resolve",
+            &res_evil,
+            &format!("https://evil.example.com:{tls_port}/secret"),
         ],
     );
-    assert!(!sni_evil.status.success(), "evil SNI must fail TLS handshake");
+    assert!(
+        !sni_evil.status.success(),
+        "evil SNI must fail TLS handshake"
+    );
 
     let tls_raw_ip = run_curl_in_cgroup(
         &cgroup.path,
         TEST_L7_UID,
         &["-sS", "-k", &format!("https://127.0.0.2:{tls_port}/secret")],
     );
-    assert!(!tls_raw_ip.status.success(), "raw IP HTTPS without SNI must fail");
+    assert!(
+        !tls_raw_ip.status.success(),
+        "raw IP HTTPS without SNI must fail"
+    );
 
     // E. HTTPS MitmL7: h2 over TLS allow/deny + anti-domain-fronting (SNI != Host)
     let res_mitm = format!("mitm.example.com:{tls_port}:127.0.0.2");
@@ -255,25 +319,49 @@ async fn ebpf_transparent_l7_enforces_http1_http2_h2c_grpc_sni_and_mitm_without_
         &cgroup.path,
         TEST_L7_UID,
         &[
-            "-sS", "--http2", "--cacert", operator_ca.to_str().unwrap(),
-            "--resolve", &res_mitm,
-            "-w", "%{http_version}:%{http_code}:%{num_connects}\n",
-            "-o", "/dev/null", &m_ok,
-            "-o", "/dev/null", &m_deny,
-            "-o", "/dev/null", &m_ok,
+            "-sS",
+            "--http2",
+            "--cacert",
+            operator_ca.to_str().unwrap(),
+            "--resolve",
+            &res_mitm,
+            "-w",
+            "%{http_version}:%{http_code}:%{num_connects}\n",
+            "-o",
+            "/dev/null",
+            &m_ok,
+            "-o",
+            "/dev/null",
+            &m_deny,
+            "-o",
+            "/dev/null",
+            &m_ok,
         ],
     );
     assert!(out_mitm.status.success(), "{out_mitm:?}");
-    let mitm_lines: Vec<&str> = std::str::from_utf8(&out_mitm.stdout).unwrap().lines().collect();
+    let mitm_lines: Vec<&str> = std::str::from_utf8(&out_mitm.stdout)
+        .unwrap()
+        .lines()
+        .collect();
     assert_eq!(mitm_lines, vec!["2:200:1", "2:403:0", "2:200:0"]);
 
     let fronting = run_curl_in_cgroup(
         &cgroup.path,
         TEST_L7_UID,
         &[
-            "-sS", "--http1.1", "--cacert", operator_ca.to_str().unwrap(),
-            "--resolve", &res_mitm, "-H", "Host: evil.example.com",
-            "-o", "/dev/null", "-w", "%{http_code}", &m_ok,
+            "-sS",
+            "--http1.1",
+            "--cacert",
+            operator_ca.to_str().unwrap(),
+            "--resolve",
+            &res_mitm,
+            "-H",
+            "Host: evil.example.com",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            &m_ok,
         ],
     );
     assert_eq!(out_str(&fronting), "403");
@@ -282,7 +370,9 @@ async fn ebpf_transparent_l7_enforces_http1_http2_h2c_grpc_sni_and_mitm_without_
     let mut direct = tokio::net::TcpStream::connect(("127.0.0.1", server.port_v4()))
         .await
         .unwrap();
-    let _ = direct.write_all(b"GET / HTTP/1.1\r\nHost: api.example.com\r\n\r\n").await;
+    let _ = direct
+        .write_all(b"GET / HTTP/1.1\r\nHost: api.example.com\r\n\r\n")
+        .await;
     let mut buf = [0u8; 64];
     assert_eq!(direct.read(&mut buf).await.unwrap_or(0), 0);
 
@@ -295,14 +385,30 @@ async fn ebpf_transparent_l7_enforces_http1_http2_h2c_grpc_sni_and_mitm_without_
         "expected kernel L7 redirect RingBuf event: {l4_events:?}"
     );
     let l7_events = audit.recent(Some("op-l7-test"), 200);
-    assert!(l7_events.iter().any(|e| e.proto == "http1" && e.decision == "allow"));
-    assert!(l7_events.iter().any(|e| e.proto == "http1" && e.reason.as_deref() == Some("raw_ip_host_denied")));
-    assert!(l7_events.iter().any(|e| e.proto == "http2" && e.decision == "allow"));
-    assert!(l7_events.iter().any(|e| e.proto == "http2" && e.reason.as_deref() == Some("path_not_allowed")));
-    assert!(l7_events.iter().any(|e| e.proto == "grpc" && e.decision == "allow"));
-    assert!(l7_events.iter().any(|e| e.proto == "grpc" && e.decision == "deny"));
-    assert!(l7_events.iter().any(|e| e.proto == "tls" && e.reason.as_deref() == Some("sni_host_not_allowed")));
-    assert!(l7_events.iter().any(|e| e.reason.as_deref() == Some("sni_host_mismatch")));
+    assert!(l7_events
+        .iter()
+        .any(|e| e.proto == "http1" && e.decision == "allow"));
+    assert!(l7_events
+        .iter()
+        .any(|e| e.proto == "http1" && e.reason.as_deref() == Some("raw_ip_host_denied")));
+    assert!(l7_events
+        .iter()
+        .any(|e| e.proto == "http2" && e.decision == "allow"));
+    assert!(l7_events
+        .iter()
+        .any(|e| e.proto == "http2" && e.reason.as_deref() == Some("path_not_allowed")));
+    assert!(l7_events
+        .iter()
+        .any(|e| e.proto == "grpc" && e.decision == "allow"));
+    assert!(l7_events
+        .iter()
+        .any(|e| e.proto == "grpc" && e.decision == "deny"));
+    assert!(l7_events
+        .iter()
+        .any(|e| e.proto == "tls" && e.reason.as_deref() == Some("sni_host_not_allowed")));
+    assert!(l7_events
+        .iter()
+        .any(|e| e.reason.as_deref() == Some("sni_host_mismatch")));
 
     let _ = std::fs::remove_dir_all(&pem_dir);
     server.shutdown();

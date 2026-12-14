@@ -259,7 +259,12 @@ fn chown_tree(root: &Path, uid: u32, gid: u32) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn chown_one(path: &Path, metadata: &std::fs::Metadata, uid: u32, gid: u32) -> Result<()> {
+pub(super) fn chown_one(
+    path: &Path,
+    metadata: &std::fs::Metadata,
+    uid: u32,
+    gid: u32,
+) -> Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let target = std::ffi::CString::new(path.as_os_str().as_bytes())?;
     let changed = unsafe {

@@ -178,8 +178,16 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
     assert_eq!(report.status, 200);
     assert_eq!(report.body["ebpf_health"]["btf_available"], true);
     assert_eq!(report.body["ebpf_health"]["cgroup_v2"], true);
-    assert_eq!(report.body["ebpf_health"]["attached_hooks"].as_array().unwrap().len(), 10);
-    assert!(report.body["ebpf_health"]["l7_proxy_port"].as_u64().is_some());
+    assert_eq!(
+        report.body["ebpf_health"]["attached_hooks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        10
+    );
+    assert!(report.body["ebpf_health"]["l7_proxy_port"]
+        .as_u64()
+        .is_some());
 
     // 2. Provision Operator A (DenyAll) and Operator B (Full).
     let user_a = unique_tag("op-a");
@@ -194,7 +202,10 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
         .handle(NodeOperation::Maintenance {
             command: ExecutionCommand {
                 action: "operator_provision".into(),
-                input: serde_json::to_value(ProvisionOperatorRequest { spec: spec_a.clone() }).unwrap(),
+                input: serde_json::to_value(ProvisionOperatorRequest {
+                    spec: spec_a.clone(),
+                })
+                .unwrap(),
             },
         })
         .await;
@@ -206,7 +217,10 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
         .handle(NodeOperation::Maintenance {
             command: ExecutionCommand {
                 action: "operator_provision".into(),
-                input: serde_json::to_value(ProvisionOperatorRequest { spec: spec_b.clone() }).unwrap(),
+                input: serde_json::to_value(ProvisionOperatorRequest {
+                    spec: spec_b.clone(),
+                })
+                .unwrap(),
             },
         })
         .await;
@@ -217,7 +231,10 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
     let test_port = listener.local_addr().unwrap().port();
 
     // Operator A blocked (EPERM) on non-loopback; Operator B (Full) passes freely.
-    assert_eq!(tcp_probe(&cgroup, uid_a, "198.51.100.1", 443), format!("ERR:{}", libc::EPERM));
+    assert_eq!(
+        tcp_probe(&cgroup, uid_a, "198.51.100.1", 443),
+        format!("ERR:{}", libc::EPERM)
+    );
     assert_eq!(tcp_probe(&cgroup, uid_b, "127.0.0.2", test_port), "OK");
 
     // Background epoll RingBuf consumer surfaces the denial in operator_status automatically!
@@ -238,13 +255,19 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
             })
             .await;
         if st.body["audit_stats"]["denied"].as_u64().unwrap_or(0) >= 1 {
-            assert!(!st.body["recent_audit_events"].as_array().unwrap().is_empty());
+            assert!(!st.body["recent_audit_events"]
+                .as_array()
+                .unwrap()
+                .is_empty());
             saw_audit = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    assert!(saw_audit, "async RingBuf consumer must surface denied audit event");
+    assert!(
+        saw_audit,
+        "async RingBuf consumer must surface denied audit event"
+    );
 
     // 3. O(1) hot-update Operator A: DenyAll -> Enforced allowing 127.0.0.2:test_port (SSRF blocked).
     spec_a.egress_policy = EgressPolicy::Enforced {
@@ -272,7 +295,10 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
         .await;
     assert_eq!(upd.status, 200, "{upd:?}");
     assert_eq!(tcp_probe(&cgroup, uid_a, "127.0.0.2", test_port), "OK");
-    assert_eq!(tcp_probe(&cgroup, uid_a, "169.254.169.254", test_port), format!("ERR:{}", libc::EPERM));
+    assert_eq!(
+        tcp_probe(&cgroup, uid_a, "169.254.169.254", test_port),
+        format!("ERR:{}", libc::EPERM)
+    );
     assert_eq!(tcp_probe(&cgroup, uid_b, "127.0.0.2", test_port), "OK");
 
     // Flip Operator A back to DenyAll before simulating hard crash!
@@ -294,7 +320,11 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
     // 4. Simulate SIGKILL crash (leave 9 stale bpffs pinned links behind) & restart < 1s!
     worker.keep_ebpf_pins_on_drop();
     drop(worker);
-    assert_eq!(count_pin_files(&pin_dir), 10, "stale bpffs pins simulate crashed daemon");
+    assert_eq!(
+        count_pin_files(&pin_dir),
+        10,
+        "stale bpffs pins simulate crashed daemon"
+    );
 
     let t0 = Instant::now();
     let restarted = Worker::open_with_runtime(
@@ -319,7 +349,10 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
     // Strictly 9 pinned links (stale pins atomically replaced, zero leak!).
     assert_eq!(count_pin_files(&pin_dir), 10);
     // Persisted DenyAll policy immediately enforced after restart!
-    assert_eq!(tcp_probe(&cgroup, uid_a, "198.51.100.1", 443), format!("ERR:{}", libc::EPERM));
+    assert_eq!(
+        tcp_probe(&cgroup, uid_a, "198.51.100.1", 443),
+        format!("ERR:{}", libc::EPERM)
+    );
 
     // Delete Operator B and verify active_policy_entries decrements cleanly.
     let del_b = restarted
@@ -341,7 +374,11 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
 
     restarted.shutdown().await.unwrap();
     drop(restarted);
-    assert_eq!(count_pin_files(&pin_dir), 0, "graceful shutdown unpins all BPF links");
+    assert_eq!(
+        count_pin_files(&pin_dir),
+        0,
+        "graceful shutdown unpins all BPF links"
+    );
 
     // 5. Fail-closed check: disabled eBPF refuses new DenyAll provision (503) & flags existing ones.
     let disabled_worker = Worker::open_with_runtime(
@@ -375,7 +412,10 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
         })
         .await;
     let ops = st_disabled.body["operators"].as_array().unwrap();
-    let op_a_row = ops.iter().find(|o| o["id"] == spec_a.id).expect("op A present");
+    let op_a_row = ops
+        .iter()
+        .find(|o| o["id"] == spec_a.id)
+        .expect("op A present");
     assert!(
         op_a_row["health_error"]
             .as_str()
@@ -394,5 +434,8 @@ async fn ebpf_hot_update_async_ringbuf_crash_recovery_and_fail_closed() {
             },
         })
         .await;
-    assert_eq!(fail_prov.status, 503, "must fail-closed with 503: {fail_prov:?}");
+    assert_eq!(
+        fail_prov.status, 503,
+        "must fail-closed with 503: {fail_prov:?}"
+    );
 }

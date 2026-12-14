@@ -90,14 +90,17 @@ pub(super) async fn fork(worker: &Worker, parent: &str) -> Result<RpcReply> {
             &node_workdir,
         ))
     } else if parent_kind == ExecutionKind::Operator && parent_persistent {
-        let spec = opencoder_core::fleet::operator_spec_from_definition(parent_definition.as_ref())?
-            .ok_or_else(|| anyhow::anyhow!("persistent operator fork missing operator_spec"))?;
-        Some(super::operator_env::persistent_user::exec_env::materialize_persistent(
-            &worker.inner.layout,
-            &config,
-            &spec,
-            parent_workspace.as_deref(),
-        )?)
+        let spec =
+            opencoder_core::fleet::operator_spec_from_definition(parent_definition.as_ref())?
+                .ok_or_else(|| anyhow::anyhow!("persistent operator fork missing operator_spec"))?;
+        Some(
+            super::operator_env::persistent_user::exec_env::materialize_persistent(
+                &worker.inner.layout,
+                &config,
+                &spec,
+                parent_workspace.as_deref(),
+            )?,
+        )
     } else {
         super::operator_env::fork_environment(
             &worker.inner.layout,

@@ -186,7 +186,10 @@ pub(super) async fn create(worker: &Worker, mut assignment: Assignment) -> Resul
     }) {
         Ok(environment) => environment,
         Err(error) => {
-            return Ok(RpcReply::error(400, format!("execution preflight: {error:#}")));
+            return Ok(RpcReply::error(
+                400,
+                format!("execution preflight: {error:#}"),
+            ));
         }
     };
     timing.mark("operator_materialization");

@@ -2,9 +2,9 @@
 //! L4/L7 egress network isolation protocol models shared by core, store,
 //! control, worker, ebpf-net, and cli.
 
-mod validate;
 #[cfg(test)]
 mod tests;
+mod validate;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

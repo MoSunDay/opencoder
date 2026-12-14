@@ -47,15 +47,15 @@ pub async fn resolve_for_session_create(
         Err(e) => return Err(RpcReply::error(500, e.to_string())),
     };
     let Some(spec) = found else {
-        return Err(RpcReply::error(404, format!("operator not found: {op_ref}")));
+        return Err(RpcReply::error(
+            404,
+            format!("operator not found: {op_ref}"),
+        ));
     };
 
     if let Some(node_id) = requested_node {
         if spec.node_id != node_id {
-            return Err(RpcReply::error(
-                400,
-                "operator belongs to a different node",
-            ));
+            return Err(RpcReply::error(400, "operator belongs to a different node"));
         }
     }
     if !spec.enabled {
@@ -73,10 +73,7 @@ pub async fn resolve_for_session_create(
     if spec.role == OperatorRole::Root {
         if let Some(Extension(id)) = identity {
             if !id.is_admin() {
-                return Err(RpcReply::error(
-                    403,
-                    "仅管理员可使用节点 root Operator",
-                ));
+                return Err(RpcReply::error(403, "仅管理员可使用节点 root Operator"));
             }
         }
         tracing::info!(
@@ -101,13 +98,7 @@ pub async fn resolve_filter_id(
         return Ok(None);
     }
     if let Some(node_id) = node {
-        if state
-            .fleet
-            .nodes()
-            .await?
-            .iter()
-            .any(|n| n.id == node_id)
-        {
+        if state.fleet.nodes().await?.iter().any(|n| n.id == node_id) {
             let _ = state.fleet.ensure_root_operator(node_id).await;
         }
     }

@@ -97,7 +97,14 @@ fn operators_create_patch_and_delete_routes() {
     let spec_arg = format!("@{}", spec_file.display());
 
     check(
-        op_plan(&parse_ops(&["operators", "create", "node04", "--json", &spec_arg])).unwrap(),
+        op_plan(&parse_ops(&[
+            "operators",
+            "create",
+            "node04",
+            "--json",
+            &spec_arg,
+        ]))
+        .unwrap(),
         reqwest::Method::POST,
         "/api/nodes/node04/operators",
         &[],
@@ -151,8 +158,23 @@ fn operators_urlencodes_segments_and_enforces_required_flags() {
 
     assert!(try_matches_of(&["operators", "create", "node04"]).is_err());
     assert!(try_matches_of(&["operators", "patch", "node04", "op-alice"]).is_err());
-    assert!(op_plan(&parse_ops(&["operators", "create", "node04", "--json", "{bad"])).is_err());
-    assert!(op_plan(&parse_ops(&["operators", "patch", "node04", "op-1", "--json", "nope"])).is_err());
+    assert!(op_plan(&parse_ops(&[
+        "operators",
+        "create",
+        "node04",
+        "--json",
+        "{bad"
+    ]))
+    .is_err());
+    assert!(op_plan(&parse_ops(&[
+        "operators",
+        "patch",
+        "node04",
+        "op-1",
+        "--json",
+        "nope"
+    ]))
+    .is_err());
 }
 
 #[test]
@@ -269,8 +291,11 @@ fn exec_create_injects_input_operator_id() {
 fn help_lists_operators_subcommands_and_operator_flags() {
     let mut root = Cli::command();
     let root_help = root.render_help().to_string();
-    assert!(root_help.contains("operators"), "root help missing operators:
-{root_help}");
+    assert!(
+        root_help.contains("operators"),
+        "root help missing operators:
+{root_help}"
+    );
 
     let ops_help = root
         .find_subcommand_mut("operators")
@@ -278,8 +303,11 @@ fn help_lists_operators_subcommands_and_operator_flags() {
         .render_help()
         .to_string();
     for sub in ["list", "get", "create", "patch", "delete", "status"] {
-        assert!(ops_help.contains(sub), "operators help missing {sub}:
-{ops_help}");
+        assert!(
+            ops_help.contains(sub),
+            "operators help missing {sub}:
+{ops_help}"
+        );
     }
 
     let session_create_help = root

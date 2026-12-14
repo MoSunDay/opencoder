@@ -56,7 +56,10 @@ pub(crate) async fn execute_as(
             return ToolOutput::err(format!("view_image {}: not a regular file", full.display()));
         }
         if meta.len() == 0 {
-            return ToolOutput::err(format!("view_image {}: image file is empty", full.display()));
+            return ToolOutput::err(format!(
+                "view_image {}: image file is empty",
+                full.display()
+            ));
         }
         if meta.len() > max_bytes {
             return ToolOutput::err(format!(

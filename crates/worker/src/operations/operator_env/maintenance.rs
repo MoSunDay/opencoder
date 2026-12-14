@@ -6,8 +6,8 @@ use super::{acl, builtin_root_status, builtin_root_summary, persistent_user};
 use crate::Worker;
 use anyhow::Result;
 use opencoder_core::fleet::{
-    root_operator_id, DeleteOperatorRequest, ExecutionCommand, OperatorNodeReport,
-    OperatorSpec, ProvisionOperatorRequest, RpcReply, UpdateOperatorRequest,
+    root_operator_id, DeleteOperatorRequest, ExecutionCommand, OperatorNodeReport, OperatorSpec,
+    ProvisionOperatorRequest, RpcReply, UpdateOperatorRequest,
 };
 use serde_json::{json, Value};
 
@@ -109,9 +109,9 @@ async fn handle_provision(worker: &Worker, input: &Value) -> Result<RpcReply> {
             acl::validate_grant_target_on_disk(grant, &data_dir)?;
         }
         if !req.spec.path_grants.is_empty() && acl::locate_setfacl().is_none() {
-            return Err(persistent_user::PersistentUserError::Internal(anyhow::anyhow!(
-                "setfacl is not installed on node; cannot apply path_grants"
-            )));
+            return Err(persistent_user::PersistentUserError::Internal(
+                anyhow::anyhow!("setfacl is not installed on node; cannot apply path_grants"),
+            ));
         }
         let ok = persistent_user::provision(&req.spec)?;
         if !req.spec.path_grants.is_empty() {
@@ -173,15 +173,15 @@ async fn handle_update(worker: &Worker, input: &Value) -> Result<RpcReply> {
     let res: std::result::Result<_, persistent_user::PersistentUserError> =
         tokio::task::spawn_blocking(move || {
             let ok = persistent_user::update(&req)?;
-        acl::reconcile_grants(
-            &ok.linux_username,
-            &req.previous_path_grants,
-            &req.spec.path_grants,
-            &data_dir,
-        )?;
-        Ok(ok)
-    })
-    .await?;
+            acl::reconcile_grants(
+                &ok.linux_username,
+                &req.previous_path_grants,
+                &req.spec.path_grants,
+                &data_dir,
+            )?;
+            Ok(ok)
+        })
+        .await?;
     Ok(match res {
         Ok(ok) => {
             spec_to_store.uid = Some(ok.uid);

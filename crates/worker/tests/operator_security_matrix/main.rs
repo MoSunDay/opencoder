@@ -52,9 +52,17 @@ async fn cross_operator_identity_fs_hardening_and_ebpf_security_matrix() {
     std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::set_permissions(&rw_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(ro_dir.join("notice.txt"), "RO_OK").unwrap();
-    std::fs::set_permissions(ro_dir.join("notice.txt"), std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::fs::set_permissions(
+        ro_dir.join("notice.txt"),
+        std::fs::Permissions::from_mode(0o640),
+    )
+    .unwrap();
     std::fs::write(rw_dir.join("seed.txt"), "RW_SEED").unwrap();
-    std::fs::set_permissions(rw_dir.join("seed.txt"), std::fs::Permissions::from_mode(0o660)).unwrap();
+    std::fs::set_permissions(
+        rw_dir.join("seed.txt"),
+        std::fs::Permissions::from_mode(0o660),
+    )
+    .unwrap();
 
     let alice = unique_tag("op-a");
     let bob = unique_tag("op-b");
@@ -75,8 +83,12 @@ async fn cross_operator_identity_fs_hardening_and_ebpf_security_matrix() {
     let alice_report = PathBuf::from(format!("/home/{alice}/workspace/alice-report.txt"));
     let bob_report = PathBuf::from(format!("/home/{bob}/workspace/bob-report.txt"));
 
-    let root_cmd = format!("printf 'ID=%s\\n' \"$(id -u):$(id -un)\" > '{}'", root_report.display());
-    let alice_cmd = build_alice_audit_cmd(&alice, &bob, &runtime_db, &ro_dir, &rw_dir, &alice_report);
+    let root_cmd = format!(
+        "printf 'ID=%s\\n' \"$(id -u):$(id -un)\" > '{}'",
+        root_report.display()
+    );
+    let alice_cmd =
+        build_alice_audit_cmd(&alice, &bob, &runtime_db, &ro_dir, &rw_dir, &alice_report);
     let bob_cmd = build_bob_audit_cmd(&alice, &ro_dir, &rw_dir, &bob_report);
 
     let tool_turn = |id: &str, cmd: String| {
@@ -154,7 +166,9 @@ async fn cross_operator_identity_fs_hardening_and_ebpf_security_matrix() {
         loop {
             let res = api_call(&app, "GET", "/api/nodes", Value::Null).await;
             if res.body["nodes"].as_array().is_some_and(|rows| {
-                rows.iter().any(|r| r["id"] == node_id && r["online"] == true && r["snapshot"]["ready"] == true)
+                rows.iter().any(|r| {
+                    r["id"] == node_id && r["online"] == true && r["snapshot"]["ready"] == true
+                })
             }) {
                 break;
             }
@@ -200,22 +214,43 @@ async fn cross_operator_identity_fs_hardening_and_ebpf_security_matrix() {
 
     // Pillar 1–3: execute sessions under root, alice, bob and verify dialog isolation.
     let root_op_id = format!("op-root-{node_id}");
-    let s_root = api_call(&app, "POST", "/api/sessions", json!({"node_id": node_id, "operator_id": root_op_id, "prompt": "id"})).await;
+    let s_root = api_call(
+        &app,
+        "POST",
+        "/api/sessions",
+        json!({"node_id": node_id, "operator_id": root_op_id, "prompt": "id"}),
+    )
+    .await;
     assert_eq!(s_root.status, 200, "{s_root:?}");
     let sid_root = s_root.body["id"].as_str().unwrap().to_owned();
     wait_idle(&worker, &sid_root).await;
 
-    let s_alice = api_call(&app, "POST", "/api/sessions", json!({"node_id": node_id, "operator_id": alice_id, "prompt": "audit alice"})).await;
+    let s_alice = api_call(
+        &app,
+        "POST",
+        "/api/sessions",
+        json!({"node_id": node_id, "operator_id": alice_id, "prompt": "audit alice"}),
+    )
+    .await;
     assert_eq!(s_alice.status, 200, "{s_alice:?}");
     let sid_alice = s_alice.body["id"].as_str().unwrap().to_owned();
     wait_idle(&worker, &sid_alice).await;
 
-    let s_bob = api_call(&app, "POST", "/api/sessions", json!({"node_id": node_id, "operator_id": bob_id, "prompt": "audit bob"})).await;
+    let s_bob = api_call(
+        &app,
+        "POST",
+        "/api/sessions",
+        json!({"node_id": node_id, "operator_id": bob_id, "prompt": "audit bob"}),
+    )
+    .await;
     assert_eq!(s_bob.status, 200, "{s_bob:?}");
     let sid_bob = s_bob.body["id"].as_str().unwrap().to_owned();
     wait_idle(&worker, &sid_bob).await;
 
-    assert_eq!(std::fs::read_to_string(&root_report).unwrap().trim(), "ID=0:root");
+    assert_eq!(
+        std::fs::read_to_string(&root_report).unwrap().trim(),
+        "ID=0:root"
+    );
     let a_txt = std::fs::read_to_string(&alice_report).unwrap();
     for want in [
         format!("UID={alice_uid}\n"),
@@ -233,7 +268,10 @@ async fn cross_operator_identity_fs_hardening_and_ebpf_security_matrix() {
         "CAPEFF=0000000000000000\n".into(),
         "ENV_LEAK=ok\n".into(),
     ] {
-        assert!(a_txt.contains(&want), "missing {want:?} in alice report:\n{a_txt}");
+        assert!(
+            a_txt.contains(&want),
+            "missing {want:?} in alice report:\n{a_txt}"
+        );
     }
     assert!(!a_txt.contains("SU_RC=0\n"), "su must fail:\n{a_txt}");
     assert!(!a_txt.contains("SUDO_RC=0\n"), "sudo must fail:\n{a_txt}");
@@ -246,10 +284,19 @@ async fn cross_operator_identity_fs_hardening_and_ebpf_security_matrix() {
         "RO_DENY=ok\n".into(),
         "RW_DENY=ok\n".into(),
     ] {
-        assert!(b_txt.contains(&want), "missing {want:?} in bob report:\n{b_txt}");
+        assert!(
+            b_txt.contains(&want),
+            "missing {want:?} in bob report:\n{b_txt}"
+        );
     }
 
-    let alice_dialogs = api_call(&app, "GET", &format!("/api/sessions?operator_id={alice_id}"), Value::Null).await;
+    let alice_dialogs = api_call(
+        &app,
+        "GET",
+        &format!("/api/sessions?operator_id={alice_id}"),
+        Value::Null,
+    )
+    .await;
     let alice_sids: Vec<&str> = alice_dialogs.body["sessions"]
         .as_array()
         .unwrap()
@@ -298,23 +345,81 @@ async fn cross_operator_identity_fs_hardening_and_ebpf_security_matrix() {
         cgroup_net_probe(&cgroup, alice_uid, PY_SSRF_QUIC_PROBE),
         format!("ERR:{0},ERR:{0}", libc::EPERM)
     );
-    assert!(!cgroup_net_probe(&cgroup, 0, PY_SSRF_QUIC_PROBE).ends_with(&format!("ERR:{}", libc::EPERM)));
+    assert!(!cgroup_net_probe(&cgroup, 0, PY_SSRF_QUIC_PROBE)
+        .ends_with(&format!("ERR:{}", libc::EPERM)));
 
     tokio::time::sleep(Duration::from_millis(120)).await;
-    let status = api_call(&app, "GET", &format!("/api/nodes/{node_id}/operators/{alice_id}/status"), Value::Null).await;
+    let status = api_call(
+        &app,
+        "GET",
+        &format!("/api/nodes/{node_id}/operators/{alice_id}/status"),
+        Value::Null,
+    )
+    .await;
     assert_eq!(status.status, 200, "{status:?}");
     assert_eq!(status.body["ebpf_health"]["driver"], "ebpf-co-re-aya");
-    assert_eq!(status.body["ebpf_health"]["attached_hooks"].as_array().unwrap().len(), 10);
-    assert!(status.body["ebpf_health"]["l7_proxy_port"].as_u64().unwrap_or(0) > 0);
-    assert!(status.body["audit_stats"]["denied"].as_u64().unwrap_or(0) >= 3, "{status:?}");
-    assert!(!status.body["recent_audit_events"].as_array().unwrap().is_empty());
+    assert_eq!(
+        status.body["ebpf_health"]["attached_hooks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        10
+    );
+    assert!(
+        status.body["ebpf_health"]["l7_proxy_port"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0
+    );
+    assert!(
+        status.body["audit_stats"]["denied"].as_u64().unwrap_or(0) >= 3,
+        "{status:?}"
+    );
+    assert!(!status.body["recent_audit_events"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 
-    assert_eq!(api_call(&app, "DELETE", &format!("/api/nodes/{node_id}/operators/{root_op_id}"), Value::Null).await.status, 400);
-    assert_eq!(api_call(&app, "DELETE", &format!("/api/nodes/{node_id}/operators/{alice_id}?purge_home=true"), Value::Null).await.status, 200);
-    assert_eq!(api_call(&app, "DELETE", &format!("/api/nodes/{node_id}/operators/{bob_id}?purge_home=true"), Value::Null).await.status, 200);
+    assert_eq!(
+        api_call(
+            &app,
+            "DELETE",
+            &format!("/api/nodes/{node_id}/operators/{root_op_id}"),
+            Value::Null
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        api_call(
+            &app,
+            "DELETE",
+            &format!("/api/nodes/{node_id}/operators/{alice_id}?purge_home=true"),
+            Value::Null
+        )
+        .await
+        .status,
+        200
+    );
+    assert_eq!(
+        api_call(
+            &app,
+            "DELETE",
+            &format!("/api/nodes/{node_id}/operators/{bob_id}?purge_home=true"),
+            Value::Null
+        )
+        .await
+        .status,
+        200
+    );
 
     // Zero iptables mutations throughout the entire security matrix!
-    assert_eq!(iptables_before, iptables_snapshot(), "iptables must remain untouched");
+    assert_eq!(
+        iptables_before,
+        iptables_snapshot(),
+        "iptables must remain untouched"
+    );
 
     let _ = std::fs::remove_dir_all(&shared_root);
     channel.abort();

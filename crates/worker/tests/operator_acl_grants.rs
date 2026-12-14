@@ -183,7 +183,10 @@ async fn posix_acl_ro_rw_grants_traverse_downgrade_revoke_and_symlink_guards() {
     // 1. Forbidden grant targets (symlink -> /etc, node-v2) are hard-rejected with 400 BEFORE useradd.
     let bad_user = unique_user("badacl");
     let _bad_guard = UserCleanup::new(&bad_user);
-    for forbidden_target in [evil_link.display().to_string(), node_data.display().to_string()] {
+    for forbidden_target in [
+        evil_link.display().to_string(),
+        node_data.display().to_string(),
+    ] {
         let res = api_call(
             &app,
             "POST",
@@ -246,7 +249,10 @@ async fn posix_acl_ro_rw_grants_traverse_downgrade_revoke_and_symlink_guards() {
         .execute(json!({"path": ro_file.display().to_string()}), &ctx)
         .await
         .unwrap();
-    assert!(!ro_read.is_error && ro_read.content.contains("readonly-content"), "{ro_read:?}");
+    assert!(
+        !ro_read.is_error && ro_read.content.contains("readonly-content"),
+        "{ro_read:?}"
+    );
 
     let ro_edit = reg["edit"]
         .execute(
@@ -274,14 +280,20 @@ async fn posix_acl_ro_rw_grants_traverse_downgrade_revoke_and_symlink_guards() {
         )
         .await
         .unwrap();
-    assert!(!bash_new.is_error, "rw_dir must allow creating files: {bash_new:?}");
+    assert!(
+        !bash_new.is_error,
+        "rw_dir must allow creating files: {bash_new:?}"
+    );
     assert!(getfacl_output(&rw_dir).contains(&format!("default:user:{username}:rwx")));
 
     let parent_ls = reg["ls"]
         .execute(json!({"path": private_parent.display().to_string()}), &ctx)
         .await
         .unwrap();
-    assert!(parent_ls.is_error, "private parent must stay traverse-only (--x): {parent_ls:?}");
+    assert!(
+        parent_ls.is_error,
+        "private parent must stay traverse-only (--x): {parent_ls:?}"
+    );
 
     // 4. PATCH: revoke ro_dir and downgrade rw_dir -> ro!
     let patched = api_call(
@@ -297,7 +309,10 @@ async fn posix_acl_ro_rw_grants_traverse_downgrade_revoke_and_symlink_guards() {
         .execute(json!({"path": ro_file.display().to_string()}), &ctx)
         .await
         .unwrap();
-    assert!(ro_revoked.is_error, "revoked ro_dir must immediately lose access: {ro_revoked:?}");
+    assert!(
+        ro_revoked.is_error,
+        "revoked ro_dir must immediately lose access: {ro_revoked:?}"
+    );
 
     let rw_now_ro_read = reg["read"]
         .execute(json!({"path": rw_file.display().to_string()}), &ctx)
@@ -312,7 +327,10 @@ async fn posix_acl_ro_rw_grants_traverse_downgrade_revoke_and_symlink_guards() {
         )
         .await
         .unwrap();
-    assert!(rw_now_ro_edit.is_error, "downgraded rw->ro must reject writes: {rw_now_ro_edit:?}");
+    assert!(
+        rw_now_ro_edit.is_error,
+        "downgraded rw->ro must reject writes: {rw_now_ro_edit:?}"
+    );
 
     // 5. Delete operator -> revokes remaining rw_dir ACL and parent `--x` traverse ACL cleanly!
     let deleted = api_call(

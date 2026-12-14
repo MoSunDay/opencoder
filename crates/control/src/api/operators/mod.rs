@@ -168,7 +168,10 @@ pub async fn list_all(State(state): State<Arc<AppState>>) -> Response {
 }
 
 /// GET /api/nodes/:id/operators — list all Operators registered on one node.
-pub async fn list_node(State(state): State<Arc<AppState>>, Path(node_id): Path<String>) -> Response {
+pub async fn list_node(
+    State(state): State<Arc<AppState>>,
+    Path(node_id): Path<String>,
+) -> Response {
     let (node_name, online) = match resolve_node_meta(&state, &node_id).await {
         Ok(Some(meta)) => meta,
         Ok(None) => return error_404("node not found"),

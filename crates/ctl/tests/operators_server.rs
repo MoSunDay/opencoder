@@ -41,11 +41,9 @@ impl NodeHarness {
             loop {
                 assert!(!link.is_finished(), "node channel exited");
                 let nodes = api_get(&server, "/api/nodes").await;
-                let ready = nodes["nodes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|n| n["id"] == NODE_ID && n["online"] == true && n["snapshot"]["ready"] == true);
+                let ready = nodes["nodes"].as_array().into_iter().flatten().any(|n| {
+                    n["id"] == NODE_ID && n["online"] == true && n["snapshot"]["ready"] == true
+                });
                 if ready {
                     break;
                 }
@@ -172,7 +170,11 @@ async fn operators_cli_full_lifecycle_and_session_exec_binding_e2e() {
             }
         }),
     );
-    let (code, stdout, stderr) = run_bin(&s.base, TOKEN, &["operators", "status", NODE_ID, "developer"]);
+    let (code, stdout, stderr) = run_bin(
+        &s.base,
+        TOKEN,
+        &["operators", "status", NODE_ID, "developer"],
+    );
     assert_eq!(code, 0, "stderr={stderr}");
     let status_json: Value = serde_json::from_str(&stdout).expect("valid status JSON");
     assert_eq!(status_json["ebpf_health"]["driver"], "ebpf-co-re-aya");
@@ -226,7 +228,8 @@ async fn operators_cli_full_lifecycle_and_session_exec_binding_e2e() {
     assert_eq!(frozen_e.operator_spec().unwrap().unwrap().id, dev_id);
 
     // Clear active statuses so deletion guard permits clean teardown.
-    h.node.set_command(&sid, "http", 200, json!({"deleted": true}));
+    h.node
+        .set_command(&sid, "http", 200, json!({"deleted": true}));
     assert_ok(s, &["session", "delete", &sid]).await;
     s.state
         .fleet

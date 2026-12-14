@@ -107,8 +107,14 @@ fn evaluates_http1_http2_grpc_wildcard_hosts_traversal_and_domain_fronting() {
         ],
     };
 
-    assert!(host_matches_pattern("foo.svc.example.com", "*.svc.example.com"));
-    assert!(!host_matches_pattern("svc.example.com", "*.svc.example.com"));
+    assert!(host_matches_pattern(
+        "foo.svc.example.com",
+        "*.svc.example.com"
+    ));
+    assert!(!host_matches_pattern(
+        "svc.example.com",
+        "*.svc.example.com"
+    ));
     assert!(path_matches_prefix("/v1/data/items?limit=10", "/v1/data"));
     assert!(!path_matches_prefix("/v1/datav2", "/v1/data"));
     assert!(!path_matches_prefix("/v1/data/../admin", "/v1/data"));
@@ -139,15 +145,36 @@ fn evaluates_http1_http2_grpc_wildcard_hosts_traversal_and_domain_fronting() {
 
     // Denied: method, path, traversal, raw IP, domain fronting (SNI != Host)
     assert_eq!(
-        evaluate_l7_http(&policy, L7Proto::Http1, Some("api.example.com"), "POST", "/v1/data", None),
+        evaluate_l7_http(
+            &policy,
+            L7Proto::Http1,
+            Some("api.example.com"),
+            "POST",
+            "/v1/data",
+            None
+        ),
         L7HttpDecision::Deny("method_not_allowed")
     );
     assert_eq!(
-        evaluate_l7_http(&policy, L7Proto::Http1, Some("api.example.com"), "GET", "/admin", None),
+        evaluate_l7_http(
+            &policy,
+            L7Proto::Http1,
+            Some("api.example.com"),
+            "GET",
+            "/admin",
+            None
+        ),
         L7HttpDecision::Deny("path_not_allowed")
     );
     assert_eq!(
-        evaluate_l7_http(&policy, L7Proto::Http1, Some("127.0.0.2:80"), "GET", "/v1/data", None),
+        evaluate_l7_http(
+            &policy,
+            L7Proto::Http1,
+            Some("127.0.0.2:80"),
+            "GET",
+            "/v1/data",
+            None
+        ),
         L7HttpDecision::Deny("raw_ip_host_denied")
     );
     assert_eq!(
@@ -187,11 +214,26 @@ fn evaluates_http1_http2_grpc_wildcard_hosts_traversal_and_domain_fronting() {
     );
 
     // TLS SNI decisions
-    assert_eq!(evaluate_tls_sni(&policy, Some("api.example.com")), TlsSniDecision::TerminateMitm);
-    assert_eq!(evaluate_tls_sni(&policy, Some("grpc.example.com")), TlsSniDecision::AllowPassthrough);
-    assert_eq!(evaluate_tls_sni(&policy, None), TlsSniDecision::Deny("missing_tls_sni"));
-    assert_eq!(evaluate_tls_sni(&policy, Some("93.184.216.34")), TlsSniDecision::Deny("raw_ip_sni_denied"));
-    assert_eq!(evaluate_tls_sni(&policy, Some("evil.com")), TlsSniDecision::Deny("sni_host_not_allowed"));
+    assert_eq!(
+        evaluate_tls_sni(&policy, Some("api.example.com")),
+        TlsSniDecision::TerminateMitm
+    );
+    assert_eq!(
+        evaluate_tls_sni(&policy, Some("grpc.example.com")),
+        TlsSniDecision::AllowPassthrough
+    );
+    assert_eq!(
+        evaluate_tls_sni(&policy, None),
+        TlsSniDecision::Deny("missing_tls_sni")
+    );
+    assert_eq!(
+        evaluate_tls_sni(&policy, Some("93.184.216.34")),
+        TlsSniDecision::Deny("raw_ip_sni_denied")
+    );
+    assert_eq!(
+        evaluate_tls_sni(&policy, Some("evil.com")),
+        TlsSniDecision::Deny("sni_host_not_allowed")
+    );
 }
 
 #[test]
@@ -199,7 +241,10 @@ fn mitm_ca_generates_isolated_ca_and_dynamic_sni_server_config() {
     let ca = MitmCaAuthority::generate("op-test").unwrap();
     assert!(ca.ca_cert_pem().contains("BEGIN CERTIFICATE"));
     let cfg = ca
-        .server_config_for_sni("api.example.com", vec![b"h2".to_vec(), b"http/1.1".to_vec()])
+        .server_config_for_sni(
+            "api.example.com",
+            vec![b"h2".to_vec(), b"http/1.1".to_vec()],
+        )
         .unwrap();
     assert_eq!(cfg.alpn_protocols.len(), 2);
 }

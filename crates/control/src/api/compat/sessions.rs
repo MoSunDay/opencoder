@@ -292,7 +292,9 @@ pub async fn dialogs(
         Ok(kind) => kind,
         Err(error) => return super::super::error_400(error),
     };
-    match super::super::session::summaries(&state, Some(&node), kind, query.operator_id.as_deref()).await {
+    match super::super::session::summaries(&state, Some(&node), kind, query.operator_id.as_deref())
+        .await
+    {
         Ok(rows) => response(RpcReply::ok(json!({
             "dialogs": rows
                 .into_iter()
@@ -344,7 +346,14 @@ pub async fn clear_dialogs(
         Ok(rows) => rows,
         Err(e) => return response(RpcReply::error(500, e.to_string())),
     };
-    let visible = match super::super::session::visible_dialog_ids(&state, &node, kind, query.operator_id.as_deref()).await {
+    let visible = match super::super::session::visible_dialog_ids(
+        &state,
+        &node,
+        kind,
+        query.operator_id.as_deref(),
+    )
+    .await
+    {
         Ok(ids) => ids,
         Err(e) => return response(RpcReply::error(500, e.to_string())),
     };

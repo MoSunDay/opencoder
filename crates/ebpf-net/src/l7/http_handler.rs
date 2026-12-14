@@ -44,9 +44,11 @@ fn empty_error(e: Infallible) -> hyper::Error {
 }
 
 fn forbidden_response(reason: &str, is_grpc: bool) -> Response<ProxyBody> {
-    let body = Full::new(Bytes::from(format!("403 Forbidden (opencoder eBPF L7: {reason})\n")))
-        .map_err(empty_error)
-        .boxed();
+    let body = Full::new(Bytes::from(format!(
+        "403 Forbidden (opencoder eBPF L7: {reason})\n"
+    )))
+    .map_err(empty_error)
+    .boxed();
     let mut builder = Response::builder()
         .status(StatusCode::FORBIDDEN)
         .header("x-opencoder-ebpf-decision", "deny")

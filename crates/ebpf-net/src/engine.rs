@@ -168,7 +168,11 @@ impl EbpfNetEngine {
             let fd_link: FdLink = owned
                 .try_into()
                 .map_err(|e| anyhow!("convert '{prog_name}' link to FdLink: {e}"))?;
-            links.push(replace_pin(fd_link, effective_pin_dir.as_deref(), prog_name)?);
+            links.push(replace_pin(
+                fd_link,
+                effective_pin_dir.as_deref(),
+                prog_name,
+            )?);
             attached_hooks.push(hook_label.to_owned());
         }
 
@@ -208,7 +212,11 @@ impl EbpfNetEngine {
                 .load()
                 .context("kernel BPF verifier rejected 'op_cgroup_egress'")?;
             let link_id = skb_prog
-                .attach(&cgroup_file, CgroupSkbAttachType::Egress, CgroupAttachMode::Single)
+                .attach(
+                    &cgroup_file,
+                    CgroupSkbAttachType::Egress,
+                    CgroupAttachMode::Single,
+                )
                 .with_context(|| {
                     format!("attach 'op_cgroup_egress' to {}", cgroup_path.display())
                 })?;
@@ -307,8 +315,8 @@ impl EbpfNetEngine {
 
     /// Compile and atomically apply an Operator's [`EgressPolicy`] for `uid` (O(1) hot update).
     pub fn apply_policy(&mut self, uid: u32, policy: &EgressPolicy) -> Result<CompiledUidPolicy> {
-        let compiled = compile_operator_policy(uid, policy, &self.compile_opts)
-            .map_err(|e| anyhow!(e))?;
+        let compiled =
+            compile_operator_policy(uid, policy, &self.compile_opts).map_err(|e| anyhow!(e))?;
         self.apply_compiled(&compiled)?;
         Ok(compiled)
     }

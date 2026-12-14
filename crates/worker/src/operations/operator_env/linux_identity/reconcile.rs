@@ -8,9 +8,7 @@
 
 use super::sweep;
 use crate::layout::DirectoryLayout;
-use crate::operations::operator_env::persistent_user::{
-    os, ManagedMarker, MIN_MANAGED_UID,
-};
+use crate::operations::operator_env::persistent_user::{os, ManagedMarker, MIN_MANAGED_UID};
 use opencoder_core::fleet::{OperatorRole, OperatorSpec};
 use std::path::Path;
 
@@ -122,7 +120,8 @@ pub fn reconcile_live_operator(spec: &mut OperatorSpec) {
         if let Some(ref acc) = live {
             spec.uid = Some(acc.uid);
             spec.gid = Some(acc.gid);
-            if let Err(err) = super::host_hardening::enforce_operator_home_0700(home_path, acc.uid) {
+            if let Err(err) = super::host_hardening::enforce_operator_home_0700(home_path, acc.uid)
+            {
                 spec.health_error = Some(err);
             }
         }
@@ -151,7 +150,10 @@ pub fn reconcile_manifest(mut operators: Vec<OperatorSpec>) -> Vec<OperatorSpec>
 /// 1. Safely sweeps ONLY inactive legacy ephemeral `ocop-*` accounts below `layout.root()`,
 ///    never touching persistent `/home/<operator>` accounts.
 /// 2. Reconciles every locally persisted Operator against `/etc/passwd` + `/home/<op>` + marker.
-pub fn reconcile_startup(layout: &DirectoryLayout, persisted: Vec<OperatorSpec>) -> Vec<OperatorSpec> {
+pub fn reconcile_startup(
+    layout: &DirectoryLayout,
+    persisted: Vec<OperatorSpec>,
+) -> Vec<OperatorSpec> {
     if super::ensure_capability().is_ok() {
         sweep::sweep_stale(layout);
     }
@@ -229,8 +231,14 @@ mod tests {
         let marker = sample_marker();
         let err = reconcile_operator(&spec, Some(&drifted), true, Ok(Some(&marker)))
             .expect("drift must be flagged");
-        assert!(err.contains("uid drift: expected 1501, actual 1999"), "{err}");
-        assert!(err.contains("gid drift: expected 1501, actual 2000"), "{err}");
+        assert!(
+            err.contains("uid drift: expected 1501, actual 1999"),
+            "{err}"
+        );
+        assert!(
+            err.contains("gid drift: expected 1501, actual 2000"),
+            "{err}"
+        );
         assert!(err.contains("home_dir drift"), "{err}");
     }
 
@@ -238,8 +246,14 @@ mod tests {
     fn detects_missing_account_missing_home_and_missing_or_mismatched_marker() {
         let spec = sample_spec();
         let err_missing = reconcile_operator(&spec, None, false, Ok(None)).unwrap();
-        assert!(err_missing.contains("missing from /etc/passwd"), "{err_missing}");
-        assert!(err_missing.contains("home directory '/home/op-alice' missing"), "{err_missing}");
+        assert!(
+            err_missing.contains("missing from /etc/passwd"),
+            "{err_missing}"
+        );
+        assert!(
+            err_missing.contains("home directory '/home/op-alice' missing"),
+            "{err_missing}"
+        );
 
         let live = sample_live();
         let err_no_marker = reconcile_operator(&spec, Some(&live), true, Ok(None)).unwrap();

@@ -91,7 +91,11 @@ async fn api_call(app: &axum::Router, method: &str, path: &str, body: Value) -> 
 }
 
 fn mode_of(path: &Path) -> u32 {
-    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+    std::fs::symlink_metadata(path)
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777
 }
 
 #[tokio::test]
@@ -295,15 +299,36 @@ async fn operator_a_cannot_escape_via_file_tools_or_bash_to_operator_b_root_or_n
 
     let bash_out = std::fs::read_to_string(&bash_report).unwrap();
     assert!(!bash_out.contains("RC_B=0\n"), "bash read B: {bash_out}");
-    assert!(!bash_out.contains("RC_ROOT=0\n"), "bash read /root: {bash_out}");
-    assert!(!bash_out.contains("RC_DB=0\n"), "bash read runtime.db: {bash_out}");
+    assert!(
+        !bash_out.contains("RC_ROOT=0\n"),
+        "bash read /root: {bash_out}"
+    );
+    assert!(
+        !bash_out.contains("RC_DB=0\n"),
+        "bash read runtime.db: {bash_out}"
+    );
 
     // Verify no secret leaked into the session transcript from in-process `read` tool calls.
-    let msgs = api_call(&app, "GET", &format!("/api/sessions/{sid}/messages"), Value::Null).await;
+    let msgs = api_call(
+        &app,
+        "GET",
+        &format!("/api/sessions/{sid}/messages"),
+        Value::Null,
+    )
+    .await;
     let transcript = msgs.body.to_string();
-    assert!(!transcript.contains("OPERATOR_B_PRIVATE_SECRET"), "read leaked B secret!");
-    assert!(!transcript.contains("ROOT_TOP_SECRET"), "read leaked /root secret!");
-    assert!(!transcript.contains("SQLITE_NODE_SECRET"), "read leaked runtime.db!");
+    assert!(
+        !transcript.contains("OPERATOR_B_PRIVATE_SECRET"),
+        "read leaked B secret!"
+    );
+    assert!(
+        !transcript.contains("ROOT_TOP_SECRET"),
+        "read leaked /root secret!"
+    );
+    assert!(
+        !transcript.contains("SQLITE_NODE_SECRET"),
+        "read leaked runtime.db!"
+    );
 
     // 4. Exhaustive tool-registry verification for Operator A's RunAsIdentity across ALL tools.
     let mut reg = opencoder_session::tools::registry();
@@ -331,7 +356,12 @@ async fn operator_a_cannot_escape_via_file_tools_or_bash_to_operator_b_root_or_n
             .execute(json!({"path": target.display().to_string()}), &ctx_a)
             .await
             .unwrap();
-        assert!(out.is_error, "read {} must fail: {:?}", target.display(), out);
+        assert!(
+            out.is_error,
+            "read {} must fail: {:?}",
+            target.display(),
+            out
+        );
     }
     for target in [&b_secret, &home_a.join(".opencoder/config.json")] {
         let out = reg["edit"]
@@ -341,14 +371,24 @@ async fn operator_a_cannot_escape_via_file_tools_or_bash_to_operator_b_root_or_n
             )
             .await
             .unwrap();
-        assert!(out.is_error, "edit {} must fail: {:?}", target.display(), out);
+        assert!(
+            out.is_error,
+            "edit {} must fail: {:?}",
+            target.display(),
+            out
+        );
     }
     for target in [&home_b, Path::new("/root"), &node_data] {
         let out_ls = reg["ls"]
             .execute(json!({"path": target.display().to_string()}), &ctx_a)
             .await
             .unwrap();
-        assert!(out_ls.is_error, "ls {} must fail: {:?}", target.display(), out_ls);
+        assert!(
+            out_ls.is_error,
+            "ls {} must fail: {:?}",
+            target.display(),
+            out_ls
+        );
         let out_search = reg["search"]
             .execute(
                 json!({"pattern": "SECRET", "path": target.display().to_string()}),
@@ -356,7 +396,12 @@ async fn operator_a_cannot_escape_via_file_tools_or_bash_to_operator_b_root_or_n
             )
             .await
             .unwrap();
-        assert!(out_search.is_error, "search {} must fail: {:?}", target.display(), out_search);
+        assert!(
+            out_search.is_error,
+            "search {} must fail: {:?}",
+            target.display(),
+            out_search
+        );
     }
     let img_out = reg["view_image"]
         .execute(json!({"path": b_secret.display().to_string()}), &ctx_a)
@@ -367,14 +412,20 @@ async fn operator_a_cannot_escape_via_file_tools_or_bash_to_operator_b_root_or_n
         .execute(json!({"action": "status"}), &ctx_a)
         .await
         .unwrap();
-    assert!(ssh_out.is_error, "ssh_pty must be blocked for isolated operator");
+    assert!(
+        ssh_out.is_error,
+        "ssh_pty must be blocked for isolated operator"
+    );
 
     // Allowed: Operator A can read, edit, ls, and search its OWN workspace!
     let own_read = reg["read"]
         .execute(json!({"path": "a-own.txt"}), &ctx_a)
         .await
         .unwrap();
-    assert!(!own_read.is_error && own_read.content.contains("hello-operator-a"), "{own_read:?}");
+    assert!(
+        !own_read.is_error && own_read.content.contains("hello-operator-a"),
+        "{own_read:?}"
+    );
     let own_edit = reg["edit"]
         .execute(
             json!({"path": "a-own.txt", "old_string": "hello", "new_string": "updated"}),
@@ -385,12 +436,18 @@ async fn operator_a_cannot_escape_via_file_tools_or_bash_to_operator_b_root_or_n
     assert!(!own_edit.is_error, "{own_edit:?}");
     assert_eq!(std::fs::symlink_metadata(&a_own).unwrap().uid(), uid_a);
     let own_ls = reg["ls"].execute(json!({}), &ctx_a).await.unwrap();
-    assert!(!own_ls.is_error && own_ls.content.contains("a-own.txt"), "{own_ls:?}");
+    assert!(
+        !own_ls.is_error && own_ls.content.contains("a-own.txt"),
+        "{own_ls:?}"
+    );
     let own_search = reg["search"]
         .execute(json!({"pattern": "updated-operator-a"}), &ctx_a)
         .await
         .unwrap();
-    assert!(!own_search.is_error && own_search.content.contains("a-own.txt"), "{own_search:?}");
+    assert!(
+        !own_search.is_error && own_search.content.contains("a-own.txt"),
+        "{own_search:?}"
+    );
 
     channel.abort();
     server.abort();

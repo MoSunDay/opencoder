@@ -25,7 +25,13 @@ fn sample_isolated() -> OperatorSpec {
         egress_policy: EgressPolicy::Enforced {
             l4: L4EgressRule {
                 cidrs: vec!["10.20.0.0/16".into(), "2001:db8::/32".into()],
-                ports: vec![PortRange::single(443), PortRange { start: 8000, end: 8080 }],
+                ports: vec![
+                    PortRange::single(443),
+                    PortRange {
+                        start: 8000,
+                        end: 8080,
+                    },
+                ],
                 proto: L4Proto::Tcp,
                 allow_dns: true,
                 block_private_ssrf: true,
@@ -105,12 +111,23 @@ fn rejects_path_traversal_and_sensitive_system_paths() {
     assert!(bad.validate().is_err());
 
     bad.home_dir = "/home/op-alice".into();
-    for forbidden in ["/", "/etc", "/etc/shadow", "/root", "/root/.ssh", "/proc/1", "/sys"] {
+    for forbidden in [
+        "/",
+        "/etc",
+        "/etc/shadow",
+        "/root",
+        "/root/.ssh",
+        "/proc/1",
+        "/sys",
+    ] {
         bad.path_grants = vec![PathGrant {
             path: forbidden.into(),
             mode: PathGrantMode::Ro,
         }];
-        assert!(bad.validate().is_err(), "expected {forbidden} to be rejected");
+        assert!(
+            bad.validate().is_err(),
+            "expected {forbidden} to be rejected"
+        );
     }
 }
 
@@ -135,7 +152,10 @@ fn validates_ebpf_l4_and_l7_egress_policies() {
     // Bad port range
     op.egress_policy = EgressPolicy::Enforced {
         l4: L4EgressRule {
-            ports: vec![PortRange { start: 443, end: 80 }],
+            ports: vec![PortRange {
+                start: 443,
+                end: 80,
+            }],
             ..Default::default()
         },
         l7: vec![],

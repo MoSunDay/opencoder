@@ -95,8 +95,6 @@ pub fn resolve_requested_cwd(
     )
 }
 
-
-
 /// Materialize a session environment on a persistent isolated Linux Operator without
 /// creating any ephemeral `ocop-operator-*` user. Concurrent sessions share the
 /// persistent user's fixed `RunAsIdentity` and `/home/<operator>`.

@@ -90,9 +90,8 @@ pub fn provision(spec: &OperatorSpec) -> std::result::Result<ProvisionResult, Pe
     }
 
     if home_path.exists() {
-        let owned = os::read_managed_marker(home_path)?.is_some_and(|m| {
-            m.operator_id == spec.id && m.linux_username == spec.linux_username
-        });
+        let owned = os::read_managed_marker(home_path)?
+            .is_some_and(|m| m.operator_id == spec.id && m.linux_username == spec.linux_username);
         if !owned {
             return Err(PersistentUserError::Conflict(format!(
                 "refusing to adopt pre-existing unmanaged directory '{}'",
@@ -111,7 +110,15 @@ pub fn provision(spec: &OperatorSpec) -> std::result::Result<ProvisionResult, Pe
     };
     linux_identity::run(
         &useradd,
-        &["-m", "-d", &spec.home_dir, "-s", shell, "-U", &spec.linux_username],
+        &[
+            "-m",
+            "-d",
+            &spec.home_dir,
+            "-s",
+            shell,
+            "-U",
+            &spec.linux_username,
+        ],
     )
     .map_err(PersistentUserError::Internal)?;
 
@@ -155,7 +162,9 @@ pub fn provision(spec: &OperatorSpec) -> std::result::Result<ProvisionResult, Pe
 }
 
 #[cfg(target_os = "linux")]
-pub fn update(req: &UpdateOperatorRequest) -> std::result::Result<UpdateResult, PersistentUserError> {
+pub fn update(
+    req: &UpdateOperatorRequest,
+) -> std::result::Result<UpdateResult, PersistentUserError> {
     let spec = &req.spec;
     if spec.role != OperatorRole::Isolated {
         return Err(PersistentUserError::BadRequest(
@@ -205,7 +214,9 @@ pub fn update(req: &UpdateOperatorRequest) -> std::result::Result<UpdateResult, 
 }
 
 #[cfg(target_os = "linux")]
-pub fn delete(req: &DeleteOperatorRequest) -> std::result::Result<DeleteResult, PersistentUserError> {
+pub fn delete(
+    req: &DeleteOperatorRequest,
+) -> std::result::Result<DeleteResult, PersistentUserError> {
     validate_persistent_username(&req.linux_username)?;
     validate_persistent_home(&req.home_dir)?;
     linux_identity::ensure_capability().map_err(PersistentUserError::Internal)?;
@@ -244,7 +255,8 @@ pub fn delete(req: &DeleteOperatorRequest) -> std::result::Result<DeleteResult, 
 
     let (entry, _marker) = verify_managed_account(&req.linux_username, &req.id, "delete")?;
     let home_path = Path::new(&entry.home_dir);
-    let terminated = os::terminate_uid_processes(entry.uid).map_err(PersistentUserError::Internal)?;
+    let terminated =
+        os::terminate_uid_processes(entry.uid).map_err(PersistentUserError::Internal)?;
     let userdel = linux_identity::locate_binary("userdel").ok_or_else(|| {
         PersistentUserError::Internal(anyhow::anyhow!("userdel not found on PATH or sbin"))
     })?;
@@ -313,14 +325,20 @@ pub fn status(
             }
         }
         if !home_dir.is_empty() && e.home_dir != home_dir {
-            drift.push(format!("home_dir drift: expected {home_dir}, actual {}", e.home_dir));
+            drift.push(format!(
+                "home_dir drift: expected {home_dir}, actual {}",
+                e.home_dir
+            ));
         }
     }
     if !home_exists {
         drift.push(format!("home directory '{effective_home}' missing"));
     }
     let (managed, enabled) = match &marker_res {
-        Ok(Some(m)) => (m.operator_id == id && m.linux_username == linux_username, Some(m.enabled)),
+        Ok(Some(m)) => (
+            m.operator_id == id && m.linux_username == linux_username,
+            Some(m.enabled),
+        ),
         Ok(None) => (false, None),
         Err(err) => {
             drift.push(err.message());
@@ -351,21 +369,27 @@ pub fn status(
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn provision(_spec: &OperatorSpec) -> std::result::Result<ProvisionResult, PersistentUserError> {
+pub fn provision(
+    _spec: &OperatorSpec,
+) -> std::result::Result<ProvisionResult, PersistentUserError> {
     Err(PersistentUserError::BadRequest(
         "persistent Linux operator provisioning is only supported on Linux nodes".into(),
     ))
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn update(_req: &UpdateOperatorRequest) -> std::result::Result<UpdateResult, PersistentUserError> {
+pub fn update(
+    _req: &UpdateOperatorRequest,
+) -> std::result::Result<UpdateResult, PersistentUserError> {
     Err(PersistentUserError::BadRequest(
         "persistent Linux operator updates are only supported on Linux nodes".into(),
     ))
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn delete(_req: &DeleteOperatorRequest) -> std::result::Result<DeleteResult, PersistentUserError> {
+pub fn delete(
+    _req: &DeleteOperatorRequest,
+) -> std::result::Result<DeleteResult, PersistentUserError> {
     Err(PersistentUserError::BadRequest(
         "persistent Linux operator deletion is only supported on Linux nodes".into(),
     ))

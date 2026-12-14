@@ -28,9 +28,8 @@ fn main() {
     }
 
     if let Ok(prebuilt) = env::var("OPENCODER_EBPF_PREBUILT") {
-        std::fs::copy(&prebuilt, &out_obj).unwrap_or_else(|e| {
-            panic!("failed to copy OPENCODER_EBPF_PREBUILT '{prebuilt}': {e}")
-        });
+        std::fs::copy(&prebuilt, &out_obj)
+            .unwrap_or_else(|e| panic!("failed to copy OPENCODER_EBPF_PREBUILT '{prebuilt}': {e}"));
         return;
     }
 

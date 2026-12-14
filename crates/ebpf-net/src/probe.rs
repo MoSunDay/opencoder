@@ -81,9 +81,10 @@ pub fn probe_ebpf_environment(cgroup_path: &Path) -> EbpfProbeReport {
     #[cfg(target_os = "linux")]
     {
         let btf_available = Path::new(VMLINUX_BTF_PATH).is_file();
-        let cgroup_v2 = cgroup_path.is_dir() && check_mount_fstype(DEFAULT_CGROUP_V2_PATH, "cgroup2");
-        let bpffs_mounted = Path::new(DEFAULT_BPFFS_PATH).is_dir()
-            && check_mount_fstype(DEFAULT_BPFFS_PATH, "bpf");
+        let cgroup_v2 =
+            cgroup_path.is_dir() && check_mount_fstype(DEFAULT_CGROUP_V2_PATH, "cgroup2");
+        let bpffs_mounted =
+            Path::new(DEFAULT_BPFFS_PATH).is_dir() && check_mount_fstype(DEFAULT_BPFFS_PATH, "bpf");
 
         let euid = unsafe { libc::geteuid() };
         // CAP_NET_ADMIN = bit 12, CAP_SYS_ADMIN = bit 21, CAP_BPF = bit 39

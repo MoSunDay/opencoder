@@ -43,24 +43,11 @@ const RESERVED_LINUX_USERS: &[&str] = &[
 ];
 
 const FORBIDDEN_SYSTEM_PREFIXES: &[&str] = &[
-    "/",
-    "/etc",
-    "/root",
-    "/proc",
-    "/sys",
-    "/dev",
-    "/boot",
-    "/run",
-    "/bin",
-    "/sbin",
-    "/lib",
-    "/lib64",
-    "/usr",
+    "/", "/etc", "/root", "/proc", "/sys", "/dev", "/boot", "/run", "/bin", "/sbin", "/lib",
+    "/lib64", "/usr",
 ];
 
-const VALID_HTTP_METHODS: &[&str] = &[
-    "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS",
-];
+const VALID_HTTP_METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
 pub fn is_reserved_linux_username(username: &str) -> bool {
     RESERVED_LINUX_USERS.contains(&username)
@@ -90,9 +77,7 @@ pub fn validate_operator_name(name: &str) -> Result<(), String> {
         .iter()
         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-' || *b == b'_')
     {
-        return Err(
-            "operator name may contain only lowercase letters, digits, '-' or '_'".into(),
-        );
+        return Err("operator name may contain only lowercase letters, digits, '-' or '_'".into());
     }
     Ok(())
 }
@@ -104,8 +89,7 @@ pub fn validate_linux_username(username: &str, role: OperatorRole) -> Result<(),
         }
         return Ok(());
     }
-    validate_operator_name(username)
-        .map_err(|e| e.replace("operator name", "linux_username"))?;
+    validate_operator_name(username).map_err(|e| e.replace("operator name", "linux_username"))?;
     if is_reserved_linux_username(username) {
         return Err(format!(
             "linux_username '{username}' is a reserved system account"
@@ -116,7 +100,9 @@ pub fn validate_linux_username(username: &str, role: OperatorRole) -> Result<(),
 
 fn validate_safe_abs_path(label: &str, path: &str) -> Result<(), String> {
     if path.is_empty() || path.contains('\0') || path.len() > 1024 {
-        return Err(format!("{label} is empty, contains NUL, or exceeds 1024 bytes"));
+        return Err(format!(
+            "{label} is empty, contains NUL, or exceeds 1024 bytes"
+        ));
     }
     let p = Path::new(path);
     if !p.is_absolute() {
@@ -167,8 +153,8 @@ pub fn validate_cidr(cidr: &str) -> Result<(), String> {
     let Some((ip_part, prefix_part)) = cidr.split_once('/') else {
         return Err(format!("invalid CIDR '{cidr}': expected <ip>/<prefix>"));
     };
-    let ip = IpAddr::from_str(ip_part)
-        .map_err(|_| format!("invalid IP address in CIDR '{cidr}'"))?;
+    let ip =
+        IpAddr::from_str(ip_part).map_err(|_| format!("invalid IP address in CIDR '{cidr}'"))?;
     let prefix: u8 = prefix_part
         .parse()
         .map_err(|_| format!("invalid prefix length in CIDR '{cidr}'"))?;

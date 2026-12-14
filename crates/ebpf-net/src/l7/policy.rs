@@ -187,8 +187,7 @@ pub fn path_matches_prefix(raw_path: &str, prefix: &str) -> bool {
     if path_only == norm_prefix {
         return true;
     }
-    path_only.starts_with(norm_prefix)
-        && path_only.as_bytes().get(norm_prefix.len()) == Some(&b'/')
+    path_only.starts_with(norm_prefix) && path_only.as_bytes().get(norm_prefix.len()) == Some(&b'/')
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

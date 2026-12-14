@@ -71,7 +71,11 @@ async fn upsert_unique_constraints_ordering_and_delete_isolated_operator() {
     assert_eq!(names, vec!["root", "alice", "bob"]);
 
     // Lookup by (node_id, name) works.
-    let by_name = store.get_operator_by_name("node-04", "alice").await.unwrap().unwrap();
+    let by_name = store
+        .get_operator_by_name("node-04", "alice")
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(by_name.id, "op-alice");
 
     // Duplicate name on same node must fail.
@@ -88,7 +92,12 @@ async fn upsert_unique_constraints_ordering_and_delete_isolated_operator() {
     updated.updated_at = 200;
     store.upsert_operator(&updated).await.unwrap();
     assert_eq!(
-        store.get_operator("op-alice").await.unwrap().unwrap().egress_policy,
+        store
+            .get_operator("op-alice")
+            .await
+            .unwrap()
+            .unwrap()
+            .egress_policy,
         EgressPolicy::Full
     );
 
@@ -129,7 +138,10 @@ async fn execution_operator_binding_queries_active_count_and_cascade_cleanup() {
     }
 
     assert_eq!(
-        store.count_active_executions_for_operator("op-alice").await.unwrap(),
+        store
+            .count_active_executions_for_operator("op-alice")
+            .await
+            .unwrap(),
         1
     );
     let ops_idx = store
@@ -149,17 +161,30 @@ async fn execution_operator_binding_queries_active_count_and_cascade_cleanup() {
 
     // Deleting a session index cleans execution_operators too.
     assert!(store.delete_session_index("operator-2").await.unwrap());
-    assert!(store.execution_operator("operator-2").await.unwrap().is_none());
+    assert!(store
+        .execution_operator("operator-2")
+        .await
+        .unwrap()
+        .is_none());
 
     // File-backed reopen preserves all operator & binding rows cleanly.
     drop(store);
     let reopened = FleetStore::open(&db_path).await.unwrap();
     assert_eq!(
-        reopened.get_operator("op-alice").await.unwrap().unwrap().linux_username,
+        reopened
+            .get_operator("op-alice")
+            .await
+            .unwrap()
+            .unwrap()
+            .linux_username,
         "op-alice"
     );
     assert_eq!(
-        reopened.execution_operator("operator-1").await.unwrap().as_deref(),
+        reopened
+            .execution_operator("operator-1")
+            .await
+            .unwrap()
+            .as_deref(),
         Some("op-alice")
     );
 }
@@ -167,7 +192,9 @@ async fn execution_operator_binding_queries_active_count_and_cascade_cleanup() {
 #[tokio::test]
 async fn legacy_unbound_sessions_attribute_to_owning_node_root_operator() {
     let dir = tempfile::tempdir().unwrap();
-    let store = FleetStore::open(&dir.path().join("fleet.db")).await.unwrap();
+    let store = FleetStore::open(&dir.path().join("fleet.db"))
+        .await
+        .unwrap();
     store.register(&node("node-04")).await.unwrap();
     store.register(&node("node-02")).await.unwrap();
     let alice = isolated_op("op-alice", "node-04", "alice", "op-alice");
@@ -201,7 +228,11 @@ async fn legacy_unbound_sessions_attribute_to_owning_node_root_operator() {
         .unwrap();
 
     let n4_root = store
-        .indexes_by_operator(&root_operator_id("node-04"), Some(ExecutionKind::Operator), 50)
+        .indexes_by_operator(
+            &root_operator_id("node-04"),
+            Some(ExecutionKind::Operator),
+            50,
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -210,7 +241,11 @@ async fn legacy_unbound_sessions_attribute_to_owning_node_root_operator() {
     );
 
     let n2_root = store
-        .indexes_by_operator(&root_operator_id("node-02"), Some(ExecutionKind::Operator), 50)
+        .indexes_by_operator(
+            &root_operator_id("node-02"),
+            Some(ExecutionKind::Operator),
+            50,
+        )
         .await
         .unwrap();
     assert!(n2_root.is_empty());
@@ -225,5 +260,8 @@ async fn legacy_unbound_sessions_attribute_to_owning_node_root_operator() {
     );
 
     // Deleting a legacy unbound session succeeds without error.
-    assert!(store.delete_session_index("operator-legacy-n4").await.unwrap());
+    assert!(store
+        .delete_session_index("operator-legacy-n4")
+        .await
+        .unwrap());
 }

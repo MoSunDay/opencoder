@@ -28,13 +28,7 @@ pub const SSRF_DENY_CIDRS_V4: &[&str] = &[
 
 /// Standard private, loopback, link-local, and multicast IPv6 CIDRs blocked by default
 /// when `block_private_ssrf == true`.
-pub const SSRF_DENY_CIDRS_V6: &[&str] = &[
-    "::/128",
-    "::1/128",
-    "fc00::/7",
-    "fe80::/10",
-    "ff00::/8",
-];
+pub const SSRF_DENY_CIDRS_V6: &[&str] = &["::/128", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8"];
 
 /// Default TCP destination ports transparently redirected when L7 rules are active.
 pub const DEFAULT_L7_PORTS: &[u16] = &[80, 443, 8080, 8443];
@@ -233,7 +227,8 @@ pub fn compile_operator_policy(
             if l4.block_quic {
                 flags |= FLAG_BLOCK_QUIC;
             }
-            let l7_active = !l7.is_empty() && (opts.l7_redirect_port > 0 || opts.l7_redirect_port6 > 0);
+            let l7_active =
+                !l7.is_empty() && (opts.l7_redirect_port > 0 || opts.l7_redirect_port6 > 0);
             if l7_active {
                 flags |= FLAG_L7_ENABLED;
             }

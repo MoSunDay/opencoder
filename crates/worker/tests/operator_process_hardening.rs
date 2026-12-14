@@ -259,19 +259,39 @@ async fn non_root_operator_enforces_no_new_privs_umask_077_and_clean_env() {
         report.contains("CAPEFF=0000000000000000\n"),
         "non-root effective capabilities must be 0: {report}"
     );
-    assert!(report.contains("UMASK=0077\n"), "umask must be 0077: {report}");
+    assert!(
+        report.contains("UMASK=0077\n"),
+        "umask must be 0077: {report}"
+    );
     assert!(report.contains(&format!("USER={username}\n")), "{report}");
-    assert!(report.contains(&format!("LOGNAME={username}\n")), "{report}");
-    assert!(report.contains(&format!("HOME={}\n", home_dir.display())), "{report}");
-    assert!(!report.contains("SUDO_RC=0\n"), "sudo escalation must fail: {report}");
+    assert!(
+        report.contains(&format!("LOGNAME={username}\n")),
+        "{report}"
+    );
+    assert!(
+        report.contains(&format!("HOME={}\n", home_dir.display())),
+        "{report}"
+    );
+    assert!(
+        !report.contains("SUDO_RC=0\n"),
+        "sudo escalation must fail: {report}"
+    );
 
     // Verify newly created file & directory inherited umask 0077 -> 0600 / 0700!
     assert_eq!(
-        std::fs::symlink_metadata(&new_file).unwrap().permissions().mode() & 0o777,
+        std::fs::symlink_metadata(&new_file)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
         0o600
     );
     assert_eq!(
-        std::fs::symlink_metadata(&new_dir).unwrap().permissions().mode() & 0o777,
+        std::fs::symlink_metadata(&new_dir)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
         0o700
     );
 

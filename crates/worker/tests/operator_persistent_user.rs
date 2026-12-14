@@ -141,7 +141,10 @@ fn persistent_user_provision_idempotent_orphan_kill_archive_and_unmanaged_guards
     let retried = persistent_user::provision(&spec).expect("idempotent retry succeeds");
     assert!(!retried.created);
     assert_eq!(retried.uid, created.uid);
-    assert_eq!(std::fs::read_to_string(&keep_file).unwrap(), "important-data");
+    assert_eq!(
+        std::fs::read_to_string(&keep_file).unwrap(),
+        "important-data"
+    );
 
     // Different operator_id attempting to hijack the same Linux username gets 409 Conflict.
     let mut hijacker = spec.clone();
@@ -184,9 +187,20 @@ fn persistent_user_provision_idempotent_orphan_kill_archive_and_unmanaged_guards
     let unmanaged = unique_user("unm");
     let _unmanaged_guard = UserCleanup::new(&unmanaged);
     let unmanaged_home = format!("/home/{unmanaged}");
-    let useradd = ["/usr/sbin/useradd", "/sbin/useradd"].into_iter().find(|p| Path::new(p).is_file()).unwrap_or("useradd");
+    let useradd = ["/usr/sbin/useradd", "/sbin/useradd"]
+        .into_iter()
+        .find(|p| Path::new(p).is_file())
+        .unwrap_or("useradd");
     let status = std::process::Command::new(useradd)
-        .args(["-m", "-d", &unmanaged_home, "-s", "/bin/bash", "-U", &unmanaged])
+        .args([
+            "-m",
+            "-d",
+            &unmanaged_home,
+            "-s",
+            "/bin/bash",
+            "-U",
+            &unmanaged,
+        ])
         .status()
         .unwrap();
     assert!(status.success());
@@ -208,7 +222,9 @@ fn persistent_user_provision_idempotent_orphan_kill_archive_and_unmanaged_guards
         updated_at: 1,
     };
     assert_eq!(
-        persistent_user::provision(&takeover_spec).unwrap_err().status(),
+        persistent_user::provision(&takeover_spec)
+            .unwrap_err()
+            .status(),
         403
     );
     assert_eq!(

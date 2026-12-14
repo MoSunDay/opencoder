@@ -172,14 +172,10 @@ impl Tool for ShellTool {
 
         #[cfg(unix)]
         if lease.is_none() {
-            let creds: Option<(libc::uid_t, libc::gid_t, Box<[libc::gid_t]>)> =
-                self.run_as.as_ref().map(|id| {
-                    (
-                        id.uid,
-                        id.gid,
-                        id.groups.clone().into_boxed_slice(),
-                    )
-                });
+            let creds: Option<(libc::uid_t, libc::gid_t, Box<[libc::gid_t]>)> = self
+                .run_as
+                .as_ref()
+                .map(|id| (id.uid, id.gid, id.groups.clone().into_boxed_slice()));
             unsafe {
                 cmd.pre_exec(move || {
                     let arg = creds

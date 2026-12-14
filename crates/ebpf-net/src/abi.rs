@@ -263,11 +263,7 @@ pub fn audit_proto_str(proto: u8) -> &'static str {
     }
 }
 
-pub fn decode_audit_event(
-    raw: &RawAuditEvent,
-    operator_id: String,
-    ts_ms: i64,
-) -> EbpfAuditEvent {
+pub fn decode_audit_event(raw: &RawAuditEvent, operator_id: String, ts_ms: i64) -> EbpfAuditEvent {
     let ip = decode_ip(raw.family, raw.dst_ip);
     let dst = match ip {
         IpAddr::V4(v4) => format!("{v4}:{}", raw.dst_port),

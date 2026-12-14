@@ -226,7 +226,10 @@ mod tests {
         assert_eq!(env.kind, OperatorEnvKind::Root);
 
         let ann = annotations_for(&Some(env), Value::Null, Some(&spec.id));
-        assert_eq!(ann["operator_environment_version"], OPERATOR_ENV_VERSION_ROOT);
+        assert_eq!(
+            ann["operator_environment_version"],
+            OPERATOR_ENV_VERSION_ROOT
+        );
         assert_eq!(ann["operator_role"], "root");
         assert!(ann["operator_identity"].is_null());
         assert!(is_root_record_parts(None, &ann));

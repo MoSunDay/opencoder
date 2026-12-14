@@ -205,10 +205,15 @@ async fn delete_terminal_indexes_is_ownership_guarded() {
 }
 
 #[tokio::test]
-async fn delete_session_index_removes_operator_and_agent_including_interrupted_and_protects_non_sessions() {
+async fn delete_session_index_removes_operator_and_agent_including_interrupted_and_protects_non_sessions(
+) {
     let fleet = FleetStore::open_memory().await.unwrap();
     let cases = [
-        ("operator-int", ExecutionKind::Operator, ExecutionStatus::Interrupted),
+        (
+            "operator-int",
+            ExecutionKind::Operator,
+            ExecutionStatus::Interrupted,
+        ),
         ("agent-done", ExecutionKind::Agent, ExecutionStatus::Done),
         ("dag-run", ExecutionKind::Dag, ExecutionStatus::Done),
     ];
@@ -241,7 +246,11 @@ async fn delete_session_index_removes_operator_and_agent_including_interrupted_a
     assert!(fleet.delete_session_index("operator-int").await.unwrap());
     assert!(fleet.index("operator-int").await.unwrap().is_none());
     assert!(fleet.assignment("operator-int").await.unwrap().is_none());
-    assert!(fleet.receipt("execution", "operator-int").await.unwrap().is_none());
+    assert!(fleet
+        .receipt("execution", "operator-int")
+        .await
+        .unwrap()
+        .is_none());
     assert!(!fleet.delete_session_index("operator-int").await.unwrap());
 
     assert!(fleet.delete_session_index("agent-done").await.unwrap());
@@ -251,5 +260,9 @@ async fn delete_session_index_removes_operator_and_agent_including_interrupted_a
     assert!(!fleet.delete_session_index("dag-run").await.unwrap());
     assert!(fleet.index("dag-run").await.unwrap().is_some());
     assert!(fleet.assignment("dag-run").await.unwrap().is_some());
-    assert!(fleet.receipt("execution", "dag-run").await.unwrap().is_some());
+    assert!(fleet
+        .receipt("execution", "dag-run")
+        .await
+        .unwrap()
+        .is_some());
 }

@@ -6,9 +6,9 @@ use axum::{
     response::Response,
     Extension, Json,
 };
-use opencoder_core::identity::Identity;
 use futures::StreamExt;
 use opencoder_core::fleet::*;
+use opencoder_core::identity::Identity;
 use serde_json::{json, Value};
 use std::{collections::HashSet, sync::Arc};
 
@@ -154,38 +154,38 @@ pub async fn summaries(
     .map(|index| {
         let op_map = op_map.clone();
         async move {
-        let reply = state
-            .hub
-            .call(
-                &index.node_id,
-                NodeOperation::Command {
-                    execution: index.execution_ref(),
-                    command: ExecutionCommand {
-                        action: "summary".into(),
-                        input: Value::Null,
+            let reply = state
+                .hub
+                .call(
+                    &index.node_id,
+                    NodeOperation::Command {
+                        execution: index.execution_ref(),
+                        command: ExecutionCommand {
+                            action: "summary".into(),
+                            input: Value::Null,
+                        },
                     },
-                },
-            )
-            .await;
-        let mut meta = reply.body.clone();
-        if reply.status != 200 || !meta.is_object() {
-            meta = json!({
-                "id": index.id,
-                "created_at": index.created_at,
-                "status": index.status,
-                "detail_error": reply.body
-            });
-        }
-        if !visible_chat_session(index.kind, &meta) {
-            return None;
-        }
-        meta["kind"] = json!(index.kind);
-        meta["execution_ref"] = json!({"id":index.id,"kind":index.kind});
-        meta["node_id"] = json!(index.node_id);
-        if let Some(op_id) = op_map.get(&index.id) {
-            meta["operator_id"] = json!(op_id);
-        }
-        Some(meta)
+                )
+                .await;
+            let mut meta = reply.body.clone();
+            if reply.status != 200 || !meta.is_object() {
+                meta = json!({
+                    "id": index.id,
+                    "created_at": index.created_at,
+                    "status": index.status,
+                    "detail_error": reply.body
+                });
+            }
+            if !visible_chat_session(index.kind, &meta) {
+                return None;
+            }
+            meta["kind"] = json!(index.kind);
+            meta["execution_ref"] = json!({"id":index.id,"kind":index.kind});
+            meta["node_id"] = json!(index.node_id);
+            if let Some(op_id) = op_map.get(&index.id) {
+                meta["operator_id"] = json!(op_id);
+            }
+            Some(meta)
         }
     })
     .buffered(16)

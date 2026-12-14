@@ -245,14 +245,26 @@ async fn non_root_operator_can_work_in_workspace_and_gets_eacces_on_frozen_confi
 
     // 1. Verify exact ownership & permission modes on disk.
     assert_eq!(meta_uid_gid_mode(&home_dir), (op_uid, op_gid, 0o700));
-    assert_eq!(meta_uid_gid_mode(&home_dir.join("workspace")), (op_uid, op_gid, 0o700));
-    assert_eq!(meta_uid_gid_mode(&home_dir.join("tmp")), (op_uid, op_gid, 0o700));
-    assert_eq!(meta_uid_gid_mode(&home_dir.join(".opencoder")), (0, op_gid, 0o550));
+    assert_eq!(
+        meta_uid_gid_mode(&home_dir.join("workspace")),
+        (op_uid, op_gid, 0o700)
+    );
+    assert_eq!(
+        meta_uid_gid_mode(&home_dir.join("tmp")),
+        (op_uid, op_gid, 0o700)
+    );
+    assert_eq!(
+        meta_uid_gid_mode(&home_dir.join(".opencoder")),
+        (0, op_gid, 0o550)
+    );
     assert_eq!(
         meta_uid_gid_mode(&home_dir.join(".opencoder/config.json")),
         (0, op_gid, 0o440)
     );
-    assert_eq!(meta_uid_gid_mode(&home_dir.join(".opencoder/skills")), (0, op_gid, 0o555));
+    assert_eq!(
+        meta_uid_gid_mode(&home_dir.join(".opencoder/skills")),
+        (0, op_gid, 0o555)
+    );
     assert_eq!(
         meta_uid_gid_mode(&home_dir.join(".opencoder/user-skills")),
         (op_uid, op_gid, 0o700)
@@ -278,16 +290,37 @@ async fn non_root_operator_can_work_in_workspace_and_gets_eacces_on_frozen_confi
     assert!(report.contains("WS=WORKSPACE_RUN_OK\n"), "{report}");
     assert!(report.contains("US=1\n"), "{report}");
     assert!(report.contains("CFG_READ=1\n"), "{report}");
-    assert!(!report.contains("CFG_WRITE_RC=0\n"), "config.json must reject writes: {report}");
-    assert!(!report.contains("CFG_RM_RC=0\n"), "config.json must reject unlink: {report}");
-    assert!(!report.contains("SKILL_WRITE_RC=0\n"), "skills dir must reject writes: {report}");
+    assert!(
+        !report.contains("CFG_WRITE_RC=0\n"),
+        "config.json must reject writes: {report}"
+    );
+    assert!(
+        !report.contains("CFG_RM_RC=0\n"),
+        "config.json must reject unlink: {report}"
+    );
+    assert!(
+        !report.contains("SKILL_WRITE_RC=0\n"),
+        "skills dir must reject writes: {report}"
+    );
 
     // 3. Verify frozen config.json scrubbed control-plane Admin/Server tokens & server URL.
     let cfg_raw = std::fs::read_to_string(home_dir.join(".opencoder/config.json")).unwrap();
-    assert!(!cfg_raw.contains("admin-super-secret-token-xyz"), "server token leaked!");
-    assert!(!cfg_raw.contains("admin-only-credential-abc"), "admin token leaked!");
-    assert!(!cfg_raw.contains("http://127.0.0.1:8091"), "control-plane URL leaked!");
-    assert!(cfg_raw.contains("keep-me"), "non-secret config should be preserved");
+    assert!(
+        !cfg_raw.contains("admin-super-secret-token-xyz"),
+        "server token leaked!"
+    );
+    assert!(
+        !cfg_raw.contains("admin-only-credential-abc"),
+        "admin token leaked!"
+    );
+    assert!(
+        !cfg_raw.contains("http://127.0.0.1:8091"),
+        "control-plane URL leaked!"
+    );
+    assert!(
+        cfg_raw.contains("keep-me"),
+        "non-secret config should be preserved"
+    );
 
     channel.abort();
     server.abort();

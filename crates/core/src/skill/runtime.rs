@@ -181,12 +181,19 @@ mod user_skills_tests {
             .build()
             .unwrap();
         rt.block_on(async {
-            let roots = with_execution(Some(frozen.clone()), async { production_skill_roots() }).await;
+            let roots =
+                with_execution(Some(frozen.clone()), async { production_skill_roots() }).await;
             assert_eq!(roots, vec![frozen.clone(), custom.clone()]);
             let found = discover_all(&roots);
-            let core = found.iter().find(|s| s.name == "core-pack").expect("core-pack found");
+            let core = found
+                .iter()
+                .find(|s| s.name == "core-pack")
+                .expect("core-pack found");
             assert_eq!(core.body.trim(), "frozen-authoritative");
-            let helper = found.iter().find(|s| s.name == "my-helper").expect("my-helper found");
+            let helper = found
+                .iter()
+                .find(|s| s.name == "my-helper")
+                .expect("my-helper found");
             assert_eq!(helper.body.trim(), "custom-operator-skill");
         });
     }

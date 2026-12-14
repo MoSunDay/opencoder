@@ -56,17 +56,9 @@ pub fn supervisor_main(command: Vec<OsString>, cleanup: Option<RuncCleanup>) -> 
 /// Isolate the workload child into its own `setsid` session/process group (`PGID == SID == pid`)
 /// and drop to `identity` before exec (`setgroups` -> `setgid` -> `setuid` -> `umask(0o077)`).
 /// Only async-signal-safe libc calls run inside the pre_exec closure.
-fn configure_child_session_and_identity(
-    command: &mut Command,
-    identity: Option<&RunAsIdentity>,
-) {
-    let creds: Option<(libc::uid_t, libc::gid_t, Box<[libc::gid_t]>)> = identity.map(|id| {
-        (
-            id.uid,
-            id.gid,
-            id.groups.clone().into_boxed_slice(),
-        )
-    });
+fn configure_child_session_and_identity(command: &mut Command, identity: Option<&RunAsIdentity>) {
+    let creds: Option<(libc::uid_t, libc::gid_t, Box<[libc::gid_t]>)> =
+        identity.map(|id| (id.uid, id.gid, id.groups.clone().into_boxed_slice()));
     unsafe {
         command.pre_exec(move || {
             let arg = creds

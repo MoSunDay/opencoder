@@ -251,7 +251,15 @@ mod tests {
             assert!(!allowed(role, "DELETE", "/api/nodes/n1/operators/op-1"));
         }
         assert!(allowed(Role::Admin, "POST", "/api/nodes/n1/operators"));
-        assert!(allowed(Role::Admin, "PATCH", "/api/nodes/n1/operators/op-1"));
-        assert!(allowed(Role::Admin, "DELETE", "/api/nodes/n1/operators/op-1"));
+        assert!(allowed(
+            Role::Admin,
+            "PATCH",
+            "/api/nodes/n1/operators/op-1"
+        ));
+        assert!(allowed(
+            Role::Admin,
+            "DELETE",
+            "/api/nodes/n1/operators/op-1"
+        ));
     }
 }

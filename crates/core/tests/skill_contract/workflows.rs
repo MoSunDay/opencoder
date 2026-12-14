@@ -218,6 +218,7 @@ fn seeded_question_tool_docs_live_only_in_the_planning_pair() {
         "submit",
         "summary",
         "project-create",
+        "repo-local-memory",
     ] {
         let body = std::fs::read_to_string(root.path().join(skill).join("SKILL.md")).unwrap();
         assert!(
@@ -302,4 +303,65 @@ fn seeded_project_create_skill_covers_goal_initiative_todo_hierarchy() {
             "project-create payload-templates.md missing `{template_key}`"
         );
     }
+}
+
+#[test]
+fn seeded_repo_local_memory_skill_uses_agents_md_layout() {
+    // The memory layout is flat: the repository logic index is AGENTS.md
+    // (case variants such as AGENTS.MD are the same entry point), feature
+    // cards live under features/, and the skill must never generate an
+    // agents/ tree or a parallel logic index.
+    let root = tempfile::tempdir().unwrap();
+    seed_builtin_skills_in(root.path()).expect("seed");
+    let dir = root.path().join("repo-local-memory");
+    let body = std::fs::read_to_string(dir.join("SKILL.md")).unwrap();
+    assert!(
+        body.contains("name: repo-local-memory"),
+        "frontmatter name missing"
+    );
+    assert!(body.contains("AGENTS.md"), "logic index must be AGENTS.md");
+    assert!(
+        body.contains("AGENTS.MD"),
+        "case-variant equivalence must be documented"
+    );
+    assert!(
+        body.contains("features/changelog/"),
+        "changelog layer missing"
+    );
+    assert!(
+        body.contains("不创建 `agents/`"),
+        "must forbid generating the agents/ tree"
+    );
+    assert!(
+        !body.contains("agents/{module}"),
+        "retired agents/ module layout must be gone"
+    );
+    assert!(
+        body.contains("改名为 `AGENTS.md`") && body.contains("`git mv`"),
+        "legacy index migration to AGENTS.md must be documented"
+    );
+
+    let templates = std::fs::read_to_string(dir.join("TEMPLATES.md")).unwrap();
+    assert!(
+        templates.contains("AGENTS.md"),
+        "templates must use AGENTS.md"
+    );
+    assert!(
+        !templates.contains("agents/"),
+        "templates must not emit agents/ paths"
+    );
+    assert!(
+        !templates.contains("repo-memory.md"),
+        "templates must not emit the retired index name"
+    );
+
+    let examples = std::fs::read_to_string(dir.join("EXAMPLES.md")).unwrap();
+    assert!(
+        !examples.contains("agents/"),
+        "examples must not use the retired agents/ layout"
+    );
+    assert!(
+        !examples.contains("repo-memory.md"),
+        "examples must not use the retired index name"
+    );
 }

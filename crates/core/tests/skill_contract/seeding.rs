@@ -17,6 +17,7 @@ fn seed_in_writes_all_packs_on_fresh_dir() {
         "summary",
         "submit",
         "project-create",
+        "repo-local-memory",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -41,6 +42,11 @@ fn seed_in_writes_all_packs_on_fresh_dir() {
     assert!(project_create
         .join("references/payload-templates.md")
         .exists());
+    // repo-local-memory ships its appendix templates alongside SKILL.md.
+    let repo_local_memory = root.path().join("repo-local-memory");
+    assert!(repo_local_memory.join("SKILL.md").exists());
+    assert!(repo_local_memory.join("EXAMPLES.md").exists());
+    assert!(repo_local_memory.join("TEMPLATES.md").exists());
 }
 
 #[test]

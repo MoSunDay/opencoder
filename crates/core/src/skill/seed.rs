@@ -20,8 +20,10 @@ use super::skills_dir;
 /// Seeded into `~/.opencoder/skills` on first startup so a fresh install ships
 /// the `task-plan -> do-and-done -> review -> submit` workflow, the
 /// `task-plan-subagent` delegation companion, the orthogonal `summary`
-/// retrospective tool (read-only task recap at any checkpoint), and the
-/// `say-and-replay` alignment snapshot tool (read-only progress replay).
+/// retrospective tool (read-only task recap at any checkpoint), the
+/// `say-and-replay` alignment snapshot tool (read-only progress replay), and
+/// the `repo-local-memory` repository-memory maintainer (AGENTS.md logic map
+/// plus features/ cards and changelog).
 const BUILTIN_SKILLS: &[(&str, &[(&str, &str)])] = &[
     (
         "task-plan",
@@ -100,6 +102,23 @@ const BUILTIN_SKILLS: &[(&str, &[(&str, &str)])] = &[
                 include_str!(
                     "../../assets/skills/project-create/references/payload-templates.md"
                 ),
+            ),
+        ],
+    ),
+    (
+        "repo-local-memory",
+        &[
+            (
+                "SKILL.md",
+                include_str!("../../assets/skills/repo-local-memory/SKILL.md"),
+            ),
+            (
+                "EXAMPLES.md",
+                include_str!("../../assets/skills/repo-local-memory/EXAMPLES.md"),
+            ),
+            (
+                "TEMPLATES.md",
+                include_str!("../../assets/skills/repo-local-memory/TEMPLATES.md"),
             ),
         ],
     ),

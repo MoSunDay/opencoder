@@ -180,4 +180,4 @@
 - [agents/frontend/local/index.md](../../../agents/frontend/local/index.md)
 - [agents/frontend/tui/index.md](../../../agents/frontend/tui/index.md)
 - [agents/platform/ctl/index.md](../../../agents/platform/ctl/index.md)
-- [repo-memory.md](../../../repo-memory.md)
+- [AGENTS.md（原 repo-memory.md）](../../../AGENTS.md)

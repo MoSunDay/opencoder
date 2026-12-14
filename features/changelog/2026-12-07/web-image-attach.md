@@ -177,5 +177,5 @@
 ## Related Docs
 
 - [agents/frontend/web/index.md](../../../agents/frontend/web/index.md)
-- [repo-memory.md](../../../repo-memory.md)
+- [AGENTS.md（原 repo-memory.md）](../../../AGENTS.md)
 - [既有相关 changelog](../2026-12-06/web-session-gates-and-queue-parity.md)

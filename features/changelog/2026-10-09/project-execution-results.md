@@ -34,4 +34,4 @@ Commit: 8bf74a10109dc16c0d087df23e1ea829ed1dd259
 
 共享磁盘上的一次观察任务超过 30 秒，DAG 页面启动也曾超时；后续在独立临时存储中验证。Rust 隔离测试使用同一份源码构建配套二进制与容器镜像，避免与旧构建的版本信息混用；源码以摘要清单核对。此前失败日志保留在外部验证目录。
 
-相关：[项目模块约定](../../../rules/07-project-module-contract.md)、[项目工作台](../../project/index.md)、[仓库逻辑地图](../../../repo-memory.md)。
+相关：[项目模块约定](../../../rules/07-project-module-contract.md)、[项目工作台](../../platform/project/index.md)、[仓库逻辑地图](../../../AGENTS.md)。

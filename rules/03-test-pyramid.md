@@ -88,7 +88,7 @@
 | 根包 `tests/` | 目录目标 `operator_e2e/ dag_e2e/ brain_e2e/ brain_layered_e2e/ team_e2e/ todos_e2e/ server_modes_e2e/` + 单文件 smoke / CLI 用例；真二进制子进程 + loopback 桩判第 2 层，共享 `tests/support/` |
 | 脚本层 | 验收：`scripts/acceptance/<domain>/`（页面覆盖登记 `scripts/acceptance/ui/scope.js`，存量根目录散脚本保留原位）；e2e 第 3 层：`scripts/e2e-glm.sh` 等 |
 
-模块详情见 [repo-memory.md](../repo-memory.md) 模块索引，代码是最终事实；本表只锁目录级防漂移。
+模块详情见 [AGENTS.md](../AGENTS.md) 逻辑地图，代码是最终事实；本表只锁目录级防漂移。
 
 ### 目录结构约定
 

@@ -125,13 +125,22 @@ async function main() {
     const statusFilter = projectsTable.getByLabel('项目状态筛选', { exact: true });
     const createdFilter = projectsTable.getByRole('group', { name: '项目创建时间筛选', exact: true });
     const toolbarAlignment = await projectsTable.locator('.project-table-toolbar').evaluate((bar) => {
-      const barRect = bar.getBoundingClientRect();
       const statusRect = bar.querySelector('[aria-label="项目状态筛选"]').getBoundingClientRect();
       const createdRect = bar.querySelector('[aria-label="项目创建时间筛选"]').getBoundingClientRect();
-      return { barRight: barRect.right, statusRight: statusRect.right, createdLeft: createdRect.left, createdRight: createdRect.right };
+      const clearBtn = [...bar.querySelectorAll('button')].find((btn) => btn.textContent.trim() === '清除全部列筛选');
+      const clearRect = clearBtn.getBoundingClientRect();
+      return {
+        statusRight: statusRect.right,
+        createdLeft: createdRect.left,
+        createdRight: createdRect.right,
+        clearLeft: clearRect.left,
+        gapToStatus: Math.round(createdRect.left - statusRect.right),
+        gapToClear: Math.round(clearRect.left - createdRect.right),
+      };
     });
     assert(toolbarAlignment.createdLeft > toolbarAlignment.statusRight, `created filter must sit to the right of status toggle: ${JSON.stringify(toolbarAlignment)}`);
-    assert(Math.abs(toolbarAlignment.barRight - toolbarAlignment.createdRight) <= 2, `created filter must align to the right edge of toolbar: ${JSON.stringify(toolbarAlignment)}`);
+    assert(toolbarAlignment.clearLeft > toolbarAlignment.createdRight, `clear filter button must sit right beside created filter: ${JSON.stringify(toolbarAlignment)}`);
+    assert(toolbarAlignment.gapToClear >= 0 && toolbarAlignment.gapToClear <= 24, `created filter must be adjacent to clear filter button: ${JSON.stringify(toolbarAlignment)}`);
     await statusFilter.getByText('已归档', { exact: true }).click();
     assert.deepEqual(await projectRowKeys(), ['p-archived'], 'archived status filter must keep 7-day created range');
     await statusFilter.getByText('全部', { exact: true }).click();

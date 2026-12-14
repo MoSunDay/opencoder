@@ -59,6 +59,10 @@ it('defaults to active projects created within 7 days sorted by latest updated_a
   const createdGroup = within(table).getByRole('group', { name: '项目创建时间筛选' });
   expect(within(createdGroup).getByPlaceholderText('创建开始日期').value).toBe('2026-12-07');
   expect(within(createdGroup).getByPlaceholderText('创建结束日期').value).toBe('2026-12-13');
+  const clearAllBtn = within(table).getByRole('button', { name: '清除全部列筛选' });
+  expect(table.querySelector('.project-table-toolbar-end')).toBeNull();
+  expect(statusToggle.compareDocumentPosition(createdGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(createdGroup.compareDocumentPosition(clearAllBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
   fireEvent.click(within(statusToggle).getByText('已归档'));
   expect(rowKeys()).toEqual(['p-archived']);

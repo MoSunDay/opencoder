@@ -51,7 +51,7 @@ export function matchesColumn(column, row, filter) {
 export function ProjectTable({
   columns, rows, label, onRowClick, pagination, viewKey, rowSorting,
   loading = false, defaultFilters = EMPTY_FILTERS, extraFilters = EMPTY_EXTRA_FILTERS,
-  renderToolbar, renderToolbarEnd, filteredEmptyText, locale, ...rest
+  renderToolbar, filteredEmptyText, locale, ...rest
 }) {
   const [view, setView] = useProjectView(`table:${viewKey || label}`, { filters: defaultFilters, page: 1 });
   const { filters, page } = view;
@@ -81,15 +81,12 @@ export function ProjectTable({
       components={rowSorting ? { body: { row: SortableRow } } : undefined}
       pagination={pagination === false ? false : { current: page, pageSize: 20, showSizeChanger: false, onChange: setPage, hideOnSinglePage: true }}
       onRow={(row) => ({ onClick: () => onRowClick?.(row), className: onRowClick ? 'project-table-row' : '' })} />;
-  const toolbarApi = { filters, setFilter, clearFilters, active };
-  const toolbar = renderToolbar ? renderToolbar(toolbarApi) : null;
-  const toolbarEnd = renderToolbarEnd ? renderToolbarEnd(toolbarApi) : null;
+  const toolbar = renderToolbar ? renderToolbar({ filters, setFilter, clearFilters, active }) : null;
   return <div className="project-table" aria-label={label}>
-    {(toolbar || toolbarEnd || active) && (
+    {(toolbar || active) && (
       <div className="project-table-toolbar">
         {toolbar}
         {active && <Button size="small" onClick={clearFilters}>清除全部列筛选</Button>}
-        {toolbarEnd && <div className="project-table-toolbar-end">{toolbarEnd}</div>}
       </div>
     )}
     {rowSorting ? <SortableRows rows={shown} {...rowSorting}>{table}</SortableRows> : table}

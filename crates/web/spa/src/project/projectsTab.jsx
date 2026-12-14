@@ -77,7 +77,7 @@ export function ProjectsTab({ overview, loading, refresh, onNotice, openProject 
       extraFilters={PROJECT_EXTRA_FILTERS}
       defaultFilters={defaultFilters}
       renderToolbar={({ filters, setFilter }) => (
-        <Space wrap size={8}>
+        <>
           <EditButton type="primary" onClick={() => { setEditing(null); setOpen(true); }}>新建项目</EditButton>
           <Segmented
             aria-label="项目状态筛选"
@@ -85,20 +85,18 @@ export function ProjectsTab({ overview, loading, refresh, onNotice, openProject 
             onChange={(mode) => setFilter('status', projectStatusFilterSelection(mode))}
             options={PROJECT_STATUS_FILTER_OPTIONS}
           />
-        </Space>
-      )}
-      renderToolbarEnd={({ filters, setFilter }) => (
-        <div className="project-created-filter" role="group" aria-label="项目创建时间筛选">
-          <span className="project-toolbar-label">创建时间</span>
-          <DatePicker.RangePicker
-            className="project-created-range"
-            allowClear
-            presets={PROJECT_CREATED_RANGE_PRESETS}
-            placeholder={['创建开始日期', '创建结束日期']}
-            value={projectCreatedRangePickerValue(filters.created)}
-            onChange={(dates) => setFilter('created', projectCreatedRangeSelection(dates))}
-          />
-        </div>
+          <div className="project-created-filter" role="group" aria-label="项目创建时间筛选">
+            <span className="project-toolbar-label">创建时间</span>
+            <DatePicker.RangePicker
+              className="project-created-range"
+              allowClear
+              presets={PROJECT_CREATED_RANGE_PRESETS}
+              placeholder={['创建开始日期', '创建结束日期']}
+              value={projectCreatedRangePickerValue(filters.created)}
+              onChange={(dates) => setFilter('created', projectCreatedRangeSelection(dates))}
+            />
+          </div>
+        </>
       )}
       onRowClick={(row) => openProject(row.id)}
       loading={loading}

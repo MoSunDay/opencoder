@@ -54,7 +54,6 @@
 
 .project-table { width: 100%; min-width: 0; }
 .project-table-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
-.project-table-toolbar-end { margin-inline-start: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .project-created-filter { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .project-toolbar-label { font-size: 13px; color: var(--oc-text-secondary); white-space: nowrap; }
 .project-created-range { width: 260px; max-width: 100%; }
@@ -87,7 +86,6 @@
 }
 
 @media (max-width: 640px) {
-  .project-table-toolbar-end { margin-inline-start: 0; width: 100%; }
   .project-created-filter { width: 100%; }
   .project-created-range { flex: 1 1 0; width: 100%; min-width: 0; }
 }

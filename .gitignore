@@ -45,7 +45,7 @@ __pycache__/
 .opencode
 .opencoder
 
-# Cloned external reference repos (obscura / agent-browser / cua)
+# Cloned external reference repos (obscura / agent-browser)
 reference/
 target-rev/
 target-clean/

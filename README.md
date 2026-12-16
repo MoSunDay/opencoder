@@ -59,7 +59,7 @@ OpenCoder 是一个完全独立、从零实现的 Rust 原生编码代理。`ope
 - **OpenAI 兼容双协议** — Chat Completions 与 [Responses API](features/interaction/responses/index.md)；支持流式推理、工具调用、MCP、图片、子代理与会话恢复，内置 pre-stream 重试与 SSE 溢出防护。
 - **Provider 配置** — `{provider}/{model}`、provider 级 base_url/headers/temperature、`{ENV_VAR}` 凭证间接引用、small model 与上下文窗口；请求默认不发送 temperature。
 - **MCP / 自定义 CLI / Skill** — `mcp.json` 注册 MCP server，TUI `/cli` 注册外部 CLI；内置 task-plan、do-and-done、review、submit、summary、say-and-replay 等技能，支持技能作用域与 `@` 提及。
-- **Agent Harness** — `--wrap` 选择 opencoder/codex 外部执行器，支持环境透传、资源快照与续会话；可选 [Computer use](features/interaction/computer-use/index.md) 通过 Cua 操作桌面。
+- **Agent Harness** — `--wrap` 选择 opencoder/codex 外部执行器，支持环境透传、资源快照与续会话。
 - **Hooks** — `~/.opencoder/hooks.json` 的 `turn_done` / `question` 事件命令，单条命令有界等待且失败不影响会话。
 
 ### 🌐 多节点 Fleet
@@ -166,8 +166,6 @@ TUI 事件命令可写在 `~/.opencoder/hooks.json`：`turn_done` 在最终回�
 所有请求默认不发送 `temperature`（由服务端按模型套用默认值，兼容仅接受固定温度的模型）。provider 可选 `temperature` 字段可强制该 provider 全部调用使用固定采样温度（如追求可复现输出时钉 `0`）。
 
 接入 GPT-5/6 时，在对应 provider 中设置 `"protocol": "responses"`，并填写服务端提供的模型 ID。未设置协议的旧配置默认使用 `chat_completions`。两种协议可以混用，支持流式推理、工具/MCP、图片、子代理和会话恢复。配置示例与验收范围见 [Responses API](features/interaction/responses/index.md)。
-
-需要操作桌面应用或浏览器时，可安装可选的 [`opencoder-computer`](tools/computer-use/README.md)，通过 `/cli` 注册接入。它使用独立配置的桌面模型，由 Cua 的 Agent 操作已有远程桌面；平台能力沿用 Cua。
 
 ### 常用运行方式
 
@@ -375,7 +373,6 @@ opencoder/
 ├── rules/             # 开发规则（测试 / 回归 / 分层）
 ├── scripts/           # 安装、e2e、验收与维护脚本
 ├── skills/            # 可选管理技能
-├── tools/computer-use # 可选 Cua 桌面操作 CLI
 ├── logo/              # 项目 Logo
 └── src/main.rs        # opencoder 二进制入口
 ```

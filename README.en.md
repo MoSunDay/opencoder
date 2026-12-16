@@ -59,7 +59,7 @@ Execution is split by node: the Server owns scheduling and global definitions, w
 - **OpenAI-compatible dual protocol** — Chat Completions and the [Responses API](features/interaction/responses/index.md); streaming reasoning, tool calls, MCP, images, subagents, and session recovery, with pre-stream retries and SSE overflow protection.
 - **Provider configuration** — `{provider}/{model}`, provider-level base_url/headers/temperature, `{ENV_VAR}` credential indirection, small model, and context window; requests omit temperature by default.
 - **MCP / custom CLI / skills** — `mcp.json` registers MCP servers; TUI `/cli` registers external CLIs; built-in task-plan, do-and-done, review, submit, summary, say-and-replay, and other skills support scoping and `@` mentions.
-- **Agent Harness** — `--wrap` selects the opencoder/codex external executor with environment passthrough, resource snapshots, and session continuation; optional [Computer use](features/interaction/computer-use/index.md) drives a desktop through Cua.
+- **Agent Harness** — `--wrap` selects the opencoder/codex external executor with environment passthrough, resource snapshots, and session continuation.
 - **Hooks** — `turn_done` / `question` event commands in `~/.opencoder/hooks.json`, bounded per command and non-fatal on failure.
 
 ### 🌐 Multi-node Fleet
@@ -166,8 +166,6 @@ Place an `opencoder.json` in the project root or `~/.opencoder/` (env vars and C
 All requests omit `temperature` by default (the server applies a model default, which also works with models that only accept a fixed temperature). An optional provider-level `temperature` forces a fixed sampling temperature for every call through that provider (pin `0` for reproducible output).
 
 To use GPT-5/6, set `"protocol": "responses"` in the corresponding provider and fill in the model ID supplied by the endpoint. Legacy configs without a protocol use `chat_completions`. The two protocols can be mixed; both support streaming reasoning, tools/MCP, images, subagents, and session recovery. Examples and acceptance scope: [Responses API](features/interaction/responses/index.md).
-
-When you need to operate desktop apps or a browser, install the optional [`opencoder-computer`](tools/computer-use/README.md) and register it via `/cli`. It uses a separately configured desktop model and lets Cua's Agent drive an existing remote desktop; platform capabilities follow Cua.
 
 ### Common run modes
 
@@ -375,7 +373,6 @@ opencoder/
 ├── rules/             # Development rules (testing / regression / layering)
 ├── scripts/           # Install, e2e, acceptance & maintenance scripts
 ├── skills/            # Optional management skills
-├── tools/computer-use # Optional Cua desktop-operation CLI
 ├── logo/              # Project logo
 └── src/main.rs        # opencoder binary entry point
 ```

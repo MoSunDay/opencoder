@@ -17,7 +17,6 @@ Commit: 6c3491fd94ec48f28aa51058feb4dd7c9e3daf83
 - [CLI](../agents/frontend/local/index.md)、[TUI](../agents/frontend/tui/index.md) — 无头运行与 Turn 阶梯交互。
 - [Web 会话](../agents/frontend/web/index.md) — 流式会话、SSE 与模型发现。
 - [Responses API](interaction/responses/index.md) — Responses 协议编码工作流：provider state 持久化，resume/fork/compaction 保持完整工具组。
-- [Computer use](interaction/computer-use/index.md) — 通过可选 CLI 调用 Cua Agent，操作已有远程桌面。
 ## 配置与基础能力
 - [配置和资源作用域](../agents/foundation/core/index.md) — 模型/压缩/命名环境与 Skill 注入。
 - [模型客户端](../agents/foundation/llm/index.md)、[持久化](../agents/foundation/store/index.md) — 流式客户端与本地存储。

@@ -63,6 +63,9 @@ export function ChatTopControls({
   onSuggestCompact,
   onToggleMode,
   escHint = '',
+  bgRunning = 0,
+  bgTotal = 0,
+  onOpenBg,
   includeStatusBar = false,
   closeSheet,
 }) {
@@ -116,6 +119,9 @@ export function ChatTopControls({
           onSuggestCompact={wrap(onSuggestCompact)}
           onToggleMode={wrap(onToggleMode)}
           escHint={escHint}
+          bgRunning={bgRunning}
+          bgTotal={bgTotal}
+          onOpenBg={wrap(onOpenBg)}
           placement={closeSheet ? 'sheet' : 'bottom'}
         />
       ) : null}
@@ -143,6 +149,9 @@ export const ChatBottomStatusBar = memo(function ChatBottomStatusBar({
   onSuggestCompact,
   onToggleMode,
   escHint,
+  bgRunning = 0,
+  bgTotal = 0,
+  onOpenBg,
 }) {
   return (
     <SessionStatusBar
@@ -165,6 +174,9 @@ export const ChatBottomStatusBar = memo(function ChatBottomStatusBar({
       onSuggestCompact={onSuggestCompact}
       onToggleMode={onToggleMode}
       escHint={escHint}
+      bgRunning={bgRunning}
+      bgTotal={bgTotal}
+      onOpenBg={onOpenBg}
       placement="bottom"
     />
   );

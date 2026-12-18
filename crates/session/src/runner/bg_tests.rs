@@ -11,8 +11,8 @@ use opencoder_llm::MockChatClient;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    recorded_truncation, truncate_result, BackgroundDone, BackgroundGuard, BackgroundHub, Incoming,
-    SubagentSink, TaskRef,
+    recorded_truncation, truncate_result, BackgroundDone, BackgroundGuard, BackgroundHub,
+    BackgroundKind, Incoming, SubagentSink, TaskRef,
 };
 use crate::runner::event::Sink;
 use crate::{SessionEvent, SessionState};
@@ -27,6 +27,7 @@ pub(super) fn done_struct(call_id: &str) -> BackgroundDone {
         output: ToolOutput::ok("result"),
         name: None,
         persisted: false,
+        kind: BackgroundKind::Subagent,
     }
 }
 
@@ -530,4 +531,60 @@ fn borrowed_sink_forwards_frames_to_the_parent_closure() {
     assert!(matches!(&frames[0], SessionEvent::TextDelta(t) if t == "one"));
     assert!(matches!(&frames[1], SessionEvent::Done));
     assert_eq!(frames.len(), 2);
+}
+
+#[test]
+fn pending_counts_tracks_subagents_and_shells_under_unified_has_pending() {
+    let hub = BackgroundHub::new();
+    assert!(!hub.has_pending());
+    assert_eq!(hub.pending_counts(), (0, 0));
+
+    hub.spawn_shell_started("bg-1");
+    assert!(hub.has_pending());
+    assert_eq!(hub.pending_counts(), (0, 1));
+    assert_eq!(hub.pending_count(), 1);
+    assert_eq!(
+        crate::runner::bg_wait::waiting_status(0, 1),
+        "waiting for 1 background shell(s)"
+    );
+
+    hub.spawn_started("sub-1");
+    assert_eq!(hub.pending_counts(), (1, 1));
+    assert_eq!(hub.pending_count(), 2);
+    assert_eq!(
+        crate::runner::bg_wait::waiting_status(1, 1),
+        "waiting for 1 subagent(s), 1 background shell(s)"
+    );
+
+    hub.mark_delivered("sub-1");
+    assert!(hub.has_pending(), "remaining bg shell keeps run pending");
+    assert_eq!(hub.pending_counts(), (0, 1));
+
+    hub.mark_delivered("bg-1");
+    assert!(!hub.has_pending());
+    assert_eq!(hub.pending_counts(), (0, 0));
+}
+
+#[test]
+fn truncate_result_with_bg_shell_pointer_is_line_aligned_and_idempotent() {
+    use super::{truncate_result_with, ContinuationRef};
+
+    let ptr = ContinuationRef::BgShell("bg-42");
+    let capped = truncate_result_with("alpha\nbeta\ngamma", 8, Some(ptr));
+    assert_eq!(
+        capped,
+        "alpha\nbe\n[truncated: first 8 of 16 chars; full output is stored — continue with bg(action=\"read\", id=\"bg-42\", offset=2)]"
+    );
+    // Exact newline boundary advances cleanly to line 2.
+    assert_eq!(
+        truncate_result_with("alpha\nbeta\ngamma", 6, Some(ptr)),
+        "alpha\n\n[truncated: first 6 of 16 chars; full output is stored — continue with bg(action=\"read\", id=\"bg-42\", offset=2)]"
+    );
+    // Idempotent at same or larger limit: pointer and total stay intact.
+    assert_eq!(truncate_result_with(&capped, 8, Some(ptr)), capped);
+    assert_eq!(truncate_result_with(&capped, 100, Some(ptr)), capped);
+    // Smaller limit re-truncates strictly.
+    let tighter = truncate_result_with(&capped, 4, Some(ptr));
+    assert!(tighter.starts_with("alph\n[truncated: first 4 of "));
+    assert!(tighter.contains("bg(action=\"read\", id=\"bg-42\", offset=1)"));
 }

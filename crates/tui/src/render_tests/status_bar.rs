@@ -638,3 +638,64 @@ fn status_bar_act_chip_lights_warn_for_task_plan() {
         "the dot must share the task-plan highlight hue"
     );
 }
+
+
+#[test]
+fn status_bar_renders_bg_shell_badge_and_spinner() {
+    let backend = TestBackend::new(120, 1);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| {
+            let area = f.area();
+            render_status_with_bg(
+                f,
+                area,
+                "act",
+                false,
+                false,
+                "",
+                0,
+                Some(12_000),
+                100_000,
+                200_000,
+                3_000,
+                2,
+            );
+        })
+        .unwrap();
+    let row = row_text(terminal.backend().buffer(), 0, 120);
+    assert!(
+        row.contains("bg: 2"),
+        "status bar must display bg: 2 badge when 2 bg shells run; got {row:?}"
+    );
+    assert!(
+        row.contains("bg running"),
+        "status bar must indicate live bg running state when parent idle; got {row:?}"
+    );
+
+    // When bg_shells_running == 0 and idle, badge is omitted.
+    terminal
+        .draw(|f| {
+            let area = f.area();
+            render_status_with_bg(
+                f,
+                area,
+                "act",
+                false,
+                false,
+                "idle",
+                0,
+                Some(12_000),
+                100_000,
+                200_000,
+                0,
+                0,
+            );
+        })
+        .unwrap();
+    let row_idle = row_text(terminal.backend().buffer(), 0, 120);
+    assert!(
+        !row_idle.contains("bg:"),
+        "status bar must omit bg badge when 0 bg shells run; got {row_idle:?}"
+    );
+}

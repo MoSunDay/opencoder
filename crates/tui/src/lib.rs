@@ -60,6 +60,8 @@ pub mod skill_persist;
 pub mod skill_token;
 pub mod steer_admit;
 pub mod subagent_cancel;
+pub(crate) mod app_bg;
+pub mod bg_detail;
 pub mod subtask_detail;
 pub mod subtask_events;
 pub mod subtask_registry;

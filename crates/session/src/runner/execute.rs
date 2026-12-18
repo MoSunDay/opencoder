@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 
 use crate::SessionState;
 
-use super::bg::{BackgroundDone, BackgroundHub, ChannelSink, Incoming};
+use super::bg::{BackgroundDone, BackgroundHub, BackgroundKind, ChannelSink, Incoming};
 use super::event::{Sink, MAX_OUTPUT};
 use super::steer::{await_cancel, await_turn_cancel};
 use super::subagent::{boxed_subagent_body, prepare_launch, SubagentLaunch};
@@ -132,6 +132,21 @@ pub(super) async fn execute_call_with_timeout(
         }
         return crate::tools::task_result::run(session.store.as_ref(), &session.id, &tc.input)
             .await;
+    }
+
+    if tc.name == "bg" {
+        if let Some(denial) = crate::bash_guard::gate_async(
+            &session.agent.kind,
+            &session.agent.name,
+            "bg",
+            None,
+            &session.working_dir,
+        )
+        .await
+        {
+            return ToolOutput::err(denial);
+        }
+        return crate::tools::bg_tool::run(&session.id, session.store.as_ref(), &tc.input).await;
     }
 
     if tc.name == "task" {
@@ -319,9 +334,16 @@ pub(super) async fn execute_call_with_timeout(
             } else {
                 input
             };
+            if matches!(tc.name.as_str(), "bash" | "powershell")
+                && background_requested(&input)
+            {
+                let command = input.get("command").and_then(|v| v.as_str()).unwrap_or("");
+                return super::bg_shell::dispatch(session, &effective_workdir, command, &ctx, sink)
+                    .await;
+            }
             let mut cancel_fut = std::pin::pin!(await_cancel(session));
             let mut turn_cancel_fut = std::pin::pin!(await_turn_cancel(session));
-            let exec = tool.execute(input, &ctx);
+            let mut exec = std::pin::pin!(tool.execute(input, &ctx));
             // `None` exempts the tool from the safety net: the deadline future
             // never resolves, so only a cancel or the tool's own completion ends
             // the call. `bash` uses this — it runs in the foreground until it
@@ -331,16 +353,30 @@ pub(super) async fn execute_call_with_timeout(
                     Some(d) => Box::pin(tokio::time::sleep(d)),
                     None => Box::pin(std::future::pending()),
                 };
-            tokio::select! {
-                biased;
-                _ = &mut cancel_fut => ToolOutput::err("interrupted"),
-                _ = &mut turn_cancel_fut => ToolOutput::err("turn interrupted"),
-                _ = &mut deadline => ToolOutput::err(format!(
-                    "tool `{}` timed out after {} without producing a result",
-                    tc.name,
-                    fmt_dur(timeout.unwrap_or_default())
-                )),
-                o = exec => o.unwrap_or_else(|e| ToolOutput::err(format!("{e:#}"))),
+            let heartbeat_tx = matches!(tc.name.as_str(), "bash" | "powershell")
+                .then(|| session.activity_tx.clone())
+                .flatten();
+            let heartbeat_step = (session.config.task_timeout() / 3)
+                .clamp(Duration::from_millis(50), Duration::from_secs(5));
+            let mut heartbeat = std::pin::pin!(tokio::time::sleep(heartbeat_step));
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut cancel_fut => break ToolOutput::err("interrupted"),
+                    _ = &mut turn_cancel_fut => break ToolOutput::err("turn interrupted"),
+                    _ = &mut deadline => break ToolOutput::err(format!(
+                        "tool `{}` timed out after {} without producing a result",
+                        tc.name,
+                        fmt_dur(timeout.unwrap_or_default())
+                    )),
+                    o = &mut exec => break o.unwrap_or_else(|e| ToolOutput::err(format!("{e:#}"))),
+                    _ = &mut heartbeat, if heartbeat_tx.is_some() => {
+                        if let Some(tx) = &heartbeat_tx {
+                            let _ = tx.try_send(());
+                        }
+                        heartbeat.as_mut().reset(tokio::time::Instant::now() + heartbeat_step);
+                    }
+                }
             }
         }
         None => ToolOutput::err(format!("unknown tool: {}", tc.name)),
@@ -441,6 +477,7 @@ fn background_dispatch(
                 output,
                 name: done_name,
                 persisted: done_persisted,
+                kind: BackgroundKind::Subagent,
             }))
             .await;
     });

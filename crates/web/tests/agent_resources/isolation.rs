@@ -176,7 +176,7 @@ async fn builtins_show_real_definitions_and_resource_writes_are_forbidden() {
     // side by `task_capable_agents_also_allow_the_result_readback`.
     assert_eq!(
         tools["tool_filter"]["Allow"],
-        json!(["bash", "task", "task_result", "question"])
+        json!(["bash", "task", "task_result", "question", "bg"])
     );
     let result = server
         .call(

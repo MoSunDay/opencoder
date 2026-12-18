@@ -413,3 +413,122 @@ fn is_ephemeral_frame_gates_sidecar_content_and_model_pick_notifications() {
     ];
     assert!(kept.iter().all(|e| !e.is_ephemeral_frame()));
 }
+
+#[test]
+fn bg_shell_start_and_end_roundtrip_through_sse() {
+    let start = SessionEvent::BgShellStart {
+        id: "bg-1".into(),
+        command: "cargo test".into(),
+        workdir: "/tmp/ws".into(),
+        pid: 4242,
+        output_path: "/tmp/bg-1.log".into(),
+        started_at_ms: 1_700_000_000_000,
+    };
+    assert_eq!(start.sse_kind(), "bg_shell_start");
+    assert_eq!(start.coarse_kind(), EventKind::Step);
+    assert!(!start.is_sidecar_frame());
+    assert!(!start.is_ephemeral_frame());
+    let back_start =
+        SessionEvent::from_sse(start.sse_kind(), start.sse_data()).expect("start roundtrip");
+    match back_start {
+        SessionEvent::BgShellStart {
+            id,
+            command,
+            workdir,
+            pid,
+            output_path,
+            started_at_ms,
+        } => {
+            assert_eq!(id, "bg-1");
+            assert_eq!(command, "cargo test");
+            assert_eq!(workdir, "/tmp/ws");
+            assert_eq!(pid, 4242);
+            assert_eq!(output_path, "/tmp/bg-1.log");
+            assert_eq!(started_at_ms, 1_700_000_000_000);
+        }
+        other => panic!("expected BgShellStart, got {other:?}"),
+    }
+
+    let end = SessionEvent::BgShellEnd {
+        id: "bg-1".into(),
+        ok: false,
+        cancelled: true,
+        exit_code: Some(143),
+        summary: "stopped by user".into(),
+        completed_at_ms: 1_700_000_005_000,
+    };
+    assert_eq!(end.sse_kind(), "bg_shell_end");
+    assert_eq!(end.coarse_kind(), EventKind::Step);
+    assert!(!end.is_sidecar_frame());
+    assert!(!end.is_ephemeral_frame());
+    let back_end = SessionEvent::from_sse(end.sse_kind(), end.sse_data()).expect("end roundtrip");
+    match back_end {
+        SessionEvent::BgShellEnd {
+            id,
+            ok,
+            cancelled,
+            exit_code,
+            summary,
+            completed_at_ms,
+        } => {
+            assert_eq!(id, "bg-1");
+            assert!(!ok);
+            assert!(cancelled);
+            assert_eq!(exit_code, Some(143));
+            assert_eq!(summary, "stopped by user");
+            assert_eq!(completed_at_ms, 1_700_000_005_000);
+        }
+        other => panic!("expected BgShellEnd, got {other:?}"),
+    }
+}
+
+#[test]
+fn bg_shell_sse_missing_optional_fields_default_cleanly() {
+    let start = SessionEvent::from_sse(
+        "bg_shell_start",
+        serde_json::json!({ "id": "bg-min", "command": "echo hi" }),
+    )
+    .expect("minimal bg_shell_start");
+    match start {
+        SessionEvent::BgShellStart {
+            id,
+            command,
+            workdir,
+            pid,
+            output_path,
+            started_at_ms,
+        } => {
+            assert_eq!(id, "bg-min");
+            assert_eq!(command, "echo hi");
+            assert_eq!(workdir, "");
+            assert_eq!(pid, 0);
+            assert_eq!(output_path, "");
+            assert_eq!(started_at_ms, 0);
+        }
+        other => panic!("expected BgShellStart, got {other:?}"),
+    }
+
+    let end = SessionEvent::from_sse(
+        "bg_shell_end",
+        serde_json::json!({ "id": "bg-min", "ok": true }),
+    )
+    .expect("minimal bg_shell_end");
+    match end {
+        SessionEvent::BgShellEnd {
+            id,
+            ok,
+            cancelled,
+            exit_code,
+            summary,
+            completed_at_ms,
+        } => {
+            assert_eq!(id, "bg-min");
+            assert!(ok);
+            assert!(!cancelled);
+            assert_eq!(exit_code, None);
+            assert_eq!(summary, "");
+            assert_eq!(completed_at_ms, 0);
+        }
+        other => panic!("expected BgShellEnd, got {other:?}"),
+    }
+}

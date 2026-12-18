@@ -43,6 +43,7 @@ pub use resume::{
     generate_title, resume, resume_deferred, resume_with_prefetch, ResumePrefetch, ResumeRepairs,
 };
 pub use resume_replay::resume_and_replay;
+pub use runner::bg_shell::{cancel_all_bg_shells, cancel_bg_shell, get_live_bg_shell, list_live_bg_shells};
 pub use runner::{run, run_once, run_with_images, run_with_registry, SessionEvent};
 // Sidecar (TUI `/sidecar`): temporary Q&A loop over a context snapshot.
 // Zero persistence; cost flows to the parent as tagged `SidecarUsage` frames.
@@ -249,6 +250,9 @@ pub struct SessionState {
     /// through its sender (see `runner::bg`), and the run stays alive until
     /// every pending one has been delivered (`runner::bg_wait`).
     pub(crate) background: Arc<crate::runner::bg::BackgroundHub>,
+    /// Optional watchdog activity pulse channel for child subagents: active
+    /// long-running shell calls pulse it without emitting persisted events.
+    pub(crate) activity_tx: Option<tokio::sync::mpsc::Sender<()>>,
     /// Subagent tasks this process found stuck `Running` at resume (the
     /// previous process died mid-child): resume decided to cancel each one
     /// and handed that decision back as `ResumeRepairs::cancel_task_ids`, which
@@ -353,6 +357,7 @@ impl SessionState {
             steer_gate: None,
             child_cancels: Arc::new(Mutex::new(HashMap::new())),
             background: Arc::new(crate::runner::bg::BackgroundHub::new()),
+            activity_tx: None,
             stuck_task_ids: HashSet::new(),
             summary: None,
             summary_seq: None,

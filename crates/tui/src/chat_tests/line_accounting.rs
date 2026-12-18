@@ -94,6 +94,8 @@ pub(super) fn assert_line_accounting_matches(view: &ChatView) {
     // Compaction auto-fold state for the CURRENT run (the flatten walk and
     // `collect_headers` mirror this read-at-run-start, hold-for-the-run).
     let mut run_auto_fold = false;
+    let mut prev_was_bg = false;
+    let mut bg_run_auto_fold = false;
     for bi in super::super::steps::render_order(&view.blocks) {
         let block = &view.blocks[bi];
         let is_sub = matches!(block, ChatBlock::Subagent { .. });
@@ -101,10 +103,20 @@ pub(super) fn assert_line_accounting_matches(view: &ChatView) {
             run_auto_fold = view.subagent_run_auto_collapsed(bi);
             expected += 1; // `> subagents` / `▸ subagents` group header
         }
-        if prev_was_sub && !is_sub && super::super::steps::opens_with_say(&view.blocks, bi) {
+        let is_bg = matches!(block, ChatBlock::BgShell { .. });
+        if is_bg && !prev_was_bg {
+            bg_run_auto_fold = view.subagent_run_auto_collapsed(bi);
+            if bg_run_auto_fold {
+                expected += 1; // `▸ bg shells` collapsed header
+            }
+        }
+        if (prev_was_sub && !is_sub || prev_was_bg && !is_bg)
+            && super::super::steps::opens_with_say(&view.blocks, bi)
+        {
             expected += 1; // blank between the section and the Say
         }
         prev_was_sub = is_sub;
+        prev_was_bg = is_bg;
         // Pair merge (see flatten_with): a StepGroup whose Say — the NEXT
         // block, or behind `Subagent` blocks (`steps::say_after_group`,
         // transparent to the pair) — is SEALED (`done: true`) renders one
@@ -238,6 +250,11 @@ pub(super) fn assert_line_accounting_matches(view: &ChatView) {
                 // newest `Compaction` block) — collapsed, the group header
                 // (counted above) is the run's only line.
                 if !(view.subagents_collapsed || run_auto_fold) {
+                    expected += 1;
+                }
+            }
+            ChatBlock::BgShell { .. } => {
+                if !bg_run_auto_fold {
                     expected += 1;
                 }
             }

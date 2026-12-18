@@ -17,9 +17,9 @@ import { err, ok, warn } from '../notice.js';
 import { buildDialogsQueryUrl } from './operatorIdentity.js';
 
 export function useSessionCommands({
-  dialogSel, nodeSel, effectiveOpId = null, modeKind, busy, liveSubagents,
+  dialogSel, nodeSel, effectiveOpId = null, modeKind, busy, liveSubagents, liveBg = 0,
   selectionRef, aliveRef, dialogs,
-  notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab, setReviewOpen, setPromoteTodoOpen,
+  notice, setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setBgOpen, setExtDrawerTab, setReviewOpen, setPromoteTodoOpen,
   setDialogSel, setDialogs, setBusy, setConnecting, resetTranscript, loadDialogs,
   openDialog, openSessionStream, execText, onInterrupted, onNewDialog, onOpenTaskList,
 }) {
@@ -56,7 +56,7 @@ export function useSessionCommands({
       // Direct switch with a session: TUI gate_switch parity — a parent turn
       // in flight or a live subagent REFUSES (never queued, never applied
       // mid-flight); the controlled Segmented/Select value stays as-is.
-      if (switchGate({ busy, liveSubagents }) === 'skip') {
+      if (switchGate({ busy, liveSubagents, liveBg }) === 'skip') {
         notice?.(warn(MODE_BUSY_FLASH));
         return;
       }
@@ -73,7 +73,7 @@ export function useSessionCommands({
         notice?.(warn('先发送一条提示词新建对话'));
         return;
       }
-      if (compactGate(busy) === 'skip') {
+      if (compactGate(busy, liveSubagents + liveBg) === 'skip') {
         notice?.(warn(COMPACT_BUSY_FLASH));
         return;
       }
@@ -109,7 +109,7 @@ export function useSessionCommands({
       return;
     }
     if (kind === 'env') {
-      if (envSwitchGate(busy) === 'skip') {
+      if (envSwitchGate(busy, liveBg) === 'skip') {
         notice?.(warn(ENV_BUSY_FLASH));
         return;
       }
@@ -122,6 +122,14 @@ export function useSessionCommands({
         return;
       }
       setSubtasksOpen?.(true);
+      return;
+    }
+    if (kind === 'bg') {
+      if (!sid) {
+        notice?.(warn('先发送一条提示词新建对话'));
+        return;
+      }
+      setBgOpen?.(true);
       return;
     }
     if (kind === 'skillmenu') {
@@ -141,7 +149,7 @@ export function useSessionCommands({
       return;
     }
     if (kind === 'stop') {
-      if (!sid || (!busy && liveSubagents === 0)) {
+      if (!sid || (!busy && liveSubagents === 0 && liveBg === 0)) {
         notice?.(warn('当前没有运行中的任务'));
         return;
       }
@@ -278,11 +286,11 @@ export function useSessionCommands({
       setInput((t) => replaceToken(t, entry));
       return;
     }
-    if (entry.kind === 'agentpick' && dialogSel && switchGate({ busy, liveSubagents }) === 'skip') {
+    if (entry.kind === 'agentpick' && dialogSel && switchGate({ busy, liveSubagents, liveBg }) === 'skip') {
       notice?.(warn(MODE_BUSY_FLASH));
       return;
     }
-    if (entry.kind === 'env' && envSwitchGate(busy) === 'skip') {
+    if (entry.kind === 'env' && envSwitchGate(busy, liveBg) === 'skip') {
       notice?.(warn(ENV_BUSY_FLASH));
       return;
     }

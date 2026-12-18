@@ -36,9 +36,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use opencoder_core::ToolOutput;
-use opencoder_store::{SubagentStatus, SubagentTaskRecord};
+use opencoder_store::{BgShellRecord, BgShellStatus, SubagentStatus, SubagentTaskRecord};
 
-use super::bg::BackgroundDone;
+use super::bg::{BackgroundDone, BackgroundKind, PendingKind};
 use crate::SessionState;
 
 /// How long a pending id must have had a terminal task row without its
@@ -78,6 +78,34 @@ pub(super) fn done_from_row(row: &SubagentTaskRecord, readback: bool) -> Backgro
         },
         name: row.name.clone(),
         persisted: readback && row.result.is_some(),
+        kind: BackgroundKind::Subagent,
+    }
+}
+
+fn done_from_bg_shell_row(row: &BgShellRecord) -> BackgroundDone {
+    let is_error = row.status != BgShellStatus::Completed;
+    let text = match row.status {
+        BgShellStatus::Cancelled => CANCELLED_PLACEHOLDER.to_string(),
+        _ => row
+            .summary
+            .clone()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "(no output)".to_string()),
+    };
+    BackgroundDone {
+        call_id: row.bg_id.clone(),
+        output: if is_error {
+            ToolOutput::err(text)
+        } else {
+            ToolOutput::ok(text)
+        },
+        name: None,
+        persisted: true,
+        kind: BackgroundKind::Shell {
+            exit_code: row.exit_code,
+            cancelled: row.status == BgShellStatus::Cancelled,
+            output_path: row.output_path.clone(),
+        },
     }
 }
 
@@ -98,54 +126,91 @@ pub(super) async fn recover_due(
     let store = session.store.clone()?;
     let hub = &session.background;
     let parked = hub.parked_ids();
-    let pending: HashSet<String> = hub
-        .pending_ids()
+    let pending_subagents: HashSet<String> = hub
+        .pending_ids_of(PendingKind::Subagent)
         .into_iter()
         .filter(|id| !parked.contains(id))
         .collect();
-    if pending.is_empty() {
+    let pending_shells: HashSet<String> = hub
+        .pending_ids_of(PendingKind::Shell)
+        .into_iter()
+        .filter(|id| !parked.contains(id))
+        .collect();
+    if pending_subagents.is_empty() && pending_shells.is_empty() {
         seen.clear();
         return None;
     }
-    let rows = match store.list_subagent_task_meta(&session.id).await {
-        Ok(rows) => rows,
-        Err(e) => {
-            tracing::warn!(error = %e, "background: recovery meta read failed");
-            return None;
-        }
-    };
     let now = Instant::now();
-    // Deterministic pick when several rows are due at once: oldest launch
-    // first, then the id, so a burst recovers in the order it was spawned.
-    let mut due: Vec<(i64, String)> = Vec::new();
-    let mut terminal: HashSet<&str> = HashSet::new();
-    for row in &rows {
-        if !pending.contains(&row.task_id) || !is_terminal(&row.status) {
-            continue;
-        }
-        terminal.insert(row.task_id.as_str());
-        let first = *seen.entry(row.task_id.clone()).or_insert(now);
-        if now.duration_since(first) >= grace {
-            due.push((row.started_at, row.task_id.clone()));
+    let mut due: Vec<(i64, PendingKind, String)> = Vec::new();
+    let mut terminal: HashSet<String> = HashSet::new();
+
+    if !pending_subagents.is_empty() {
+        match store.list_subagent_task_meta(&session.id).await {
+            Ok(rows) => {
+                for row in &rows {
+                    if !pending_subagents.contains(&row.task_id) || !is_terminal(&row.status) {
+                        continue;
+                    }
+                    terminal.insert(row.task_id.clone());
+                    let first = *seen.entry(row.task_id.clone()).or_insert(now);
+                    if now.duration_since(first) >= grace {
+                        due.push((row.started_at, PendingKind::Subagent, row.task_id.clone()));
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "background: recovery meta read failed");
+            }
         }
     }
-    seen.retain(|id, _| terminal.contains(id.as_str()));
-    due.sort();
-    let (_, id) = due.into_iter().next()?;
-    // The metadata list never reads `result`; the full row does. Re-check
-    // the status so a row that moved on between the two reads is skipped.
-    match store.get_subagent_task_in_parent(&session.id, &id).await {
-        Ok(Some(row)) if is_terminal(&row.status) => {
-            let readback = session.agent.tools.allows("task_result");
-            Some(done_from_row(&row, readback))
+    if !pending_shells.is_empty() {
+        match store.list_bg_shells(&session.id).await {
+            Ok(rows) => {
+                for row in &rows {
+                    if !pending_shells.contains(&row.bg_id) || !row.status.is_terminal() {
+                        continue;
+                    }
+                    terminal.insert(row.bg_id.clone());
+                    let first = *seen.entry(row.bg_id.clone()).or_insert(now);
+                    if now.duration_since(first) >= grace {
+                        due.push((row.started_at, PendingKind::Shell, row.bg_id.clone()));
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "background: shell recovery read failed");
+            }
         }
-        Ok(_) => {
-            seen.remove(&id);
-            None
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, task_id = %id, "background: recovery row read failed");
-            None
-        }
+    }
+
+    seen.retain(|id, _| terminal.contains(id));
+    due.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
+    let (_, kind, id) = due.into_iter().next()?;
+    match kind {
+        PendingKind::Subagent => match store.get_subagent_task_in_parent(&session.id, &id).await {
+            Ok(Some(row)) if is_terminal(&row.status) => {
+                let readback = session.agent.tools.allows("task_result");
+                Some(done_from_row(&row, readback))
+            }
+            Ok(_) => {
+                seen.remove(&id);
+                None
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, task_id = %id, "background: recovery row read failed");
+                None
+            }
+        },
+        PendingKind::Shell => match store.get_bg_shell_in_session(&session.id, &id).await {
+            Ok(Some(row)) if row.status.is_terminal() => Some(done_from_bg_shell_row(&row)),
+            Ok(_) => {
+                seen.remove(&id);
+                None
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, bg_id = %id, "background: shell recovery row read failed");
+                None
+            }
+        },
     }
 }

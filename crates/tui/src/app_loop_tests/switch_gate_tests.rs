@@ -236,3 +236,62 @@ async fn mode_switch_request_defers_the_token_estimate() {
         "the switch must have requested the estimate (slot delivers it)"
     );
 }
+
+
+#[tokio::test]
+async fn mode_switch_refused_while_bg_shells_running() {
+    for mode in [ModeSwitch::Plan, ModeSwitch::Act] {
+        let mut chat = ChatView {
+            bg_shells_running: 1,
+            ..Default::default()
+        };
+        let mut running = false;
+        let mut follow = false;
+        let mut sys_tokens = 42u64;
+        let mut mode_flash: Option<(String, u32)> = None;
+        let (cmd_tx, mut cmd_rx) = mpsc::channel::<UiCmd>(64);
+        let mut cancel = CancellationToken::new();
+        let mut turn_gen = 0u64;
+        let flow = dispatch_mode_switch(
+            mode,
+            &cmd_tx,
+            &mut cancel,
+            &mut turn_gen,
+            &mut running,
+            &mut follow,
+            &mut chat,
+            &mut sys_tokens,
+            &mut mode_flash,
+            0,
+            Path::new("."),
+        )
+        .await;
+        assert!(flow == LoopFlow::Proceed);
+        assert!(
+            cmd_rx.try_recv().is_err(),
+            "mode switch {mode:?} must be refused while bg_shells_running > 0"
+        );
+        assert!(
+            mode_flash.is_some(),
+            "refusal must surface a busy flash for {mode:?}"
+        );
+        assert!(!running);
+    }
+}
+
+#[test]
+fn compact_gate_refused_while_bg_shells_running() {
+    let mut chat = ChatView {
+        bg_shells_running: 2,
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::worker::gate_compact(chat.has_live_background()),
+        crate::worker::CompactGate::SkipRunning
+    );
+    chat.bg_shells_running = 0;
+    assert_eq!(
+        crate::worker::gate_compact(chat.has_live_background()),
+        crate::worker::CompactGate::Run
+    );
+}

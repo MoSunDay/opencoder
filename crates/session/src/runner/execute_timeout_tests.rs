@@ -61,6 +61,7 @@ fn leaf_tool_timeout_routes_read_edit_search_to_bash_budget() {
 #[test]
 fn leaf_tool_timeout_exempts_bash() {
     assert_eq!(leaf_tool_timeout("bash"), None);
+    assert_eq!(leaf_tool_timeout("powershell"), None);
 }
 
 #[test]

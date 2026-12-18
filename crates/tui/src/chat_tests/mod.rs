@@ -3,6 +3,7 @@ use crate::composer;
 
 mod agent_switch;
 mod bash_tool;
+mod bg_shell_ui;
 mod compaction_state;
 mod config_reload_marker;
 mod image_render;

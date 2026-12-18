@@ -395,6 +395,61 @@ pub struct SubagentTaskRecord {
     pub completed_at: Option<i64>,
 }
 
+/// Lifecycle state of a session-scoped background shell (`bg_shells`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BgShellStatus {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl BgShellStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            BgShellStatus::Running => "running",
+            BgShellStatus::Completed => "completed",
+            BgShellStatus::Failed => "failed",
+            BgShellStatus::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "running" => BgShellStatus::Running,
+            "completed" => BgShellStatus::Completed,
+            "failed" => BgShellStatus::Failed,
+            "cancelled" => BgShellStatus::Cancelled,
+            _ => BgShellStatus::Running,
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        !matches!(self, BgShellStatus::Running)
+    }
+}
+
+/// Persisted lifecycle record for a session-scoped background shell
+/// (`bash`/`powershell` invoked with `background: true`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BgShellRecord {
+    pub bg_id: String,
+    pub session_id: String,
+    pub command: String,
+    pub workdir: String,
+    pub pid: u32,
+    pub status: BgShellStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub output_path: String,
+    pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+}
+
 /// Synthetic session created to execute one dispatched node task
 /// (`node_tasks.session_id`; mirrors `TASK_TYPE_PARENT` / `TASK_TYPE_TODO`).
 pub const TASK_TYPE_NODE: &str = "node";

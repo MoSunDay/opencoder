@@ -12,7 +12,7 @@ use opencoder_core::config::CompactionConfig;
 use opencoder_core::{resolve_agent, Config, Message, ToolOutput};
 use opencoder_llm::{ChatStream, LlmEvent, MockChatClient, RequestPurpose};
 
-use super::super::bg::{BackgroundDone, Incoming};
+use super::super::bg::{BackgroundDone, BackgroundKind, Incoming};
 use super::super::compact_step::TurnGuards;
 use super::deliver_pending;
 use crate::runner::SessionEvent;
@@ -74,6 +74,7 @@ pub(super) fn done(call_id: &str, output: &str, is_error: bool) -> BackgroundDon
         },
         name: None,
         persisted: false,
+        kind: BackgroundKind::Subagent,
     }
 }
 

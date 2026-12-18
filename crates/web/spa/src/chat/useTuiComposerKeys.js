@@ -66,6 +66,7 @@ export function useTuiComposerKeys({
   sessionAgent,
   busy,
   liveSubagents,
+  liveBg = 0,
   armedClear,
   isClearArmed,
   cancelArmClear,
@@ -110,12 +111,14 @@ export function useTuiComposerKeys({
     }
   }, [menuEntries.length, menuIndex]);
 
+  const hasLiveBackground = liveSubagents > 0 || liveBg > 0;
+
   useEffect(() => {
-    if (!busy && liveSubagents === 0) {
+    if (!busy && !hasLiveBackground) {
       lastEscRef.current = 0;
       setEscHint('');
     }
-  }, [busy, liveSubagents]);
+  }, [busy, hasLiveBackground]);
 
   useEffect(() => () => {
     if (escTimerRef.current) clearTimeout(escTimerRef.current);
@@ -219,7 +222,7 @@ export function useTuiComposerKeys({
         const shouldPick = Boolean(
           picked && (
             menuNavigatedRef.current
-            || (event.key === 'Tab' && !(busy || liveSubagents > 0) && !isExact)
+            || (event.key === 'Tab' && !(busy || hasLiveBackground) && !isExact)
             || (event.key === 'Enter' && !isExact)
           ),
         );
@@ -233,7 +236,7 @@ export function useTuiComposerKeys({
     }
 
     // 3. Double Esc within 600ms while busy / draining subagents => hard interrupt.
-    if (event.key === 'Escape' && (busy || liveSubagents > 0)) {
+    if (event.key === 'Escape' && (busy || hasLiveBackground)) {
       event.preventDefault();
       const now = nowFn();
       if (lastEscRef.current > 0 && now - lastEscRef.current < ESC_CANCEL_WINDOW_MS) {
@@ -257,7 +260,7 @@ export function useTuiComposerKeys({
     if ((event.key === 't' || event.key === 'T') && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !composing) {
       if (modeKind !== 'agent' && nodeReady) {
         event.preventDefault();
-        if (busy || liveSubagents > 0) {
+        if (busy || hasLiveBackground) {
           onNotice?.(warn(MODE_BUSY_FLASH));
         } else {
           onToggleActPlan?.();
@@ -270,7 +273,7 @@ export function useTuiComposerKeys({
     if (event.key === 'Tab' && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !composing) {
       if (modeKind !== 'agent' && nodeReady) {
         event.preventDefault();
-        if (busy || liveSubagents > 0) {
+        if (busy || hasLiveBackground) {
           onNotice?.(warn(MODE_BUSY_FLASH));
           return;
         }
@@ -297,7 +300,7 @@ export function useTuiComposerKeys({
 
     // 6. Tab while running / subagents draining => queue draft (TUI Tab parity).
     if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
-        && (busy || liveSubagents > 0) && draftOrImages) {
+        && (busy || hasLiveBackground) && draftOrImages) {
       event.preventDefault();
       onQueue?.(input);
       return;

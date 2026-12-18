@@ -154,28 +154,32 @@ export function clearRefusalText(gate) {
 }
 
 /// Direct-switch gate (worker.rs::gate_switch): a parent turn in flight OR
-/// any live subagent refuses the DIRECT switch — never queued, the user
-/// retries when idle.
-export function switchGate({ busy, liveSubagents }) {
-  return busy || liveSubagents > 0 ? 'skip' : 'run';
+/// any live subagent OR any live /bg shell refuses the DIRECT switch — never
+/// queued, the user retries when idle.
+export function switchGate({ busy, liveSubagents = 0, liveBg = 0 }) {
+  return busy || liveSubagents > 0 || liveBg > 0 ? 'skip' : 'run';
 }
 
-/// /compact admission: a drain in flight refuses (no POST, no stream reset).
-export function compactGate(busy) {
-  return busy ? 'skip' : 'run';
+/// /compact admission: a drain or live background item in flight refuses.
+export function compactGate(busy, liveBackground = 0) {
+  return busy || liveBackground > 0 ? 'skip' : 'run';
 }
 
-/// /env switch admission: a drain in flight refuses (TUI config_menu_busy_flash parity).
-export function envSwitchGate(busy) {
-  return busy ? 'skip' : 'run';
+/// /env switch admission: a drain or live background item in flight refuses.
+export function envSwitchGate(busy, liveBackground = 0) {
+  return busy || liveBackground > 0 ? 'skip' : 'run';
 }
 
-/// Live subagent 🤖 blocks still running — the web's `subagents_running`
-/// (reduce.js turns carry `status: 'running'` from both the live fold and the
-/// snapshot rebuild).
+/// Live subagent 🤖 blocks still running — the web's `subagents_running`.
 export function liveSubagentCount(turns) {
   return (Array.isArray(turns) ? turns : [])
     .filter((t) => t && t.kind === 'subagent' && t.status === 'running').length;
+}
+
+/// Live /bg shell blocks still running — the web's `bg_shells_running`.
+export function liveBgCount(turns) {
+  return (Array.isArray(turns) ? turns : [])
+    .filter((t) => t && t.kind === 'bg_shell' && t.status === 'running').length;
 }
 
 /// Enter decision for the composer submission (key_handler.rs running path +

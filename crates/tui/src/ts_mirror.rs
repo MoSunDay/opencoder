@@ -465,6 +465,46 @@ impl Store for TsMirrorStore {
         self.inner.cancel_subagent_task(parent, task_id).await
     }
 
+    async fn create_bg_shell(&self, record: &opencoder_store::BgShellRecord) -> Result<()> {
+        self.inner.create_bg_shell(record).await
+    }
+
+    async fn complete_bg_shell(
+        &self,
+        session_id: &str,
+        bg_id: &str,
+        ok: bool,
+        exit_code: Option<i32>,
+        summary: Option<&str>,
+    ) -> Result<()> {
+        self.inner
+            .complete_bg_shell(session_id, bg_id, ok, exit_code, summary)
+            .await
+    }
+
+    async fn cancel_bg_shell(
+        &self,
+        session_id: &str,
+        bg_id: &str,
+        summary: Option<&str>,
+    ) -> Result<()> {
+        self.inner
+            .cancel_bg_shell(session_id, bg_id, summary)
+            .await
+    }
+
+    async fn list_bg_shells(&self, session_id: &str) -> Result<Vec<opencoder_store::BgShellRecord>> {
+        self.inner.list_bg_shells(session_id).await
+    }
+
+    async fn get_bg_shell_in_session(
+        &self,
+        session_id: &str,
+        bg_id: &str,
+    ) -> Result<Option<opencoder_store::BgShellRecord>> {
+        self.inner.get_bg_shell_in_session(session_id, bg_id).await
+    }
+
     async fn import_messages(&self, session_id: &str, msgs: &[Message]) -> Result<ImportReport> {
         self.inner.import_messages(session_id, msgs).await
     }

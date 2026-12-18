@@ -87,7 +87,11 @@ pub(crate) fn render_frame(
     plan_skill_active: bool,
     notepad: Option<&crate::notepad::NotepadView>,
     subtask_view: Option<&crate::subtask_detail::SubtaskView>,
+    bg_view: Option<&crate::bg_detail::BgView>,
 ) -> anyhow::Result<()> {
+    if let Some(bv) = bg_view {
+        return crate::render::render_fullscreen_bg(terminal, hits, bv);
+    }
     let plan_edit_label = plan_edit.as_ref().map(|pe| pe.mode_label());
     let (render_input, render_cursor) = match plan_edit {
         Some(pe) => (pe.text(), pe.cursor()),

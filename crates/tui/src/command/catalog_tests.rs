@@ -139,3 +139,16 @@ fn control_cmd_string_maps_correctly() {
     assert_eq!(control_cmd_string(&SlashAction::Ps), None);
     assert_eq!(control_cmd_string(&SlashAction::Stop), None);
 }
+
+#[test]
+fn bg_slash_command_is_registered_and_non_control() {
+    assert!(COMMANDS.iter().any(|(name, _)| *name == "/bg"));
+    assert_eq!(parse("/bg"), Some(SlashAction::Bg));
+    assert_eq!(parse(" /bg "), Some(SlashAction::Bg));
+    assert_eq!(control_cmd_string(&SlashAction::Bg), None);
+    let mut m = CommandMenu::new();
+    for ch in "bg".chars() {
+        m.on_char(ch);
+    }
+    assert_eq!(m.selected_action(), Some(SlashAction::Bg));
+}

@@ -41,7 +41,7 @@ describe('catalog shape (TUI parity contract)', () => {
   it('carries the fixed slash entries with their kinds', () => {
     expect(COMMAND_CATALOG.map((e) => e.cmd)).toEqual([
       '/act', '/plan', '/agent', '/act_clear_context', '/clear_context', '/compact',
-      '/model', '/annotation', '/fork', '/config', '/env', '/envs', '/subtasks', '/skill', '/mcp', '/review', '/new', '/stop', '/task', '/todo',
+      '/model', '/annotation', '/fork', '/config', '/env', '/envs', '/subtasks', '/bg', '/skill', '/mcp', '/review', '/new', '/stop', '/task', '/todo',
     ]);
     const byCmd = Object.fromEntries(COMMAND_CATALOG.map((e) => [e.cmd, e]));
     expect(byCmd['/act'].kind).toBe('agent');
@@ -58,6 +58,7 @@ describe('catalog shape (TUI parity contract)', () => {
     expect(byCmd['/env'].kind).toBe('env');
     expect(byCmd['/envs'].kind).toBe('env');
     expect(byCmd['/subtasks'].kind).toBe('subtasks');
+    expect(byCmd['/bg'].kind).toBe('bg');
   });
 
   it('converts GET /api/skills items into $ entries', () => {
@@ -249,5 +250,7 @@ describe('# workspace file mention completion (without breaking @agent)', () => 
     expect(replaceToken('请检查 #lib', { cmd: '#crates/web/src/lib.rs', kind: 'file', value: 'crates/web/src/lib.rs' }))
       .toBe('请检查 crates/web/src/lib.rs ');
     expect(LOCAL_DRAWER_COMMANDS['/review']).toBe('review');
+    expect(LOCAL_DRAWER_COMMANDS['/bg']).toBe('bg');
+    expect(commandsForInput('/bg', [], []).map((e) => e.cmd)).toEqual(['/bg']);
   });
 });

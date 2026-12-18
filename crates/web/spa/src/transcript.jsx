@@ -56,6 +56,7 @@ import { AssistantText, TextRows } from './transcript/text.jsx';
 import { Markdown } from './project/markdown.jsx';
 import { CopyButton } from './ui/copyButton.jsx';
 import { SubagentCancelContext, SubagentContent } from './subagentBlock.jsx';
+import { BgOpenContext, BgShellBlock, BgShellFoldGroup } from './bgShellBlock.jsx';
 import { SubagentFoldContext } from './subagentFold.js';
 import { MONO_VAR } from './ui/mono.js';
 import { safeImageSrc } from './ui/imageSrc.js';
@@ -144,15 +145,15 @@ const AssistantTurnContent = memo(function AssistantTurnContent({ turn }) {
   const firstSay = say.findIndex((part) => (
     part && part.kind === 'text' && !part.image && typeof part.text === 'string'
   ));
-  const lead = firstSay < 0 ? [] : say.slice(0, firstSay).filter((part) => part && part.kind === 'subagent');
+  const lead = firstSay < 0 ? [] : say.slice(0, firstSay).filter((part) => part && (part.kind === 'subagent' || part.kind === 'bg_shell'));
   const body = presentation.other.filter((part) => !lead.includes(part));
   return (
     <div>
-      {/* The subagent section sits ABOVE the pair (never inside the Say):
+      {/* The subagent/bg_shell section sits ABOVE the pair (never inside the Say):
           header row and Say body stay contiguous, like the TUI. */}
       {lead.map((part, index) => (
-        <div key={subagentKey(part, index)} style={{ marginBottom: 8 }}>
-          <SubagentContent turn={part} />
+        <div key={part.kind === 'bg_shell' ? ('bg:' + (part.id || index)) : subagentKey(part, index)} style={{ marginBottom: 8 }}>
+          {part.kind === 'bg_shell' ? <BgShellBlock turn={part} /> : <SubagentContent turn={part} />}
         </div>
       ))}
       <StepsContent turn={turn} preview={presentation.preview} />
@@ -176,6 +177,9 @@ const AssistantTurnContent = memo(function AssistantTurnContent({ turn }) {
             }
             if (part.kind === 'subagent') {
               return <SubagentContent key={subagentKey(part, index)} turn={part} />;
+            }
+            if (part.kind === 'bg_shell') {
+              return <BgShellBlock key={'bg:' + (part.id || index)} turn={part} />;
             }
             if (part.kind === 'sys') {
               // Absorbed retry/status row (bubbleItems): render as the centered
@@ -320,6 +324,18 @@ const BUBBLE_ROLES = {
     className: 'oc-bubble-model',
     contentRender: (content) => <SubagentContent turn={content} />,
   },
+  bgShell: {
+    placement: 'start',
+    variant: 'borderless',
+    className: 'oc-bubble-model',
+    contentRender: (content) => <BgShellBlock turn={content} />,
+  },
+  bgShellFold: {
+    placement: 'start',
+    variant: 'borderless',
+    className: 'oc-bubble-model',
+    contentRender: (content) => <BgShellFoldGroup turn={content} />,
+  },
 };
 
 /// Footer chip: ▲in / ▼out / Σ total (+ context % only when a frame carried a
@@ -357,7 +373,7 @@ export function EmptyHint({ text }) {
 
 export const TranscriptView = memo(function TranscriptView({
   turns, usage, status, error, emptyText, active = true, autoScroll = true,
-  sayStreaming = false, sessionId, onNotice, showUsageFooter = true,
+  sayStreaming = false, sessionId, onNotice, onOpenBg, showUsageFooter = true,
 }) {
   const empty = isEmptyTranscript(turns, showUsageFooter ? usage : null);
   // Collapse-all epoch: Ctrl/Cmd+L (or the ⤒ link) bumps the key on
@@ -407,15 +423,17 @@ export const TranscriptView = memo(function TranscriptView({
                 ⤒ 收起
               </Typography.Link>
             </div>
-            <SubagentFoldContext.Provider value={fold}>
-              {/* `sayStreaming` (a Say is streaming below the list): every
-                  running ladder retires with the live region until the Say
-                  seals — TUI chat_flatten.rs parity. A ladder left with zero
-                  rows drops its (empty) bubble too (itemsFromTurns). */}
-              <SayStreamingContext.Provider value={sayStreaming === true}>
-                <Bubble.List key={epoch} items={bubbleItems} role={BUBBLE_ROLES} autoScroll={autoScroll} />
-              </SayStreamingContext.Provider>
-            </SubagentFoldContext.Provider>
+            <BgOpenContext.Provider value={onOpenBg || null}>
+              <SubagentFoldContext.Provider value={fold}>
+                {/* `sayStreaming` (a Say is streaming below the list): every
+                    running ladder retires with the live region until the Say
+                    seals — TUI chat_flatten.rs parity. A ladder left with zero
+                    rows drops its (empty) bubble too (itemsFromTurns). */}
+                <SayStreamingContext.Provider value={sayStreaming === true}>
+                  <Bubble.List key={epoch} items={bubbleItems} role={BUBBLE_ROLES} autoScroll={autoScroll} />
+                </SayStreamingContext.Provider>
+              </SubagentFoldContext.Provider>
+            </BgOpenContext.Provider>
           </>
         )}
         {showUsageFooter ? <UsageFooter usage={usage} /> : null}

@@ -59,12 +59,30 @@ pub(crate) const CHANNEL_CAPACITY: usize = 512;
 /// the stored alias (subagent v43) for the delivery header; `persisted` says
 /// the full result is readable back via `task_result`, so a truncated delivery
 /// can carry the continuation pointer.
+/// Source kind of a finished background task delivered through [`BackgroundHub`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BackgroundKind {
+    Subagent,
+    Shell {
+        exit_code: Option<i32>,
+        cancelled: bool,
+        output_path: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PendingKind {
+    Subagent,
+    Shell,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct BackgroundDone {
     pub call_id: String,
     pub output: ToolOutput,
     pub name: Option<String>,
     pub persisted: bool,
+    pub kind: BackgroundKind,
 }
 
 /// Identity of a persisted subagent result: the `task_id` the parent passes
@@ -72,6 +90,13 @@ pub(crate) struct BackgroundDone {
 #[derive(Debug, Clone)]
 pub(crate) struct TaskRef {
     pub task_id: String,
+}
+
+/// Continuation target embedded in a [`truncate_result_with`] notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContinuationRef<'a> {
+    Subagent(&'a str),
+    BgShell(&'a str),
 }
 
 /// One frame from a background subagent: a UI event or its final result.
@@ -100,6 +125,20 @@ pub(crate) enum Incoming {
 /// merely ends with a look-alike line, or a body pre-capped under a larger
 /// limit than the one in force now, is capped again.
 pub(crate) fn truncate_result(text: &str, limit: usize, pointer: Option<&TaskRef>) -> String {
+    truncate_result_with(
+        text,
+        limit,
+        pointer.map(|r| ContinuationRef::Subagent(r.task_id.as_str())),
+    )
+}
+
+/// Shared char-boundary cap for both subagent and background shell deliveries.
+/// Keeps `recorded_truncation` idempotency and 1-based line-aligned offsets.
+pub(crate) fn truncate_result_with(
+    text: &str,
+    limit: usize,
+    pointer: Option<ContinuationRef<'_>>,
+) -> String {
     if let Some(first) = text.lines().next_back().and_then(recorded_truncation) {
         if first <= limit {
             return text.to_string();
@@ -112,12 +151,18 @@ pub(crate) fn truncate_result(text: &str, limit: usize, pointer: Option<&TaskRef
     let head: String = text.chars().take(limit).collect();
     let notice = match pointer {
         None => format!("\n[truncated: first {limit} of {total} chars]"),
-        Some(r) => {
+        Some(ContinuationRef::Subagent(task_id)) => {
             let next_line = head.matches('\n').count() + 1;
             format!(
                 "\n[truncated: first {limit} of {total} chars; full result is stored — \
-                 continue with task_result(task_id=\"{}\", offset={next_line})]",
-                r.task_id
+                 continue with task_result(task_id=\"{task_id}\", offset={next_line})]"
+            )
+        }
+        Some(ContinuationRef::BgShell(bg_id)) => {
+            let next_line = head.matches('\n').count() + 1;
+            format!(
+                "\n[truncated: first {limit} of {total} chars; full output is stored — \
+                 continue with bg(action=\"read\", id=\"{bg_id}\", offset={next_line})]"
             )
         }
     };
@@ -179,6 +224,10 @@ fn is_droppable(ev: &SessionEvent) -> bool {
         | SessionEvent::Status(_)
         | SessionEvent::LlmRoundStart { .. }
         | SessionEvent::LlmRoundEnd => true,
+        // Structural lifecycle frames for session-scoped background shells
+        // are never droppable under backpressure (including when nested inside
+        // a detached `build` subagent's `SubagentChild` stream).
+        SessionEvent::BgShellStart { .. } | SessionEvent::BgShellEnd { .. } => false,
         _ => false,
     }
 }
@@ -227,6 +276,31 @@ impl ChannelSink {
             Some(synthesized_terminal_frame(call_id, output))
         }
     }
+
+    /// Synthesize a fallback `BgShellEnd` frame when a background shell's own
+    /// terminal frame was dropped under channel saturation.
+    pub(crate) fn missing_bg_shell_terminal_frame(
+        &self,
+        bg_id: &str,
+        ok: bool,
+        cancelled: bool,
+        exit_code: Option<i32>,
+        summary: &str,
+        completed_at_ms: i64,
+    ) -> Option<SessionEvent> {
+        if self.terminal_enqueued() {
+            None
+        } else {
+            Some(synthesized_bg_shell_terminal_frame(
+                bg_id,
+                ok,
+                cancelled,
+                exit_code,
+                summary,
+                completed_at_ms,
+            ))
+        }
+    }
 }
 
 /// Neutral summary of a synthesized terminal frame, worded like the child
@@ -254,12 +328,46 @@ pub(crate) fn synthesized_terminal_frame(call_id: &str, output: &ToolOutput) -> 
     }
 }
 
+/// Rebuild a missing `BgShellEnd` terminal frame when the bounded channel
+/// shed the original exit event, preserving the UI liveness guarantee.
+pub(crate) fn synthesized_bg_shell_terminal_frame(
+    bg_id: &str,
+    ok: bool,
+    cancelled: bool,
+    exit_code: Option<i32>,
+    summary: &str,
+    completed_at_ms: i64,
+) -> SessionEvent {
+    let summary = if summary.trim().is_empty() {
+        if cancelled {
+            "cancelled".to_string()
+        } else if ok {
+            "finished".to_string()
+        } else {
+            "failed".to_string()
+        }
+    } else {
+        summary.to_string()
+    };
+    SessionEvent::BgShellEnd {
+        id: bg_id.to_string(),
+        ok,
+        cancelled,
+        exit_code,
+        summary,
+        completed_at_ms,
+    }
+}
+
 impl SubagentSink for ChannelSink {
     fn emit(&self, ev: SessionEvent) {
         // Prefetched before the move so the drop logs can still name the frame.
         let kind = ev.sse_kind();
         let droppable = is_droppable(&ev);
-        let terminal = matches!(ev, SessionEvent::SubagentEnd { .. });
+        let terminal = matches!(
+            ev,
+            SessionEvent::SubagentEnd { .. } | SessionEvent::BgShellEnd { .. }
+        );
         match self.tx.try_send(Incoming::Event(ev)) {
             Ok(()) => {
                 if terminal {
@@ -291,7 +399,7 @@ pub(crate) struct BackgroundHub {
     /// so a duplicate `Done` (or one for an id already recovered from the
     /// task row) is dropped, and the parked wait can reconcile these ids
     /// against the store (`bg_recover::recover_due`).
-    pending: Mutex<HashSet<String>>,
+    pending: Mutex<HashMap<String, PendingKind>>,
     /// Live background subagents keyed by `call_id`.
     cancels: Mutex<HashMap<String, CancellationToken>>,
     /// Results received but not yet injected into the parent transcript:
@@ -306,7 +414,7 @@ impl BackgroundHub {
         let (tx, _) = mpsc::channel(CHANNEL_CAPACITY);
         Self {
             tx: Mutex::new(tx),
-            pending: Mutex::new(HashSet::new()),
+            pending: Mutex::new(HashMap::new()),
             cancels: Mutex::new(HashMap::new()),
             stash: Mutex::new(VecDeque::new()),
         }
@@ -354,7 +462,15 @@ impl BackgroundHub {
         self.pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(call_id.to_string());
+            .insert(call_id.to_string(), PendingKind::Subagent);
+    }
+
+    /// Register a detached background shell by the `bg_id` its result will name.
+    pub(crate) fn spawn_shell_started(&self, bg_id: &str) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(bg_id.to_string(), PendingKind::Shell);
     }
 
     /// Retire one pending id: its result was injected into the transcript.
@@ -367,8 +483,21 @@ impl BackgroundHub {
             .remove(call_id);
     }
 
-    /// Background subagents spawned by the current run whose result has not
-    /// been consumed yet.
+    /// Pending counts split by `(subagents, shells)`.
+    pub(crate) fn pending_counts(&self) -> (usize, usize) {
+        let guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let mut subagents = 0usize;
+        let mut shells = 0usize;
+        for kind in guard.values() {
+            match kind {
+                PendingKind::Subagent => subagents += 1,
+                PendingKind::Shell => shells += 1,
+            }
+        }
+        (subagents, shells)
+    }
+
+    /// Total background tasks (subagents + shells) awaiting delivery.
     pub(crate) fn pending_count(&self) -> usize {
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
@@ -377,14 +506,27 @@ impl BackgroundHub {
         self.pending_count() > 0
     }
 
-    /// The pending ids, sorted so a caller reconciling them against the
-    /// store works in a deterministic order.
-    pub(crate) fn pending_ids(&self) -> Vec<String> {
+    /// Pending ids filtered by kind (sorted for deterministic recovery).
+    pub(crate) fn pending_ids_of(&self, target: PendingKind) -> Vec<String> {
         let mut ids: Vec<String> = self
             .pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
+            .filter(|(_, kind)| **kind == target)
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
             .cloned()
             .collect();
         ids.sort();
@@ -398,7 +540,7 @@ impl BackgroundHub {
         self.pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .contains(call_id)
+            .contains_key(call_id)
     }
 
     /// Ids of the results parked in the stash. Recovery must skip them:

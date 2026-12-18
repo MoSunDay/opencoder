@@ -110,7 +110,7 @@ pub(crate) fn settled_steps(progress_active: bool, steps: &[Step]) -> &[Step] {
 pub(crate) fn say_after_group(blocks: &[ChatBlock], group: usize) -> Option<usize> {
     for (i, block) in blocks.iter().enumerate().skip(group + 1) {
         match block {
-            ChatBlock::Subagent { .. } => continue,
+            ChatBlock::Subagent { .. } | ChatBlock::BgShell { .. } => continue,
             ChatBlock::Assistant { .. } => return Some(i),
             _ => return None,
         }
@@ -123,7 +123,7 @@ pub(crate) fn group_before_say(blocks: &[ChatBlock], say: usize) -> Option<usize
     let head = &blocks[..say.min(blocks.len())];
     for (i, block) in head.iter().enumerate().rev() {
         match block {
-            ChatBlock::Subagent { .. } => continue,
+            ChatBlock::Subagent { .. } | ChatBlock::BgShell { .. } => continue,
             ChatBlock::StepGroup { .. } => return Some(i),
             _ => return None,
         }

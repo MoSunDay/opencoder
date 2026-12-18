@@ -77,6 +77,7 @@ const PLAN_ADMITTED: &[&str] = &[
     "task",
     "task_result",
     "question",
+    "bg",
 ];
 
 /// Tool names a sidecar session may execute, mirroring the sidecar agent's
@@ -557,7 +558,7 @@ mod tests {
         use opencoder_core::resolve_agent;
         let agent = resolve_agent("plan").unwrap();
         let anywhere = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        for tool in ["edit", "bg", "mcp__fs__write"] {
+        for tool in ["edit", "ssh_pty", "mcp__fs__write"] {
             let denial = super::gate(&agent.kind, &agent.name, tool, None, anywhere)
                 .unwrap_or_else(|| panic!("{tool} must be refused"));
             assert!(denial.contains("Blocked in plan mode"), "got: {denial}");

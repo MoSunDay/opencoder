@@ -222,6 +222,57 @@ macro_rules! store_implementation_1 {
 
         }).await
     }
+    async fn create_bg_shell(&self, record: &BgShellRecord) -> Result<()> {
+        let record = record.to_owned();
+        self.db.write(move |conn| async move {
+            bg_shells::create(&conn, &record).await
+        }).await
+    }
+    async fn complete_bg_shell(
+        &self,
+        session_id: &str,
+        bg_id: &str,
+        ok: bool,
+        exit_code: Option<i32>,
+        summary: Option<&str>,
+    ) -> Result<()> {
+        let session_id = session_id.to_owned();
+        let bg_id = bg_id.to_owned();
+        let summary = summary.map(str::to_owned);
+        self.db.write(move |conn| async move {
+            bg_shells::complete(&conn, &session_id, &bg_id, ok, exit_code, summary.as_deref()).await
+        }).await
+    }
+    async fn cancel_bg_shell(
+        &self,
+        session_id: &str,
+        bg_id: &str,
+        summary: Option<&str>,
+    ) -> Result<()> {
+        let session_id = session_id.to_owned();
+        let bg_id = bg_id.to_owned();
+        let summary = summary.map(str::to_owned);
+        self.db.write(move |conn| async move {
+            bg_shells::cancel(&conn, &session_id, &bg_id, summary.as_deref()).await
+        }).await
+    }
+    async fn list_bg_shells(&self, session_id: &str) -> Result<Vec<BgShellRecord>> {
+        let session_id = session_id.to_owned();
+        self.db.read(move |conn| async move {
+            bg_shells::list(&conn, &session_id).await
+        }).await
+    }
+    async fn get_bg_shell_in_session(
+        &self,
+        session_id: &str,
+        bg_id: &str,
+    ) -> Result<Option<BgShellRecord>> {
+        let session_id = session_id.to_owned();
+        let bg_id = bg_id.to_owned();
+        self.db.read(move |conn| async move {
+            bg_shells::get_in_session(&conn, &session_id, &bg_id).await
+        }).await
+    }
     async fn create_todo_workflow(
         &self,
         workflow: &TodoWorkflowRecord,

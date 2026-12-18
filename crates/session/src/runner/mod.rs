@@ -20,6 +20,7 @@ use registry::build_full_registry;
 
 pub(crate) mod bg;
 mod bg_recover;
+pub mod bg_shell;
 mod bg_wait;
 mod compact_step;
 mod dedup;
@@ -159,6 +160,7 @@ pub(crate) async fn run_loop(
         // stop cleanly at this turn boundary.
         if let Some(c) = &session.cancel {
             if c.is_cancelled() {
+                bg_shell::cleanup_on_hard_cancel(session, &mut bg_rx, on_event).await;
                 crate::model_switch::apply_queued_model_switches(session, on_event).await;
                 on_event(SessionEvent::Status("interrupted".into()));
                 // Terminal frame: without `Done` the SSE stream never closes
@@ -729,6 +731,7 @@ pub(crate) async fn run_loop(
                 };
                 session.record(tool_msg).await;
             }
+            bg_shell::cleanup_on_hard_cancel(session, &mut bg_rx, on_event).await;
             // Terminal-exit contract: apply what was queued while the tools
             // ran (a Save / pick during a long tool call) before the frames.
             crate::model_switch::apply_queued_model_switches(session, on_event).await;

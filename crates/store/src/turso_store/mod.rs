@@ -6,6 +6,8 @@ use anyhow::Result;
 mod brain;
 #[path = "execution/brain_layered.rs"]
 mod brain_layered;
+#[path = "conversation/bg_shells.rs"]
+mod bg_shells;
 #[path = "conversation/chat_tables.rs"]
 mod chat_tables;
 #[path = "bootstrap/connection/mod.rs"]

@@ -7,6 +7,7 @@ use serde_json::Value;
 
 pub mod bash;
 pub mod bg;
+pub mod bg_tool;
 pub mod command;
 pub mod edit;
 pub(crate) mod fs_identity;
@@ -38,6 +39,8 @@ pub fn registry() -> HashMap<String, ToolArc> {
         // Schema-only stub: execution is handled by the runner (execute.rs),
         // which reaches the session's store for the readback.
         Arc::new(task_result::TaskResultTool) as ToolArc,
+        // Schema-only stub: execution is handled by the runner (execute.rs).
+        Arc::new(bg_tool::BgTool) as ToolArc,
         Arc::new(ssh_pty::SshPtyTool) as ToolArc,
     ];
     all.into_iter().map(|t| (t.name().to_string(), t)).collect()
@@ -412,6 +415,50 @@ mod tests {
         assert_eq!(
             act_plan, plan_plan,
             "act+task-plan must estimate identically to plan"
+        );
+    }
+
+    #[test]
+    fn bg_schema_and_bash_background_stay_within_token_budget() {
+        let reg = registry();
+        let mut with_bg = opencoder_core::resolve_agent("build").expect("build agent");
+        if let opencoder_core::ToolFilter::Allow(list) = &mut with_bg.tools {
+            if !list.iter().any(|t| t == "bg") {
+                list.push("bg".into());
+            }
+        }
+        let mut without_bg = reg.clone();
+        without_bg.remove("bg");
+
+        let tokens_with = estimate_tool_schema_tokens(&with_bg, None, &reg);
+        let tokens_without = estimate_tool_schema_tokens(&with_bg, None, &without_bg);
+        let bg_tool_tokens = tokens_with.saturating_sub(tokens_without);
+
+        // Measure `background` property overhead on bash schema directly.
+        let bash_schema = schema_for(
+            &[(
+                opencoder_core::platform::shell::tool_name().to_string(),
+                Arc::clone(reg.get(opencoder_core::platform::shell::tool_name()).unwrap()),
+            )]
+            .into_iter()
+            .collect(),
+            false,
+        );
+        let bg_prop_json = serde_json::to_string(
+            &bash_schema[0]["function"]["parameters"]["properties"]["background"],
+        )
+        .unwrap();
+        let bg_param_tokens = opencoder_llm::estimate(&bg_prop_json);
+        let total_delta = bg_tool_tokens + bg_param_tokens;
+
+        assert!(bg_tool_tokens > 0, "bg tool schema must be non-empty");
+        assert!(
+            bg_tool_tokens <= 150,
+            "bg tool schema must stay ultra-minimal (<=150 tokens), got {bg_tool_tokens}"
+        );
+        assert!(
+            total_delta <= 180,
+            "combined bash.background + bg schema delta must stay <=180 tokens, got {total_delta} (bg={bg_tool_tokens}, param={bg_param_tokens})"
         );
     }
 }

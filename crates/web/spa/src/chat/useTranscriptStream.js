@@ -37,6 +37,15 @@ export async function subagentTasksOf(sid) {
   }
 }
 
+export async function bgShellsOf(sid) {
+  try {
+    const j = await apiGet('/api/sessions/' + encodeURIComponent(sid) + '/bg');
+    return (j && Array.isArray(j.shells)) ? j.shells : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function useTranscriptStream({
   streamRef,
   aliveRef,
@@ -104,15 +113,16 @@ export function useTranscriptStream({
     const owner = selectionRef.current.node;
     const current = () => aliveRef.current && selectionRef.current.node === owner && selectionRef.current.dialog === sid;
     try {
-      const [j, subagents] = await Promise.all([
+      const [j, subagents, bgShells] = await Promise.all([
         apiGet('/api/sessions/' + encodeURIComponent(sid)),
         subagentTasksOf(sid),
+        bgShellsOf(sid),
       ]);
       if (j && j.meta && current()) onMetaLoaded?.(j.meta);
       const msgs = (j && j.messages) || [];
       if (msgs.length && current()) {
         setStream((s) => {
-          const snapshot = snapshotTurns(msgs, j && j.meta, subagents);
+          const snapshot = snapshotTurns(msgs, j && j.meta, subagents, bgShells);
           return {
             ...s,
             // TUI rebuild_after_reset parity: a clear-context reset fires
@@ -233,12 +243,13 @@ export function useTranscriptStream({
           if (!current()) return;
           let snapshot;
           let subagents;
+          let bgShells;
           try {
-            // The subagent records ride along (best-effort, never rejects) so
-            // the completion rebuild keeps its 🤖 blocks like the done reload.
-            [snapshot, subagents] = await Promise.all([
+            // Subagent & bg_shell records ride along (best-effort) so completion rebuild restores both.
+            [snapshot, subagents, bgShells] = await Promise.all([
               apiGet('/api/sessions/' + encodeURIComponent(sessionId), { signal }),
               subagentTasksOf(sessionId),
+              bgShellsOf(sessionId),
             ]);
           } catch (error) {
             // Startup failures can have an execution receipt but no session.
@@ -246,7 +257,7 @@ export function useTranscriptStream({
           }
           if (current()) {
             if (snapshot && snapshot.meta) onMetaLoaded?.(snapshot.meta);
-            setStream((s) => completionState(s, detail, snapshot, subagents));
+            setStream((s) => completionState(s, detail, snapshot, subagents, bgShells));
           }
         } catch (error) {
           if (current()) setStream((s) => ({ ...s, status: 'error', error: '读取执行结果失败: ' + error.message }));
@@ -336,9 +347,10 @@ export function useTranscriptStream({
         try {
           const q = await apiGet('/api/sessions/' + encodeURIComponent(sid) + '/seq');
           const head = q && typeof q.seq === 'number' ? q.seq : 0;
-          const [j, subagents] = await Promise.all([
+          const [j, subagents, bgShells] = await Promise.all([
             apiGet('/api/sessions/' + encodeURIComponent(sid)),
             subagentTasksOf(sid),
+            bgShellsOf(sid),
           ]);
           if (!current()) {
             return null;
@@ -353,6 +365,7 @@ export function useTranscriptStream({
               headSeq: head,
               pendingEcho: s.pendingEcho,
               subagents,
+              bgShells,
               preserveTokensTotal: s.tokensTotal || 0,
             });
             // Same rebuild contract as the done reload: a 🤖 block the live
@@ -443,7 +456,10 @@ export function useTranscriptStream({
       if (detail && detail.meta) onMetaLoaded?.(detail.meta);
 
       if (isSessionRunning(detail)) {
-        const subagents = await subagentTasksOf(sid);
+        const [subagents, bgShells] = await Promise.all([
+          subagentTasksOf(sid),
+          bgShellsOf(sid),
+        ]);
         if (!stillCurrent()) return;
         setStream((s) => {
           const next = resyncState({
@@ -453,6 +469,7 @@ export function useTranscriptStream({
             headSeq: head,
             pendingEcho: s.pendingEcho,
             subagents,
+            bgShells,
             preserveTokensTotal: s.tokensTotal || 0,
           });
           return { ...next, turns: carrySubagentLive(next.turns, s.turns) };

@@ -179,3 +179,51 @@ fn notification_of_a_persisted_result_carries_the_task_result_pointer() {
     again.persisted = true;
     assert_eq!(notification(&again, 10).text(), body);
 }
+
+#[test]
+fn shell_notification_uses_bg_read_pointer_and_concise_headers() {
+    use super::super::bg::{BackgroundDone, BackgroundKind};
+    use opencoder_core::ToolOutput;
+
+    let ok_done = BackgroundDone {
+        call_id: "bg-abc".into(),
+        output: ToolOutput::ok("line1\nline2\nline3"),
+        name: None,
+        persisted: true,
+        kind: BackgroundKind::Shell {
+            exit_code: Some(0),
+            cancelled: false,
+            output_path: "/tmp/bg-abc.log".into(),
+        },
+    };
+    let msg = notification(&ok_done, 8);
+    assert!(msg.synthetic);
+    assert_eq!(
+        msg.display.as_deref(),
+        Some("background shell bg-abc finished (exit 0)")
+    );
+    assert!(
+        msg.text().contains("bg(action=\"read\", id=\"bg-abc\", offset=2)"),
+        "expected bg read pointer, got: {}",
+        msg.text()
+    );
+    assert!(!msg.text().contains("task_result"));
+
+    let cancelled_done = BackgroundDone {
+        call_id: "bg-can".into(),
+        output: ToolOutput::err(""),
+        name: None,
+        persisted: true,
+        kind: BackgroundKind::Shell {
+            exit_code: None,
+            cancelled: true,
+            output_path: "/tmp/bg-can.log".into(),
+        },
+    };
+    let cancelled_msg = notification(&cancelled_done, 0);
+    assert_eq!(
+        cancelled_msg.display.as_deref(),
+        Some("background shell bg-can finished (cancelled)")
+    );
+    assert_eq!(cancelled_msg.text(), "(no output)");
+}

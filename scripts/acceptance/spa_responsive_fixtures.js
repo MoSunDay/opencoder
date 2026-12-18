@@ -86,6 +86,8 @@ const FIXTURES = {
   '/api/dag/binaries/tool': { name: 'tool', current: 2, history: [{ version: 1, size_bytes: 1024, sha256: 'b'.repeat(64) }, { version: 2, size_bytes: 1024, sha256: 'a'.repeat(64) }] },
   '/api/admin/release': { enabled: false },
   '/api/nodes': { nodes: L(3, NODE) },
+  '/api/operators': { operators: [], groups: [] },
+  '/api/sessions/ses-1/bg': { session_id: 'ses-1', shells: [] },
   '/api/nodes/node-0': NODE(0),
   '/api/nodes/node-0/dialogs': { dialogs: [] },
   '/api/executions': { executions: L(4, EXEC), next_cursor: null },

@@ -253,3 +253,27 @@ async fn legacy_timeout_prefix_with_empty_rest_errors() {
     assert!(out.is_error);
     assert!(out.content.contains("empty command"), "{}", out.content);
 }
+
+/// Explicit timeout forms (flags, units, env prefix, shell keywords) must widen
+/// past the 1 s cfg(test) default deadline and complete without handoff.
+#[tokio::test]
+#[cfg(unix)]
+async fn explicit_timeout_forms_exceed_default_deadline_without_handoff() {
+    let _g = test_registry_mutex().lock().await;
+    let tool = BashTool::default();
+    for cmd in [
+        "timeout 5 sleep 2; echo ok",
+        "timeout -k 1 5s sleep 2; echo ok",
+        "FOO=1 timeout 5 sleep 2; echo ok",
+        "if timeout 5 sleep 2; then echo ok; fi",
+    ] {
+        let out = tool.execute(json!({"command": cmd}), &ctx()).await.unwrap();
+        assert!(!out.is_error, "`{cmd}` errored: {}", out.content);
+        assert!(out.content.contains("ok"), "`{cmd}` output: {}", out.content);
+        assert!(
+            !out.content.contains(BASH_TIMEOUT_MARKER),
+            "`{cmd}` must not be truncated by the 1 s default: {}",
+            out.content
+        );
+    }
+}

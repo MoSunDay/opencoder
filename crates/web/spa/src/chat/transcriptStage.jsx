@@ -63,6 +63,7 @@ export const TranscriptStage = memo(function TranscriptStage({
   sayStreaming,
   dialogSel,
   onNotice,
+  onOpenBg,
   streamLink = 'idle',
   onRetryConnection,
   renderEmpty,
@@ -108,6 +109,7 @@ export const TranscriptStage = memo(function TranscriptStage({
                 emptyText={dialogSel ? '该对话暂无消息，输入提示词开始' : '选中节点后输入提示词，即新建对话'}
                 sessionId={dialogSel}
                 onNotice={onNotice}
+                onOpenBg={onOpenBg}
               />
             </Spin>
           )}

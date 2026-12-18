@@ -96,7 +96,7 @@ pub(crate) async fn dispatch_mode_switch(
         ));
         return LoopFlow::Proceed;
     }
-    match gate_switch(*running, chat.subagents_running) {
+    match gate_switch(*running, chat.active_background_count()) {
         SwitchGate::Run => {
             let name = mode.prompt().trim_start_matches('/');
             // Optimistic chip flip: the worker round-trip (persist + harness
@@ -260,7 +260,7 @@ pub(crate) async fn dispatch_slash_action(
         SlashAction::Agent => {
             *agent_menu = Some(crate::agent_menu::AgentMenu::configured(config.clone()));
         }
-        SlashAction::Compact => match gate_compact(*running) {
+        SlashAction::Compact => match gate_compact(*running || chat.has_live_background()) {
             CompactGate::Run => {
                 if !start_turn(cmd_tx, cancel, turn_gen, UiCmd::Compact).await {
                     worker_dead(chat);
@@ -343,6 +343,7 @@ pub(crate) async fn dispatch_slash_action(
         SlashAction::Notepad => {
             *notepad = Some(crate::notepad::NotepadView::new(workdir.to_path_buf()));
         }
+        SlashAction::Bg => return LoopFlow::OpenBg,
         SlashAction::Ps => {
             local_cmd::run("/ps", chat).await;
         }
@@ -350,6 +351,9 @@ pub(crate) async fn dispatch_slash_action(
             if chat.remote {
                 cancel.cancel();
             } else {
+                if *running || chat.bg_shells_running > 0 {
+                    cancel.cancel();
+                }
                 local_cmd::run("/stop", chat).await;
             }
         }

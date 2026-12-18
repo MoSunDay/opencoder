@@ -36,7 +36,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiGet, apiPost } from './api.js';
 import { canUseNode, newId } from './fleet/model.js';
 import { useNodes } from './fleet/useNodes.js';
-import { subagentTasksOf, useTranscriptStream } from './chat/useTranscriptStream.js';
+import { bgShellsOf, subagentTasksOf, useTranscriptStream } from './chat/useTranscriptStream.js';
+import { bgShellCountsOf } from './chat/bgModel.js';
+import { useChatDrawers } from './chat/useChatDrawers.js';
 import { consumedEchoText, emptyStream, foldedMessages, turnsFromMessages, usageFromMessages } from './reduce.js';
 import { lastTurnDurationFromMessages, tokensTotalFromMessages } from './transcript/tuiMetrics.js';
 import { ChatSidebar } from './chat/chatMobileNav.jsx';
@@ -84,14 +86,11 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const [input, setInput] = useState(initialPrompt);
   const [queueVersion, setQueueVersion] = useState(0);
   const [sessionAgent, setSessionAgent] = useState('act');
-  const [modelOpen, setModelOpen] = useState(false);
-  const [annoOpen, setAnnoOpen] = useState(false);
-  const [configDrawerTab, setConfigDrawerTab] = useState(null);
-  const [subtasksOpen, setSubtasksOpen] = useState(false);
-  const [extDrawerTab, setExtDrawerTab] = useState(null);
-  const [reviewOpen, setReviewOpen] = useState(false);
-  const [promoteTodoOpen, setPromoteTodoOpen] = useState(false);
-  const [annoText, setAnnoText] = useState('');
+  const {
+    modelOpen, setModelOpen, annoOpen, setAnnoOpen, annoText, setAnnoText,
+    configDrawerTab, setConfigDrawerTab, subtasksOpen, setSubtasksOpen, bgOpen, setBgOpen,
+    extDrawerTab, setExtDrawerTab, reviewOpen, setReviewOpen, promoteTodoOpen, setPromoteTodoOpen,
+  } = useChatDrawers();
   const [drawerOpenSignal, setDrawerOpenSignal] = useState(0);
   const [quickSettingsSignal, setQuickSettingsSignal] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -180,8 +179,9 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   // Fire-time gate snapshot (busy + agent) — the armed clear-confirm can
   // outlive the render that armed it, and its expiry callback must re-check
   // the admission gate against the CURRENT session state, not the armed one.
+  const { total: bgTotal, running: liveBg } = bgShellCountsOf(stream.turns);
   const gateStateRef = useRef({ busy: false, agent: 'act' });
-  gateStateRef.current = { busy, agent: sessionAgent };
+  gateStateRef.current = { busy: busy || liveBg > 0, agent: sessionAgent };
 
   useEffect(() => {
     aliveRef.current = true;
@@ -430,7 +430,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       onNotice?.(warn('清除上下文时不能附带图片'));
       return;
     }
-    const decision = enterDecision({ text: prompt, busy, agent: sessionAgent });
+    const decision = enterDecision({ text: prompt, busy: busy || liveBg > 0, agent: sessionAgent });
     if (decision === 'block') {
       onNotice?.(warn(MODE_BUSY_FLASH));
       return;
@@ -501,9 +501,10 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
       // Subagent records ride along (parallel, best-effort) so the rebuilt
       // transcript keeps its robot blocks even when no stream follows (idle
       // session: no `initializing`/`draining` turn ahead to resync them).
-      const [j, subagents] = await Promise.all([
+      const [j, subagents, bgShells] = await Promise.all([
         apiGet('/api/sessions/' + encodeURIComponent(sid)),
         subagentTasksOf(sid),
+        bgShellsOf(sid),
       ]);
       const msgs = (j && j.messages) || [];
       const agent = j && j.meta && j.meta.agent;
@@ -512,7 +513,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         const agentLane = modeKind === 'agent' ? registeredAgents : agentCatalog;
         setSessionAgent(agentLane.some((item) => item.name === agent) ? agent : agentLane[0]?.name || '');
         // Mirror TUI resume: fold compacted history, latest active round ctx, lifetime tok cost & last turn duration.
-        const folded = turnsFromMessages(foldedMessages(msgs, j && j.meta), subagents);
+        const folded = turnsFromMessages(foldedMessages(msgs, j && j.meta), subagents, bgShells);
         const latestUsage = usageFromMessages(msgs, j && j.meta);
         const totalTok = tokensTotalFromMessages(msgs, subagents, 0);
         const lastTurnMs = lastTurnDurationFromMessages(msgs);
@@ -587,9 +588,9 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const {
     interrupt, execCommand, switchAgent, pickCommand, setAnnotation, deleteDialog, deleteAllDialogs,
   } = useSessionCommands({
-    dialogSel, nodeSel, effectiveOpId, modeKind, busy, liveSubagents,
+    dialogSel, nodeSel, effectiveOpId, modeKind, busy, liveSubagents, liveBg,
     selectionRef, aliveRef, dialogs, notice,
-    setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setExtDrawerTab, setReviewOpen, setPromoteTodoOpen, setDialogSel, setDialogs,
+    setInput, setSessionAgent, setModelOpen, setAnnoOpen, setConfigDrawerTab, setSubtasksOpen, setBgOpen, setExtDrawerTab, setReviewOpen, setPromoteTodoOpen, setDialogSel, setDialogs,
     setBusy, setConnecting, resetTranscript, loadDialogs, openDialog: (...a) => openDialog(...a), openSessionStream,
     execText: (...args) => send(...args),
     onInterrupted: (sid) => { markInterrupted(sid); setQueueVersion((v) => v + 1); },
@@ -610,7 +611,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
   const toggleActPlan = () => switchAgent(sessionAgent === 'plan' ? 'act' : 'plan');
   const tuiKeys = useTuiComposerKeys({
     input, setInput, hasImages: attachments.list.length > 0, narrow, mobileInput, nodeReady, modeKind,
-    sessionAgent, busy, liveSubagents, armedClear, isClearArmed, cancelArmClear, armClear, fireClearEarly, menuEntries,
+    sessionAgent, busy, liveSubagents, liveBg, armedClear, isClearArmed, cancelArmClear, armClear, fireClearEarly, menuEntries,
     onPickCommand: pickCommand, onToggleActPlan: toggleActPlan, onSwitchToPlan: () => switchAgent('plan'),
     onQueue: (draft) => send(draft, 'queue'), onSteer: (draft) => send(draft, 'steer'),
     onInterrupt: interrupt, onNotice: notice,
@@ -629,7 +630,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
     onOpenModel: () => setModelOpen(true),
     onSuggestCompact: () => execCommand({ kind: 'compact', cmd: '/compact' }),
     onToggleMode: toggleActPlan,
-    escHint: tuiKeys.escHint,
+    escHint: tuiKeys.escHint, bgRunning: liveBg, bgTotal, onOpenBg: () => setBgOpen(true),
   };
   const renderOperatorSelect = () => <OperatorSelect {...topControlProps} />;
   const renderTopControls = (closeSheet) => <ChatTopControls {...topControlProps} closeSheet={closeSheet} />;
@@ -686,6 +687,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           sayStreaming={sayStreaming}
           dialogSel={dialogSel}
           onNotice={notice}
+          onOpenBg={() => setBgOpen(true)}
           streamLink={streamLink}
           onRetryConnection={retryConnection}
           showFooter={hasNode}
@@ -764,6 +766,8 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         configBusy={busy}
         subtasksOpen={subtasksOpen}
         onCloseSubtasks={() => setSubtasksOpen(false)}
+        bgOpen={bgOpen}
+        onCloseBg={() => setBgOpen(false)}
         liveTurns={stream.turns}
         onAppendSubtaskSummary={(text) => { appendDraft(text); setSubtasksOpen(false); }}
         extDrawerTab={extDrawerTab}
@@ -772,7 +776,7 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
         reviewOpen={reviewOpen}
         onCloseReview={() => setReviewOpen(false)}
         sessionAgent={sessionAgent}
-        liveSubagents={liveSubagents}
+        liveSubagents={liveSubagents + liveBg}
         workspaceFiles={workspaceFiles}
         onInsertPath={(p) => { setInput((prev) => insertFilePathToken(prev, p)); setReviewOpen(false); composerBoxRef.current?.querySelector('textarea')?.focus(); }}
         onConfirmPlanClear={() => execCommand({ kind: 'text', cmd: '/act_clear_context' })}

@@ -337,6 +337,46 @@ macro_rules! store_contract_0 {
     /// missing-pair error as [`Store::complete_subagent_task`].
     async fn cancel_subagent_task(&self, parent_session_id: &str, task_id: &str) -> Result<()>;
 
+    /// Record a newly launched session-scoped background shell (`Running`).
+    async fn create_bg_shell(&self, _record: &BgShellRecord) -> Result<()> {
+        anyhow::bail!("bg_shells are not supported by {}", self.backend_name())
+    }
+    /// Mark a background shell as `Completed` (`ok = true`) or `Failed`
+    /// (`ok = false`). Scoped to `(session_id, bg_id)`; missing pair errors,
+    /// while an already-terminal row stays untouched.
+    async fn complete_bg_shell(
+        &self,
+        _session_id: &str,
+        _bg_id: &str,
+        _ok: bool,
+        _exit_code: Option<i32>,
+        _summary: Option<&str>,
+    ) -> Result<()> {
+        anyhow::bail!("bg_shells are not supported by {}", self.backend_name())
+    }
+    /// Mark a background shell as `Cancelled`. Scoped to `(session_id, bg_id)`;
+    /// missing pair errors, while an already-completed/failed row stays untouched.
+    async fn cancel_bg_shell(
+        &self,
+        _session_id: &str,
+        _bg_id: &str,
+        _summary: Option<&str>,
+    ) -> Result<()> {
+        anyhow::bail!("bg_shells are not supported by {}", self.backend_name())
+    }
+    /// List all background shells for `session_id` in insertion order.
+    async fn list_bg_shells(&self, _session_id: &str) -> Result<Vec<BgShellRecord>> {
+        Ok(Vec::new())
+    }
+    /// Look up one background shell by `(session_id, bg_id)`.
+    async fn get_bg_shell_in_session(
+        &self,
+        _session_id: &str,
+        _bg_id: &str,
+    ) -> Result<Option<BgShellRecord>> {
+        Ok(None)
+    }
+
     async fn create_todo_workflow(
         &self,
         _workflow: &TodoWorkflowRecord,

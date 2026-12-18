@@ -52,6 +52,9 @@ export const SessionStatusBar = memo(function SessionStatusBar({
   operator = null,
   canEdit = true,
   hasSession = false,
+  bgRunning = 0,
+  bgTotal = 0,
+  onOpenBg,
 }) {
   const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
 
@@ -64,9 +67,10 @@ export const SessionStatusBar = memo(function SessionStatusBar({
   const meterPct = health.pct !== null ? health.pct : 0;
   const meterBar = tuiContextMeter(meterPct);
 
+  const liveBusy = Boolean(busy || bgRunning > 0);
   const dotClass = [
     'oc-status-dot',
-    busy ? 'oc-status-dot--running' : 'oc-status-dot--idle',
+    liveBusy ? 'oc-status-dot--running' : 'oc-status-dot--idle',
     isPlan ? 'oc-status-dot--plan' : '',
   ].filter(Boolean).join(' ');
 
@@ -86,7 +90,7 @@ export const SessionStatusBar = memo(function SessionStatusBar({
     : (health.used !== null ? `ctx (${health.usedText})` : 'ctx —');
 
   const canPickModel = Boolean(canEdit && hasSession && onOpenModel);
-  const canClickCompact = Boolean(canEdit && hasSession && !busy && onSuggestCompact);
+  const canClickCompact = Boolean(canEdit && hasSession && !liveBusy && onSuggestCompact);
   const canToggleMode = Boolean(canEdit && modeKind !== 'agent' && onToggleMode);
 
   const modeBracket = (
@@ -161,7 +165,20 @@ export const SessionStatusBar = memo(function SessionStatusBar({
             )
           ) : null}
 
-          <span className={`oc-status-run${busy ? ' oc-status-run--busy' : ''}`}>
+          {hasSession && (bgRunning > 0 || bgTotal > 0) ? (
+            <Tooltip title="查看与管理当前会话后台 Shell (/bg)">
+              <button
+                type="button"
+                className={`oc-status-bg-btn${bgRunning > 0 ? ' oc-status-bg-btn--running' : ''}`}
+                data-bg-running={bgRunning}
+                onClick={onOpenBg}
+              >
+                {bgRunning > 0 ? `后台 ${bgRunning}` : `后台 ${bgTotal}`}
+              </button>
+            </Tooltip>
+          ) : null}
+
+          <span className={`oc-status-run${liveBusy ? ' oc-status-run--busy' : ''}`}>
             {busy ? (
               <>
                 {runStartedAt != null ? (
@@ -171,6 +188,11 @@ export const SessionStatusBar = memo(function SessionStatusBar({
                 )}
                 <TuiSpinner active={busy} />
                 {connecting ? <span>连接中</span> : null}
+              </>
+            ) : bgRunning > 0 ? (
+              <>
+                <TuiSpinner active />
+                <span>{`bg: ${bgRunning}`}</span>
               </>
             ) : (frozenElapsedMs > 0 || elapsedMs > 0) ? (
               <span>

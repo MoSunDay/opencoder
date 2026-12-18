@@ -620,10 +620,11 @@ async fn replay_into_chat_inner(
     // accumulation (passed by the caller) so `[tok cost]` never regresses.
     // Both sides include subagent spend, so the floor cannot double-count.
     chat.tokens_total = chat.tokens_total.max(preserve_tokens_total);
+    super::replay_bg::replay_bg_shells_into_chat(&mut chat, store, session_id, messages, compacting).await;
     // A compacted transcript (summary head, detached records pushed above it)
     // arms the compaction auto-fold: the runs above the summary default to
-    // their collapsed `▸ subagents` header rows, exactly like the live
-    // finalize shows. Resume, `/task` switch and the mid-run rebuild
+    // their collapsed `▸ subagents` / `▸ bg shells` header rows, exactly like
+    // the live finalize shows. Resume, `/task` switch and the mid-run rebuild
     // (`rebuild_after_reset` wraps this function) share one rule.
     if compacting {
         chat.collapse_subagents_above_compaction();

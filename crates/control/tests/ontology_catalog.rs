@@ -221,10 +221,11 @@ async fn platform_tui_entry_synchronizes_interactive_env_and_mode_model_configur
             "TUI /config",
             "TUI /cli",
             "TUI /skill",
+            "TUI /bg",
             "opencoder-cli raw call METHOD PATH"
         ])
     );
-    assert_eq!(capability["api"], json!(["/api/tui"]));
+    assert_eq!(capability["api"], json!(["/api/tui", "/api/config"]));
 
     let (status, check) = f
         .call(Role::Viewer, "GET", &format!("{sync}/check"), Value::Null)

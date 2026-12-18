@@ -121,6 +121,25 @@ impl BgState {
     pub fn output_limit_token(&self) -> CancellationToken {
         self.output_limit.clone()
     }
+
+    /// Flush any buffered bytes to `file` and stream subsequent output directly
+    /// to it under the same lock (shared by timeout handoff and `bg_launch`).
+    pub(crate) fn attach_file(&mut self, mut file: std::fs::File) -> std::io::Result<()> {
+        file.write_all(&self.stdout_buf)?;
+        if !self.stderr_buf.is_empty() {
+            file.write_all(b"\n[stderr]\n")?;
+            file.write_all(&self.stderr_buf)?;
+        }
+        if let Some(error) = self.output_limit_error() {
+            writeln!(file, "\n[{error}]")?;
+        }
+        self.file = Some(file);
+        Ok(())
+    }
+
+    pub(crate) fn detach_file(&mut self) {
+        drop(self.file.take());
+    }
 }
 
 impl Default for BgState {

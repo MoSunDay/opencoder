@@ -1,6 +1,6 @@
 // Scheduler tables bootstrap additively. Project v33 removes result caches;
 // the release data-format gate excludes older Servers before this migration.
-pub(crate) const SCHEMA_VERSION: i64 = 43;
+pub(crate) const SCHEMA_VERSION: i64 = 44;
 
 // FULL durability is supported by Turso; NORMAL is not.
 const PRAGMAS: &[&str] = &[
@@ -73,6 +73,10 @@ const CREATE_INDEX_SA_TASK_ID: &str =
 const CREATE_INDEX_SA_TASK_UNIQUE: &str = "\
 CREATE UNIQUE INDEX IF NOT EXISTS idx_subagent_tasks_parent_task \
 ON subagent_tasks(parent_session_id, task_id)";
+const CREATE_INDEX_BG_SHELLS_SESSION: &str =
+    "CREATE INDEX IF NOT EXISTS idx_bg_shells_session ON bg_shells(session_id, seq)";
+const CREATE_INDEX_BG_SHELLS_UNIQUE: &str =
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_bg_shells_session_bg ON bg_shells(session_id, bg_id)";
 const CREATE_INDEX_SESSION_TASK_TYPE: &str =
     "CREATE INDEX IF NOT EXISTS idx_sessions_task_type ON sessions(task_type)";
 // Plain column index: `updated_at` is kept >= `created_at` (insert clamp +

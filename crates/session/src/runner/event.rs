@@ -113,6 +113,33 @@ pub enum SessionEvent {
         id: String,
         ev: Box<SessionEvent>,
     },
+    /// A session-scoped background shell (`bash`/`powershell` with
+    /// `background: true`) started.
+    BgShellStart {
+        id: String,
+        command: String,
+        #[serde(default)]
+        workdir: String,
+        #[serde(default)]
+        pid: u32,
+        #[serde(default)]
+        output_path: String,
+        #[serde(default)]
+        started_at_ms: i64,
+    },
+    /// A session-scoped background shell reached a terminal state.
+    BgShellEnd {
+        id: String,
+        ok: bool,
+        #[serde(default)]
+        cancelled: bool,
+        #[serde(default)]
+        exit_code: Option<i32>,
+        #[serde(default)]
+        summary: String,
+        #[serde(default)]
+        completed_at_ms: i64,
+    },
     /// A sidecar loop answered its first question: the temporary observer
     /// session (`sidecar-<ulid>`) was created from a snapshot of the main
     /// session's context and the question was handed to it. Display-only
@@ -221,6 +248,8 @@ impl SessionEvent {
             SessionEvent::SubagentStart { .. } => "subagent_start",
             SessionEvent::SubagentEnd { .. } => "subagent_end",
             SessionEvent::SubagentChild { .. } => "subagent_child",
+            SessionEvent::BgShellStart { .. } => "bg_shell_start",
+            SessionEvent::BgShellEnd { .. } => "bg_shell_end",
             SessionEvent::SidecarStart { .. } => "sidecar_start",
             SessionEvent::SidecarChild { .. } => "sidecar_child",
             SessionEvent::SidecarTurn { .. } => "sidecar_turn",
@@ -295,6 +324,36 @@ impl SessionEvent {
             SessionEvent::SubagentChild { id, ev } => {
                 serde_json::json!({ "id": id, "event": ev })
             }
+            SessionEvent::BgShellStart {
+                id,
+                command,
+                workdir,
+                pid,
+                output_path,
+                started_at_ms,
+            } => serde_json::json!({
+                "id": id,
+                "command": command,
+                "workdir": workdir,
+                "pid": pid,
+                "output_path": output_path,
+                "started_at_ms": started_at_ms,
+            }),
+            SessionEvent::BgShellEnd {
+                id,
+                ok,
+                cancelled,
+                exit_code,
+                summary,
+                completed_at_ms,
+            } => serde_json::json!({
+                "id": id,
+                "ok": ok,
+                "cancelled": cancelled,
+                "exit_code": exit_code,
+                "summary": summary,
+                "completed_at_ms": completed_at_ms,
+            }),
             SessionEvent::SidecarStart { id, question } => {
                 serde_json::json!({ "id": id, "question": question })
             }
@@ -419,6 +478,22 @@ impl SessionEvent {
                     ev: Box::new(ev),
                 }
             }
+            "bg_shell_start" => SessionEvent::BgShellStart {
+                id: data.get("id")?.as_str()?.to_string(),
+                command: data.get("command")?.as_str()?.to_string(),
+                workdir: data.get("workdir").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                pid: data.get("pid").and_then(|v| v.as_u64()).and_then(|n| u32::try_from(n).ok()).unwrap_or(0),
+                output_path: data.get("output_path").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                started_at_ms: data.get("started_at_ms").and_then(|v| v.as_i64()).unwrap_or(0),
+            },
+            "bg_shell_end" => SessionEvent::BgShellEnd {
+                id: data.get("id")?.as_str()?.to_string(),
+                ok: data.get("ok")?.as_bool()?,
+                cancelled: data.get("cancelled").and_then(|v| v.as_bool()).unwrap_or(false),
+                exit_code: data.get("exit_code").and_then(|v| v.as_i64()).and_then(|n| i32::try_from(n).ok()),
+                summary: data.get("summary").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                completed_at_ms: data.get("completed_at_ms").and_then(|v| v.as_i64()).unwrap_or(0),
+            },
             "sidecar_start" => SessionEvent::SidecarStart {
                 id: data.get("id")?.as_str()?.to_string(),
                 question: data.get("question")?.as_str()?.to_string(),
@@ -501,6 +576,8 @@ impl SessionEvent {
             SessionEvent::SubagentStart { .. }
             | SessionEvent::SubagentEnd { .. }
             | SessionEvent::SubagentChild { .. }
+            | SessionEvent::BgShellStart { .. }
+            | SessionEvent::BgShellEnd { .. }
             | SessionEvent::SidecarStart { .. }
             | SessionEvent::SidecarChild { .. }
             | SessionEvent::SidecarTurn { .. }

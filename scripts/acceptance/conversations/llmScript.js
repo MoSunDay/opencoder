@@ -26,7 +26,7 @@ const path = require('node:path');
 
 const SUMMARY_SYSTEM = 'You are an anchored context summarization assistant';
 const SUMMARY_PREFIX = '[Conversation summary so far';
-const MARKERS = ['ladder', 'switch', 'compaction', 'subagent-child', 'subagent', 'question', 'hold'];
+const MARKERS = ['ladder', 'switch', 'bg-compact', 'bg-shell', 'compaction', 'subagent-child', 'subagent', 'question', 'hold'];
 const USAGE = { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 };
 const BIG_USAGE = { prompt_tokens: 100000, completion_tokens: 4, total_tokens: 100004 };
 
@@ -173,6 +173,25 @@ function createScriptedLlm({ gatesDir }) {
         if (res.writableEnded || res.destroyed) return;
       }
       return plain(res, ctx, ['e2e-subagent-child-done'], USAGE);
+    },
+    'bg-shell': (res, ctx) => {
+      if (ctx.round === 0) {
+        return toolCall(res, 'call_bg_live', 'bash', {
+          command: 'echo bg-line-1; echo bg-line-2; sleep 60',
+          background: true,
+        });
+      }
+      if (ctx.texts.length >= 2) {
+        return plain(res, ctx, ['e2e-bg-settled'], USAGE);
+      }
+      return plain(res, ctx, ['e2e-bg-launched'], USAGE);
+    },
+    'bg-compact': (res, ctx) => {
+      if (ctx.hasSummary) return plain(res, ctx, ['e2e-after-compaction'], USAGE);
+      return toolCall(res, 'call_bg_compact', 'bash', {
+        command: 'echo bg-compact-pre-1',
+        background: true,
+      }, { say: ['e2e-before-bg-compact\n'], usage: BIG_USAGE });
     },
     title: (res, ctx) => plain(res, ctx, ['e2e-title'], USAGE),
     default: (res, ctx) => plain(res, ctx, ['e2e-unscripted-answer'], USAGE),

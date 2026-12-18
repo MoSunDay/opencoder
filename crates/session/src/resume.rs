@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{anyhow, Result};
 use opencoder_core::{resolve_agent, Config, ContentBlock, Message, Role};
 use opencoder_llm::ChatStream;
-use opencoder_store::{Store, SubagentStatus, SubagentTaskRecord};
+use opencoder_store::{BgShellStatus, Store, SubagentStatus, SubagentTaskRecord};
 
 use crate::SessionState;
 use tokio_util::sync::CancellationToken;
@@ -24,6 +24,10 @@ pub struct ResumeRepairs {
     /// Subagent tasks found `Running` (the previous process died mid-child):
     /// each is marked Cancelled so the next user turn replays it.
     pub cancel_task_ids: Vec<String>,
+    /// Background shells found `Running` in the store whose live process is
+    /// no longer tracked by this runtime (e.g. after crash/restart): each is
+    /// converged to `Cancelled`.
+    pub cancel_bg_shell_ids: Vec<String>,
     /// Synthetic error `tool_result`s for dangling `tool_use` blocks, already
     /// appended to the in-memory transcript; persisted so a later resume sees
     /// a well-formed history.
@@ -32,7 +36,9 @@ pub struct ResumeRepairs {
 
 impl ResumeRepairs {
     pub fn is_empty(&self) -> bool {
-        self.cancel_task_ids.is_empty() && self.dangling_results.is_none()
+        self.cancel_task_ids.is_empty()
+            && self.cancel_bg_shell_ids.is_empty()
+            && self.dangling_results.is_none()
     }
 
     /// Apply best-effort: every failure is logged, none is fatal.
@@ -45,6 +51,18 @@ impl ResumeRepairs {
                     task_id = %task_id,
                     error = %format!("{error:#}"),
                     "cancelling stuck Running subagent on resume failed; the next resume retries"
+                );
+            }
+        }
+        for bg_id in &self.cancel_bg_shell_ids {
+            if let Err(error) = store
+                .cancel_bg_shell(session_id, bg_id, Some("interrupted before resume"))
+                .await
+            {
+                tracing::warn!(
+                    bg_id = %bg_id,
+                    error = %format!("{error:#}"),
+                    "cancelling stuck Running bg_shell on resume failed; the next resume retries"
                 );
             }
         }
@@ -242,6 +260,23 @@ async fn resume_with_repairs(
         }
     }
 
+    // Reconcile persisted background shells stuck in Running when no matching
+    // live shell exists in this runtime's in-memory registry (mirrors
+    // `subagent_tasks` recovery after crash/restart).
+    let bg_shells = store.list_bg_shells(id).await.unwrap_or_default();
+    for shell in &bg_shells {
+        if shell.status == BgShellStatus::Running {
+            let alive_in_runtime =
+                crate::tools::bash::bg_launch::get_for_session(id, &shell.bg_id).is_some_and(
+                    |snap| snap.status == crate::tools::bash::bg_launch::BgShellStatus::Running,
+                );
+            if !alive_in_runtime {
+                tracing::warn!(bg_id = %shell.bg_id, "marking stuck Running bg_shell as Cancelled on resume");
+                repairs.cancel_bg_shell_ids.push(shell.bg_id.clone());
+            }
+        }
+    }
+
     // Transcript handoff (dominant reset) and compaction are mutually exclusive
     // on resume: when a handoff boundary was persisted, trim the discarded
     // history and re-attach the synthetic boundary message; otherwise apply a
@@ -421,6 +456,7 @@ async fn resume_with_repairs(
         steer_gate: None,
         child_cancels: Arc::new(Mutex::new(HashMap::new())),
         background: Arc::new(crate::runner::bg::BackgroundHub::new()),
+        activity_tx: None,
         summary,
         summary_seq,
         summary_images,
@@ -434,3 +470,177 @@ async fn resume_with_repairs(
 }
 
 pub use crate::harness::title::generate_title;
+
+#[cfg(test)]
+mod resume_bg_shell_tests {
+    use super::*;
+    use opencoder_llm::MockChatClient;
+    use opencoder_store::{BgShellRecord, SessionMeta, TursoStore};
+
+    fn meta(id: &str) -> SessionMeta {
+        SessionMeta {
+            kind: None,
+            id: id.into(),
+            title: Some("bg resume".into()),
+            agent: Some("act".into()),
+            model: Some("m".into()),
+            workdir_hash: None,
+            created_at: 1,
+            updated_at: 1,
+            summary: None,
+            summary_seq: None,
+            summary_images: vec![],
+            handoff_seq: None,
+            handoff_plan: None,
+            skill: None,
+            task_type: None,
+            requirement: None,
+        }
+    }
+
+    fn bg_row(session_id: &str, bg_id: &str, status: BgShellStatus) -> BgShellRecord {
+        BgShellRecord {
+            bg_id: bg_id.into(),
+            session_id: session_id.into(),
+            command: "sleep 60".into(),
+            workdir: "/tmp".into(),
+            pid: 999_999,
+            status,
+            exit_code: None,
+            output_path: format!("/tmp/{bg_id}.log"),
+            started_at: 100,
+            completed_at: None,
+            summary: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn resume_converges_stale_running_bg_shells_to_cancelled() {
+        let store: Arc<dyn Store> = Arc::new(TursoStore::open_memory().await.unwrap());
+        store.create_session(&meta("s-bg-resume")).await.unwrap();
+        store
+            .create_bg_shell(&bg_row("s-bg-resume", "bg-stale", BgShellStatus::Running))
+            .await
+            .unwrap();
+        store
+            .create_bg_shell(&bg_row("s-bg-resume", "bg-done", BgShellStatus::Completed))
+            .await
+            .unwrap();
+
+        let client: Arc<dyn ChatStream> = Arc::new(MockChatClient::new());
+        // Deferred path reports the repair without mutating store yet.
+        let (_s, repairs) = resume_deferred(
+            store.clone(),
+            "s-bg-resume",
+            Config::default(),
+            client.clone(),
+            PathBuf::from("/tmp"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(repairs.cancel_bg_shell_ids, vec!["bg-stale"]);
+        assert!(!repairs.is_empty());
+        assert_eq!(
+            store
+                .get_bg_shell_in_session("s-bg-resume", "bg-stale")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            BgShellStatus::Running
+        );
+
+        // Plain resume applies the repair inline; Completed row stays untouched.
+        let _ = resume(
+            store.clone(),
+            "s-bg-resume",
+            Config::default(),
+            client,
+            PathBuf::from("/tmp"),
+        )
+        .await
+        .unwrap();
+        let stale = store
+            .get_bg_shell_in_session("s-bg-resume", "bg-stale")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stale.status, BgShellStatus::Cancelled);
+        assert!(stale.completed_at.is_some());
+        let done = store
+            .get_bg_shell_in_session("s-bg-resume", "bg-done")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(done.status, BgShellStatus::Completed);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn resume_keeps_running_bg_shell_still_alive_in_runtime() {
+        let _g = crate::tools::bg::test_registry_mutex().lock().await;
+        let sid = "s-bg-resume-live";
+        crate::tools::bash::bg_launch::clear_for_session(sid);
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = opencoder_core::ToolContext {
+            extra_env: vec![],
+            session_id: sid.to_string(),
+            message_id: "msg-bg-resume".into(),
+            agent: "act".into(),
+            working_dir: dir.path().to_path_buf(),
+            max_output: 100_000,
+            proxy: None,
+            tools_path: None,
+        };
+        let receipt = crate::tools::bash::bg_launch::launch(
+            crate::tools::bash::bg_launch::BgLaunchRequest {
+                session_id: sid,
+                command: "sleep 30",
+                workdir: dir.path(),
+                run_as: None,
+                ctx: &ctx,
+                parent_cancel: None,
+                on_exit: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let store: Arc<dyn Store> = Arc::new(TursoStore::open_memory().await.unwrap());
+        store.create_session(&meta(sid)).await.unwrap();
+        store
+            .create_bg_shell(&BgShellRecord {
+                bg_id: receipt.bg_id.clone(),
+                session_id: sid.into(),
+                command: "sleep 30".into(),
+                workdir: dir.path().to_string_lossy().into_owned(),
+                pid: receipt.pid,
+                status: BgShellStatus::Running,
+                exit_code: None,
+                output_path: receipt.output_path.to_string_lossy().into_owned(),
+                started_at: receipt.started_at_ms,
+                completed_at: None,
+                summary: None,
+            })
+            .await
+            .unwrap();
+
+        let client: Arc<dyn ChatStream> = Arc::new(MockChatClient::new());
+        let (_s, repairs) = resume_deferred(
+            store.clone(),
+            sid,
+            Config::default(),
+            client,
+            dir.path().to_path_buf(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            repairs.cancel_bg_shell_ids.is_empty(),
+            "live in-process bg shell must not be cancelled on resume"
+        );
+
+        let _ = crate::tools::bash::bg_launch::stop_for_session(sid, &receipt.bg_id);
+        crate::tools::bash::bg_launch::clear_for_session(sid);
+    }
+}

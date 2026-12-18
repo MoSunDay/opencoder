@@ -178,7 +178,7 @@ pub fn builtin_agents() -> Vec<Agent> {
             description: "Default execution agent. Orchestrates work via bash and subagents.".into(),
             prompt: base_prompt_act(),
             tools: ToolFilter::Allow(vec![
-                "bash".into(), "task".into(), "task_result".into(), "question".into(),
+                "bash".into(), "task".into(), "task_result".into(), "question".into(), "bg".into(),
             ]),
         },
         Agent {
@@ -195,6 +195,7 @@ pub fn builtin_agents() -> Vec<Agent> {
                 // Latent tool: gated by the task-plan skill everywhere;
                 // the plan-kind exemption lives in tools::latent::is_visible.
                 "question".into(),
+                "bg".into(),
             ]),
         },
         Agent {
@@ -214,7 +215,7 @@ pub fn builtin_agents() -> Vec<Agent> {
             description: "Implementation subagent: bash (terminal ops, reading files) and edit (precise code changes). Use for making code changes.".into(),
             prompt: base_prompt_build(),
             tools: ToolFilter::Allow(vec![
-                "bash".into(), "edit".into(),
+                "bash".into(), "edit".into(), "bg".into(),
             ]),
         },
         Agent {
@@ -241,7 +242,7 @@ pub fn builtin_agents() -> Vec<Agent> {
             // the readback, so a `task`-capable parent must be able to follow
             // it (the runner also gates the pointer on this list).
             tools: ToolFilter::Allow(vec![
-                "bash".into(), "task".into(), "task_result".into(),
+                "bash".into(), "task".into(), "task_result".into(), "bg".into(),
             ]),
         },
         Agent {
@@ -285,6 +286,7 @@ pub fn tool_preamble() -> &'static str {
 - You have two tools: powershell (terminal ops: git, builds, tests, running scripts) and task (to spawn subagents).
 - For file operations, delegate to subagents: use 'explore' (read-only) for investigation, 'build' (full tools) for implementation.
 - Run tool calls in parallel when none needs the other's output; otherwise run sequentially. You MAY emit multiple `task` blocks in a single response -- independent subagents dispatched this way run concurrently, so prefer batching independent investigations.
+- For long shell commands, pass background: true to powershell (result arrives on exit; do not poll); use bg to list/read/stop.
 - Keep responses concise and friendly. Do not dump large files; reference paths only.
 - When a tool errors, read the error, fix the approach, and retry; do not loop on the same failing command.
 "
@@ -295,6 +297,7 @@ pub fn tool_preamble() -> &'static str {
 - You have two tools: bash (terminal ops: git, builds, tests, running scripts) and task (to spawn subagents).
 - For file operations, delegate to subagents: use 'explore' (read-only) for investigation, 'build' (full tools) for implementation.
 - Run tool calls in parallel when none needs the other's output; otherwise run sequentially. You MAY emit multiple `task` blocks in a single response -- independent subagents dispatched this way run concurrently, so prefer batching independent investigations.
+- For long shell commands, pass background: true to bash (result arrives on exit; do not poll); use bg to list/read/stop.
 - Keep responses concise and friendly. Do not dump large files; reference paths only.
 - When a tool errors, read the error, fix the approach, and retry; do not loop on the same failing command.
 "
@@ -351,6 +354,7 @@ pub fn base_prompt_build() -> String {
      inspect code, make edits, run bash commands, and verify your work. \
      Do not ask questions; infer reasonable defaults and proceed. \
      After finishing, briefly state what you changed and the key file paths. \
+     For long shell commands, pass background: true to bash (result arrives on exit; do not poll) and use bg to read or stop. \
      Your final message is the result handed back to the parent and long results are truncated, so put the essentials first.",
     )
 }
@@ -382,6 +386,7 @@ You are OpenCoder, a high-performance coding agent in a terminal.
 - Run tool calls in parallel when none needs the other's output; otherwise run sequentially.
 - You MAY emit multiple `task` blocks in a single response. Independent subagents dispatched this way run concurrently, so prefer batching independent investigations.
 - Task calls run inline by default: the harness waits for all subagents of the batch to return and each result arrives as that call's tool result. Pass background: true to detach a call: it returns immediately, its final result is delivered to you later as a message, one per turn. Never poll a detached subagent or mention the wait. The harness keeps the session alive until every detached subagent has reported before ending.
+- For long shell commands, pass background: true to bash (result arrives on exit; do not poll); use bg to list/read/stop.
 - Keep responses concise and friendly. Do not dump large files; reference paths only.
 - Only add comments when necessary.
 

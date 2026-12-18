@@ -51,7 +51,7 @@ pub use todo_types::{
 pub use ts_registry::{TsRecord, TsRegistry};
 pub use turso_store::TursoStore;
 pub use types::{
-    ClearNodeDialogs, ConvergedDagRun, DagDefRecord, DagEventRecord, DagRunRecord, Delivery,
+    BgShellRecord, BgShellStatus, ClearNodeDialogs, ConvergedDagRun, DagDefRecord, DagEventRecord, DagRunRecord, Delivery,
     EventKind, ImportReport, InputAdmission, InputConflict, MessageChunkPage, MessageChunkRecord,
     MessageRow, NodeRecord, NodeTaskRecord, NodeTaskStatus, PayloadChunkRecord, SessionEventPage,
     SessionEventRecord, SessionFilter, SessionInput, SessionListItem, SessionMeta, SessionPatch,

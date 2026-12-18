@@ -48,8 +48,8 @@ OpenCoder 是一个完全独立、从零实现的 Rust 原生编码代理。`ope
 
 ### 🧠 编码代理与会话
 - **多 Agent 与模型模式** — 内置 `act` / `plan` / `explore` / `build`；Shared/Act/Plan 三套模型、生成参数与上下文覆盖，`--model` / `--agent` 和命名 Env 均可切换。
-- **完整工具链** — bash / PowerShell、文件读取与编辑、目录浏览、内容搜索、后台任务、持久 SSH（tmux）、图片查看、提问工具与多模态图片输入（TUI 粘贴本地图片路径或图片 URL，Web 会话用 📎 附加图片）。
-- **交互式 TUI** — ratatui 三区布局、Step 阶梯、subagent 折叠/下钻、消息队列、steer/followup、Plan/Act 切换、模型/Env/CLI/Skill 斜杠命令、剪贴板与 hooks；配置 `opencoder_server.enabled` / `opencoder_server.url` 后，TUI 也可作为 Server 任务的远程瘦客户端。
+- **完整工具链** — bash / PowerShell（支持显式 `timeout` 生效与无 130s 静默截断，以及 `background: true` 后台运行）、极简后台管理工具 `bg`（`list`/`read`/`stop`，仅向主 Agent 与 `build` 子代理开放以最小化 Schema Token 消耗）、文件读取与编辑、目录浏览、内容搜索、后台任务、持久 SSH（tmux）、图片查看、提问工具与多模态图片输入（TUI 粘贴本地图片路径或图片 URL，Web 会话用 📎 附加图片）。
+- **交互式 TUI 与 Web `/bg` 对齐** — ratatui 三区布局、Step 阶梯、subagent 与后台 Shell 折叠/下钻、`/bg` 查看当前会话后台 Shell 实时分页输出与双击确认终止、消息队列、steer/followup、Plan/Act 切换（后台 Shell 未结束前拒绝裸切模式与提前完成任务，Compaction 压缩块上方历史 `/bg` 块默认折叠并附带 `bg(read)` 幂等续读指针）、模型/Env/CLI/Skill 斜杠命令、剪贴板与 hooks；配置 `opencoder_server.enabled` / `opencoder_server.url` 后，TUI 也可作为 Server 任务的远程瘦客户端。
 - **多端运行** — `opencoder run` 无头流式输出、`opencoder-server` 的 Web 控制台/SSE、远程瘦客户端，以及 `opencoder ts` 的 tmux 受管会话（SSH 断线后自动 reattach）。
 - **会话生命周期** — Turso 持久化、跨进程 resume/fork、异步标题、`.opencoder` 二进制导出/导入（含完整 subagent 树）、事件单一真相源与无损回放、idle 队列与 doom-loop 守卫。
 - **上下文治理** — token 估算驱动的自动压缩（阈值、尾部轮次、保留量可配）；Plan 切 Act 只保留最终计划；压缩摘要可折叠回放。

@@ -68,6 +68,8 @@ impl ChatView {
         // `Compaction` block — read at the run's first block, then held for
         // the whole run (mirrored line for line by `collect_headers`).
         let mut run_auto_fold = false;
+        let mut in_bg_run = false;
+        let mut bg_run_auto_fold = false;
         for bi in steps::render_order(&self.blocks) {
             let block = &self.blocks[bi];
             let is_subagent = matches!(block, ChatBlock::Subagent { .. });
@@ -77,15 +79,25 @@ impl ChatView {
                     self.subagents_collapsed || run_auto_fold,
                 ));
             }
-            // BLANK between a subagent section and the Say below it: the
-            // Say never shares the section's visual group —
+            let is_bg = matches!(block, ChatBlock::BgShell { .. });
+            if is_bg && !in_bg_run {
+                bg_run_auto_fold = self.subagent_run_auto_collapsed(bi);
+                if bg_run_auto_fold {
+                    out.push(super::bg::bg_shell_collapsed_header_line());
+                }
+            }
+            // BLANK between a subagent/bg-shell section and the Say below it:
+            // the Say never shares the section's visual group —
             // `steps::render_order` hoists the section above the Say pair
             // (it must not cut through the Say), and this row keeps the two
             // apart. Mirrored line for line by `collect_headers`.
-            if in_subagent_run && !is_subagent && steps::opens_with_say(&self.blocks, bi) {
+            if (in_subagent_run && !is_subagent || in_bg_run && !is_bg)
+                && steps::opens_with_say(&self.blocks, bi)
+            {
                 out.push(Line::from(""));
             }
             in_subagent_run = is_subagent;
+            in_bg_run = is_bg;
             match block {
                 ChatBlock::Marker(lines) => out.extend(lines.iter().cloned()),
                 ChatBlock::User { rendered } => {
@@ -357,6 +369,33 @@ impl ChatView {
                         ));
                     }
                     out.push(Line::from(spans));
+                }
+                ChatBlock::BgShell {
+                    id,
+                    command,
+                    done,
+                    ok,
+                    cancelled,
+                    exit_code,
+                    summary,
+                    started_at_ms,
+                    elapsed_ms,
+                } => {
+                    if !bg_run_auto_fold {
+                        out.push(super::bg::format_bg_shell_line(
+                            id,
+                            command,
+                            *done,
+                            *ok,
+                            *cancelled,
+                            *exit_code,
+                            summary,
+                            *started_at_ms,
+                            *elapsed_ms,
+                            anim_tick,
+                            now_ms,
+                        ));
+                    }
                 }
             }
         }

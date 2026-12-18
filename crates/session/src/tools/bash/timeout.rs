@@ -3,6 +3,11 @@
 pub(super) const MIN_TIMEOUT_SECS: u64 = 30;
 pub(super) const MAX_TIMEOUT_SECS: u64 = 600;
 const SLEEP_PADDING_SECS: u64 = 120;
+/// Headroom added on top of explicit GNU `timeout N` commands so the inner
+/// `timeout` finishes cleanly (SIGTERM + exit 124) instead of racing OpenCoder's
+/// foreground deadline. Matches the default 120 s display / 130 s real buffer.
+const TIMEOUT_MARGIN_SECS: u64 = 10;
+const MAX_KILL_AFTER_SECS: u64 = 60;
 const LEGACY_PROD_MIN_TIMEOUT_SECS: u64 = 120;
 
 #[cfg(not(test))]
@@ -17,10 +22,24 @@ pub(super) struct ResolvedTimeout<'a> {
     pub display_secs: u64,
 }
 
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+struct ParsedDuration {
+    secs: u64,
+    sub_second: bool,
+}
+
+#[derive(Debug, Default)]
+struct CommandHints {
+    timeout: Option<(u64, u64)>,
+    sleep: Option<(u64, u64)>,
+    has_other_command: bool,
+}
+
 /// Resolve the foreground deadline while preserving the established silent
 /// `timeout N; command` prefix contract. The prefix is stripped before
-/// execution; otherwise only unquoted command-position `timeout N`/`sleep N`
-/// invocations influence the deadline and the original command is retained.
+/// execution; otherwise only unquoted command-position `timeout`/`sleep`
+/// invocations (including env assignments, common wrappers, and shell control
+/// keywords) influence the deadline and the original command is retained.
 pub(super) fn resolve(
     command: &str,
     default_timeout_secs: u64,
@@ -35,67 +54,66 @@ pub(super) fn resolve(
         };
     }
 
-    let (timeout_hint, sleep_hint) = command_hints(command);
-    if let Some(raw) = timeout_hint {
-        let secs = raw.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS);
-        return ResolvedTimeout {
-            command,
-            timeout_secs: secs,
-            display_secs: secs,
-        };
+    let hints = command_hints(command);
+    let mut best: Option<(u64, u64)> = None;
+    if hints.has_other_command || (hints.timeout.is_none() && hints.sleep.is_none()) {
+        best = Some((default_timeout_secs, default_display_secs));
     }
-    if let Some(raw) = sleep_hint {
-        let secs = SLEEP_PADDING_SECS + raw.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS);
-        return ResolvedTimeout {
-            command,
-            timeout_secs: secs,
-            display_secs: secs,
-        };
+    if let Some(candidate) = hints.timeout {
+        best = pick_longer(best, candidate);
+    }
+    if let Some(candidate) = hints.sleep {
+        best = pick_longer(best, candidate);
     }
 
+    let (timeout_secs, display_secs) =
+        best.unwrap_or((default_timeout_secs, default_display_secs));
     ResolvedTimeout {
         command,
-        timeout_secs: default_timeout_secs,
-        display_secs: default_display_secs,
+        timeout_secs,
+        display_secs,
     }
 }
 
-/// Parse the historical silent override prefix: `timeout N; command`.
+fn pick_longer(current: Option<(u64, u64)>, candidate: (u64, u64)) -> Option<(u64, u64)> {
+    match current {
+        Some(prev) if prev.0 >= candidate.0 => Some(prev),
+        _ => Some(candidate),
+    }
+}
+
+/// Parse the historical silent override prefix: `timeout <dur>; command`.
 fn parse_legacy_prefix(command: &str) -> Option<(u64, &str)> {
     let rest = command.strip_prefix("timeout")?;
     let bytes = rest.as_bytes();
-    let mut cursor = 0;
-    let ws_start = cursor;
-    while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-        cursor += 1;
-    }
-    if cursor == ws_start {
+    let mut cursor = skip_hspace(bytes, 0);
+    if cursor == 0 {
         return None;
     }
-    let digits_start = cursor;
-    while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
+    let token_start = cursor;
+    while bytes
+        .get(cursor)
+        .is_some_and(|b| !b.is_ascii_whitespace() && *b != b';')
+    {
         cursor += 1;
     }
-    if cursor == digits_start {
+    let dur = parse_duration_token(&bytes[token_start..cursor])?;
+    if dur.secs == 0 || dur.sub_second {
         return None;
     }
-    let raw = parse_u64_saturating(&bytes[digits_start..cursor]);
-    while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-        cursor += 1;
-    }
-    if raw == 0 || bytes.get(cursor) != Some(&b';') {
+    cursor = skip_hspace(bytes, cursor);
+    if bytes.get(cursor) != Some(&b';') {
         return None;
     }
-    Some((raw, &rest[cursor + 1..]))
+    Some((dur.secs, &rest[cursor + 1..]))
 }
 
-/// Find integer hints only where the keyword is the command word of a shell
-/// statement. Quoted strings, comments and ordinary arguments are ignored so
+/// Scan shell statements for unquoted command-position `timeout`/`sleep`
+/// invocations. Quoted strings, comments, and ordinary arguments are ignored so
 /// log text such as `echo 'sleep 600'` cannot extend foreground occupancy.
-fn command_hints(command: &str) -> (Option<u64>, Option<u64>) {
+fn command_hints(command: &str) -> CommandHints {
     let bytes = command.as_bytes();
-    let mut timeout_max = None;
-    let mut sleep_max = None;
+    let mut hints = CommandHints::default();
     let mut cursor = 0;
     let mut command_position = true;
 
@@ -107,9 +125,6 @@ fn command_hints(command: &str) -> (Option<u64>, Option<u64>) {
                 cursor += 1;
             }
             b')' | b'}' => {
-                // Closing group delimiters end the current command but do not
-                // themselves start another one. They must still advance the
-                // scanner: `skip_word` deliberately stops at delimiters.
                 command_position = false;
                 cursor += 1;
             }
@@ -130,22 +145,353 @@ fn command_hints(command: &str) -> (Option<u64>, Option<u64>) {
                     continue;
                 }
                 let word = &bytes[start..cursor];
-                let hint = parse_following_integer(bytes, cursor);
-                if word == b"timeout" {
-                    if let Some(value) = hint {
-                        timeout_max = Some(timeout_max.map_or(value, |old: u64| old.max(value)));
+                if is_env_assignment(word) || is_command_prefix_keyword(word) {
+                    continue;
+                }
+                if is_structural_end_keyword(word) {
+                    command_position = false;
+                    continue;
+                }
+                let base = command_basename(word);
+                if is_command_wrapper(base) {
+                    cursor = skip_wrapper_options(base, bytes, cursor);
+                    continue;
+                }
+                if base == b"timeout" {
+                    if let Some(candidate) = parse_timeout_invocation(bytes, cursor) {
+                        hints.timeout = pick_longer(hints.timeout, candidate);
+                    } else {
+                        hints.has_other_command = true;
                     }
-                } else if word == b"sleep" {
-                    if let Some(value) = hint {
-                        sleep_max = Some(sleep_max.map_or(value, |old: u64| old.max(value)));
+                } else if base == b"sleep" {
+                    if let Some(candidate) = parse_sleep_invocation(bytes, cursor) {
+                        hints.sleep = pick_longer(hints.sleep, candidate);
+                    } else {
+                        hints.has_other_command = true;
                     }
+                } else if base.eq_ignore_ascii_case(b"start-sleep") {
+                    if let Some(candidate) = parse_start_sleep_invocation(bytes, cursor) {
+                        hints.sleep = pick_longer(hints.sleep, candidate);
+                    } else {
+                        hints.has_other_command = true;
+                    }
+                } else {
+                    hints.has_other_command = true;
                 }
                 command_position = false;
             }
         }
     }
 
-    (timeout_max, sleep_max)
+    hints
+}
+
+fn command_basename(word: &[u8]) -> &[u8] {
+    word.rsplit(|&b| b == b'/' || b == b'\\')
+        .next()
+        .unwrap_or(word)
+}
+
+fn is_env_assignment(word: &[u8]) -> bool {
+    let Some(eq) = word.iter().position(|&b| b == b'=') else {
+        return false;
+    };
+    if eq == 0 {
+        return false;
+    }
+    let name = &word[..eq];
+    (name[0].is_ascii_alphabetic() || name[0] == b'_')
+        && name[1..]
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn is_command_prefix_keyword(word: &[u8]) -> bool {
+    matches!(
+        word,
+        b"if" | b"then" | b"elif" | b"else" | b"do" | b"while" | b"until" | b"!" | b"coproc"
+    )
+}
+
+fn is_structural_end_keyword(word: &[u8]) -> bool {
+    matches!(word, b"fi" | b"done" | b"esac")
+}
+
+fn is_command_wrapper(base: &[u8]) -> bool {
+    matches!(
+        base,
+        b"env"
+            | b"sudo"
+            | b"time"
+            | b"exec"
+            | b"command"
+            | b"builtin"
+            | b"nohup"
+            | b"nice"
+            | b"ionice"
+            | b"stdbuf"
+            | b"setsid"
+    )
+}
+
+fn skip_wrapper_options(wrapper: &[u8], bytes: &[u8], mut cursor: usize) -> usize {
+    loop {
+        let next = skip_hspace(bytes, cursor);
+        let Some((token, after)) = peek_plain_word(bytes, next) else {
+            return cursor;
+        };
+        if token == b"--" {
+            return after;
+        }
+        if matches!(wrapper, b"env" | b"sudo") && is_env_assignment(token) {
+            cursor = after;
+            continue;
+        }
+        if !token.starts_with(b"-") || token == b"-" {
+            return cursor;
+        }
+        cursor = after;
+        if wrapper_option_takes_arg(wrapper, token) {
+            let arg_pos = skip_hspace(bytes, cursor);
+            if let Some((_, after_arg)) = peek_plain_word(bytes, arg_pos) {
+                cursor = after_arg;
+            }
+        }
+    }
+}
+
+fn wrapper_option_takes_arg(wrapper: &[u8], opt: &[u8]) -> bool {
+    match wrapper {
+        b"env" => matches!(opt, b"-u" | b"--unset" | b"-C" | b"--chdir" | b"-S" | b"--split-string"),
+        b"sudo" => matches!(
+            opt,
+            b"-u" | b"-g" | b"-C" | b"-D" | b"-h" | b"-p" | b"-r" | b"-t" | b"-T" | b"-U"
+        ),
+        b"nice" => matches!(opt, b"-n" | b"--adjustment"),
+        b"ionice" => matches!(opt, b"-c" | b"-n" | b"--class" | b"--classdata"),
+        b"stdbuf" => matches!(opt, b"-i" | b"-o" | b"-e" | b"--input" | b"--output" | b"--error"),
+        b"time" => matches!(opt, b"-o" | b"-f"),
+        b"exec" => opt == b"-a",
+        _ => false,
+    }
+}
+
+/// Parse GNU `timeout [OPTION]... DURATION COMMAND...`, extracting both the
+/// primary duration and any `-k`/`--kill-after` grace period.
+fn parse_timeout_invocation(bytes: &[u8], mut cursor: usize) -> Option<(u64, u64)> {
+    let mut kill_after_secs = 0u64;
+    let mut after_double_dash = false;
+
+    loop {
+        let next = skip_hspace(bytes, cursor);
+        if next == cursor {
+            return None;
+        }
+        let (token, after) = peek_plain_word(bytes, next)?;
+        if !after_double_dash && token == b"--" {
+            after_double_dash = true;
+            cursor = after;
+            continue;
+        }
+        if !after_double_dash && token.starts_with(b"-") && token.len() > 1 {
+            if let Some(val) = token
+                .strip_prefix(b"--kill-after=")
+                .or_else(|| token.strip_prefix(b"-k").filter(|s| !s.is_empty()))
+            {
+                if let Some(d) = parse_duration_token(val) {
+                    kill_after_secs = kill_after_secs.max(d.secs);
+                }
+                cursor = after;
+                continue;
+            }
+            if matches!(token, b"-k" | b"--kill-after") {
+                let arg_pos = skip_hspace(bytes, after);
+                let (val, after_val) = peek_plain_word(bytes, arg_pos)?;
+                if let Some(d) = parse_duration_token(val) {
+                    kill_after_secs = kill_after_secs.max(d.secs);
+                }
+                cursor = after_val;
+                continue;
+            }
+            if matches!(token, b"-s" | b"--signal") {
+                let arg_pos = skip_hspace(bytes, after);
+                let (_, after_val) = peek_plain_word(bytes, arg_pos)?;
+                cursor = after_val;
+                continue;
+            }
+            if token.starts_with(b"--signal=")
+                || token.starts_with(b"-s")
+                || matches!(
+                    token,
+                    b"--preserve-status" | b"--foreground" | b"-v" | b"--verbose"
+                )
+            {
+                cursor = after;
+                continue;
+            }
+            return None;
+        }
+
+        let dur = parse_duration_token(token)?;
+        // GNU `timeout 0 cmd` disables timeout altogether; do not shrink to 30s.
+        if dur.secs == 0 {
+            return None;
+        }
+        let display = dur.secs.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS);
+        let kill_grace = kill_after_secs.min(MAX_KILL_AFTER_SECS);
+        let real = display
+            .saturating_add(TIMEOUT_MARGIN_SECS)
+            .saturating_add(kill_grace);
+        return Some((real, display));
+    }
+}
+
+/// Parse GNU `sleep DURATION...` (supports `s`/`m`/`h`/`d` suffixes and sums
+/// multiple duration arguments). Sub-second polling sleeps (e.g. `sleep 0.01`)
+/// are intentionally ignored so polling loops keep the default deadline.
+fn parse_sleep_invocation(bytes: &[u8], mut cursor: usize) -> Option<(u64, u64)> {
+    let mut total_secs = 0u64;
+    let mut parsed_any = false;
+    let mut all_sub_second = true;
+
+    loop {
+        let next = skip_hspace(bytes, cursor);
+        if next == cursor {
+            break;
+        }
+        let Some((token, after)) = peek_plain_word(bytes, next) else {
+            break;
+        };
+        let Some(dur) = parse_duration_token(token) else {
+            break;
+        };
+        parsed_any = true;
+        if !dur.sub_second {
+            all_sub_second = false;
+        }
+        total_secs = total_secs.saturating_add(dur.secs);
+        cursor = after;
+    }
+
+    if !parsed_any || all_sub_second {
+        return None;
+    }
+    let secs = SLEEP_PADDING_SECS.saturating_add(total_secs.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS));
+    Some((secs, secs))
+}
+
+/// Parse PowerShell `Start-Sleep [-Seconds|-s] N` or `Start-Sleep -Milliseconds|-m N`.
+/// Sub-second sleeps (`< 1s`) are ignored so polling loops keep the default deadline.
+fn parse_start_sleep_invocation(bytes: &[u8], cursor: usize) -> Option<(u64, u64)> {
+    let first_pos = skip_hspace(bytes, cursor);
+    if first_pos == cursor {
+        return None;
+    }
+    let (first, after_first) = peek_plain_word(bytes, first_pos)?;
+    let (dur, is_millis) = if first.eq_ignore_ascii_case(b"-seconds")
+        || first.eq_ignore_ascii_case(b"-s")
+    {
+        let val_pos = skip_hspace(bytes, after_first);
+        let (val, _) = peek_plain_word(bytes, val_pos)?;
+        (parse_duration_token(val)?, false)
+    } else if first.eq_ignore_ascii_case(b"-milliseconds")
+        || first.eq_ignore_ascii_case(b"-m")
+    {
+        let val_pos = skip_hspace(bytes, after_first);
+        let (val, _) = peek_plain_word(bytes, val_pos)?;
+        (parse_duration_token(val)?, true)
+    } else if first.starts_with(b"-") {
+        return None;
+    } else {
+        (parse_duration_token(first)?, false)
+    };
+
+    let secs = if is_millis {
+        if dur.sub_second || dur.secs < 1000 {
+            return None;
+        }
+        dur.secs.div_ceil(1000)
+    } else {
+        if dur.sub_second {
+            return None;
+        }
+        dur.secs
+    };
+    let padded = SLEEP_PADDING_SECS.saturating_add(secs.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS));
+    Some((padded, padded))
+}
+
+fn parse_duration_token(token: &[u8]) -> Option<ParsedDuration> {
+    if token.is_empty() {
+        return None;
+    }
+    let (num_part, mult): (&[u8], u128) = match token.last()? {
+        b's' => (&token[..token.len() - 1], 1),
+        b'm' => (&token[..token.len() - 1], 60),
+        b'h' => (&token[..token.len() - 1], 3600),
+        b'd' => (&token[..token.len() - 1], 86_400),
+        b if b.is_ascii_digit() || *b == b'.' => (token, 1),
+        _ => return None,
+    };
+    if num_part.is_empty() {
+        return None;
+    }
+
+    let (int_bytes, frac_bytes) = match num_part.iter().position(|&b| b == b'.') {
+        Some(dot) => (&num_part[..dot], &num_part[dot + 1..]),
+        None => (num_part, &[][..]),
+    };
+    if int_bytes.is_empty() && frac_bytes.is_empty() {
+        return None;
+    }
+    if !int_bytes.iter().all(u8::is_ascii_digit) || !frac_bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+
+    let int_val = parse_u128_saturating(int_bytes);
+    let whole = int_val.saturating_mul(mult);
+
+    let k = frac_bytes.len().min(9);
+    let scale = 10u128.pow(k as u32);
+    let frac_prefix = parse_u128_saturating(&frac_bytes[..k]);
+    let has_tail_nonzero = frac_bytes[k..].iter().any(|&b| b != b'0');
+    let frac_num = frac_prefix.saturating_mul(mult);
+    let frac_secs = (frac_num / scale)
+        .saturating_add(u128::from((frac_num % scale != 0) || has_tail_nonzero));
+
+    let sub_second = whole == 0 && frac_num < scale && (frac_num > 0 || has_tail_nonzero);
+    let total = whole.saturating_add(frac_secs).min(u128::from(u64::MAX)) as u64;
+    Some(ParsedDuration {
+        secs: total,
+        sub_second,
+    })
+}
+
+fn parse_u128_saturating(digits: &[u8]) -> u128 {
+    digits.iter().fold(0u128, |value, digit| {
+        value
+            .saturating_mul(10)
+            .saturating_add(u128::from(digit - b'0'))
+    })
+}
+
+fn skip_hspace(bytes: &[u8], mut cursor: usize) -> usize {
+    while bytes
+        .get(cursor)
+        .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r'))
+    {
+        cursor += 1;
+    }
+    cursor
+}
+
+fn peek_plain_word(bytes: &[u8], start: usize) -> Option<(&[u8], usize)> {
+    let first = *bytes.get(start)?;
+    if first.is_ascii_whitespace() || b";|&(){}#\'\"`".contains(&first) {
+        return None;
+    }
+    let end = skip_word(bytes, start);
+    (end > start).then_some((&bytes[start..end], end))
 }
 
 fn skip_word(bytes: &[u8], mut cursor: usize) -> usize {
@@ -179,128 +525,6 @@ fn skip_quoted(bytes: &[u8], mut cursor: usize, quote: u8) -> usize {
     cursor
 }
 
-fn parse_following_integer(bytes: &[u8], mut cursor: usize) -> Option<u64> {
-    if !bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-        return None;
-    }
-    while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-        cursor += 1;
-    }
-    let start = cursor;
-    while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
-        cursor += 1;
-    }
-    if cursor == start || !has_integer_boundary(bytes, cursor) {
-        return None;
-    }
-    Some(parse_u64_saturating(&bytes[start..cursor]))
-}
-
-fn parse_u64_saturating(digits: &[u8]) -> u64 {
-    digits.iter().fold(0u64, |value, digit| {
-        value
-            .saturating_mul(10)
-            .saturating_add(u64::from(digit - b'0'))
-    })
-}
-
-fn has_integer_boundary(bytes: &[u8], cursor: usize) -> bool {
-    cursor == bytes.len()
-        || (!bytes[cursor].is_ascii_alphanumeric()
-            && bytes[cursor] != b'_'
-            && bytes[cursor] != b'.')
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const DEFAULT_TIMEOUT: u64 = 130;
-    const DEFAULT_DISPLAY: u64 = 120;
-
-    fn resolved(command: &str) -> ResolvedTimeout<'_> {
-        resolve(command, DEFAULT_TIMEOUT, DEFAULT_DISPLAY)
-    }
-
-    #[test]
-    fn legacy_prefix_is_stripped_and_uses_compatible_test_floor() {
-        assert_eq!(LEGACY_PROD_MIN_TIMEOUT_SECS, 120);
-        assert_eq!(
-            resolved("timeout 2; sleep 5"),
-            ResolvedTimeout {
-                command: " sleep 5",
-                timeout_secs: 2,
-                display_secs: 2,
-            }
-        );
-        assert_eq!(resolved("timeout 7;").command, "");
-    }
-
-    #[test]
-    fn real_timeout_is_clamped_and_command_is_retained() {
-        assert_eq!(resolved("timeout 10 cargo test").timeout_secs, 30);
-        assert_eq!(resolved("echo begin; timeout 300 task").timeout_secs, 300);
-        assert_eq!(resolved("timeout 900 task").timeout_secs, 600);
-        assert_eq!(resolved("timeout 45 task").command, "timeout 45 task");
-    }
-
-    #[test]
-    fn largest_command_position_hint_wins() {
-        assert_eq!(resolved("timeout 45 a; timeout 240 b").timeout_secs, 240);
-        assert_eq!(resolved("sleep 30; sleep 90").timeout_secs, 210);
-    }
-
-    #[test]
-    fn sleep_clamps_x_then_adds_the_full_padding() {
-        assert_eq!(resolved("sleep 0").timeout_secs, 150);
-        assert_eq!(resolved("sleep 500").timeout_secs, 620);
-        assert_eq!(resolved("sleep 600").timeout_secs, 720);
-        assert_eq!(resolved("sleep 700").timeout_secs, 720);
-    }
-
-    #[test]
-    fn explicit_timeout_wins_over_sleep() {
-        assert_eq!(resolved("sleep 500; timeout 45 command").timeout_secs, 45);
-    }
-
-    #[test]
-    fn quotes_comments_and_arguments_do_not_extend_timeout() {
-        for command in [
-            "echo 'sleep 500'",
-            "echo \"timeout 500\"",
-            "echo sleep 500",
-            "echo ok # timeout 500",
-        ] {
-            assert_eq!(resolved(command).timeout_secs, DEFAULT_TIMEOUT, "{command}");
-        }
-    }
-
-    #[test]
-    fn grouped_commands_terminate_the_scan() {
-        assert_eq!(
-            resolved("(echo hi 2>&1) | head").timeout_secs,
-            DEFAULT_TIMEOUT
-        );
-        assert_eq!(resolved("{ sleep 40; }").timeout_secs, 160);
-    }
-
-    #[test]
-    fn invalid_or_non_integer_hints_are_ignored() {
-        for command in [
-            "timeout command",
-            "timeout 5m command",
-            "sleep 0.2",
-            "sleep 5s",
-        ] {
-            assert_eq!(resolved(command).timeout_secs, DEFAULT_TIMEOUT, "{command}");
-        }
-    }
-
-    #[test]
-    fn huge_values_saturate_then_cap() {
-        assert_eq!(
-            resolved("sleep 999999999999999999999999999").timeout_secs,
-            720
-        );
-    }
-}
+#[path = "timeout_tests.rs"]
+mod tests;

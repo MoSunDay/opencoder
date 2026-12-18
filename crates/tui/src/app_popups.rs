@@ -35,6 +35,8 @@ pub(crate) enum PopupFlow {
     Redraw,
     /// A modal asked to quit the app.
     Quit,
+    /// Command menu dispatched `/bg`: open fullscreen background shell view.
+    OpenBg,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -228,6 +230,7 @@ pub(super) async fn handle_popup_key(
         return match flow {
             super::app_loop::LoopFlow::Quit => PopupFlow::Quit,
             super::app_loop::LoopFlow::Redraw => PopupFlow::Redraw,
+            super::app_loop::LoopFlow::OpenBg => PopupFlow::OpenBg,
             _ => PopupFlow::Consumed,
         };
     }

@@ -41,6 +41,8 @@ pub(crate) enum LoopFlow {
     /// Used by extracted blocks that previously did `continue` (re-render).
     Redraw,
     Quit,
+    /// Open the fullscreen `/bg` background shell detail view.
+    OpenBg,
 }
 
 /// Display-state computation lives in [`crate::app::app_display`] beside the
@@ -529,6 +531,7 @@ pub(crate) async fn handle_ui_events(
             LoopFlow::Proceed
         }
         LoopFlow::Redraw => LoopFlow::Redraw,
+        LoopFlow::OpenBg => LoopFlow::OpenBg,
     }
 }
 

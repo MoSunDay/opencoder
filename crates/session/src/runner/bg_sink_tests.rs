@@ -286,3 +286,75 @@ fn synthesized_terminal_frame_is_structural_and_worded_like_the_body_exits() {
     assert_eq!(terminal_summary(&ToolOutput::ok("x")), "finished");
     assert_eq!(terminal_summary(&ToolOutput::err("x")), "failed");
 }
+
+#[test]
+fn bg_shell_frames_are_structural_even_when_nested_in_subagent_child() {
+    let start = SessionEvent::BgShellStart {
+        id: "bg-1".into(),
+        command: "sleep 2".into(),
+        workdir: "/tmp".into(),
+        pid: 123,
+        output_path: "/tmp/bg-1.log".into(),
+        started_at_ms: 100,
+    };
+    let end = SessionEvent::BgShellEnd {
+        id: "bg-1".into(),
+        ok: true,
+        cancelled: false,
+        exit_code: Some(0),
+        summary: "done".into(),
+        completed_at_ms: 200,
+    };
+    assert!(!is_droppable(&start));
+    assert!(!is_droppable(&end));
+    assert!(!is_droppable(&SessionEvent::SubagentChild {
+        id: "build-1".into(),
+        ev: Box::new(start),
+    }));
+    assert!(!is_droppable(&SessionEvent::SubagentChild {
+        id: "build-1".into(),
+        ev: Box::new(end),
+    }));
+}
+
+#[test]
+fn bg_shell_missing_terminal_frame_synthesizes_until_enqueued() {
+    let (tx, _rx) = mpsc::channel(CHANNEL_CAPACITY);
+    let sink = ChannelSink::new(tx);
+
+    let synth = sink
+        .missing_bg_shell_terminal_frame("bg-9", false, true, Some(143), "", 999)
+        .expect("synthesized frame before enqueue");
+    assert!(!is_droppable(&synth));
+    match synth {
+        SessionEvent::BgShellEnd {
+            id,
+            ok,
+            cancelled,
+            exit_code,
+            summary,
+            completed_at_ms,
+        } => {
+            assert_eq!(id, "bg-9");
+            assert!(!ok);
+            assert!(cancelled);
+            assert_eq!(exit_code, Some(143));
+            assert_eq!(summary, "cancelled");
+            assert_eq!(completed_at_ms, 999);
+        }
+        other => panic!("expected BgShellEnd, got {other:?}"),
+    }
+
+    sink.emit(SessionEvent::BgShellEnd {
+        id: "bg-9".into(),
+        ok: true,
+        cancelled: false,
+        exit_code: Some(0),
+        summary: "ok".into(),
+        completed_at_ms: 1000,
+    });
+    assert!(sink.terminal_enqueued());
+    assert!(sink
+        .missing_bg_shell_terminal_frame("bg-9", true, false, Some(0), "ok", 1000)
+        .is_none());
+}

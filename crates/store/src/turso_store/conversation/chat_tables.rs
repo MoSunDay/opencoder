@@ -83,3 +83,18 @@ CREATE TABLE IF NOT EXISTS subagent_tasks (
   started_at        INTEGER NOT NULL,
   completed_at      INTEGER
 )";
+pub(super) const CREATE_BG_SHELLS: &str = "\
+CREATE TABLE IF NOT EXISTS bg_shells (
+  seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+  bg_id        TEXT NOT NULL,
+  session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  command      TEXT NOT NULL,
+  workdir      TEXT NOT NULL,
+  pid          INTEGER NOT NULL,
+  status       TEXT NOT NULL,
+  exit_code    INTEGER,
+  output_path  TEXT NOT NULL,
+  started_at   INTEGER NOT NULL,
+  completed_at INTEGER,
+  summary      TEXT
+)";

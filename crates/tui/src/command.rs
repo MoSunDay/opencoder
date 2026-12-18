@@ -52,6 +52,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "/act_clear_context",
         "清空对话上下文并执行（空闲限 plan 模式并倒计时确认；运行中键入转向/排队、边界生效；plan 下保留计划并切到 act；/clear_context 同效）",
     ),
+    ("/bg", "查看/管理当前会话后台执行的 shell（实时输出/终止）"),
     ("/ps", "查看所有后台命令进程（不计入模型上下文）"),
     ("/stop", "强制结束所有后台命令进程（不计入模型上下文）"),
     (
@@ -105,6 +106,8 @@ pub enum SlashAction {
     Cli,
     /// `/skill` — manage default-injection skill toggles.
     Skill,
+    /// `/bg` — open the fullscreen session background shell detail view.
+    Bg,
     /// Display-only: list background bash (never enters model context).
     Ps,
     /// Display-only: kill all background bash (never enters model context).
@@ -258,6 +261,7 @@ pub fn parse(input: &str) -> Option<SlashAction> {
         "mcp" | "mc" => Some(SlashAction::Mcp),
         "cli" => Some(SlashAction::Cli),
         "skill" | "sk" => Some(SlashAction::Skill),
+        "bg" => Some(SlashAction::Bg),
         "ps" => Some(SlashAction::Ps),
         "sidecar" => Some(SlashAction::Sidecar),
         "subtasks" | "sub" => Some(SlashAction::Subtasks),
@@ -321,6 +325,7 @@ fn dispatch(name: &str) -> Option<SlashAction> {
         "/mcp" => Some(SlashAction::Mcp),
         "/cli" => Some(SlashAction::Cli),
         "/skill" => Some(SlashAction::Skill),
+        "/bg" => Some(SlashAction::Bg),
         "/ps" => Some(SlashAction::Ps),
         "/stop" => Some(SlashAction::Stop),
         "/sidecar" => Some(SlashAction::Sidecar),

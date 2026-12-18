@@ -225,3 +225,27 @@
   color: var(--oc-text-secondary, #64748b);
   background: rgba(148, 163, 184, 0.16);
 }
+
+/* /bg background shell capsule button in SessionStatusBar */
+.oc-status-bg-btn {
+  border: 1px solid var(--oc-border);
+  background: transparent;
+  color: var(--oc-text-secondary, #64748b);
+  border-radius: 999px;
+  padding: 0 7px;
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.oc-status-bg-btn:hover {
+  border-color: var(--oc-primary, #1677ff);
+  color: var(--oc-primary, #1677ff);
+}
+.oc-status-bg-btn--running {
+  border-color: rgba(250, 140, 22, 0.55);
+  color: #d46b08;
+  background: rgba(250, 140, 22, 0.1);
+  font-weight: 600;
+}

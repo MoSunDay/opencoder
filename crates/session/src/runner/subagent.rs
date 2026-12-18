@@ -341,6 +341,7 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
         flush_store,
         ev_rx,
     )));
+    child.activity_tx = Some(activity.clone());
     let res = Box::pin(run_with_registry(
         &mut child,
         prompt.clone(),
@@ -398,6 +399,7 @@ pub(crate) async fn run_subagent_body<S: SubagentSink>(
         },
     ))
     .await;
+    child.activity_tx = None;
 
     // The callback owned `ev_tx`; once `run_with_registry` returns the closure
     // is dropped, closing the channel so the flusher drains remaining events

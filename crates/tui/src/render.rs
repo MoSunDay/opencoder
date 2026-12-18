@@ -33,7 +33,9 @@ pub(crate) type Term = Terminal<WrapAwareBackend<Stdout>>;
 
 #[path = "render_status.rs"]
 mod status_bar;
+#[cfg(test)]
 use status_bar::render_status;
+use status_bar::render_status_with_bg;
 #[path = "render_composer.rs"]
 mod composer_area;
 use composer_area::{render_composer, render_status_chip};
@@ -301,7 +303,7 @@ pub(crate) fn render<B: Backend + 'static>(
         let composer_area = chunks[ci];
         ci += 1;
         let used = resolve_ctx_used(chat.real_context_tokens);
-        render_status(
+        render_status_with_bg(
             f,
             chunks[ci],
             display_mode,
@@ -313,6 +315,7 @@ pub(crate) fn render<B: Backend + 'static>(
             compaction_threshold,
             context_limit,
             task_ms,
+            chat.bg_shells_running,
         );
 
         popups::render_popups(
@@ -722,3 +725,18 @@ mod tests;
 #[cfg(test)]
 #[path = "render_clear_tests.rs"]
 mod clear_tests;
+
+/// Fullscreen `/bg` takeover: clears stale chat hit-targets and renders the
+/// background shell detail view over the full terminal area.
+pub(crate) fn render_fullscreen_bg<B: Backend + 'static>(
+    terminal: &mut Terminal<B>,
+    hits: &mut MouseHits,
+    bg_view: &crate::bg_detail::BgView,
+) -> Result<()> {
+    crate::boot_clock::note_first_frame();
+    terminal.draw(|f| {
+        clear_chat_hits(hits);
+        crate::bg_detail::render_detail(f, f.area(), bg_view);
+    })?;
+    Ok(())
+}

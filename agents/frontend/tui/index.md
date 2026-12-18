@@ -194,6 +194,8 @@ ratatui + crossterm 终端交互界面。细节以代码为准；历史只在条
   把只报 `Idle` 的成功收敛为 `done`、`Interrupted` 结算为终态 `interrupted`；`settle_status_only`
   只改状态，供取消响应本地结算覆盖迟到的 `error`；`apply_update` 幂等应用回报并折算 token 增量；
   `bound_summary` 截断摘要至 2048 字符
+- [bg_detail.rs](../../../crates/tui/src/bg_detail.rs)、[bg_detail_render.rs](../../../crates/tui/src/bg_detail_render.rs)、[app_bg.rs](../../../crates/tui/src/app_bg.rs) — `/bg` 会话级后台 Shell 全屏查看器（窄屏堆叠/宽屏分栏、异步分页尾部日志、`c` 二次确认单任务取消，兼容本地与远端 `/api/sessions/:id/bg*`）
+- [chat_bg.rs](../../../crates/tui/src/chat_bg.rs)、[session_ui/replay_bg.rs](../../../crates/tui/src/session_ui/replay_bg.rs) — `ChatBlock::BgShell` 渲染与行计账三镜像（`chat_flatten.rs`/`chat_headers.rs`/`line_accounting.rs`）、状态栏 `bg: N` 徽章（`render_status.rs`）、`/plan`/`/act`/`/compact`/双击 Esc/`/stop` 忙门控与 Compaction 摘要上方历史 `/bg` 块默认折叠（`▸ bg shells`），摘要下方新块保持展开。见 [changelog](../../../features/changelog/2026-12-18/bash-timeout-and-bg-shell-parity.md)
 - [subtask_detail.rs](../../../crates/tui/src/subtask_detail.rs) — `/subtasks` 全屏视图（列表 + 详情）：
   `j/k` 选择、`r` 刷新、`c` 取消、`Enter` 进入子会话、`Ctrl+Enter` 把结果追加回主任务
 - [app_subtask.rs](../../../crates/tui/src/app_subtask.rs) — 启动期 subtask hub 构造（`startup`：能力目录预热 + 本地 poller 恢复）、`/subtasks` 键路由与 tick 轮询：先收取消

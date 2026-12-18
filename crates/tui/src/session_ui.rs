@@ -6,6 +6,7 @@ use crate::chat::ChatView;
 
 mod carry;
 mod replay;
+mod replay_bg;
 mod reset_fold;
 mod subagent_blocks;
 pub use replay::rebuild_after_reset;

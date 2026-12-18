@@ -20,6 +20,8 @@ export function roleOfTurn(turn) {
   if (kind === 'text') {
     return turn && turn.role === 'user' ? 'user' : 'ai';
   }
+  if (kind === 'bg_shell') return 'bgShell';
+  if (kind === 'bg_shell_fold') return 'bgShellFold';
   return kind;
 }
 
@@ -34,7 +36,12 @@ export function roleOfTurn(turn) {
 /// stream did.
 function turnKey(turn, index) {
   const kind = (turn && turn.kind) || 'text';
-  return kind === 'subagent' ? subagentKey(turn, index) : kind + ':' + index;
+  if (kind === 'subagent') return subagentKey(turn, index);
+  if (kind === 'bg_shell') {
+    const id = turn && turn.id;
+    return 'bg_shell:' + (id != null && id !== '' ? id : 'i' + index);
+  }
+  return kind + ':' + index;
 }
 
 /// React key of a subagent block: `'subagent:' + id` (the tool-call id the
@@ -76,8 +83,37 @@ function isSayPart(part) {
 /// as its own borderless bubble — pre-compaction ladders sit above it,
 /// the continued run below it (TUI `[Compaction, tail, continued run]`).
 /// Always returns an array and never throws on null/undefined.
+function foldBgShellsAboveCompaction(turns) {
+  let lastCompaction = -1;
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    if (turns[i] && turns[i].kind === 'compaction') {
+      lastCompaction = i;
+      break;
+    }
+  }
+  if (lastCompaction <= 0) return turns;
+  const hasPreBg = turns.slice(0, lastCompaction).some((t) => t && t.kind === 'bg_shell');
+  if (!hasPreBg) return turns;
+  const out = [];
+  for (let i = 0; i < turns.length;) {
+    if (i < lastCompaction && turns[i] && turns[i].kind === 'bg_shell') {
+      const shells = [];
+      while (i < lastCompaction && turns[i] && turns[i].kind === 'bg_shell') {
+        shells.push(turns[i]);
+        i += 1;
+      }
+      out.push({ kind: 'bg_shell_fold', shells });
+      continue;
+    }
+    out.push(turns[i]);
+    i += 1;
+  }
+  return out;
+}
+
 export function itemsFromTurns(turns, sayStreaming = false) {
-  const list = Array.isArray(turns) ? turns : [];
+  const rawList = Array.isArray(turns) ? turns : [];
+  const list = foldBgShellsAboveCompaction(rawList);
   const items = [];
   // A running ladder that renders zero rows (first in-flight step, or the
   // whole ladder retired while the follower Say streams — steps/ladder.js,
@@ -118,10 +154,9 @@ export function itemsFromTurns(turns, sayStreaming = false) {
         // [steps ... say] stays ONE bubble instead of splitting in two.
         parts.push(part);
         end += 1;
-      } else if (part && part.kind === 'subagent' && parts.length > 0) {
-        // Same for a subagent block: the Say behind it still closes the
-        // ladder above ([steps, subagent, say] is ONE Turn sharing one
-        // header row); the block renders in `say` order.
+      } else if (part && (part.kind === 'subagent' || part.kind === 'bg_shell') && parts.length > 0) {
+        // Same for subagent/bg_shell blocks: the Say behind them still closes
+        // the ladder above ([steps, subagent/bg_shell, say] is ONE Turn).
         parts.push(part);
         end += 1;
       } else {

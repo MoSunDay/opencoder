@@ -196,6 +196,10 @@ pub(crate) async fn handle_submit_action(
         .await;
         match f {
             LoopFlow::Quit => return LoopFlow::Quit,
+            LoopFlow::OpenBg => {
+                push_history(history, hist_idx, &text);
+                return LoopFlow::OpenBg;
+            }
             _ => push_history(history, hist_idx, &text),
         }
     } else if clean.is_empty() {

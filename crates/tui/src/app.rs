@@ -160,9 +160,8 @@ pub(super) async fn run_app(
     // TUI-internal subtask hub: dedicated watcher channel + dispatch slot
     // (survives `/task` switches, unlike the session worker channels).
     let mut subtask_ui = app_subtask::startup(&config, &store, &session_id, chat.remote).await;
-    // Fullscreen `/subtasks` detail view; `None` = closed. Owned here so it
-    // survives nothing (cleared on every `/task` switch, like the modals).
     let mut subtask_view: Option<crate::subtask_detail::SubtaskView> = None;
+    let mut bg_ui = crate::app_bg::BgUi::default();
     let startup_env_model = explicit_model.as_deref().filter(|_| opts.model.is_none());
     loop {
         let flow = app_loop::drain_pending_env(
@@ -256,7 +255,7 @@ pub(super) async fn run_app(
                     // User switches close the subtask view, resume watchers
                     // and adopt the staged parent (or clear it for plain moves).
                     subtask_ui.settle_switch(true, pending.parent_after_switch);
-                    subtask_view = None;
+                    subtask_view = None; bg_ui.close();
                     if !chat.remote {
                         subtask_ui.maybe_spawn_watcher_with_registry(
                             &config,
@@ -357,8 +356,7 @@ pub(super) async fn run_app(
                     app_display::body_is_top_level(&chat, subagent_focus),
                     &display_mode,
                     plan_skill_active,
-                    notepad.as_ref(),
-                    subtask_view.as_ref(),
+                    notepad.as_ref(), subtask_view.as_ref(), bg_ui.view(),
                 )?;
             }
             dirty = false;
@@ -407,7 +405,7 @@ pub(super) async fn run_app(
                         if r.handled {
                             dirty = true; continue;
                         }
-                        // Fullscreen `/subtasks` view: intercept all keys.
+                        if bg_ui.handle_key(k, terminal.size().map(|r| r.height).unwrap_or(app_subtask::FALLBACK_TERM_H), &store, &session_id, &config, chat.remote) { dirty = true; render_pending = true; continue; }
                         if subtask_view.is_some() {
                             let term_h = terminal.size().map(|r| r.height).unwrap_or(app_subtask::FALLBACK_TERM_H);
                             if app_subtask::key(&mut subtask_view, k, term_h, &store, &session_id, &mut chat, &mut subtask_ui, &mut selection, &admit_tx, &mut admit_st, &mut queue_items, &mut pending_images, &mut mode_flash, anim_tick, &mut pending_task_pick, &config, turn_gen).await {
@@ -439,6 +437,7 @@ pub(super) async fn run_app(
                                 continue;
                             }
                             app_popups::PopupFlow::Quit => break,
+                            app_popups::PopupFlow::OpenBg => { bg_ui.open(&store, &session_id, &config, chat.remote); dirty = true; render_pending = true; continue; }
                         }
                         let mut needs_clear = false;
                         if pre_key_intercept(
@@ -468,7 +467,7 @@ pub(super) async fn run_app(
                             &mut cursor_idx,
                             &history,
                             &mut hist_idx,
-                            running, chat.subagents_running > 0,
+                            running, chat.has_live_background(),
                             &agent_name,
                             &mut scroll,
                             &mut follow,
@@ -497,7 +496,7 @@ pub(super) async fn run_app(
                         }
                         match action {
                             KeyAction::Submit(text) => {
-                                if app_submit::handle_submit_action(
+                                match app_submit::handle_submit_action(
                                     text, &mut running, &mut turn_gen, &admit_tx, &mut admit_st,
                                     &mut queue_items, &mut pending_images, &session_id,
                                     &mut history, &mut hist_idx, &mut active_skill,
@@ -505,17 +504,15 @@ pub(super) async fn run_app(
                                     &workdir, &skill_handle, &mut chat, &sidecar_ask, &store,
                                     &mut plan_skill_active, &mut clear_confirm, &mut mode_flash,
                                     anim_tick, &mut plan_edit, &mut notepad, &mut task_picker,
-                                    &mut model_menu, &mut mcp_menu,
-                                    &mut cli_menu, &mut skill_toggle_menu,
+                                    &mut model_menu, &mut mcp_menu, &mut cli_menu, &mut skill_toggle_menu,
                                     &mut cache_salt_menu, &mut config, &cmd_tx, &mut cancel,
                                     &mut task_elapsed_ms, &mut cancelled, &mut follow,
                                     &mut body_refresh_pending, &mut agent_menu,
                                     &mut subtask_ui, &client, &mut subtask_view,
-                                )
-                                .await
-                                    == app_loop::LoopFlow::Quit
-                                {
-                                    break;
+                                ).await {
+                                    app_loop::LoopFlow::Quit => break,
+                                    app_loop::LoopFlow::OpenBg => { bg_ui.open(&store, &session_id, &config, chat.remote); dirty = true; render_pending = true; }
+                                    _ => {}
                                 }
                             }
                             KeyAction::SubagentSteer(text) => {
@@ -667,7 +664,7 @@ pub(super) async fn run_app(
                             }
                             KeyAction::Quit => {
                                 app_loop::handle_quit(
-                                    running || chat.subagents_running > 0,
+                                    running || chat.has_live_background(),
                                     &cancel, &mut chat, &cmd_tx,
                                 ).await;
                                 chat.status = "shutting down\u{2026}".to_string();
@@ -739,7 +736,7 @@ pub(super) async fn run_app(
                 ).await {
                     app_loop::LoopFlow::Quit => break,
                     app_loop::LoopFlow::Redraw => continue,
-                    app_loop::LoopFlow::Proceed => {}
+                    app_loop::LoopFlow::Proceed | app_loop::LoopFlow::OpenBg => {}
                 }
             }
             // Rebuild landed: install the view + force the cache refresh —
@@ -748,7 +745,7 @@ pub(super) async fn run_app(
                 if let Some(rebuilt) = maybe_reset { chat = rebuilt; subagent_focus = None; dirty = true; render_pending = true; body_refresh_pending = true; }
             }
             _ = anim_ticker.tick() => {
-                if running { anim_tick = anim_tick.wrapping_add(1); dirty = true; }
+                if running || chat.has_live_background() { anim_tick = anim_tick.wrapping_add(1); dirty = true; }
                 if clear_confirm.is_some() {
                     anim_tick = anim_tick.wrapping_add(1);
                     if app_loop::confirm_tick(&mut clear_confirm, &mut mode_flash, anim_tick, &cmd_tx, &mut cancel, &mut running, &mut follow, &mut chat, &mut sys_tokens, &workdir, &admit_tx, &mut admit_st, &mut queue_items, &mut pending_images, &session_id, &mut history, &mut hist_idx, &mut turn_gen, &mut body_refresh_pending).await { break; }
@@ -766,6 +763,7 @@ pub(super) async fn run_app(
                 ).await;
                 if st_dirty { dirty = true; }
                 if st_render { render_pending = true; }
+                if bg_ui.tick(&store, &session_id, &config, chat.remote) { dirty = true; render_pending = true; }
             }
             _ = frame_ticker.tick() => {
                 render_pending = true;

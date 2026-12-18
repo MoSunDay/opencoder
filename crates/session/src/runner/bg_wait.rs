@@ -23,7 +23,7 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio_util::sync::CancellationToken;
 
-use super::bg::{truncate_result, BackgroundDone, Incoming, TaskRef};
+use super::bg::{truncate_result_with, BackgroundDone, BackgroundKind, ContinuationRef, Incoming};
 use super::bg_recover::{recover_due, RECOVER_GRACE};
 use super::compact_step::{maybe_compact, TurnGuards};
 use super::drain::has_pending_queues;
@@ -71,14 +71,19 @@ pub(super) fn notification(done: &BackgroundDone, result_max_chars: usize) -> Me
     // A persisted result may arrive pre-truncated (the body embeds the
     // pointer at its single truncation point); re-capping is a no-op then,
     // and an unpersisted result gets the plain notice.
-    let pointer = done.persisted.then(|| TaskRef {
-        task_id: done.call_id.clone(),
-    });
+    let pointer = if done.persisted {
+        Some(match &done.kind {
+            BackgroundKind::Subagent => ContinuationRef::Subagent(&done.call_id),
+            BackgroundKind::Shell { .. } => ContinuationRef::BgShell(&done.call_id),
+        })
+    } else {
+        None
+    };
     // An empty result must still reach the wire: `lower_messages` drops an
     // empty user message entirely, which would leave the request ending in an
     // assistant turn (some providers reject that with a 400). The body
     // falls back to a visible placeholder so the user turn survives.
-    let body = match truncate_result(&done.output.content, result_max_chars, pointer.as_ref()) {
+    let body = match truncate_result_with(&done.output.content, result_max_chars, pointer) {
         s if s.is_empty() => NO_OUTPUT_PLACEHOLDER.to_string(),
         s => s,
     };
@@ -92,14 +97,37 @@ pub(super) fn notification(done: &BackgroundDone, result_max_chars: usize) -> Me
 /// generated (`"<name> (<short id>)"`), the bare short id otherwise (tasks
 /// launched without a store predate the alias).
 fn delivery_label(done: &BackgroundDone) -> String {
-    match done.name.as_deref() {
-        Some(n) if !n.is_empty() => {
-            format!(
-                "background subagent {n} ({}) finished",
-                short_id(&done.call_id)
-            )
+    match &done.kind {
+        BackgroundKind::Subagent => match done.name.as_deref() {
+            Some(n) if !n.is_empty() => {
+                format!(
+                    "background subagent {n} ({}) finished",
+                    short_id(&done.call_id)
+                )
+            }
+            _ => format!("background subagent {} finished", short_id(&done.call_id)),
+        },
+        BackgroundKind::Shell {
+            exit_code,
+            cancelled,
+            ..
+        } => {
+            if *cancelled {
+                format!("background shell {} finished (cancelled)", done.call_id)
+            } else if let Some(code) = exit_code {
+                format!("background shell {} finished (exit {code})", done.call_id)
+            } else {
+                format!("background shell {} finished", done.call_id)
+            }
         }
-        _ => format!("background subagent {} finished", short_id(&done.call_id)),
+    }
+}
+
+pub(super) fn waiting_status(subagents: usize, shells: usize) -> String {
+    match (subagents, shells) {
+        (s, 0) => format!("waiting for {s} background subagent(s)"),
+        (0, b) => format!("waiting for {b} background shell(s)"),
+        (s, b) => format!("waiting for {s} subagent(s), {b} background shell(s)"),
     }
 }
 
@@ -246,10 +274,8 @@ pub(super) async fn wait_with_grace(
         }
         if !announced {
             announced = true;
-            on_event(SessionEvent::Status(format!(
-                "waiting for {} background subagent(s)",
-                session.background.pending_count()
-            )));
+            let (subagents, shells) = session.background.pending_counts();
+            on_event(SessionEvent::Status(waiting_status(subagents, shells)));
         }
         let hard = session.cancel.clone();
         let turn = turn_token(session);
@@ -299,6 +325,12 @@ pub(super) async fn wait_with_grace(
                 None => return Ok(WaitOutcome::Redrain),
             },
             _ = tokio::time::sleep(POLL_TICK) => {
+                // Silent watchdog heartbeat for nested subagents (e.g. `build`
+                // parked waiting for its own `/bg` shells): keeps the parent
+                // `supervise.rs` idle timer alive without emitting any events.
+                if let Some(tx) = &session.activity_tx {
+                    let _ = tx.try_send(());
+                }
                 // Defense in depth: reconcile the outstanding ids against the
                 // store and inject a terminal result whose `Done` never came,
                 // through the same path as a live result. The id is retired
@@ -330,6 +362,7 @@ pub(super) async fn settle_wait(
 ) -> Result<WaitOutcome> {
     let out = wait(session, registry, on_event, rx, guards).await?;
     if out == WaitOutcome::Cancelled {
+        super::bg_shell::cleanup_on_hard_cancel(session, rx, on_event).await;
         crate::model_switch::apply_queued_model_switches(session, on_event).await;
         on_event(SessionEvent::Status("interrupted".into()));
         on_event(SessionEvent::Done);

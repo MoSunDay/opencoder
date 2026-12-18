@@ -68,7 +68,7 @@ fn sidecar_observer_is_read_only() {
             "sidecar must allow '{allowed}'"
         );
     }
-    for blocked in &["edit", "write", "task", "question", "task_result"] {
+    for blocked in &["edit", "write", "task", "question", "task_result", "bg"] {
         assert!(
             !sidecar.tools.allows(blocked),
             "sidecar (read-only) must not allow '{blocked}'"
@@ -172,7 +172,7 @@ fn explore_subagent_carries_search_and_read_only() {
     );
     assert!(explore.tools.allows("read"), "explore must allow 'read'");
     // Negative: no mutating, delegation, or removed tools may leak in.
-    for blocked in &["bash", "edit", "task", "write", "glob", "grep", "ls"] {
+    for blocked in &["bash", "edit", "task", "write", "glob", "grep", "ls", "bg"] {
         assert!(
             !explore.tools.allows(blocked),
             "explore (read-only) must not allow '{blocked}'"
@@ -191,7 +191,8 @@ fn build_subagent_carries_bash_and_edit_only() {
         "build must allow 'bash'"
     );
     assert!(build.tools.allows("edit"), "build must allow 'edit'");
-    for blocked in &["search", "read", "task", "write", "glob", "grep", "ls"] {
+    assert!(build.tools.allows("bg"), "build must allow 'bg'");
+    for blocked in &["search", "read", "task", "write", "glob", "grep", "ls", "task_result"] {
         assert!(
             !build.tools.allows(blocked),
             "build (implementation) must not allow '{blocked}'"
@@ -278,3 +279,15 @@ fn subagent_prompts_announce_the_final_message_is_the_capped_result() {
 }
 
 mod file_agents;
+
+#[test]
+fn bg_tool_allowed_for_main_and_build_agents_only() {
+    for name in ["act", "plan", "command", "build"] {
+        let a = resolve_agent(name).expect("builtin agent");
+        assert!(a.tools.allows("bg"), "{name} must allow 'bg'");
+    }
+    for name in ["explore", "sidecar", "workflow"] {
+        let a = resolve_agent(name).expect("builtin agent");
+        assert!(!a.tools.allows("bg"), "{name} must NOT allow 'bg'");
+    }
+}

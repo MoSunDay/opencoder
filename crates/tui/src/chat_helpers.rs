@@ -160,6 +160,7 @@ impl ChatView {
                 }
             }
         }
+        self.reconcile_orphaned_bg_shells();
     }
 }
 

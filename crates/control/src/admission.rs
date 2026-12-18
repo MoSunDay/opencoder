@@ -342,16 +342,23 @@ mod tests {
             "http",
             serde_json::json!({"method":"POST","tail":"subagents/child/steer"}),
         )));
-        for tail in ["interrupt", "cancel", "questions/call-1/answer"] {
+        for tail in [
+            "interrupt",
+            "cancel",
+            "questions/call-1/answer",
+            "bg/bg-1/cancel",
+        ] {
             assert!(!command_requires_admission(&command(
                 "http",
                 serde_json::json!({"method":"POST","tail":tail}),
             )));
         }
-        assert!(!command_requires_admission(&command(
-            "http",
-            serde_json::json!({"method":"GET","tail":"messages"}),
-        )));
+        for tail in ["messages", "bg", "bg/bg-1/output?offset=1&limit=50"] {
+            assert!(!command_requires_admission(&command(
+                "http",
+                serde_json::json!({"method":"GET","tail":tail}),
+            )));
+        }
         assert!(maintenance_requires_admission(&command(
             "ask",
             serde_json::Value::Null,

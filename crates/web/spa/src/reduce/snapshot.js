@@ -218,7 +218,7 @@ export function blockToTurns(role, b) {
 /// the `summary` already carried on the block. Without a matching record
 /// (no records fetched, legacy data, a task row not persisted yet) the flat
 /// `task` tool turn + its result row stay exactly as before. Pure.
-export function turnsFromMessages(messages, subagents) {
+export function turnsFromMessages(messages, subagents, bgShells) {
   const turns = [];
   const list = Array.isArray(messages) ? messages : [];
   const tasks = taskRecordsById(subagents);
@@ -399,7 +399,75 @@ export function turnsFromMessages(messages, subagents) {
     appendStepTurn(turns, pendingThink, []);
     pendingThink = '';
   }
-  return turns;
+  return mergeBgShellTurns(turns, messages, bgShells);
+}
+
+function bgShellTurnFromRecord(rec) {
+  const id = rec && (rec.id || rec.bg_id);
+  if (!id) return null;
+  const rawStatus = String(rec.status || 'running').toLowerCase();
+  const status = rawStatus === 'done' ? 'completed' : rawStatus;
+  return {
+    kind: 'bg_shell',
+    id,
+    command: typeof rec.command === 'string' ? rec.command : '',
+    workdir: typeof rec.workdir === 'string' ? rec.workdir : '',
+    pid: Number.isFinite(rec.pid) ? rec.pid : 0,
+    status,
+    ok: status === 'completed',
+    cancelled: status === 'cancelled',
+    exitCode: Number.isInteger(rec.exit_code) ? rec.exit_code : null,
+    summary: typeof rec.summary === 'string' ? rec.summary : null,
+    startedAt: Number.isFinite(rec.started_at) ? rec.started_at : 0,
+    completedAt: Number.isFinite(rec.completed_at) ? rec.completed_at : null,
+  };
+}
+
+function mergeBgShellTurns(turns, messages, bgShells) {
+  if (!Array.isArray(bgShells) || bgShells.length === 0) return turns;
+  const bgTurns = bgShells
+    .map(bgShellTurnFromRecord)
+    .filter(Boolean)
+    .sort((a, b) => (a.startedAt - b.startedAt) || String(a.id).localeCompare(String(b.id)));
+  if (bgTurns.length === 0) return turns;
+
+  let compactionIdx = -1;
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    if (turns[i] && turns[i].kind === 'compaction') {
+      compactionIdx = i;
+      break;
+    }
+  }
+  if (compactionIdx < 0) {
+    return turns.concat(bgTurns);
+  }
+  let boundaryTs = null;
+  const list = Array.isArray(messages) ? messages : [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (compactionSummaryOf(list[i]) !== null) {
+      const msgTs = Number.isFinite(list[i].created_at) && list[i].created_at > 0 ? list[i].created_at : null;
+      const nextTs = i + 1 < list.length && Number.isFinite(list[i + 1].created_at) && list[i + 1].created_at > 0
+        ? list[i + 1].created_at
+        : null;
+      boundaryTs = nextTs !== null && (msgTs === null || nextTs > msgTs) ? nextTs - 1 : msgTs;
+      break;
+    }
+  }
+  const above = [];
+  const below = [];
+  for (const bg of bgTurns) {
+    const isPre = boundaryTs !== null ? bg.startedAt <= boundaryTs : bg.status !== 'running';
+    if (isPre) {
+      above.push(bg);
+    } else {
+      below.push(bg);
+    }
+  }
+  const out = turns.slice();
+  if (above.length > 0) {
+    out.splice(compactionIdx, 0, ...above);
+  }
+  return below.length > 0 ? out.concat(below) : out;
 }
 
 /// Whether `m` renders as a user echo (TUI `replay.rs::user_echo_text`): a
@@ -420,7 +488,7 @@ function isUserEchoMessage(m) {
 /// must NOT re-push the remembered echo below the summary (TUI
 /// `rebuild_after_reset`: compacting drops `pending_turn_echo`, a
 /// clear-context reset keeps it). Pure.
-export function snapshotTurns(messages, meta, subagents) {
+export function snapshotTurns(messages, meta, subagents, bgShells) {
   const list = foldedMessages(messages, meta);
   let summaryIndex = -1;
   let userIndex = -1;
@@ -431,7 +499,7 @@ export function snapshotTurns(messages, meta, subagents) {
       userIndex = i;
     }
   }
-  return { turns: turnsFromMessages(list, subagents), compactedPrompt: summaryIndex > userIndex };
+  return { turns: turnsFromMessages(list, subagents, bgShells), compactedPrompt: summaryIndex > userIndex };
 }
 
 export function findOpenTool(turns, id) {
@@ -544,10 +612,10 @@ export function ensurePendingEcho(turns, echo, options) {
 /// only at turn end) and converges on the done → snapshot reload. The
 /// OPTIONAL `subagents` task records restore the 🤖 blocks (snapshotTurns).
 /// Pure.
-export function resyncState({ messages, meta, draining, headSeq, pendingEcho, subagents, preserveTokensTotal = 0 }) {
+export function resyncState({ messages, meta, draining, headSeq, pendingEcho, subagents, bgShells, preserveTokensTotal = 0 }) {
   const msgs = Array.isArray(messages) ? messages : [];
   const echo = typeof pendingEcho === 'string' ? pendingEcho : null;
-  const snapshot = snapshotTurns(msgs, meta, subagents);
+  const snapshot = snapshotTurns(msgs, meta, subagents, bgShells);
   const lastTurnMs = lastTurnDurationFromMessages(msgs);
   return {
     ...emptyStream(),

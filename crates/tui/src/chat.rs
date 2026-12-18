@@ -56,6 +56,8 @@ pub(crate) fn assistant_rows(raw: &str) -> Vec<&str> {
 mod types;
 pub use types::*;
 
+#[path = "chat_bg.rs"]
+mod bg;
 #[path = "chat_helpers.rs"]
 mod helpers;
 pub use helpers::block_text;
@@ -358,6 +360,8 @@ impl ChatView {
                     self.subagents_running = self.subagents_running.saturating_sub(1);
                 }
             }
+            SessionEvent::BgShellStart { id, command, started_at_ms, .. } => self.apply_bg_shell_start(id, command, *started_at_ms),
+            SessionEvent::BgShellEnd { id, ok, cancelled, exit_code, summary, completed_at_ms } => self.apply_bg_shell_end(id, *ok, *cancelled, *exit_code, summary, *completed_at_ms),
             SessionEvent::Done => {
                 self.llm_round_started_at_ms = None;
                 self.frozen_round_ms = None;

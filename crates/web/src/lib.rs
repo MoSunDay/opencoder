@@ -2,6 +2,7 @@ pub mod api;
 pub mod api_agent_nfs;
 pub mod api_agent_resources;
 pub mod api_agents;
+pub mod api_bg_shells;
 pub mod api_brain;
 pub mod api_control;
 pub mod api_dag;
@@ -269,6 +270,15 @@ pub fn build_app(state: Arc<AppState>, token: Option<String>, web: bool) -> axum
         .route(
             "/api/sessions/:id/subagents/:task_id/cancel",
             post(api_subagents::post_subagent_cancel),
+        )
+        .route("/api/sessions/:id/bg", get(api_bg_shells::list_bg_shells))
+        .route(
+            "/api/sessions/:id/bg/:bg_id/output",
+            get(api_bg_shells::get_bg_shell_output),
+        )
+        .route(
+            "/api/sessions/:id/bg/:bg_id/cancel",
+            post(api_bg_shells::post_bg_shell_cancel),
         )
         .route("/api/sessions/:id/steer", post(api_inputs::post_steer_now))
         .route("/api/sessions/:id/fork", post(api_ops::fork_session))

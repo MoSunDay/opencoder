@@ -46,6 +46,7 @@ pub(crate) fn resolve_ctx_used(real: Option<u64>) -> Option<u64> {
     real
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_status(
     f: &mut Frame,
@@ -60,13 +61,45 @@ pub(crate) fn render_status(
     context_limit: u64,
     task_ms: u64,
 ) {
+    render_status_with_bg(
+        f,
+        area,
+        mode,
+        plan_skill_active,
+        running,
+        status,
+        anim_tick,
+        used,
+        compaction_threshold,
+        context_limit,
+        task_ms,
+        0,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_status_with_bg(
+    f: &mut Frame,
+    area: Rect,
+    mode: &str,
+    plan_skill_active: bool,
+    running: bool,
+    status: &str,
+    anim_tick: u32,
+    used: Option<u64>,
+    compaction_threshold: u64,
+    context_limit: u64,
+    task_ms: u64,
+    bg_shells_running: u32,
+) {
+    let live_running = running || bg_shells_running > 0;
     // Mode dot + `[mode]` chip share one hue: the plain agent mapping, except
     // `act` lights up in the sandbox warn hue while the committed skill is
     // task-plan (see [`theme::status_chip_fg`]).
     let chip_fg = theme::status_chip_fg(mode, plan_skill_active);
     let mut spans = vec![
         Span::raw(" "),
-        status_dot(running, anim_tick, chip_fg),
+        status_dot(live_running, anim_tick, chip_fg),
         Span::styled(format!("[{mode}]"), Style::default().fg(chip_fg)),
     ];
 
@@ -107,8 +140,18 @@ pub(crate) fn render_status(
     // running/done pairing as the subagent-header timers. Together with the
     // spinner (shown only while running) the status bar always mirrors the
     // task lifecycle; the next submitted requirement flips it back to warn.
+    if bg_shells_running > 0 {
+        spans.push(Span::styled(
+            format!("bg: {bg_shells_running}"),
+            Style::default()
+                .fg(theme::warn_color())
+                .add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::raw("  "));
+    }
+
     if task_ms > 0 {
-        let timer_color = if running {
+        let timer_color = if live_running {
             theme::warn_color()
         } else {
             theme::muted()
@@ -124,6 +167,17 @@ pub(crate) fn render_status(
         let spin = SPINNER[(anim_tick as usize) % SPINNER.len()];
         spans.push(Span::styled(
             format!("{spin} {status}"),
+            Style::default().fg(theme::warn_color()),
+        ));
+    } else if bg_shells_running > 0 {
+        let spin = SPINNER[(anim_tick as usize) % SPINNER.len()];
+        let label = if status.is_empty() {
+            "bg running"
+        } else {
+            status
+        };
+        spans.push(Span::styled(
+            format!("{spin} {label}"),
             Style::default().fg(theme::warn_color()),
         ));
     } else if !status.is_empty() {

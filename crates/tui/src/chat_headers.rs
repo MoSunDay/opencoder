@@ -103,6 +103,8 @@ impl ChatView {
                 Some(ChatBlock::Assistant { done: true, .. })
             )
         };
+        let mut prev_was_bg = false;
+        let mut bg_run_auto_fold = false;
         for block_idx in super::steps::render_order(&self.blocks) {
             let block = &self.blocks[block_idx];
             let is_sub = matches!(block, ChatBlock::Subagent { .. });
@@ -113,12 +115,22 @@ impl ChatView {
                 });
                 line_idx += 1;
             }
-            // The blank row between a subagent section and the Say below
-            // it (`flatten_with` pushes it at the same boundary).
-            if prev_was_sub && !is_sub && super::steps::opens_with_say(&self.blocks, block_idx) {
+            let is_bg = matches!(block, ChatBlock::BgShell { .. });
+            if is_bg && !prev_was_bg {
+                bg_run_auto_fold = self.subagent_run_auto_collapsed(block_idx);
+                if bg_run_auto_fold {
+                    line_idx += 1;
+                }
+            }
+            // The blank row between a subagent/bg-shell section and the Say
+            // below it (`flatten_with` pushes it at the same boundary).
+            if (prev_was_sub && !is_sub || prev_was_bg && !is_bg)
+                && super::steps::opens_with_say(&self.blocks, block_idx)
+            {
                 line_idx += 1;
             }
             prev_was_sub = is_sub;
+            prev_was_bg = is_bg;
             match block {
                 ChatBlock::Marker(lines) => line_idx += lines.len(),
                 ChatBlock::User { rendered } => line_idx += 1 + rendered.len(),
@@ -335,6 +347,11 @@ impl ChatView {
                             header_line_idx: line_idx,
                         });
                         line_idx += 1; // header only — no inline expansion
+                    }
+                }
+                ChatBlock::BgShell { .. } => {
+                    if !bg_run_auto_fold {
+                        line_idx += 1;
                     }
                 }
                 ChatBlock::Plan { rendered, .. } => {

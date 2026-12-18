@@ -2,6 +2,12 @@
 use super::*;
 
 pub(super) async fn migrate(conn: &Connection, from: i64) -> Result<()> {
+    if from < 44 {
+        // v44: session-scoped background shell ledger (`bg_shells`).
+        // CREATE IF NOT EXISTS keeps replay idempotent; fresh databases
+        // already carry the table from bootstrap's CREATE batch.
+        conn.execute(CREATE_BG_SHELLS, ()).await?;
+    }
     if from < 43 {
         // v43: readable alias for subagent results (`task_result` readback
         // surfaces it in the header). Nullable: rows written before this

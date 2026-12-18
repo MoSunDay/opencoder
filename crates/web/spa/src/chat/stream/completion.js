@@ -9,11 +9,11 @@ import { lastTurnDurationFromMessages, tokensTotalFromMessages } from '../../tra
 // reload: without it every 🤖 block of the streamed transcript would collapse
 // into flat `task` rows the moment the completion landed. The live fold state
 // of a block (events / usage) travels across through carrySubagentLive.
-export function completionState(previous, detail, snapshot, subagents) {
+export function completionState(previous, detail, snapshot, subagents, bgShells) {
   const status = detail?.execution?.status;
   const error = detail?.error || ({ error: '执行失败，未返回错误详情', cancelled: '执行已取消', interrupted: '执行已中断' }[status] || null);
   const messages = snapshot?.messages || [];
-  const rebuilt = messages.length ? snapshotTurns(messages, snapshot.meta, subagents) : null;
+  const rebuilt = messages.length ? snapshotTurns(messages, snapshot.meta, subagents, bgShells) : null;
   return {
     ...previous,
     status: error ? 'error' : 'done',

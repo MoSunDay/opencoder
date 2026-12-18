@@ -96,6 +96,35 @@ function subagentIndex(turns, id) {
   return -1;
 }
 
+function bgShellIndex(turns, id) {
+  if (!id) return -1;
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    if (turns[i] && turns[i].kind === 'bg_shell' && turns[i].id === id) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function reconcileOrphanedBgShells(turns, nowMs) {
+  let out = null;
+  for (let i = 0; i < turns.length; i += 1) {
+    const t = turns[i];
+    if (t && t.kind === 'bg_shell' && t.status === 'running') {
+      out ||= turns.slice();
+      out[i] = {
+        ...t,
+        status: 'cancelled',
+        ok: false,
+        cancelled: true,
+        summary: t.summary || '(interrupted)',
+        completedAt: nowMs,
+      };
+    }
+  }
+  return out || turns;
+}
+
 function withTurns(state, turns) {
   return { ...state, turns };
 }
@@ -499,6 +528,68 @@ function foldFrame(state, frame, nowMs) {
       };
       return withTurns(state, turns);
     }
+    case 'bg_shell_start': {
+      const id = data.id || data.bg_id || null;
+      if (!id) return state;
+      const base = flushPendingSay(state);
+      const settled = closeOpenText(flushPendingThink(base.turns));
+      if (bgShellIndex(settled, id) >= 0) {
+        return withTurns(base, settled);
+      }
+      const turn = {
+        kind: 'bg_shell',
+        id,
+        command: typeof data.command === 'string' ? data.command : '',
+        workdir: typeof data.workdir === 'string' ? data.workdir : '',
+        pid: Number.isFinite(data.pid) ? data.pid : 0,
+        status: 'running',
+        ok: null,
+        cancelled: false,
+        exitCode: null,
+        summary: null,
+        startedAt: Number.isFinite(data.started_at_ms) ? data.started_at_ms : nowMs,
+        completedAt: null,
+      };
+      return withTurns(base, settled.concat([turn]));
+    }
+    case 'bg_shell_end': {
+      const id = data.id || data.bg_id || null;
+      if (!id) return state;
+      const base = flushPendingSay(state);
+      const turns = base.turns.slice();
+      const idx = bgShellIndex(turns, id);
+      const status = data.cancelled ? 'cancelled' : (data.ok ? 'completed' : 'failed');
+      const exitCode = Number.isInteger(data.exit_code) ? data.exit_code : null;
+      const summary = typeof data.summary === 'string' ? data.summary : null;
+      const completedAt = Number.isFinite(data.completed_at_ms) ? data.completed_at_ms : nowMs;
+      if (idx >= 0) {
+        turns[idx] = {
+          ...turns[idx],
+          status,
+          ok: Boolean(data.ok && !data.cancelled),
+          cancelled: Boolean(data.cancelled),
+          exitCode,
+          summary,
+          completedAt,
+        };
+      } else {
+        turns.push({
+          kind: 'bg_shell',
+          id,
+          command: '',
+          workdir: '',
+          pid: 0,
+          status,
+          ok: Boolean(data.ok && !data.cancelled),
+          cancelled: Boolean(data.cancelled),
+          exitCode,
+          summary,
+          startedAt: completedAt,
+          completedAt,
+        });
+      }
+      return withTurns(base, turns);
+    }
     case 'compaction_delta': {
       // Stream the summary into ONE expanded 📝 Compaction block (TUI
       // compaction_block.rs::open_compaction_streaming) so it is visible
@@ -551,7 +642,7 @@ function foldFrame(state, frame, nowMs) {
       // the previous turn's prompt).
       const flushed = flushPendingSay(state);
       const turnMs = state.turnStartedAt != null ? Math.max(0, nowMs - state.turnStartedAt) : state.lastTurnMs;
-      const finalTurns = closeOpenText(flushPendingThink(settleTerminal(flushed.turns)));
+      const finalTurns = reconcileOrphanedBgShells(closeOpenText(flushPendingThink(settleTerminal(flushed.turns))), nowMs);
       if (turnMs != null && turnMs > 0 && finalTurns.length > 0) {
         const last = finalTurns[finalTurns.length - 1];
         if (last && last.role === 'assistant' && last.turnDurationMs == null) {
@@ -590,7 +681,7 @@ function foldFrame(state, frame, nowMs) {
         frozenRoundMs: null,
         turnStartedAt: null,
         lastTurnMs: turnMs,
-        turns: closeOpenText(flushPendingThink(settleTerminal(flushed.turns))),
+        turns: reconcileOrphanedBgShells(closeOpenText(flushPendingThink(settleTerminal(flushed.turns))), nowMs),
       };
     }
     default:

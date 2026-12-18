@@ -22,6 +22,7 @@ async fn bootstrap_tx(conn: &Connection, runtime_reporting: bool) -> Result<()> 
     conn.execute(CREATE_INPUTS, ()).await?;
     conn.execute(CREATE_EVENTS, ()).await?;
     conn.execute(CREATE_SUBAGENT_TASKS, ()).await?;
+    conn.execute(CREATE_BG_SHELLS, ()).await?;
     conn.execute(CREATE_TODO_WORKFLOWS, ()).await?;
     conn.execute(CREATE_TODO_ITEMS, ()).await?;
     conn.execute(CREATE_TODO_EVENTS, ()).await?;
@@ -152,6 +153,8 @@ async fn bootstrap_tx(conn: &Connection, runtime_reporting: bool) -> Result<()> 
     // Same post-migrate placement: brain plans physically exist either via
     // the CREATE batch (fresh DBs) or the v18 migration (old DBs).
     conn.execute(CREATE_INDEX_IN_ID, ()).await?;
+    conn.execute(CREATE_INDEX_BG_SHELLS_SESSION, ()).await?;
+    conn.execute(CREATE_INDEX_BG_SHELLS_UNIQUE, ()).await?;
     Ok(())
 }
 

@@ -6,6 +6,7 @@ import { ModelModal } from '../modelModal.jsx';
 import { QuestionModal } from '../questionModal.jsx';
 import { ConfigEnvDrawer } from './configEnvDrawer.jsx';
 import { SubtasksDrawer } from './subtasksDrawer.jsx';
+import { BgDrawer } from './bgDrawer.jsx';
 import { ExtensionsDrawer } from './extensionsDrawer.jsx';
 import { PlanReviewDrawer } from './planReviewDrawer.jsx';
 import { PromoteTodoSheet } from './promoteTodoSheet.jsx';
@@ -20,7 +21,7 @@ export const ChatDialogs = memo(function ChatDialogs({
   operatorHarness, setOperatorHarness, operatorEnvs, setOperatorEnvs,
   annoOpen, onCloseAnno, annoText, setAnnoText, onSaveAnnotation,
   configDrawerTab, onCloseConfigDrawer, configBusy,
-  subtasksOpen, onCloseSubtasks, liveTurns, onAppendSubtaskSummary,
+  subtasksOpen, onCloseSubtasks, bgOpen, onCloseBg, liveTurns, onAppendSubtaskSummary,
   extDrawerTab, onCloseExtDrawer, onInsertSkill,
   reviewOpen, onCloseReview, sessionAgent, liveSubagents, workspaceFiles, onInsertPath, onConfirmPlanClear,
   promoteTodoOpen, onClosePromoteTodo, modeKind, draftText,
@@ -84,6 +85,16 @@ export const ChatDialogs = memo(function ChatDialogs({
           onClose={onCloseSubtasks}
           onNotice={notice}
           onAppendSummary={onAppendSubtaskSummary}
+        />
+      ) : null}
+
+      {bgOpen ? (
+        <BgDrawer
+          open
+          sessionId={sessionId}
+          liveTurns={liveTurns}
+          onClose={onCloseBg}
+          onNotice={notice}
         />
       ) : null}
 

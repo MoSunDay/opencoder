@@ -17,6 +17,7 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。细节以代码为准；历史
     drain 实际 agent（`handle.active_agent`，回退 store meta）推导，不用残留的 `overrides.agent`
   - [api_subagents.rs](../../../crates/web/src/api_subagents.rs) `post_subagent_cancel`
     （`POST …/subagents/:task_id/cancel`）：仅 live token 触发才 200；404 未知 / 外域，409 非 Running / stale
+  - [api_bg_shells.rs](../../../crates/web/src/api_bg_shells.rs) — 会话级 `/api/sessions/:id/bg`（合并持久化与内存运行态、不暴露宿主机 `output_path`）、`/bg/:bg_id/output`（强 `(session_id, bg_id)` 归属校验 + `line_window` 分页）与 `POST /bg/:bg_id/cancel`（对齐 `post_subagent_cancel` 404/409 语义、Viewer 403 / Editor 200、保留旧 `/api/bg` 向后兼容，经 Control fallback relay 透传）
   - [api_inputs.rs](../../../crates/web/src/api_inputs.rs) `post_steer_now`（`POST /api/sessions/:id/steer`）：
     running 软取消父轮 + 硬取消 live 子代理；idle 空 prompt drain；否则 noop 零 token；node 会话 409
     （见 [changelog](../../../features/changelog/2026-12-04/web-queue-steer-now-and-panel-parity.md)、
@@ -69,6 +70,7 @@ axum HTTP + SSE 会话管理与内嵌 React SPA。细节以代码为准；历史
   `/api/sessions/:id` 不以消息行携带摘要）。`📝 Compaction` 块：快照折叠为 `[Compaction, tail, continued]`
   （多个 summary 取最后），直播 `compaction_delta` 为单个展开块、`compaction` 原位定稿去孪生；
   `model_switched` / `agent_switched` 不留转录标记（TUI `compaction_block.rs` / `chat.rs` 同契约）
+- [bgModel.js](../../../crates/web/spa/src/chat/bgModel.js)、[bgDrawer.jsx](../../../crates/web/spa/src/chat/bgDrawer.jsx)、[bgShellBlock.jsx](../../../crates/web/spa/src/bgShellBlock.jsx)、[useChatDrawers.js](../../../crates/web/spa/src/chat/useChatDrawers.js) — Web SPA `/bg` 命令与响应式抽屉（桌面右侧 Drawer / 移动端 Bottom Sheet、分页日志/复制、双击确认取消、只读隐藏写按钮、错误重试）、SSE `bg_shell_start`/`bg_shell_end` 实时流与刷新/重连并行恢复、状态栏「后台 N」胶囊、`liveBgCount` 门控及 Compaction 摘要上方 `▸ bg shells (N)` 默认折叠（见 [changelog](../../../features/changelog/2026-12-18/bash-timeout-and-bg-shell-parity.md)）
 - [transcript.jsx](../../../crates/web/spa/src/transcript.jsx)、
   [transcript/compaction.js](../../../crates/web/spa/src/transcript/compaction.js) — `TranscriptView`
   （`sayStreaming`）、`CompactionContent`（折叠头 `📝 Compaction (N lines)` / 展开头 `📝 Compaction`，正文

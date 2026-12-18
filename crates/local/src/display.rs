@@ -67,6 +67,25 @@ pub(crate) fn print_event(ev: &SessionEvent) {
             let mark = if *ok { "\u{2714}" } else { "\u{2718}" };
             eprintln!("\x1b[34m  {mark} {summary}\x1b[0m");
         }
+        SessionEvent::BgShellStart { id, command, .. } => {
+            eprintln!("\x1b[34m\u{2937} bg [{id}] {command}\x1b[0m");
+        }
+        SessionEvent::BgShellEnd {
+            id,
+            ok,
+            cancelled,
+            summary,
+            ..
+        } => {
+            let mark = if *cancelled {
+                "\u{2298}"
+            } else if *ok {
+                "\u{2714}"
+            } else {
+                "\u{2718}"
+            };
+            eprintln!("\x1b[34m  {mark} bg [{id}] {summary}\x1b[0m");
+        }
         SessionEvent::TranscriptReset(cleared) => {
             eprintln!("{}", transcript_reset_banner(cleared.len()));
         }

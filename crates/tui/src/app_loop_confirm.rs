@@ -131,7 +131,7 @@ pub(crate) async fn fire_clear_confirm_now(
     // the worker is still inside its (continuing) turn — without this the
     // manual confirm would wait behind that turn instead of executing act
     // immediately.
-    if chat.subagents_running > 0 {
+    if chat.has_live_background() {
         cancel_running_turn(
             chat,
             cancel,

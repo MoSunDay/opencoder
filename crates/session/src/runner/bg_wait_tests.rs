@@ -15,7 +15,7 @@ use opencoder_llm::{ChatStream, MockChatClient};
 use opencoder_store::{Delivery, SessionInput};
 use tokio_util::sync::CancellationToken;
 
-use super::super::bg::{BackgroundDone, Incoming};
+use super::super::bg::{BackgroundDone, BackgroundKind, Incoming};
 use super::super::compact_step::TurnGuards;
 use super::super::run_loop;
 use super::super::test_fixtures::make_session_with_client;
@@ -53,6 +53,7 @@ pub(super) fn done(call_id: &str, output: &str, is_error: bool) -> BackgroundDon
         },
         name: None,
         persisted: false,
+        kind: BackgroundKind::Subagent,
     }
 }
 

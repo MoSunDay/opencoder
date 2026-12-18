@@ -659,3 +659,69 @@ async fn explicit_background_true_detaches_the_call() {
     );
     assert!(pending, "the detached child counts as pending");
 }
+
+#[tokio::test]
+#[cfg(unix)]
+async fn plan_mode_blocks_mutating_background_bash_before_spawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = SessionState::new(
+        "sess-plan-bg-guard",
+        opencoder_core::resolve_agent("plan").unwrap(),
+        opencoder_core::Config::default(),
+        Arc::new(opencoder_llm::MockChatClient::new()) as Arc<dyn opencoder_llm::ChatStream>,
+        dir.path().to_path_buf(),
+    );
+    crate::tools::bash::bg_launch::clear_for_session(&session.id);
+    let registry = crate::tools::registry();
+    let mut noop: Box<dyn FnMut(crate::SessionEvent) + Send> = Box::new(|_| {});
+    let sink: super::super::event::Sink<'_> = Arc::new(std::sync::Mutex::new(&mut *noop));
+    let tc = CompletedToolCall {
+        id: "tc-plan-bg".into(),
+        name: "bash".into(),
+        input: serde_json::json!({
+            "command": "touch should_not_exist",
+            "background": true
+        }),
+    };
+    let out = super::execute_call(&tc, &session, &registry, &sink).await;
+    assert!(out.is_error, "plan mode must block mutating background bash: {}", out.content);
+    assert!(
+        crate::tools::bash::bg_launch::list_for_session(&session.id).is_empty(),
+        "blocked command must not spawn a background shell"
+    );
+    assert!(!dir.path().join("should_not_exist").exists());
+    // Suppress unused mut warning if session is immutable.
+    let _ = &mut session;
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn act_mode_runner_dispatches_background_bash_and_returns_ack() {
+    let _g = crate::tools::bg::test_registry_mutex().lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let session = SessionState::new(
+        "sess-act-bg-dispatch",
+        opencoder_core::resolve_agent("act").unwrap(),
+        opencoder_core::Config::default(),
+        Arc::new(opencoder_llm::MockChatClient::new()) as Arc<dyn opencoder_llm::ChatStream>,
+        dir.path().to_path_buf(),
+    );
+    crate::tools::bash::bg_launch::clear_for_session(&session.id);
+    let registry = crate::tools::registry();
+    let mut noop: Box<dyn FnMut(crate::SessionEvent) + Send> = Box::new(|_| {});
+    let sink: super::super::event::Sink<'_> = Arc::new(std::sync::Mutex::new(&mut *noop));
+    let tc = CompletedToolCall {
+        id: "tc-act-bg".into(),
+        name: "bash".into(),
+        input: serde_json::json!({
+            "command": "echo runner-bg-ok",
+            "background": true
+        }),
+    };
+    let out = super::execute_call(&tc, &session, &registry, &sink).await;
+    assert!(!out.is_error, "expected ack, got: {}", out.content);
+    assert!(out.content.starts_with("bg bg-"), "ack: {}", out.content);
+    let snaps = crate::tools::bash::bg_launch::list_for_session(&session.id);
+    assert_eq!(snaps.len(), 1);
+    crate::tools::bash::bg_launch::clear_for_session(&session.id);
+}

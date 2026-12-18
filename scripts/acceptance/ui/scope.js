@@ -4,6 +4,7 @@ const CASES = [
   { name: 'platform', script: 'platform.js', native: true, pages: ['nodes', 'users', 'topics', 'schedules', 'dag', 'team', 'chat', 'agents'] },
   { name: 'chat-transcript', script: 'conversations/transcript.js', pages: ['chat'] },
   { name: 'chat-gates', script: 'conversations/gates.js', pages: ['chat'] },
+  { name: 'chat-bg-shell', script: 'conversations/bg_shell.js', pages: ['chat'] },
   { name: 'chat-attachments', script: 'conversations/attachments.js', pages: ['chat'] },
   {
     name: 'chat-mobile',

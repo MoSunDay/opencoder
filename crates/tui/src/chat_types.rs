@@ -142,6 +142,20 @@ pub enum ChatBlock {
         started_at_ms: i64,
         elapsed_ms: Option<u64>,
     },
+    /// Background shell block launched via `bash(background: true)` /
+    /// `powershell(background: true)`. Compact one-line status row; contiguous
+    /// runs above the newest `Compaction` block auto-fold to `▸ bg shells`.
+    BgShell {
+        id: String,
+        command: String,
+        done: bool,
+        ok: bool,
+        cancelled: bool,
+        exit_code: Option<i32>,
+        summary: String,
+        started_at_ms: i64,
+        elapsed_ms: Option<u64>,
+    },
     /// Read-only context card. Rendered on replay from the persisted
     /// `handoff_plan` meta (plan text, or a clear-context seed's preserved
     /// reply). `raw` holds the original markdown source so the plan editor
@@ -279,6 +293,12 @@ pub struct ChatView {
     pub subagents_running: u32,
     /// Total subagents dispatched this session (running + completed).
     pub subagents_total: u32,
+    /// Number of background shells currently in flight (`BgShellStart` seen,
+    /// no matching `BgShellEnd` yet). Surfaced in the status bar as `bg: N`
+    /// and gated alongside `subagents_running`.
+    pub bg_shells_running: u32,
+    /// Total background shells launched this session (running + completed).
+    pub bg_shells_total: u32,
     /// Two-click confirm state of the `\u{2715} cancel` subagent row button
     /// (`subagent_cancel`): the child whose button was clicked first, and
     /// when. A second click on that child inside the window fires the

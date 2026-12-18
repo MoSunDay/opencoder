@@ -111,7 +111,7 @@ pub fn rebuild_view_from_messages(chat: &mut ChatView, msgs: &[Message]) {
     let carried: Vec<ChatBlock> = chat
         .blocks
         .iter()
-        .filter(|b| matches!(b, ChatBlock::Subagent { .. }))
+        .filter(|b| matches!(b, ChatBlock::Subagent { .. } | ChatBlock::BgShell { .. }))
         .cloned()
         .collect();
     let saved_annotation_text = chat.annotation_text.clone();
@@ -121,6 +121,8 @@ pub fn rebuild_view_from_messages(chat: &mut ChatView, msgs: &[Message]) {
     let saved_turn_echo = chat.pending_turn_echo.clone();
     let saved_running = chat.subagents_running;
     let saved_total = chat.subagents_total;
+    let saved_bg_running = chat.bg_shells_running;
+    let saved_bg_total = chat.bg_shells_total;
     let compacting = has_compaction_summary(msgs);
     let mut rebuilt = replay_messages_with(&agent, msgs, carried);
     super::carry::carry_view_state(chat, &mut rebuilt);
@@ -132,6 +134,8 @@ pub fn rebuild_view_from_messages(chat: &mut ChatView, msgs: &[Message]) {
     chat.pending_turn_echo = if compacting { None } else { saved_turn_echo };
     chat.subagents_running = saved_running;
     chat.subagents_total = saved_total;
+    chat.bg_shells_running = saved_bg_running;
+    chat.bg_shells_total = saved_bg_total;
     // A compaction rebuild owns the whole transcript: reliable completion
     // repair must never target pre-reset blocks.
     chat.turn_block_start = chat.blocks.len();

@@ -305,8 +305,8 @@ pub enum SwitchGate {
     SkipRunning,
 }
 
-pub fn gate_switch(busy: bool, subagents_running: u32) -> SwitchGate {
-    if busy || subagents_running > 0 {
+pub fn gate_switch(busy: bool, active_background: u32) -> SwitchGate {
+    if busy || active_background > 0 {
         SwitchGate::SkipRunning
     } else {
         SwitchGate::Run

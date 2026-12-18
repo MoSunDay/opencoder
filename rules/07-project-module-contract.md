@@ -87,6 +87,13 @@ Commit: c8a5950cb69b4e73e3edb27027f3cdd316c6fa5b
 - 用户或 Agent 通过 Server HTTP/CLI 主动上传任务文件，专用 NFS 只读共享，目录固定为 TODO 创建时间的 UTC 日期及 ID；原生执行结果仍由执行节点持有，不自动收集或作为结果缓存。页面支持上传、逐个下载和确认删除，独立于任务保存与评论；有文件或无法核验文件时删除 TODO 返回错误，只有明确清空文件后才允许删除任务。
 - 文件发布与任务删除通过跨进程锁协调，完整上传后才原子发布，不隐式覆盖同名文件；备份同时覆盖实际文件根及绑定信息。接口、配置和边界见 [任务文件](../crates/control/src/project_files)。
 
+## Ontology 变更关联与冲突检查
+
+- 项目（`goal`）与子项（`initiative`）可在 `project_ontology_changes` 记录各自变更的 Ontology 实体与关系（含 `env_key` 缺省 `debug`、`target_kind` 为 `entity`/`relationship`、`action` 为 `create`/`update`/`delete`、可选说明与录入时本体版本号 `recorded_revision`）。项目视图汇总自身直接录入与所属全部子项的变更并明确标注来源；`GET /api/project/overview` 在各项目与子项附带轻量 `ontology_summary`。
+- 读取变更明细与冲突检查时通过 `opencoder-ontology` 只读快照接缝实时解析本体名称、类型、关系端点、软删除状态及版本漂移（`revision_drifted`），不修改 `ontology_schema.sql`。
+- 冲突检查采用纯函数覆盖四类冲突：同实体冲突（`entity_overlap`）、同关系冲突（`relationship_overlap`）、实体-关系端点耦合冲突（`entity_relationship_coupling`）与相邻非目录依赖波及（`adjacent_dependency`，自动忽略 `is_directory_membership` 目录归属边）。区分跨项目（`cross_project`）与同项目不同子项间（`intra_project`）冲突，不把父项目与其自身子项的同一变更误报为冲突；默认排除已归档项目，支持 `include_archived`、`include_adjacent` 参数及写入前只读预检 `POST /api/project/ontology-conflicts/check`。
+- 写入前校验项目/子项与目标本体对象存在；删除项目清理项目自身直接变更记录同时保留已解绑子项的变更记录，删除子项清理其自身变更记录。权限沿用项目角色：Viewer 可查明细、全局冲突与只读预检，Editor/Admin 可录入和移除；项目详情通过「Ontology 变更」页签展示，子项详情保持无页签约定，在元信息与 TODO 看板之间展示可折叠的 Ontology 变更与冲突检查区块。
+
 ## 删除与解除归属
 
 - 删除项目时保留其专项、TODO 和执行记录，专项解除项目归属，项目 Tag 按剩余可用定义重新匹配。含 TODO 的专项不能删除，须先移动 TODO 或解除归属；不能通过删除专项连带删除任务。
@@ -114,5 +121,6 @@ Commit: c8a5950cb69b4e73e3edb27027f3cdd316c6fa5b
 | 详情分享、登录后定位、历史切换与草稿保护 | [navigation.dom.test.jsx](../crates/web/spa/src/project/navigation/navigation.dom.test.jsx)、[history.dom.test.jsx](../crates/web/spa/src/fleet/navigation/history.dom.test.jsx)、[浏览器验收](../scripts/acceptance/project/navigation.js) |
 | 项目内专项排序、冲突与失败回滚 | [存储测试](../crates/store/tests/project_initiative_order.rs)、[HTTP 测试](../crates/control/tests/e2e/project_api/order.rs)、[表格交互测试](../crates/web/spa/src/project/sorting/initiatives.dom.test.jsx) |
 | 执行发起、关联及详情切换 | [launcher.dom.test.jsx](../crates/web/spa/src/project/execute/launcher.dom.test.jsx)、[todoDrawer.dom.test.jsx](../crates/web/spa/src/project/tests/todoDrawer.dom.test.jsx) |
+| Ontology 变更关联与四类冲突检查 | [project_ontology_changes.rs](../crates/store/tests/project_ontology_changes.rs)、[inspect.rs](../crates/ontology/tests/inspect.rs)、[ontology_changes/mod.rs](../crates/control/tests/e2e/project_api/ontology_changes/mod.rs)、[project_ontology.rs](../crates/ctl/tests/project_ontology.rs)、[panel.dom.test.jsx](../crates/web/spa/src/project/ontology/panel.dom.test.jsx) |
 
 改变上述功能规则须明确记录用户决定，并同步修改本规则、实现、测试和相关仓库记忆。实现验收遵守 [规则 01](01-mandatory-tests.md)、[规则 02](02-regression-gate.md)；界面变更同时遵守 [规则 05](05-ui-acceptance.md)。

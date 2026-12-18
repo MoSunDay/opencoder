@@ -33,6 +33,8 @@ mod project_comment_mutations;
 mod project_comments;
 mod project_crud_extra;
 mod project_links;
+#[path = "project_api/ontology_changes/mod.rs"]
+mod project_ontology_changes;
 mod project_store_failure;
 mod project_tags;
 mod release_status;

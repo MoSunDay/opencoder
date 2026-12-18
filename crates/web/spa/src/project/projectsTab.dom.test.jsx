@@ -169,3 +169,33 @@ it('distinguishes filtered-empty state from truly empty project list and preserv
   );
   expect(within(emptyView.container).getByText('还没有项目')).toBeTruthy();
 });
+
+it('shows Ontology change summary badges and opens global conflicts modal without disturbing filter toolbar', async () => {
+  const withOnto = {
+    ...overview,
+    goals: overview.goals.map((g) => (
+      g.id === 'p-newer'
+        ? { ...g, ontology_summary: { recorded: true, entity_count: 2, relationship_count: 1, conflict_count: 1, high_conflict_count: 1, has_conflicts: true } }
+        : g
+    )),
+  };
+  api.apiGet.mockResolvedValue({
+    ontology_available: true,
+    summary: { recorded_projects: 1, recorded_initiatives: 0, total_entities: 2, total_relationships: 1, total_conflicts: 0, high_conflicts: 0, medium_conflicts: 0, low_conflicts: 0 },
+    conflicts: [],
+  });
+  const openProject = vi.fn();
+  render(
+    <ProjectViewState>
+      <ProjectsTab overview={withOnto} loading={false} refresh={vi.fn()} onNotice={vi.fn()} openProject={openProject} openInitiative={vi.fn()} />
+    </ProjectViewState>,
+  );
+  const table = screen.getByLabelText('项目表格');
+  expect(within(table).getByText('2实/1关')).toBeTruthy();
+  expect(within(table).getByText('冲突 1')).toBeTruthy();
+  fireEvent.click(within(table).getByText('冲突 1'));
+  expect(openProject).toHaveBeenCalledWith('p-newer', 'ontology');
+
+  fireEvent.click(within(table).getByRole('button', { name: /Ontology 冲突总览/ }));
+  expect(await screen.findByText('Ontology 变更冲突总览')).toBeTruthy();
+});

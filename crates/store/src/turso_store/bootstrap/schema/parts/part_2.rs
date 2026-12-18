@@ -112,6 +112,7 @@ async fn bootstrap_tx(conn: &Connection, runtime_reporting: bool) -> Result<()> 
     project_people::initialize(conn).await?;
     super::project::summaries::initialize(conn).await?;
     super::project::comments::initialize(conn).await?;
+    super::project::ontology_changes::initialize(conn).await?;
     if runtime_reporting {
         super::inventory::initialize(conn).await?;
         super::reporting::initialize(conn).await?;

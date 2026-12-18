@@ -6,6 +6,7 @@ pub mod comments;
 pub mod context;
 pub mod conversation;
 pub mod files;
+pub mod ontology;
 pub mod summary;
 pub mod tags;
 
@@ -41,6 +42,9 @@ pub enum ProjectCmd {
     /// Todo lifecycle, plan/execute dispatch and run history.
     #[command(subcommand)]
     Todos(TodosCmd),
+    /// Inspect or preflight Ontology change conflicts across projects and initiatives.
+    #[command(subcommand)]
+    OntologyConflicts(ontology::OntologyConflictsCmd),
 }
 
 #[derive(Subcommand, Debug)]
@@ -70,6 +74,23 @@ pub enum GoalsCmd {
     },
     /// DELETE /api/project/goals/{id}.
     Delete { id: String },
+    /// GET /api/project/goals/{id}/ontology-changes — inspect changed Ontology entities/relationships and conflicts.
+    OntologyChanges {
+        id: String,
+        #[arg(long)]
+        include_archived: bool,
+        #[arg(long)]
+        no_adjacent: bool,
+    },
+    /// POST /api/project/goals/{id}/ontology-changes — record Ontology entity/relationship changes.
+    OntologyRecord {
+        id: String,
+        /// Body: inline JSON or @file.
+        #[arg(long)]
+        json: String,
+    },
+    /// DELETE /api/project/goals/{id}/ontology-changes/{change_id}.
+    OntologyRemove { id: String, change_id: String },
 }
 
 #[derive(Subcommand, Debug)]
@@ -104,6 +125,23 @@ pub enum InitiativesCmd {
     },
     /// DELETE /api/project/initiatives/{id}.
     Delete { id: String },
+    /// GET /api/project/initiatives/{id}/ontology-changes — inspect changed Ontology entities/relationships and conflicts.
+    OntologyChanges {
+        id: String,
+        #[arg(long)]
+        include_archived: bool,
+        #[arg(long)]
+        no_adjacent: bool,
+    },
+    /// POST /api/project/initiatives/{id}/ontology-changes — record Ontology entity/relationship changes.
+    OntologyRecord {
+        id: String,
+        /// Body: inline JSON or @file.
+        #[arg(long)]
+        json: String,
+    },
+    /// DELETE /api/project/initiatives/{id}/ontology-changes/{change_id}.
+    OntologyRemove { id: String, change_id: String },
 }
 
 #[derive(Subcommand, Debug)]
@@ -209,6 +247,7 @@ pub fn plan(sub: &ProjectCmd) -> Result<RequestPlan> {
         ProjectCmd::Goals(sub) => plan_goals(sub)?,
         ProjectCmd::Initiatives(sub) => plan_initiatives(sub)?,
         ProjectCmd::Todos(sub) => plan_todos(sub)?,
+        ProjectCmd::OntologyConflicts(sub) => ontology::plan_conflicts(sub)?,
     })
 }
 
@@ -230,6 +269,15 @@ fn plan_goals(sub: &GoalsCmd) -> Result<RequestPlan> {
             RequestPlan::patch(format!("/api/project/goals/{id}")).with_body(required_body(json)?)
         }
         GoalsCmd::Delete { id } => RequestPlan::delete(format!("/api/project/goals/{id}")),
+        GoalsCmd::OntologyChanges {
+            id,
+            include_archived,
+            no_adjacent,
+        } => ontology::scope_changes_plan("goals", id, *include_archived, *no_adjacent),
+        GoalsCmd::OntologyRecord { id, json } => ontology::scope_record_plan("goals", id, json)?,
+        GoalsCmd::OntologyRemove { id, change_id } => {
+            ontology::scope_remove_plan("goals", id, change_id)
+        }
     })
 }
 
@@ -258,6 +306,17 @@ fn plan_initiatives(sub: &InitiativesCmd) -> Result<RequestPlan> {
         }
         InitiativesCmd::Delete { id } => {
             RequestPlan::delete(format!("/api/project/initiatives/{id}"))
+        }
+        InitiativesCmd::OntologyChanges {
+            id,
+            include_archived,
+            no_adjacent,
+        } => ontology::scope_changes_plan("initiatives", id, *include_archived, *no_adjacent),
+        InitiativesCmd::OntologyRecord { id, json } => {
+            ontology::scope_record_plan("initiatives", id, json)?
+        }
+        InitiativesCmd::OntologyRemove { id, change_id } => {
+            ontology::scope_remove_plan("initiatives", id, change_id)
         }
     })
 }

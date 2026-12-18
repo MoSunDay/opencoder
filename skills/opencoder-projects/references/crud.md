@@ -86,6 +86,27 @@ opencoder-cli --no-auth project goals summary-restore PROJECT_ID VERSION
 
 同一轮 Context 先汇总再一次发布；补充已有内容时优先编辑原评论。用户要求合并时，先保存合并正文并回读，再删除被合并的评论；删除前核对 TODO、编号、正文和版本，保留原始快照。不得通过直接写数据库绕过接口。
 
+## Ontology 变更追踪与冲突检查
+
+```sh
+# 录入项目或子项变更的 Ontology 实体与关系（支持单条或 items 批量与 replace:true）
+opencoder-cli --no-auth project goals ontology-record PROJECT_ID --json '{"items":[{"target_kind":"entity","target_id":"ENTITY_UUID","action":"update","note":"变更说明"},{"target_kind":"relationship","target_id":"REL_UUID","action":"delete"}]}'
+opencoder-cli --no-auth project initiatives ontology-record INITIATIVE_ID --json '{"target_kind":"entity","target_id":"ENTITY_UUID","action":"create","note":"新增实体"}'
+
+# 查看项目（含所属子项汇总）或子项变更的实体/关系及冲突检查结果
+opencoder-cli --no-auth project goals ontology-changes PROJECT_ID
+opencoder-cli --no-auth project initiatives ontology-changes INITIATIVE_ID --include-archived --no-adjacent
+
+# 移除单条直接录入记录
+opencoder-cli --no-auth project goals ontology-remove PROJECT_ID CHANGE_ID
+
+# 全局冲突总览与写入前只读预检
+opencoder-cli --no-auth project ontology-conflicts list --goal PROJECT_ID
+opencoder-cli --no-auth project ontology-conflicts check --json '{"exclude_scope_type":"project","exclude_scope_id":"PROJECT_ID","items":[{"target_kind":"entity","target_id":"ENTITY_UUID","action":"update"}]}'
+```
+
+`target_kind` 仅接受 `entity` 或 `relationship`，`action` 仅接受 `create`、`update`、`delete`，`env_key` 缺省 `debug`。冲突检测自动识别同实体冲突（高）、同关系冲突（高）、实体-关系端点耦合（中）与相邻非目录依赖波及（低），默认排除已归档项目并区分跨项目与同项目子项间冲突；Viewer 可读取明细与执行预检，录入与移除需要 Editor/Admin 权限。
+
 ## TODO 执行上下文
 
 ```sh

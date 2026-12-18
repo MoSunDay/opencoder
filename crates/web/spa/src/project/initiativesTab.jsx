@@ -10,6 +10,8 @@ import { TodoProgress } from './views/progress.jsx';
 import { flattenInitiatives, projectOptions, searchSelect } from './model/relations.js';
 import { progressOf } from './model/catalog.js';
 import { err, ok } from '../notice.js';
+import { ontologySummarySearchText } from './ontology/model.js';
+import { OntologySummaryBadge } from './ontology/summaryBadge.jsx';
 
 export function initiativeColumns({ openInitiative, includeProject = true }) {
   return [
@@ -18,6 +20,7 @@ export function initiativeColumns({ openInitiative, includeProject = true }) {
     { title: 'TODO 数', key: 'todos', width: 100, kind: 'number', searchValue: (r) => r.progress.total, render: (_, r) => r.progress.total },
     ...peopleColumns(),
     { title: '进度', key: 'progress', width: 170, kind: 'number', searchValue: (r) => r.progress.percent, render: (_, r) => <TodoProgress progress={r.progress} /> },
+    { title: 'Ontology 变更', key: 'ontology', width: 180, searchValue: ontologySummarySearchText, render: (_, r) => <OntologySummaryBadge compact summary={r.ontology_summary} /> },
   ];
 }
 export function InitiativesTab({ overview, loading, refresh, onNotice, openInitiative }) {
@@ -43,7 +46,7 @@ export function InitiativesTab({ overview, loading, refresh, onNotice, openIniti
   </Space> }];
   return <Space orientation="vertical" style={{ width: '100%' }} size={12}>
     <EditButton type="primary" onClick={() => { setEditing(null); setOpen(true); }}>新建子项</EditButton>
-    <ProjectTable scroll={{ x: 1450 }} label="子项表格" rows={rows} columns={columns} onRowClick={(row) => openInitiative(row.id)} loading={loading} locale={{ emptyText: '还没有子项' }} />
+    <ProjectTable scroll={{ x: 1630 }} label="子项表格" rows={rows} columns={columns} onRowClick={(row) => openInitiative(row.id)} loading={loading} locale={{ emptyText: '还没有子项' }} />
     <MdEditDrawer open={open} title={editing ? '编辑子项' : '新建子项'} detailLabel="子项目标" initial={editing}
       extraTop={<><Form.Item name="goal_id" label="所属项目"><Select {...searchSelect} aria-label="goal_id" placeholder="独立子项" options={projectOptions(overview)} /></Form.Item></>}
       onCancel={() => setOpen(false)} onOk={save} />

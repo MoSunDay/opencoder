@@ -26,6 +26,7 @@ pub fn read_operation(method: &str, path: &str) -> bool {
             && (path == "/api/brain/search"
                 || path == "/api/todo/context-preview"
                 || path == "/api/todo/validate-files"
+                || path == "/api/project/ontology-conflicts/check"
                 || path.starts_with("/api/ontology/") && path.ends_with("/vector-search"))
 }
 
@@ -260,6 +261,50 @@ mod tests {
             Role::Admin,
             "DELETE",
             "/api/nodes/n1/operators/op-1"
+        ));
+    }
+
+    #[test]
+    fn project_ontology_conflicts_preflight_is_readable_by_viewer_while_writes_require_editor() {
+        assert!(allowed(
+            Role::Viewer,
+            "GET",
+            "/api/project/goals/g1/ontology-changes"
+        ));
+        assert!(allowed(
+            Role::Viewer,
+            "GET",
+            "/api/project/initiatives/i1/ontology-changes"
+        ));
+        assert!(allowed(
+            Role::Viewer,
+            "GET",
+            "/api/project/ontology-conflicts"
+        ));
+        assert!(allowed(
+            Role::Viewer,
+            "POST",
+            "/api/project/ontology-conflicts/check"
+        ));
+        assert!(!allowed(
+            Role::Viewer,
+            "POST",
+            "/api/project/goals/g1/ontology-changes"
+        ));
+        assert!(!allowed(
+            Role::Viewer,
+            "DELETE",
+            "/api/project/goals/g1/ontology-changes/c1"
+        ));
+        assert!(allowed(
+            Role::Editor,
+            "POST",
+            "/api/project/goals/g1/ontology-changes"
+        ));
+        assert!(allowed(
+            Role::Editor,
+            "DELETE",
+            "/api/project/initiatives/i1/ontology-changes/c1"
         ));
     }
 }

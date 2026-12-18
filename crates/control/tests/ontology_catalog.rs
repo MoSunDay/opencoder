@@ -463,6 +463,31 @@ async fn forwarded_resource_changes_notify_sync_only_after_success() {
     task.abort();
 }
 
+#[tokio::test]
+async fn platform_project_entry_synchronizes_ontology_changes_and_conflicts() {
+    let f = Fixture::new().await;
+    f.ok("POST", "/api/ontology/envs/debug/sync", Value::Null)
+        .await;
+    let check = f
+        .ok("GET", "/api/ontology/envs/debug/sync/check", Value::Null)
+        .await;
+    assert_eq!(check["in_sync"], true, "{check}");
+    let entries = f.list().await;
+    let project = entries["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["capability"]["key"] == "platform:project")
+        .expect("platform:project entry exists");
+    assert!(
+        project["capability"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("Ontology 实体与关系变更追踪和冲突检查"),
+        "{project}"
+    );
+}
+
 #[test]
 fn public_control_routes_have_platform_catalog_ownership() {
     fn visit(path: &std::path::Path, count: &mut usize) {

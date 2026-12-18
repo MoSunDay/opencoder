@@ -14,6 +14,8 @@ use super::TursoStore;
 mod acceptance;
 #[path = "project/comments.rs"]
 pub(crate) mod comments;
+#[path = "project/ontology_changes.rs"]
+pub(crate) mod ontology_changes;
 #[path = "project/order.rs"]
 mod order;
 #[path = "project/people.rs"]
@@ -128,6 +130,8 @@ pub async fn delete_goal(conn: &Connection, id: &str) -> Result<bool> {
         conn.execute("DELETE FROM project_goals WHERE id = ?1", params![id])
             .await?;
         summaries::remove(conn, SummaryScope::Project, id).await?;
+        ontology_changes::remove_scope(conn, crate::project::OntologyChangeScope::Project, id)
+            .await?;
         conn.execute(
             "DELETE FROM project_tags WHERE scope_type='project' AND scope_id=?",
             params![id],
@@ -279,6 +283,8 @@ pub async fn delete_initiative(conn: &Connection, id: &str) -> Result<bool> {
         conn.execute("DELETE FROM project_initiatives WHERE id = ?1", params![id])
             .await?;
         summaries::remove(conn, SummaryScope::Initiative, id).await?;
+        ontology_changes::remove_scope(conn, crate::project::OntologyChangeScope::Initiative, id)
+            .await?;
         let previous = tags::list(conn).await?;
         conn.execute(
             "DELETE FROM project_tags WHERE scope_type='initiative' AND scope_id=?",

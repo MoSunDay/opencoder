@@ -28,6 +28,7 @@ Commit: 4a6a4181c3cce8359e1668735b4e69695a0daf2a
   `belongs_to` 等系统关系类型（`belongs_to` 标记 `is_directory_membership`）
 - `crates/ontology/src/database/vectors.rs`、`api/vectors.rs` — 向量读写、非零向量校验与余弦搜索
 - `crates/ontology/src/catalog.rs`、`database/catalog/` — 控制面能力快照的目录同步
+- `crates/ontology/src/inspect.rs` — 无表结构变更的只读快照接缝 `AppState::inspect_snapshot`（含已软删除记录、排除 `revision=0` 占位、参与 `Active` 退休保护），供 Project 变更富化与冲突检测读取
 - `crates/core/src/ontology/platform.rs` — 平台能力清单 `platform_capabilities`（`platform:<id>` 实体；`cli` 字段中
   `TUI /…` 为交互式斜杠命令，不是公共 CLI 域）；行为口径见 [Ontology 能力](../../features/platform/ontology/index.md)
 

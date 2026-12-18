@@ -139,6 +139,18 @@ impl Store {
             .collect())
     }
 
+    pub(crate) async fn all_entities_including_deleted(
+        &self,
+        env: i64,
+    ) -> Result<Vec<Entity>, AppError> {
+        Ok(self
+            .list::<Entity>("entities", env)
+            .await?
+            .into_iter()
+            .filter(|item| item.revision > 0)
+            .collect())
+    }
+
     pub(crate) async fn entity(&self, env: i64, id: Uuid) -> Result<Entity, AppError> {
         let item: Entity = self.get("entities", env, id).await?;
         if item.revision == 0 && !self.include_pending {

@@ -1,7 +1,7 @@
 import { SummaryHistory } from './summary/history.jsx';
 import { peopleColumns } from './people/fields.jsx';
 import { EditButton } from '../ui/permissions.jsx';
-import { Button, DatePicker, Dropdown, Modal, Segmented, Space, Tag } from 'antd';
+import { Badge, Button, DatePicker, Dropdown, Modal, Segmented, Space, Tag } from 'antd';
 import { useMemo, useState } from 'react';
 import { apiDel, apiPatch, apiPost } from '../api.js';
 import { MdEditDrawer } from './views/mdDrawer.jsx';
@@ -22,12 +22,17 @@ import {
   projectStatusLabel,
 } from './model/projects.js';
 import { err, ok } from '../notice.js';
+import { OntologyConflictsModal } from './ontology/conflictsModal.jsx';
+import { countConflictingActiveScopes, ontologySummarySearchText } from './ontology/model.js';
+import { OntologySummaryBadge } from './ontology/summaryBadge.jsx';
 
-export function ProjectsTab({ overview, loading, refresh, onNotice, openProject }) {
+export function ProjectsTab({ overview, loading, refresh, onNotice, openProject, openInitiative }) {
   const [modal, contextHolder] = Modal.useModal();
   const [editing, setEditing] = useState(null);
   const [open, setOpen] = useState(false);
+  const [conflictsOpen, setConflictsOpen] = useState(false);
   const defaultFilters = useMemo(() => defaultProjectFilters(), []);
+  const conflictCount = countConflictingActiveScopes(overview);
   const rows = projectRows(overview);
   const save = async (body) => {
     try {
@@ -58,6 +63,7 @@ export function ProjectsTab({ overview, loading, refresh, onNotice, openProject 
     { title: '子项数', key: 'groups', width: 90, kind: 'number', searchValue: (r) => r.initiatives?.length || 0, render: (_, r) => r.initiatives?.length || 0 },
     { title: 'TODO 数', key: 'todos', width: 100, kind: 'number', searchValue: (r) => r.progress.total, render: (_, r) => r.progress.total },
     { title: '总进度', key: 'progress', width: 170, kind: 'number', searchValue: (r) => r.progress.percent, render: (_, r) => <TodoProgress progress={r.progress} /> },
+    { title: 'Ontology 变更', key: 'ontology', width: 185, searchValue: ontologySummarySearchText, render: (_, r) => <OntologySummaryBadge compact summary={r.ontology_summary} onClick={r.ontology_summary?.recorded ? () => openProject(r.id, 'ontology') : undefined} /> },
     ...peopleColumns(),
     { ...dateColumn, width: 170, sorter: compareProjectsByUpdatedAsc, sortDirections: ['descend', 'ascend'], defaultSortOrder: 'descend' },
     { title: '操作', key: 'actions', width: 170, fixed: 'right', render: (_, row) => <Space size={4} wrap onClick={(e) => e.stopPropagation()}>
@@ -70,7 +76,7 @@ export function ProjectsTab({ overview, loading, refresh, onNotice, openProject 
   return <Space orientation="vertical" style={{ width: '100%' }} size={12}>
     {contextHolder}
     <ProjectTable
-      scroll={{ x: 1390 }}
+      scroll={{ x: 1580 }}
       label="项目表格"
       rows={rows}
       columns={columns}
@@ -79,6 +85,9 @@ export function ProjectsTab({ overview, loading, refresh, onNotice, openProject 
       renderToolbar={({ filters, setFilter }) => (
         <>
           <EditButton type="primary" onClick={() => { setEditing(null); setOpen(true); }}>新建项目</EditButton>
+          <Badge count={conflictCount} size="small" offset={[-2, 2]}>
+            <Button onClick={() => setConflictsOpen(true)}>Ontology 冲突总览</Button>
+          </Badge>
           <Segmented
             aria-label="项目状态筛选"
             value={projectStatusFilterValue(filters.status)}
@@ -104,5 +113,6 @@ export function ProjectsTab({ overview, loading, refresh, onNotice, openProject 
       filteredEmptyText="没有符合筛选条件的项目"
     />
     <MdEditDrawer open={open} title={editing ? '编辑项目' : '新建项目'} initial={editing} onCancel={() => setOpen(false)} onOk={save} />
+    <OntologyConflictsModal open={conflictsOpen} onClose={() => setConflictsOpen(false)} onOpenProject={(id) => openProject(id, 'ontology')} onOpenInitiative={openInitiative} />
   </Space>;
 }

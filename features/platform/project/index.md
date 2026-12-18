@@ -14,7 +14,9 @@ Commit: 4a6a4181c3cce8359e1668735b4e69695a0daf2a
   [api_project/summary.rs](../../../crates/web/src/api_project/summary.rs) —
   工作台 API 与概述快照
 - [crates/ctl/src/cmd/project.rs](../../../crates/ctl/src/cmd/project.rs) —
-  `opencoder-cli project` 命令
+  `opencoder-cli project` 命令（含 `goals|initiatives ontology-changes|ontology-record|ontology-remove` 与 `ontology-conflicts list|check`）
+- [ontology_changes](../../../crates/control/src/api/project/ontology_changes/mod.rs)、[ontology_conflicts](../../../crates/control/src/api/project/ontology_conflicts/mod.rs) —
+  项目/子项 Ontology 实体与关系变更追踪、版本漂移诊断与四类冲突检查（Web 列表徽标、全局冲突总览及详情检查面板）
 - [opencoder-projects skill](../../../skills/opencoder-projects/SKILL.md)
 
 ## 相关

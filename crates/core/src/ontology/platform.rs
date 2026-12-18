@@ -98,7 +98,7 @@ query 为只读查询，backup 复制一致快照；checkpoint 执行 TRUNCATE �
     (
         "project",
         "项目管理",
-        "管理项目、子项、任务、执行关联及评论的追加、编辑和删除",
+        "管理项目、子项、任务、执行关联、评论的追加、编辑和删除，以及项目/子项 Ontology 实体与关系变更追踪和冲突检查",
         &["/api/project"],
     ),
     (
@@ -244,12 +244,26 @@ mod tests {
             platform_for_path("/api/project/todos/task/comments/1"),
             Some("project")
         );
+        assert_eq!(
+            platform_for_path("/api/project/goals/g1/ontology-changes"),
+            Some("project")
+        );
+        assert_eq!(
+            platform_for_path("/api/project/ontology-conflicts/check"),
+            Some("project")
+        );
         assert!(entries
             .iter()
             .find(|entry| entry.source_id == "project")
             .unwrap()
             .description
             .contains("编辑和删除"));
+        assert!(entries
+            .iter()
+            .find(|entry| entry.source_id == "project")
+            .unwrap()
+            .description
+            .contains("Ontology 实体与关系变更追踪和冲突检查"));
         assert!(entries
             .iter()
             .find(|entry| entry.source_id == "session")

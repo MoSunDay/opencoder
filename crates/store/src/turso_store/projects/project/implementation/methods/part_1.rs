@@ -54,6 +54,51 @@ macro_rules! project_implementation_0 {
             comments::mutations::apply(&conn, &change).await
         }).await
     }
+    async fn list_ontology_changes(
+        &self,
+        scope: Option<(crate::project::OntologyChangeScope, &str)>,
+    ) -> Result<Vec<crate::project::ProjectOntologyChange>> {
+        let scope = scope.map(|(kind, id)| (kind, id.to_owned()));
+        self.db.read(move |conn| async move {
+            let borrowed = scope.as_ref().map(|(kind, id)| (*kind, id.as_str()));
+            ontology_changes::list(&conn, borrowed).await
+        }).await
+    }
+    async fn upsert_ontology_changes(
+        &self,
+        scope: crate::project::OntologyChangeScope,
+        scope_id: &str,
+        replace_env: Option<&str>,
+        entries: &[crate::project::NewOntologyChange],
+        now_ms: i64,
+    ) -> Result<Option<Vec<crate::project::ProjectOntologyChange>>> {
+        let scope_id = scope_id.to_owned();
+        let replace_env = replace_env.map(ToOwned::to_owned);
+        let entries = entries.to_vec();
+        self.db.write(move |conn| async move {
+            ontology_changes::upsert(
+                &conn,
+                scope,
+                scope_id.as_str(),
+                replace_env.as_deref(),
+                &entries,
+                now_ms,
+            )
+            .await
+        }).await
+    }
+    async fn delete_ontology_change(
+        &self,
+        scope: crate::project::OntologyChangeScope,
+        scope_id: &str,
+        change_id: &str,
+    ) -> Result<bool> {
+        let scope_id = scope_id.to_owned();
+        let change_id = change_id.to_owned();
+        self.db.write(move |conn| async move {
+            ontology_changes::delete(&conn, scope, scope_id.as_str(), change_id.as_str()).await
+        }).await
+    }
     async fn summary_versions(
         &self,
         scope: SummaryScope,

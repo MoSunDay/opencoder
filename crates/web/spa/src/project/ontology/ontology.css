@@ -1,0 +1,95 @@
+.project-ontology-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.project-ontology-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.project-ontology-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.project-ontology-loading {
+  display: flex;
+  justify-content: center;
+  padding: 24px 0;
+}
+
+.project-ontology-conflict-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.project-ontology-conflict-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--oc-border);
+  border-radius: 6px;
+  background: var(--oc-fill-subtle);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-ontology-conflict-sides {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.project-ontology-conflict-meta {
+  font-size: 12px;
+}
+
+.project-ontology-link {
+  font-family: var(--oc-mono);
+  font-size: 12px;
+  color: var(--oc-primary);
+  word-break: break-all;
+}
+
+.project-ontology-table-wrap {
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.project-ontology-badge-btn {
+  display: inline-flex;
+  cursor: pointer;
+}
+
+.project-ontology-empty-badge {
+  font-size: 12px;
+}
+
+.project-ontology-preflight-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.project-initiative-ontology {
+  padding: 10px 12px;
+  border: 1px solid var(--oc-border);
+  border-radius: 8px;
+  background: var(--oc-fill-subtle);
+  min-width: 0;
+}

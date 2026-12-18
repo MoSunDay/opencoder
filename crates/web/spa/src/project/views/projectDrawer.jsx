@@ -12,11 +12,14 @@ import { progressOf } from '../model/catalog.js';
 import { TodoProgress } from './progress.jsx';
 import { MdEditDrawer } from './mdDrawer.jsx';
 import { UnavailableDetail } from '../navigation/unavailable.jsx';
-export function ProjectDrawer({ projectId, overview, overviewError, refresh, onNotice, onClose, openInitiative, active = true }) {
+import { ProjectOntologyPanel } from '../ontology/panel.jsx';
+import { OntologySummaryBadge } from '../ontology/summaryBadge.jsx';
+export function ProjectDrawer({ projectId, initialTab = 'overview', overview, overviewError, refresh, onNotice, onClose, openProject, openInitiative, active = true }) {
   const project = overview?.goals?.find((g) => g.id === projectId);
   const [editing, setEditing] = useState(null);
-  const [tab, setTab] = useState('overview');
-  useEffect(() => { setTab('overview'); setEditing(null); }, [projectId]);
+  const [tab, setTab] = useState(initialTab || 'overview');
+  useEffect(() => { setTab(initialTab || 'overview'); setEditing(null); }, [projectId, initialTab]);
+  const ontoSummary = project?.ontology_summary;
   const rows = (project?.initiatives || []).map((i) => ({ ...i, goal_title: project?.title, progress: progressOf(i.todos) }));
   const save = async (values) => {
     try {
@@ -29,7 +32,8 @@ export function ProjectDrawer({ projectId, overview, overviewError, refresh, onN
     {!project && projectId ? <UnavailableDetail label="项目" overview={overview} error={overviewError} refresh={refresh} /> : <Tabs className="project-detail-tabs" activeKey={tab} onChange={setTab} items={[
       { key: 'overview', label: '概览', children: <div className="project-detail-overview">
         <div className="project-detail-meta"><PeopleSummary record={project} />
-          <TodoProgress progress={progressOf(rows.flatMap((i) => i.todos || []))} /></div>
+          <TodoProgress progress={progressOf(rows.flatMap((i) => i.todos || []))} />
+          {ontoSummary?.recorded && <OntologySummaryBadge summary={ontoSummary} onClick={() => setTab('ontology')} />}</div>
         <CurrentSummary record={project} collection="goals" refresh={refresh} />
         <ContentSection key={projectId} title="项目目标"><Markdown text={project?.detail_md} /></ContentSection>
       </div> },
@@ -37,6 +41,7 @@ export function ProjectDrawer({ projectId, overview, overviewError, refresh, onN
         <Space wrap><Typography.Title level={5} style={{ margin: 0 }}>子项进度</Typography.Title><EditButton onClick={() => setEditing('initiative')}>新建子项</EditButton></Space>
         <ProjectInitiatives key={projectId} projectId={projectId} rows={rows} refresh={refresh} onNotice={onNotice} openInitiative={openInitiative} />
       </div> },
+      { key: 'ontology', label: ontoSummary?.has_conflicts ? `Ontology 变更（冲突 ${ontoSummary.conflict_count}）` : 'Ontology 变更', children: <ProjectOntologyPanel collection="goals" scopeId={projectId} scopeTitle={project?.title} active={active && tab === 'ontology'} onRefreshOverview={refresh} onNotice={onNotice} onOpenProject={(id) => openProject?.(id, 'ontology')} onOpenInitiative={openInitiative} /> },
     ]} />}
     <MdEditDrawer open={!!editing} title={editing === 'project' ? '编辑项目' : '新建子项'} detailLabel={editing === 'project' ? '项目目标' : '子项目标'} initial={editing === 'project' ? project : null} onCancel={() => setEditing(null)} onOk={save} />
   </Drawer>;

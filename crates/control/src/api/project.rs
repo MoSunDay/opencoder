@@ -11,13 +11,18 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 pub mod comments;
 pub mod details;
+pub mod ontology_changes;
+pub mod ontology_conflicts;
 mod routing;
 pub(super) use routing::{brain_preresolve, initial_receipt};
 
 pub async fn overview(State(state): State<Arc<AppState>>) -> Response {
     let result = opencoder_store::project::overview::load(state.projects.as_ref()).await;
     match result {
-        Ok(value) => response(RpcReply::ok(value)),
+        Ok(mut value) => {
+            ontology_changes::attach_overview_summaries(&state, &mut value).await;
+            response(RpcReply::ok(value))
+        }
         Err(error) => error_500(error.to_string()),
     }
 }

@@ -389,6 +389,9 @@ pub async fn bootstrap_is_noop(conn: &Connection, runtime_reporting: bool) -> Re
     if !session_activity::index_is_current(conn).await? {
         return Ok(false);
     }
+    if !table_exists(conn, "project_ontology_changes").await? {
+        return Ok(false);
+    }
     if !runtime_reporting {
         return Ok(true);
     }

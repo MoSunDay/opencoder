@@ -9,10 +9,15 @@ use serde::{Deserialize, Serialize};
 
 pub mod acceptance;
 pub mod comments;
+pub mod ontology_changes;
 pub mod overview;
 pub mod people;
 pub mod summary;
 pub mod tags;
+pub use ontology_changes::{
+    NewOntologyChange, OntologyChangeAction, OntologyChangeError, OntologyChangeScope,
+    OntologyTargetKind, ProjectOntologyChange,
+};
 pub use tags::{ProjectTag, ProjectTodoTag};
 
 /// A project owns references, never a copy of an execution's state or output.
@@ -94,6 +99,30 @@ pub trait ProjectStore: Send + Sync {
         _change: &comments::CommentMutation,
     ) -> Result<Option<comments::Comment>> {
         anyhow::bail!("TODO comment mutations are unsupported by this store")
+    }
+    async fn list_ontology_changes(
+        &self,
+        _scope: Option<(OntologyChangeScope, &str)>,
+    ) -> Result<Vec<ProjectOntologyChange>> {
+        Ok(vec![])
+    }
+    async fn upsert_ontology_changes(
+        &self,
+        _scope: OntologyChangeScope,
+        _scope_id: &str,
+        _replace_env: Option<&str>,
+        _entries: &[NewOntologyChange],
+        _now_ms: i64,
+    ) -> Result<Option<Vec<ProjectOntologyChange>>> {
+        anyhow::bail!("project ontology changes are unsupported by this store")
+    }
+    async fn delete_ontology_change(
+        &self,
+        _scope: OntologyChangeScope,
+        _scope_id: &str,
+        _change_id: &str,
+    ) -> Result<bool> {
+        anyhow::bail!("project ontology changes are unsupported by this store")
     }
     async fn summary_versions(
         &self,

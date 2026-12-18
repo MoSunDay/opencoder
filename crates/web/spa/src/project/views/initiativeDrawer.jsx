@@ -2,7 +2,8 @@ import { CurrentSummary } from '../summary/view.jsx';
 import { ContentSection } from '../summary/section.jsx';
 import { PeopleSummary } from '../people/fields.jsx';
 import { EditButton } from '../../ui/permissions.jsx';
-import { Drawer, Form, Select, Typography } from 'antd';
+import { Button, Drawer, Form, Select, Space, Typography } from 'antd';
+import { DownOutlined, RightOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import { apiPatch } from '../../api.js';
 import { err, ok } from '../../notice.js';
@@ -13,10 +14,13 @@ import { progressOf } from '../model/catalog.js';
 import { TodoProgress } from './progress.jsx';
 import { MdEditDrawer } from './mdDrawer.jsx';
 import { UnavailableDetail } from '../navigation/unavailable.jsx';
-export function InitiativeDrawer({ initiativeId, overview, overviewError, refresh, onNotice, onClose, openTodo, active = true }) {
+import { ProjectOntologyPanel } from '../ontology/panel.jsx';
+import { OntologySummaryBadge } from '../ontology/summaryBadge.jsx';
+export function InitiativeDrawer({ initiativeId, overview, overviewError, refresh, onNotice, onClose, openProject, openInitiative, openTodo, active = true }) {
   const initiative = flattenInitiatives(overview).find((i) => i.id === initiativeId);
   const [editing, setEditing] = useState(false);
-  useEffect(() => { setEditing(false); }, [initiativeId]);
+  const [ontologyOpen, setOntologyOpen] = useState(false);
+  useEffect(() => { setEditing(false); setOntologyOpen(false); }, [initiativeId]);
   const close = (event) => {
     // dnd-kit cancels at document; Drawer receives the same Escape at window.
     if (event?.key === 'Escape' && event.defaultPrevented) return;
@@ -36,6 +40,14 @@ export function InitiativeDrawer({ initiativeId, overview, overviewError, refres
         <div className="project-detail-people"><Typography.Text type="secondary">所属项目：{initiative.goal_title || '独立子项'}</Typography.Text><PeopleSummary record={initiative} /></div>
         <TodoProgress progress={progressOf(initiative.todos)} />
       </div>
+      <section className="project-initiative-ontology" aria-label="Ontology 变更与冲突检查">
+        <Space wrap size={8} style={{ marginBottom: ontologyOpen ? 10 : 0 }}>
+          <Typography.Title level={5} style={{ margin: 0 }}>Ontology 变更与冲突检查</Typography.Title>
+          <OntologySummaryBadge summary={initiative.ontology_summary} />
+          <Button type="text" size="small" icon={ontologyOpen ? <DownOutlined /> : <RightOutlined />} aria-expanded={ontologyOpen} onClick={() => setOntologyOpen((v) => !v)}>{ontologyOpen ? '收起' : '展开查看 / 检查冲突'}</Button>
+        </Space>
+        {ontologyOpen && <ProjectOntologyPanel collection="initiatives" scopeId={initiativeId} scopeTitle={initiative.title} active={active && ontologyOpen} onRefreshOverview={refresh} onNotice={onNotice} onOpenProject={(id) => openProject?.(id, 'ontology')} onOpenInitiative={openInitiative} />}
+      </section>
       <section className="project-initiative-board" aria-label="TODO 看板">
         <Typography.Title level={5}>TODO 看板</Typography.Title>
         <TodoBoard key={initiativeId} initiative={initiative} overview={overview} refresh={refresh} onNotice={onNotice} openTodo={openTodo} />

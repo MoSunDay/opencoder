@@ -1,6 +1,6 @@
-//! Read a local image file and return it inline so the vision model can
-//! visually inspect it. For screenshots, diagrams, charts, photos. Supports
-//! png/jpg/jpeg/gif/webp/bmp (and any format sniffable from magic bytes).
+//! Read a local raster image file and return it inline so the vision model can
+//! visually inspect it. Supports PNG, JPEG, GIF, and WebP (validated by magic
+//! bytes so non-image or SVG files never poison the model transcript).
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -15,9 +15,8 @@ impl Tool for ViewImageTool {
         "view_image"
     }
     fn description(&self) -> &str {
-        "Read a local image file (png/jpg/jpeg/gif/webp/bmp) and return it inline \
-         so you can visually inspect it. Use for screenshots, diagrams, charts, \
-         and photos. The image is sent directly to the model (not as text)."
+        "Read a local raster image (png/jpg/gif/webp) for visual inspection. \
+         Render SVG/HTML to PNG/JPEG/WebP/GIF first."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -25,7 +24,7 @@ impl Tool for ViewImageTool {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Path to the image file. Relative paths resolve against the working directory."
+                    "description": "Local image path (relative to working directory or absolute)."
                 }
             },
             "required": ["path"]
@@ -41,7 +40,11 @@ pub(crate) async fn execute_as(
     ctx: &ToolContext,
     run_as: Option<&opencoder_core::platform::RunAsIdentity>,
 ) -> Result<ToolOutput> {
-    let path = input.get("path").and_then(|v| v.as_str()).unwrap_or("");
+    let path = input
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
     if path.is_empty() {
         return Ok(ToolOutput::err("Missing required parameter: path."));
     }
@@ -79,12 +82,40 @@ pub(crate) async fn execute_as(
                         bytes.len()
                     ));
                 }
-                let data_uri = super::image_data::bytes_to_data_uri(&bytes);
-                let kb = bytes.len() as f64 / 1024.0;
-                ToolOutput::ok_with_images(
-                    format!("Loaded image: {} ({:.1} KiB)", full.display(), kb),
-                    vec![data_uri],
-                )
+                if bytes.is_empty() {
+                    return ToolOutput::err(format!(
+                        "view_image {}: image file is empty",
+                        full.display()
+                    ));
+                }
+                match super::image_data::encode_raster_data_uri(&bytes) {
+                    Ok((mime, data_uri)) => {
+                        let kb = bytes.len() as f64 / 1024.0;
+                        let summary = match super::image_data::parse_image_dimensions(&bytes, mime)
+                        {
+                            Some((w, h)) => format!(
+                                "Loaded image: {} ({mime}, {w}x{h}, {kb:.1} KiB)",
+                                full.display()
+                            ),
+                            None => {
+                                format!("Loaded image: {} ({mime}, {kb:.1} KiB)", full.display())
+                            }
+                        };
+                        ToolOutput::ok_with_images(summary, vec![data_uri])
+                    }
+                    Err(super::image_data::RasterImageError::Svg) => ToolOutput::err(format!(
+                        "view_image {}: SVG files cannot be viewed directly; render it to \
+                         PNG/JPEG/WebP/GIF first and call view_image on the rendered image",
+                        full.display()
+                    )),
+                    Err(super::image_data::RasterImageError::Unsupported) => {
+                        ToolOutput::err(format!(
+                            "view_image {}: unsupported or unrecognized image format \
+                             (expected PNG, JPEG, GIF, or WebP)",
+                            full.display()
+                        ))
+                    }
+                }
             }
             Err(e) => ToolOutput::err(format!("view_image {}: {e}", full.display())),
         }
@@ -235,5 +266,92 @@ mod tests {
             "{}",
             out.content
         );
+    }
+
+    #[tokio::test]
+    async fn whitespace_only_path_returns_error_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = ViewImageTool;
+        let out = tool
+            .execute(json!({ "path": "   " }), &ctx(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        assert!(out.is_error, "whitespace path must be an error");
+        assert!(out.images.is_empty());
+    }
+
+    #[tokio::test]
+    async fn rejects_svg_with_rasterize_hint_and_no_images() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("pelican.svg"),
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"200\"></svg>",
+        )
+        .unwrap();
+        let tool = ViewImageTool;
+        let out = tool
+            .execute(
+                json!({ "path": "pelican.svg" }),
+                &ctx(dir.path().to_path_buf()),
+            )
+            .await
+            .unwrap();
+        assert!(out.is_error, "svg must be rejected: {}", out.content);
+        assert!(
+            out.content.contains("SVG") && out.content.contains("PNG"),
+            "error should guide rasterization: {}",
+            out.content
+        );
+        assert!(
+            out.images.is_empty(),
+            "rejected svg must not attach fake image_url"
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_non_image_and_bmp_files_without_attaching_images() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("notes.txt"), b"hello world").unwrap();
+        std::fs::write(dir.path().join("legacy.bmp"), b"BM\x00\x00\x00\x00").unwrap();
+        let tool = ViewImageTool;
+
+        for name in ["notes.txt", "legacy.bmp"] {
+            let out = tool
+                .execute(json!({ "path": name }), &ctx(dir.path().to_path_buf()))
+                .await
+                .unwrap();
+            assert!(out.is_error, "{name} must be rejected: {}", out.content);
+            assert!(
+                out.content.contains("unsupported"),
+                "expected unsupported format error for {name}, got: {}",
+                out.content
+            );
+            assert!(out.images.is_empty(), "{name} must attach no images");
+        }
+    }
+
+    #[tokio::test]
+    async fn reports_dimensions_and_mime_for_png_with_ihdr_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut png = PNG_BYTES.to_vec();
+        png.extend_from_slice(&320u32.to_be_bytes());
+        png.extend_from_slice(&240u32.to_be_bytes());
+        std::fs::write(dir.path().join("sized.png"), &png).unwrap();
+
+        let tool = ViewImageTool;
+        let out = tool
+            .execute(
+                json!({ "path": "sized.png" }),
+                &ctx(dir.path().to_path_buf()),
+            )
+            .await
+            .unwrap();
+        assert!(!out.is_error, "unexpected error: {}", out.content);
+        assert!(
+            out.content.contains("image/png, 320x240"),
+            "expected mime and dimensions in summary, got: {}",
+            out.content
+        );
+        assert_eq!(out.images.len(), 1);
     }
 }

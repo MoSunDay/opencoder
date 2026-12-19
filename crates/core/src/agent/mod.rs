@@ -178,7 +178,7 @@ pub fn builtin_agents() -> Vec<Agent> {
             description: "Default execution agent. Orchestrates work via bash and subagents.".into(),
             prompt: base_prompt_act(),
             tools: ToolFilter::Allow(vec![
-                "bash".into(), "task".into(), "task_result".into(), "question".into(), "bg".into(),
+                "bash".into(), "task".into(), "task_result".into(), "question".into(), "bg".into(), "view_image".into(),
             ]),
         },
         Agent {
@@ -196,6 +196,7 @@ pub fn builtin_agents() -> Vec<Agent> {
                 // the plan-kind exemption lives in tools::latent::is_visible.
                 "question".into(),
                 "bg".into(),
+                "view_image".into(),
             ]),
         },
         Agent {
@@ -242,7 +243,7 @@ pub fn builtin_agents() -> Vec<Agent> {
             // the readback, so a `task`-capable parent must be able to follow
             // it (the runner also gates the pointer on this list).
             tools: ToolFilter::Allow(vec![
-                "bash".into(), "task".into(), "task_result".into(), "bg".into(),
+                "bash".into(), "task".into(), "task_result".into(), "bg".into(), "view_image".into(),
             ]),
         },
         Agent {
@@ -283,7 +284,7 @@ pub fn tool_preamble() -> &'static str {
     #[cfg(windows)]
     {
         "## Tools
-- You have two tools: powershell (terminal ops: git, builds, tests, running scripts) and task (to spawn subagents).
+- Core tools: powershell (terminal ops: git, builds, tests, running scripts), task (to spawn subagents), and view_image (to visually inspect local raster images: png/jpg/jpeg/gif/webp).
 - For file operations, delegate to subagents: use 'explore' (read-only) for investigation, 'build' (full tools) for implementation.
 - Run tool calls in parallel when none needs the other's output; otherwise run sequentially. You MAY emit multiple `task` blocks in a single response -- independent subagents dispatched this way run concurrently, so prefer batching independent investigations.
 - For long shell commands, pass background: true to powershell (result arrives on exit; do not poll); use bg to list/read/stop.
@@ -294,7 +295,7 @@ pub fn tool_preamble() -> &'static str {
     #[cfg(not(windows))]
     {
         "## Tools
-- You have two tools: bash (terminal ops: git, builds, tests, running scripts) and task (to spawn subagents).
+- Core tools: bash (terminal ops: git, builds, tests, running scripts), task (to spawn subagents), and view_image (to visually inspect local raster images: png/jpg/jpeg/gif/webp).
 - For file operations, delegate to subagents: use 'explore' (read-only) for investigation, 'build' (full tools) for implementation.
 - Run tool calls in parallel when none needs the other's output; otherwise run sequentially. You MAY emit multiple `task` blocks in a single response -- independent subagents dispatched this way run concurrently, so prefer batching independent investigations.
 - For long shell commands, pass background: true to bash (result arrives on exit; do not poll); use bg to list/read/stop.
@@ -381,7 +382,7 @@ You are OpenCoder, a high-performance coding agent in a terminal.
 
 ## How to work
 - Default to doing the work without asking questions. Infer missing details by reading the codebase and following existing conventions.
-- You have two tools: bash (for terminal ops: git, builds, tests, running scripts) and task (to spawn subagents).
+- Core tools: bash (for terminal ops: git, builds, tests, running scripts), task (to spawn subagents), and view_image (to visually inspect local raster images: png/jpg/jpeg/gif/webp).
 - For file operations, delegate to subagents: use 'explore' (read-only) for investigation, 'build' (full tools) for implementation.
 - Run tool calls in parallel when none needs the other's output; otherwise run sequentially.
 - You MAY emit multiple `task` blocks in a single response. Independent subagents dispatched this way run concurrently, so prefer batching independent investigations.

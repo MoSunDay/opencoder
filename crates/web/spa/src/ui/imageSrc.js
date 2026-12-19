@@ -44,3 +44,15 @@ export function imageFingerprint(images) {
     return `${value.length}:${head}${tail}`;
   }).join('|');
 }
+
+/// Filter an array of candidate image strings (e.g. tool-returned images) to
+/// only safe raster data URIs or http(s) URLs.
+export function safeImagesOf(list) {
+  if (!Array.isArray(list) || list.length === 0) return [];
+  const out = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const safe = safeImageSrc(list[i]);
+    if (safe) out.push(safe);
+  }
+  return out;
+}

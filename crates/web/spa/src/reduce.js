@@ -10,6 +10,7 @@
 // shared value/state primitives) lives in reduce/snapshot.js and is
 // re-exported here so every caller keeps this ONE import path.
 
+import { safeImagesOf } from './ui/imageSrc.js';
 import {
   absorbSegmentThinking,
   appendStepCall,
@@ -327,6 +328,8 @@ function foldFrame(state, frame, nowMs) {
       const isErr = !!data.is_error;
       const dur = num(data.duration_ms) || num(data.duration);
       const id = data.id || data.tool_use_id || null;
+      const images = safeImagesOf(data.images);
+      const imgField = images.length ? { images } : null;
       const turns = state.turns.slice();
       if (data.name === 'task') {
         // Subagent handle: legacy flat backfill, verbatim.
@@ -339,9 +342,10 @@ function foldFrame(state, frame, nowMs) {
             output: out,
             isError: isErr || t.isError,
             durationMs: dur || (t.startedAt ? Math.max(0, nowMs - t.startedAt) : null),
+            ...(imgField || {}),
           };
         } else {
-          turns.push({ kind: 'tool', role: 'assistant', id, name: data.name || 'result', input: null, output: out, isError: isErr, durationMs: dur });
+          turns.push({ kind: 'tool', role: 'assistant', id, name: data.name || 'result', input: null, output: out, isError: isErr, durationMs: dur, ...(imgField || {}) });
         }
         return withTurns(state, turns);
       }
@@ -350,6 +354,7 @@ function foldFrame(state, frame, nowMs) {
         output: out,
         isError: isErr || c.isError,
         durationMs: dur || (c.startedAt ? Math.max(0, nowMs - c.startedAt) : null),
+        ...(imgField || {}),
       }))) {
         return withTurns(state, turns);
       }
@@ -360,6 +365,7 @@ function foldFrame(state, frame, nowMs) {
         kind: 'tool', role: 'assistant', id,
         name: data.name || 'result', input: null,
         output: out, isError: isErr, durationMs: dur ?? 0,
+        ...(imgField || {}),
       });
       return withTurns(state, turns);
     }

@@ -70,6 +70,8 @@ import { ladderTurnRunning, settledSteps, turnHasSay } from './steps/ladder.js';
 import { sayPresentation } from './transcript/markdown.js';
 import { summarizeToolInput } from './transcript/toolSummary.js';
 import { MONO_VAR } from './ui/mono.js';
+import { ImageLightbox } from './ui/imageLightbox.jsx';
+import { safeImagesOf } from './ui/imageSrc.js';
 import { TuiSpinner } from './ui/tuiSpinner.jsx';
 
 const { Text, Paragraph } = Typography;
@@ -125,6 +127,27 @@ export const ThinkContent = memo(function ThinkContent({ turn }) {
 /// a small processing `running` tag rides the label (TUI per-call spinner
 /// parity); it disappears once the output lands. The collapse stays
 /// UNCONTROLLED at every call site: its disclosure is pure local state.
+function ToolResultImages({ images }) {
+  const [lightboxSrc, setLightboxSrc] = useState(null);
+  const safe = useMemo(() => safeImagesOf(images), [images]);
+  if (!safe.length) return null;
+  return (
+    <div style={{ marginTop: 6 }}>
+      {safe.map((src, idx) => (
+        <img
+          key={`tool-img-${idx}`}
+          className="oc-chat-image"
+          src={src}
+          alt="[tool image]"
+          style={{ cursor: 'zoom-in' }}
+          onClick={() => setLightboxSrc(src)}
+        />
+      ))}
+      <ImageLightbox open={!!lightboxSrc} src={lightboxSrc || ''} alt="工具图片" onClose={() => setLightboxSrc(null)} />
+    </div>
+  );
+}
+
 export const ToolContent = memo(function ToolContent({ turn }) {
   const dur = fmtDuration(turn.durationMs);
   const name = turn.name || 'tool';
@@ -156,12 +179,15 @@ export const ToolContent = memo(function ToolContent({ turn }) {
           </span>
         ),
         children: (
-          <Paragraph
-            className={`oc-tool-block-pre oc-tui-tool-output${turn.isError ? ' oc-tui-tool-output--err' : ''}`}
-            style={{ fontFamily: MONO_VAR, fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginBottom: 0 }}
-          >
-            {outputText}
-          </Paragraph>
+          <>
+            <Paragraph
+              className={`oc-tool-block-pre oc-tui-tool-output${turn.isError ? ' oc-tui-tool-output--err' : ''}`}
+              style={{ fontFamily: MONO_VAR, fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginBottom: 0 }}
+            >
+              {outputText}
+            </Paragraph>
+            <ToolResultImages images={turn.images} />
+          </>
         ),
       }]}
     />

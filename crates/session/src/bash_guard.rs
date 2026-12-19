@@ -78,6 +78,7 @@ const PLAN_ADMITTED: &[&str] = &[
     "task_result",
     "question",
     "bg",
+    "view_image",
 ];
 
 /// Tool names a sidecar session may execute, mirroring the sidecar agent's

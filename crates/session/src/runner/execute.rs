@@ -65,7 +65,7 @@ pub(super) async fn execute_call(
 ///   (`tools::bash::BASH_TIMEOUT_SECS`) that hands long-running commands to the
 ///   background rather than killing them. Exempting it here keeps the two
 ///   deadlines from racing.
-/// - `read` / `edit` / `search` → the same budget as bash
+/// - `read` / `edit` / `search` / `view_image` → the same budget as bash
 ///   (`BASH_TIMEOUT_SECS`). These are local, fast tools; a hang past ~2 min is a
 ///   real problem. Unlike bash, on expiry they are simply cancelled with a
 ///   "timed out" message (the generic leaf-tool path below drops the future —
@@ -80,7 +80,7 @@ pub(crate) fn leaf_tool_timeout(name: &str) -> Option<Duration> {
         // would cut off slow users. Cancel (double-Esc / turn interrupt)
         // remains the only way out, same as bash.
         "bash" | "powershell" | "question" => None,
-        "read" | "edit" | "search" => {
+        "read" | "edit" | "search" | "view_image" => {
             Some(Duration::from_secs(crate::tools::bash::BASH_TIMEOUT_SECS))
         }
         _ => Some(DEFAULT_TOOL_TIMEOUT),
@@ -334,9 +334,7 @@ pub(super) async fn execute_call_with_timeout(
             } else {
                 input
             };
-            if matches!(tc.name.as_str(), "bash" | "powershell")
-                && background_requested(&input)
-            {
+            if matches!(tc.name.as_str(), "bash" | "powershell") && background_requested(&input) {
                 let command = input.get("command").and_then(|v| v.as_str()).unwrap_or("");
                 return super::bg_shell::dispatch(session, &effective_workdir, command, &ctx, sink)
                     .await;

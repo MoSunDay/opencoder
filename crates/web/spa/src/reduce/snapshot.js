@@ -11,7 +11,7 @@ import {
   backfillBufferedCall,
   backfillStepsCall,
 } from '../steps/reducer.js';
-import { imageUrlOf } from '../ui/imageSrc.js';
+import { imageUrlOf, safeImagesOf } from '../ui/imageSrc.js';
 import { lastTurnDurationFromMessages, tokensTotalFromMessages } from '../transcript/tuiMetrics.js';
 
 export function emptyStream() {
@@ -362,11 +362,13 @@ export function turnsFromMessages(messages, subagents, bgShells) {
           continue;
         }
         const out = fmtValue(b && b.output !== undefined && b.output !== null ? b.output : b.content);
+        const images = safeImagesOf(b && b.images);
+        const imgField = images.length ? { images } : null;
         const patch = (c) => {
           const inferredDur = c.durationMs == null && c.startedAt != null && msgTs !== null && msgTs >= c.startedAt
             ? msgTs - c.startedAt
             : c.durationMs;
-          return { ...c, output: out, isError: !!(b && b.is_error), durationMs: inferredDur };
+          return { ...c, output: out, isError: !!(b && b.is_error), durationMs: inferredDur, ...(imgField || {}) };
         };
         // Same-message results land in the round buffer before the step is
         // flushed; older groups backfill by id newest-first; task rows keep
@@ -381,7 +383,7 @@ export function turnsFromMessages(messages, subagents, bgShells) {
         }
         const open = findOpenTool(turns, rid);
         if (open >= 0) {
-          turns[open] = { ...turns[open], output: out, isError: !!(b && b.is_error) };
+          turns[open] = { ...turns[open], output: out, isError: !!(b && b.is_error), ...(imgField || {}) };
           continue;
         }
       }

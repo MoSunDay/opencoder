@@ -68,7 +68,15 @@ fn sidecar_observer_is_read_only() {
             "sidecar must allow '{allowed}'"
         );
     }
-    for blocked in &["edit", "write", "task", "question", "task_result", "bg"] {
+    for blocked in &[
+        "edit",
+        "write",
+        "task",
+        "question",
+        "task_result",
+        "bg",
+        "view_image",
+    ] {
         assert!(
             !sidecar.tools.allows(blocked),
             "sidecar (read-only) must not allow '{blocked}'"
@@ -172,7 +180,17 @@ fn explore_subagent_carries_search_and_read_only() {
     );
     assert!(explore.tools.allows("read"), "explore must allow 'read'");
     // Negative: no mutating, delegation, or removed tools may leak in.
-    for blocked in &["bash", "edit", "task", "write", "glob", "grep", "ls", "bg"] {
+    for blocked in &[
+        "bash",
+        "edit",
+        "task",
+        "write",
+        "glob",
+        "grep",
+        "ls",
+        "bg",
+        "view_image",
+    ] {
         assert!(
             !explore.tools.allows(blocked),
             "explore (read-only) must not allow '{blocked}'"
@@ -192,7 +210,17 @@ fn build_subagent_carries_bash_and_edit_only() {
     );
     assert!(build.tools.allows("edit"), "build must allow 'edit'");
     assert!(build.tools.allows("bg"), "build must allow 'bg'");
-    for blocked in &["search", "read", "task", "write", "glob", "grep", "ls", "task_result"] {
+    for blocked in &[
+        "search",
+        "read",
+        "task",
+        "write",
+        "glob",
+        "grep",
+        "ls",
+        "task_result",
+        "view_image",
+    ] {
         assert!(
             !build.tools.allows(blocked),
             "build (implementation) must not allow '{blocked}'"
@@ -290,4 +318,37 @@ fn bg_tool_allowed_for_main_and_build_agents_only() {
         let a = resolve_agent(name).expect("builtin agent");
         assert!(!a.tools.allows("bg"), "{name} must NOT allow 'bg'");
     }
+}
+
+/// `view_image` is natively exposed to primary interactive/one-shot agents
+/// (`act`, `plan`, `command`) for visual inspection, while subagents and the
+/// JSON-only `workflow` scheduler keep their narrow tool sets.
+#[test]
+fn view_image_is_primary_agents_only() {
+    for name in ["act", "plan", "command"] {
+        let a = resolve_agent(name).unwrap_or_else(|| panic!("{name} agent registered"));
+        assert!(
+            a.tools.allows("view_image"),
+            "{name} primary agent must allow 'view_image'"
+        );
+    }
+    for other in ["explore", "build", "sidecar", "workflow"] {
+        let a = resolve_agent(other).expect("agent registered");
+        assert!(
+            !a.tools.allows("view_image"),
+            "{other} must not allow 'view_image'"
+        );
+    }
+    assert!(
+        base_prompt_act().contains("view_image"),
+        "act prompt must advertise view_image"
+    );
+    assert!(
+        base_prompt_plan().contains("view_image"),
+        "plan prompt must advertise view_image"
+    );
+    assert!(
+        tool_preamble().contains("view_image"),
+        "tool_preamble must advertise view_image"
+    );
 }

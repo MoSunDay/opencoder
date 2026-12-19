@@ -94,6 +94,14 @@ async fn tool_returned_image_reaches_request_body() {
         "expected at least 2 requests (tool call + result), got {}",
         reqs.len()
     );
+    assert!(
+        reqs[0]
+            .tools
+            .iter()
+            .any(|t| t["function"]["name"] == "view_image"),
+        "act primary agent must advertise view_image in request tools: {:?}",
+        reqs[0].tools
+    );
 
     // The second request must carry the tool result as a STRING-content `tool`
     // message (OpenAI spec) ...
@@ -146,5 +154,121 @@ async fn tool_returned_image_reaches_request_body() {
     assert!(
         content.iter().any(|p| p["type"] == "text"),
         "user message must also carry a text part: {content:?}"
+    );
+}
+
+#[tokio::test]
+async fn plan_agent_advertises_and_executes_view_image() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("tiny.png"), TINY_PNG).unwrap();
+    let mock = Arc::new(
+        MockChatClient::new()
+            .push_script(vec![view_image_turn()])
+            .push_script(vec![done("inspected in plan mode")]),
+    );
+    let client: Arc<dyn ChatStream> = mock.clone();
+    let agent = resolve_agent("plan").unwrap();
+    let mut s = SessionState::new(
+        "contract-plan-vi",
+        agent,
+        Config {
+            model: "qwen3.8/qwen3-vl-plus".into(),
+            ..Config::default()
+        },
+        client,
+        dir.path().to_path_buf(),
+    );
+
+    run(&mut s, "inspect tiny.png".into(), |_| {})
+        .await
+        .unwrap();
+
+    let reqs = mock.requests();
+    assert!(reqs.len() >= 2, "expected 2 rounds, got {}", reqs.len());
+    assert!(
+        reqs[0]
+            .tools
+            .iter()
+            .any(|t| t["function"]["name"] == "view_image"),
+        "plan primary agent must advertise view_image"
+    );
+    let wire = opencoder_llm::lower_messages(&reqs[1].messages);
+    let tool_msg = wire
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .expect("tool result present");
+    let body = tool_msg["content"].as_str().expect("string tool content");
+    assert!(
+        !body.starts_with("[error]"),
+        "plan mode must admit view_image without error, got: {body}"
+    );
+    assert!(
+        wire.iter().any(|m| {
+            m["role"] == "user"
+                && m["content"]
+                    .as_array()
+                    .is_some_and(|parts| parts.iter().any(|p| p["type"] == "image_url"))
+        }),
+        "plan mode view_image result must forward image_url to the model"
+    );
+}
+
+#[tokio::test]
+async fn view_image_svg_rejection_does_not_poison_next_request() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("pelican.svg"),
+        br#"<svg xmlns="http://www.w3.org/2000/svg"></svg>"#,
+    )
+    .unwrap();
+    let mock = Arc::new(
+        MockChatClient::new()
+            .push_script(vec![LlmEvent::Completed {
+                text: String::new(),
+                tool_calls: vec![CompletedToolCall {
+                    id: "vi-svg".into(),
+                    name: "view_image".into(),
+                    input: serde_json::json!({"path": "pelican.svg"}),
+                }],
+                usage: None,
+            }])
+            .push_script(vec![done("will rasterize to png first")]),
+    );
+    let client: Arc<dyn ChatStream> = mock.clone();
+    let mut s = SessionState::new(
+        "contract-svg-reject",
+        resolve_agent("act").unwrap(),
+        Config {
+            model: "qwen3.8/qwen3-vl-plus".into(),
+            ..Config::default()
+        },
+        client,
+        dir.path().to_path_buf(),
+    );
+
+    run(&mut s, "view pelican.svg".into(), |_| {})
+        .await
+        .unwrap();
+
+    let reqs = mock.requests();
+    assert!(reqs.len() >= 2);
+    let wire = opencoder_llm::lower_messages(&reqs[1].messages);
+    let tool_msg = wire
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .expect("tool result present");
+    let body = tool_msg["content"].as_str().unwrap();
+    assert!(
+        body.starts_with("[error]") && body.contains("SVG"),
+        "svg call must return an error guiding rasterization, got: {body}"
+    );
+    let has_image_url = wire.iter().any(|m| {
+        m["content"]
+            .as_array()
+            .is_some_and(|parts| parts.iter().any(|p| p["type"] == "image_url"))
+    });
+    assert!(
+        !has_image_url,
+        "rejected svg must never inject an image_url part into the next request"
     );
 }

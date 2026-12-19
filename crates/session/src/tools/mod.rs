@@ -419,6 +419,38 @@ mod tests {
     }
 
     #[test]
+    fn view_image_schema_advertised_for_primary_agents_and_within_token_budget() {
+        let reg = registry();
+        let none = std::collections::HashSet::new();
+        for name in ["act", "plan", "command"] {
+            let agent = opencoder_core::resolve_agent(name).expect("primary agent");
+            assert!(
+                latent::is_visible("view_image", &agent, &none),
+                "{name} must expose view_image without any latent skill"
+            );
+        }
+        for other in ["explore", "build", "sidecar", "workflow"] {
+            let agent = opencoder_core::resolve_agent(other).expect("agent");
+            assert!(
+                !latent::is_visible("view_image", &agent, &none),
+                "{other} must not expose view_image"
+            );
+        }
+
+        let act = opencoder_core::resolve_agent("act").expect("act agent");
+        let mut without_vi = reg.clone();
+        without_vi.remove("view_image");
+        let tokens_with = estimate_tool_schema_tokens(&act, None, &reg);
+        let tokens_without = estimate_tool_schema_tokens(&act, None, &without_vi);
+        let vi_tokens = tokens_with.saturating_sub(tokens_without);
+        assert!(vi_tokens > 0, "view_image schema must be non-empty");
+        assert!(
+            vi_tokens <= 120,
+            "view_image schema must stay compact (<=120 tokens), got {vi_tokens}"
+        );
+    }
+
+    #[test]
     fn bg_schema_and_bash_background_stay_within_token_budget() {
         let reg = registry();
         let mut with_bg = opencoder_core::resolve_agent("build").expect("build agent");
@@ -438,7 +470,10 @@ mod tests {
         let bash_schema = schema_for(
             &[(
                 opencoder_core::platform::shell::tool_name().to_string(),
-                Arc::clone(reg.get(opencoder_core::platform::shell::tool_name()).unwrap()),
+                Arc::clone(
+                    reg.get(opencoder_core::platform::shell::tool_name())
+                        .unwrap(),
+                ),
             )]
             .into_iter()
             .collect(),

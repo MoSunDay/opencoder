@@ -56,6 +56,7 @@ fn leaf_tool_timeout_routes_read_edit_search_to_bash_budget() {
     assert_eq!(leaf_tool_timeout("read"), expected);
     assert_eq!(leaf_tool_timeout("edit"), expected);
     assert_eq!(leaf_tool_timeout("search"), expected);
+    assert_eq!(leaf_tool_timeout("view_image"), expected);
 }
 
 #[test]

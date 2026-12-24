@@ -156,7 +156,11 @@ pub async fn list_bg_shells(
 
     let paths_to_stat: Vec<Option<PathBuf>> = items
         .iter()
-        .map(|it| it.live_output_bytes.is_none().then(|| it.output_path.clone()))
+        .map(|it| {
+            it.live_output_bytes
+                .is_none()
+                .then(|| it.output_path.clone())
+        })
         .collect();
     let stat_sizes: Vec<u64> = tokio::task::spawn_blocking(move || {
         paths_to_stat
@@ -195,11 +199,7 @@ pub async fn get_bg_shell_output(
     };
 
     let (status, exit_code, output_path) = match (live, record) {
-        (Some(s), _) => (
-            s.status.as_str().to_string(),
-            s.exit_code,
-            s.output_path,
-        ),
+        (Some(s), _) => (s.status.as_str().to_string(), s.exit_code, s.output_path),
         (None, Some(r)) => (
             r.status.as_str().to_string(),
             r.exit_code,
@@ -210,11 +210,14 @@ pub async fn get_bg_shell_output(
 
     let offset = q.offset.unwrap_or(1);
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT);
-    let page = match tokio::task::spawn_blocking(move || read_output_page(&output_path, offset, limit)).await {
-        Ok(Ok(page)) => page,
-        Ok(Err(msg)) => return error_500(msg),
-        Err(e) => return error_500(format!("read background output task failed: {e}")),
-    };
+    let page =
+        match tokio::task::spawn_blocking(move || read_output_page(&output_path, offset, limit))
+            .await
+        {
+            Ok(Ok(page)) => page,
+            Ok(Err(msg)) => return error_500(msg),
+            Err(e) => return error_500(format!("read background output task failed: {e}")),
+        };
 
     Json(json!({
         "id": bg_id,

@@ -152,7 +152,10 @@ fn bg_shell_compaction_auto_folds_above_and_keeps_below_expanded() {
         started_at_ms: 3_000,
     });
     let after_post = line_strings(&view).join("\n");
-    assert!(after_post.contains("\u{25b8} bg shells"), "got:\n{after_post}");
+    assert!(
+        after_post.contains("\u{25b8} bg shells"),
+        "got:\n{after_post}"
+    );
     assert!(
         after_post.contains("[bg_post_1]") && after_post.contains("cargo check"),
         "post-compaction bg shell must stay expanded:\n{after_post}"
@@ -186,11 +189,17 @@ fn bg_shell_rebuild_view_from_messages_carries_and_auto_folds() {
     crate::session_ui::rebuild_view_from_messages(&mut view, &msgs);
 
     assert!(view.subagents_auto_folded);
-    assert_eq!(view.bg_shells_running, 1, "running counter must survive reset");
+    assert_eq!(
+        view.bg_shells_running, 1,
+        "running counter must survive reset"
+    );
     assert_eq!(view.bg_shells_total, 1, "total counter must survive reset");
     let text = line_strings(&view).join("\n");
     assert!(text.contains("\u{25b8} bg shells"), "got:\n{text}");
-    assert!(!text.contains("[bg_carried]"), "pre-compaction block folded");
+    assert!(
+        !text.contains("[bg_carried]"),
+        "pre-compaction block folded"
+    );
     assert_line_accounting_matches(&view);
 
     // Post-compaction launch renders expanded below Compaction.
@@ -210,8 +219,11 @@ fn bg_shell_rebuild_view_from_messages_carries_and_auto_folds() {
 #[tokio::test]
 async fn bg_shell_store_replay_splits_pre_and_post_compaction() {
     let dir = tempfile::tempdir().unwrap();
-    let store: Arc<dyn Store> =
-        Arc::from(TursoStore::open(dir.path().join("replay_bg.db")).await.unwrap());
+    let store: Arc<dyn Store> = Arc::from(
+        TursoStore::open(dir.path().join("replay_bg.db"))
+            .await
+            .unwrap(),
+    );
     let sid = "s-replay-bg";
     store
         .create_session(&SessionMeta {
@@ -281,6 +293,9 @@ async fn bg_shell_store_replay_splits_pre_and_post_compaction() {
     let text = line_strings(&replayed).join("\n");
     assert!(text.contains("\u{25b8} bg shells"), "got:\n{text}");
     assert!(!text.contains("[bg_old]"), "bg_old folded above summary");
-    assert!(text.contains("[bg_new]"), "bg_new stays expanded below summary");
+    assert!(
+        text.contains("[bg_new]"),
+        "bg_new stays expanded below summary"
+    );
     assert_line_accounting_matches(&replayed);
 }

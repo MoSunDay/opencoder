@@ -91,7 +91,10 @@ async fn v43_database_migrates_to_v44_preserving_existing_data() {
     let store = TursoStore::open(&db_path).await.unwrap();
     // Schema watermark upgraded to v44.
     let conn = store.conn().await.unwrap();
-    let mut rows = conn.query("SELECT version FROM schema_version", ()).await.unwrap();
+    let mut rows = conn
+        .query("SELECT version FROM schema_version", ())
+        .await
+        .unwrap();
     let ver: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
     assert_eq!(ver, opencoder_store::turso_store::schema_watermark());
 
@@ -105,9 +108,15 @@ async fn v43_database_migrates_to_v44_preserving_existing_data() {
     assert_eq!(tasks[0].task_id, "t1");
 
     // New bg_shells table is live with unique (session_id, bg_id) index.
-    store.create_bg_shell(&bg_shell("p1", "bg-1")).await.unwrap();
+    store
+        .create_bg_shell(&bg_shell("p1", "bg-1"))
+        .await
+        .unwrap();
     assert!(
-        store.create_bg_shell(&bg_shell("p1", "bg-1")).await.is_err(),
+        store
+            .create_bg_shell(&bg_shell("p1", "bg-1"))
+            .await
+            .is_err(),
         "duplicate (session_id, bg_id) must fail unique index"
     );
     store

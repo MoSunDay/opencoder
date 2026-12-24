@@ -481,18 +481,46 @@ impl SessionEvent {
             "bg_shell_start" => SessionEvent::BgShellStart {
                 id: data.get("id")?.as_str()?.to_string(),
                 command: data.get("command")?.as_str()?.to_string(),
-                workdir: data.get("workdir").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                pid: data.get("pid").and_then(|v| v.as_u64()).and_then(|n| u32::try_from(n).ok()).unwrap_or(0),
-                output_path: data.get("output_path").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                started_at_ms: data.get("started_at_ms").and_then(|v| v.as_i64()).unwrap_or(0),
+                workdir: data
+                    .get("workdir")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                pid: data
+                    .get("pid")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or(0),
+                output_path: data
+                    .get("output_path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                started_at_ms: data
+                    .get("started_at_ms")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0),
             },
             "bg_shell_end" => SessionEvent::BgShellEnd {
                 id: data.get("id")?.as_str()?.to_string(),
                 ok: data.get("ok")?.as_bool()?,
-                cancelled: data.get("cancelled").and_then(|v| v.as_bool()).unwrap_or(false),
-                exit_code: data.get("exit_code").and_then(|v| v.as_i64()).and_then(|n| i32::try_from(n).ok()),
-                summary: data.get("summary").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                completed_at_ms: data.get("completed_at_ms").and_then(|v| v.as_i64()).unwrap_or(0),
+                cancelled: data
+                    .get("cancelled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                exit_code: data
+                    .get("exit_code")
+                    .and_then(|v| v.as_i64())
+                    .and_then(|n| i32::try_from(n).ok()),
+                summary: data
+                    .get("summary")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                completed_at_ms: data
+                    .get("completed_at_ms")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0),
             },
             "sidecar_start" => SessionEvent::SidecarStart {
                 id: data.get("id")?.as_str()?.to_string(),

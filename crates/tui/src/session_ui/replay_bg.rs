@@ -61,7 +61,11 @@ pub(super) async fn replay_bg_shells_into_chat(
     if rows.is_empty() {
         return;
     }
-    rows.sort_by(|a, b| a.started_at.cmp(&b.started_at).then_with(|| a.bg_id.cmp(&b.bg_id)));
+    rows.sort_by(|a, b| {
+        a.started_at
+            .cmp(&b.started_at)
+            .then_with(|| a.bg_id.cmp(&b.bg_id))
+    });
 
     let mut above = Vec::new();
     let mut below = Vec::new();

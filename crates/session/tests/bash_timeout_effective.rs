@@ -32,7 +32,11 @@ fn production_timeout_resolution_exceeds_130s_for_explicit_commands() {
     for (cmd, expected_real, expected_display) in [
         ("timeout 300 cargo test", 310, 300),
         ("timeout -k 10 300s cargo test", 320, 300),
-        ("timeout --signal=KILL --kill-after=15 5m cargo test", 325, 300),
+        (
+            "timeout --signal=KILL --kill-after=15 5m cargo test",
+            325,
+            300,
+        ),
         ("FOO=1 timeout 240 cargo test", 250, 240),
         ("env FOO=1 sudo -E timeout -k 5 4m make", 255, 240),
         ("if timeout 300 cargo test; then echo ok; fi", 310, 300),
@@ -58,11 +62,65 @@ fn production_timeout_resolution_exceeds_130s_for_explicit_commands() {
     );
 }
 
+#[cfg(unix)]
+fn install_timeout_shim_if_missing(
+    ctx: &mut opencoder_core::ToolContext,
+) -> Option<tempfile::TempDir> {
+    let has_gnu_timeout = std::process::Command::new("timeout")
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if has_gnu_timeout {
+        return None;
+    }
+    let bin_dir = tempfile::tempdir().unwrap();
+    let shim_path = bin_dir.path().join("timeout");
+    let script = r#"#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -k|-s|--kill-after|--signal) shift 2 ;;
+    --kill-after=*|--signal=*|-*) shift ;;
+    *) break ;;
+  esac
+done
+dur="${1%s}"
+shift
+"$@" &
+child=$!
+(
+  sleep "$dur" &
+  sp=$!
+  trap 'kill -TERM "$sp" 2>/dev/null; exit 0' TERM INT
+  wait "$sp" 2>/dev/null || exit 0
+  kill -TERM "$child" 2>/dev/null
+  sleep 1 &
+  sp=$!
+  wait "$sp" 2>/dev/null || exit 0
+  kill -KILL "$child" 2>/dev/null
+) >/dev/null 2>&1 &
+watchdog=$!
+wait "$child"
+rc=$?
+kill -TERM "$watchdog" 2>/dev/null
+wait "$watchdog" 2>/dev/null
+if [ "$rc" -eq 143 ] || [ "$rc" -eq 137 ]; then
+  exit 124
+fi
+exit "$rc"
+"#;
+    std::fs::write(&shim_path, script).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&shim_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ctx.tools_path = Some(bin_dir.path().to_string_lossy().into_owned());
+    Some(bin_dir)
+}
+
 #[tokio::test]
 #[cfg(unix)]
 async fn bash_explicit_gnu_timeout_forms_execute_cleanly_without_handoff() {
     let dir = tempfile::tempdir().unwrap();
-    let ctx = tool_ctx(dir.path());
+    let mut ctx = tool_ctx(dir.path());
+    let _timeout_shim = install_timeout_shim_if_missing(&mut ctx);
     let tool = BashTool::default();
 
     for cmd in [
@@ -73,7 +131,11 @@ async fn bash_explicit_gnu_timeout_forms_execute_cleanly_without_handoff() {
     ] {
         let out = tool.execute(json!({"command": cmd}), &ctx).await.unwrap();
         assert!(!out.is_error, "command `{cmd}` failed: {}", out.content);
-        assert!(out.content.contains("ok"), "`{cmd}` output: {}", out.content);
+        assert!(
+            out.content.contains("ok"),
+            "`{cmd}` output: {}",
+            out.content
+        );
         assert!(
             !out.content.contains("[bash-timeout:"),
             "`{cmd}` must not hand off: {}",
@@ -86,7 +148,8 @@ async fn bash_explicit_gnu_timeout_forms_execute_cleanly_without_handoff() {
 #[cfg(unix)]
 async fn bash_gnu_timeout_returns_exit_124_instead_of_racing_handoff() {
     let dir = tempfile::tempdir().unwrap();
-    let ctx = tool_ctx(dir.path());
+    let mut ctx = tool_ctx(dir.path());
+    let _timeout_shim = install_timeout_shim_if_missing(&mut ctx);
     let tool = BashTool::default();
 
     for cmd in ["timeout 2 sleep 5", "timeout -k 1 2s sleep 5"] {
@@ -141,7 +204,7 @@ async fn build_subagent_long_bash_survives_short_task_watchdog() {
                 tool_calls: vec![CompletedToolCall {
                     id: "build-bash-1".into(),
                     name: "bash".into(),
-                    input: json!({"command": "timeout 5 sleep 2; echo build-watchdog-ok"}),
+                    input: json!({"command": "timeout 5; sleep 2; echo build-watchdog-ok"}),
                 }],
                 usage: None,
             }])

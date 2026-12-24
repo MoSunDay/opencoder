@@ -10,10 +10,8 @@ use ratatui::Frame;
 use super::{BgEntry, BgView};
 use crate::theme;
 
-const FOOTER_HINT: &str =
-    "↑/↓ j/k 切换 · PgUp/PgDn 滚动 · r 刷新 · c 终止(二次确认) · Esc 关闭";
-const EMPTY_HINT: &str =
-    "当前会话没有后台执行的 shell（可通过 bash(background: true) 启动）";
+const FOOTER_HINT: &str = "↑/↓ j/k 切换 · PgUp/PgDn 滚动 · r 刷新 · c 终止(二次确认) · Esc 关闭";
+const EMPTY_HINT: &str = "当前会话没有后台执行的 shell（可通过 bash(background: true) 启动）";
 const LOADING_HINT: &str = "正在加载当前会话的后台 shell 列表…";
 const SPLIT_WIDTH_THRESHOLD: u16 = 90;
 
@@ -149,7 +147,10 @@ fn render_footer(f: &mut Frame, area: Rect, view: &BgView) {
                 hint.clone(),
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
             ),
-            Span::styled(format!("  |  {FOOTER_HINT}"), Style::default().fg(theme::muted())),
+            Span::styled(
+                format!("  |  {FOOTER_HINT}"),
+                Style::default().fg(theme::muted()),
+            ),
         ])
     } else {
         Line::from(Span::styled(

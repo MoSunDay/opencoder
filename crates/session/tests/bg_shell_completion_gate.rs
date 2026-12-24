@@ -142,9 +142,15 @@ async fn bg_shell_blocks_done_until_exit_and_delivers_result() {
 
     tokio::time::timeout(
         Duration::from_secs(15),
-        run_with_registry(&mut session, "run bg".into(), vec![], &registry, move |ev| {
-            events_cb.lock().unwrap().push(ev);
-        }),
+        run_with_registry(
+            &mut session,
+            "run bg".into(),
+            vec![],
+            &registry,
+            move |ev| {
+                events_cb.lock().unwrap().push(ev);
+            },
+        ),
     )
     .await
     .expect("run finished within 15s")
@@ -157,7 +163,9 @@ async fn bg_shell_blocks_done_until_exit_and_delivers_result() {
         .expect("BgShellStart emitted");
     let wait_idx = events
         .iter()
-        .position(|e| matches!(e, SessionEvent::Status(s) if s == "waiting for 1 background shell(s)"))
+        .position(
+            |e| matches!(e, SessionEvent::Status(s) if s == "waiting for 1 background shell(s)"),
+        )
         .expect("waiting status emitted");
     let end_idx = events
         .iter()
@@ -188,7 +196,11 @@ async fn bg_shell_blocks_done_until_exit_and_delivers_result() {
     );
 
     let recorded = client.requests();
-    assert_eq!(recorded.len(), 3, "launch -> plain reply -> answer bg result");
+    assert_eq!(
+        recorded.len(),
+        3,
+        "launch -> plain reply -> answer bg result"
+    );
     assert!(
         recorded[2]
             .messages

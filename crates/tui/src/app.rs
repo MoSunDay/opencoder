@@ -255,7 +255,8 @@ pub(super) async fn run_app(
                     // User switches close the subtask view, resume watchers
                     // and adopt the staged parent (or clear it for plain moves).
                     subtask_ui.settle_switch(true, pending.parent_after_switch);
-                    subtask_view = None; bg_ui.close();
+                    subtask_view = None;
+                    bg_ui.close();
                     if !chat.remote {
                         subtask_ui.maybe_spawn_watcher_with_registry(
                             &config,
@@ -356,7 +357,9 @@ pub(super) async fn run_app(
                     app_display::body_is_top_level(&chat, subagent_focus),
                     &display_mode,
                     plan_skill_active,
-                    notepad.as_ref(), subtask_view.as_ref(), bg_ui.view(),
+                    notepad.as_ref(),
+                    subtask_view.as_ref(),
+                    bg_ui.view(),
                 )?;
             }
             dirty = false;

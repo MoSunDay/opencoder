@@ -191,7 +191,12 @@ async fn two_bg_shells_finishing_together_deliver_serially_one_per_round() {
     assert_eq!(reqs.len(), 4, "dispatch, continue, shell #1, shell #2");
     let counts: Vec<usize> = reqs
         .iter()
-        .map(|r| r.messages.iter().filter(|m| is_shell_notification(m)).count())
+        .map(|r| {
+            r.messages
+                .iter()
+                .filter(|m| is_shell_notification(m))
+                .count()
+        })
         .collect();
     assert_eq!(counts, vec![0, 0, 1, 2], "1 new notification per round");
 

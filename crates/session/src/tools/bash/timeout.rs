@@ -66,8 +66,7 @@ pub(super) fn resolve(
         best = pick_longer(best, candidate);
     }
 
-    let (timeout_secs, display_secs) =
-        best.unwrap_or((default_timeout_secs, default_display_secs));
+    let (timeout_secs, display_secs) = best.unwrap_or((default_timeout_secs, default_display_secs));
     ResolvedTimeout {
         command,
         timeout_secs,
@@ -262,14 +261,20 @@ fn skip_wrapper_options(wrapper: &[u8], bytes: &[u8], mut cursor: usize) -> usiz
 
 fn wrapper_option_takes_arg(wrapper: &[u8], opt: &[u8]) -> bool {
     match wrapper {
-        b"env" => matches!(opt, b"-u" | b"--unset" | b"-C" | b"--chdir" | b"-S" | b"--split-string"),
+        b"env" => matches!(
+            opt,
+            b"-u" | b"--unset" | b"-C" | b"--chdir" | b"-S" | b"--split-string"
+        ),
         b"sudo" => matches!(
             opt,
             b"-u" | b"-g" | b"-C" | b"-D" | b"-h" | b"-p" | b"-r" | b"-t" | b"-T" | b"-U"
         ),
         b"nice" => matches!(opt, b"-n" | b"--adjustment"),
         b"ionice" => matches!(opt, b"-c" | b"-n" | b"--class" | b"--classdata"),
-        b"stdbuf" => matches!(opt, b"-i" | b"-o" | b"-e" | b"--input" | b"--output" | b"--error"),
+        b"stdbuf" => matches!(
+            opt,
+            b"-i" | b"-o" | b"-e" | b"--input" | b"--output" | b"--error"
+        ),
         b"time" => matches!(opt, b"-o" | b"-f"),
         b"exec" => opt == b"-a",
         _ => false,
@@ -376,7 +381,8 @@ fn parse_sleep_invocation(bytes: &[u8], mut cursor: usize) -> Option<(u64, u64)>
     if !parsed_any || all_sub_second {
         return None;
     }
-    let secs = SLEEP_PADDING_SECS.saturating_add(total_secs.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS));
+    let secs =
+        SLEEP_PADDING_SECS.saturating_add(total_secs.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS));
     Some((secs, secs))
 }
 
@@ -394,9 +400,7 @@ fn parse_start_sleep_invocation(bytes: &[u8], cursor: usize) -> Option<(u64, u64
         let val_pos = skip_hspace(bytes, after_first);
         let (val, _) = peek_plain_word(bytes, val_pos)?;
         (parse_duration_token(val)?, false)
-    } else if first.eq_ignore_ascii_case(b"-milliseconds")
-        || first.eq_ignore_ascii_case(b"-m")
-    {
+    } else if first.eq_ignore_ascii_case(b"-milliseconds") || first.eq_ignore_ascii_case(b"-m") {
         let val_pos = skip_hspace(bytes, after_first);
         let (val, _) = peek_plain_word(bytes, val_pos)?;
         (parse_duration_token(val)?, true)
@@ -456,8 +460,8 @@ fn parse_duration_token(token: &[u8]) -> Option<ParsedDuration> {
     let frac_prefix = parse_u128_saturating(&frac_bytes[..k]);
     let has_tail_nonzero = frac_bytes[k..].iter().any(|&b| b != b'0');
     let frac_num = frac_prefix.saturating_mul(mult);
-    let frac_secs = (frac_num / scale)
-        .saturating_add(u128::from((frac_num % scale != 0) || has_tail_nonzero));
+    let frac_secs =
+        (frac_num / scale).saturating_add(u128::from((frac_num % scale != 0) || has_tail_nonzero));
 
     let sub_second = whole == 0 && frac_num < scale && (frac_num > 0 || has_tail_nonzero);
     let total = whole.saturating_add(frac_secs).min(u128::from(u64::MAX)) as u64;

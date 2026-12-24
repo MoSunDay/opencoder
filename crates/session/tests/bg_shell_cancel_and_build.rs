@@ -141,7 +141,10 @@ async fn parent_hard_cancel_kills_bg_shell_and_grandchild_and_isolates_other_ses
         tools_path: None,
     };
     let other_out = BashTool::default()
-        .execute(json!({"command": "sleep 30", "background": true}), &other_ctx)
+        .execute(
+            json!({"command": "sleep 30", "background": true}),
+            &other_ctx,
+        )
         .await
         .unwrap();
     assert!(!other_out.is_error, "{}", other_out.content);
@@ -215,7 +218,15 @@ async fn parent_hard_cancel_kills_bg_shell_and_grandchild_and_isolates_other_ses
     let evs = events.lock().unwrap().clone();
     let end_idx = evs
         .iter()
-        .position(|e| matches!(e, SessionEvent::BgShellEnd { cancelled: true, .. }))
+        .position(|e| {
+            matches!(
+                e,
+                SessionEvent::BgShellEnd {
+                    cancelled: true,
+                    ..
+                }
+            )
+        })
         .expect("BgShellEnd(cancelled=true) emitted");
     let done_idx = evs
         .iter()
@@ -224,9 +235,7 @@ async fn parent_hard_cancel_kills_bg_shell_and_grandchild_and_isolates_other_ses
     assert!(end_idx < done_idx);
 
     assert_eq!(
-        get_live_bg_shell(other_sid, &other_bg_id)
-            .unwrap()
-            .status,
+        get_live_bg_shell(other_sid, &other_bg_id).unwrap().status,
         LiveStatus::Running
     );
     let _ = cancel_bg_shell(other_sid, &other_bg_id, None).await;
@@ -287,9 +296,15 @@ async fn single_bg_shell_cancel_kills_only_target_while_sibling_completes() {
     let registry = opencoder_session::tools::registry();
     tokio::time::timeout(
         Duration::from_secs(15),
-        run_with_registry(&mut session, "run two".into(), vec![], &registry, move |ev| {
-            cb.lock().unwrap().push(ev);
-        }),
+        run_with_registry(
+            &mut session,
+            "run two".into(),
+            vec![],
+            &registry,
+            move |ev| {
+                cb.lock().unwrap().push(ev);
+            },
+        ),
     )
     .await
     .expect("run finished")
@@ -299,12 +314,18 @@ async fn single_bg_shell_cancel_kills_only_target_while_sibling_completes() {
     let rows = store.list_bg_shells(sid).await.unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(
-        rows.iter().find(|r| r.bg_id == cancelled_id).unwrap().status,
+        rows.iter()
+            .find(|r| r.bg_id == cancelled_id)
+            .unwrap()
+            .status,
         BgShellStatus::Cancelled
     );
     let sibling = rows.iter().find(|r| r.bg_id != cancelled_id).unwrap();
     assert_eq!(sibling.status, BgShellStatus::Completed);
     assert_eq!(sibling.exit_code, Some(0));
-    assert!(session.messages.iter().any(|m| m.text().contains("SIBLING_SURVIVED")));
+    assert!(session
+        .messages
+        .iter()
+        .any(|m| m.text().contains("SIBLING_SURVIVED")));
     clear_for_session(sid);
 }

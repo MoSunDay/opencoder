@@ -213,18 +213,9 @@ mod tests {
         for id in ["s1", "s2", "s3"] {
             store.create_session(&session(id)).await.unwrap();
         }
-        store
-            .create_bg_shell(&record("s1", "bg-1"))
-            .await
-            .unwrap();
-        store
-            .create_bg_shell(&record("s2", "bg-1"))
-            .await
-            .unwrap();
-        store
-            .create_bg_shell(&record("s1", "bg-2"))
-            .await
-            .unwrap();
+        store.create_bg_shell(&record("s1", "bg-1")).await.unwrap();
+        store.create_bg_shell(&record("s2", "bg-1")).await.unwrap();
+        store.create_bg_shell(&record("s1", "bg-2")).await.unwrap();
 
         // Complete s1/bg-1: s2/bg-1 remains Running.
         store

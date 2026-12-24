@@ -43,7 +43,9 @@ pub use resume::{
     generate_title, resume, resume_deferred, resume_with_prefetch, ResumePrefetch, ResumeRepairs,
 };
 pub use resume_replay::resume_and_replay;
-pub use runner::bg_shell::{cancel_all_bg_shells, cancel_bg_shell, get_live_bg_shell, list_live_bg_shells};
+pub use runner::bg_shell::{
+    cancel_all_bg_shells, cancel_bg_shell, get_live_bg_shell, list_live_bg_shells,
+};
 pub use runner::{run, run_once, run_with_images, run_with_registry, SessionEvent};
 // Sidecar (TUI `/sidecar`): temporary Q&A loop over a context snapshot.
 // Zero persistence; cost flows to the parent as tagged `SidecarUsage` frames.

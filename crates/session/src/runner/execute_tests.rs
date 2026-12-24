@@ -684,7 +684,11 @@ async fn plan_mode_blocks_mutating_background_bash_before_spawn() {
         }),
     };
     let out = super::execute_call(&tc, &session, &registry, &sink).await;
-    assert!(out.is_error, "plan mode must block mutating background bash: {}", out.content);
+    assert!(
+        out.is_error,
+        "plan mode must block mutating background bash: {}",
+        out.content
+    );
     assert!(
         crate::tools::bash::bg_launch::list_for_session(&session.id).is_empty(),
         "blocked command must not spawn a background shell"

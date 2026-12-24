@@ -266,10 +266,10 @@ async fn resume_with_repairs(
     let bg_shells = store.list_bg_shells(id).await.unwrap_or_default();
     for shell in &bg_shells {
         if shell.status == BgShellStatus::Running {
-            let alive_in_runtime =
-                crate::tools::bash::bg_launch::get_for_session(id, &shell.bg_id).is_some_and(
-                    |snap| snap.status == crate::tools::bash::bg_launch::BgShellStatus::Running,
-                );
+            let alive_in_runtime = crate::tools::bash::bg_launch::get_for_session(id, &shell.bg_id)
+                .is_some_and(|snap| {
+                    snap.status == crate::tools::bash::bg_launch::BgShellStatus::Running
+                });
             if !alive_in_runtime {
                 tracing::warn!(bg_id = %shell.bg_id, "marking stuck Running bg_shell as Cancelled on resume");
                 repairs.cancel_bg_shell_ids.push(shell.bg_id.clone());
@@ -592,8 +592,8 @@ mod resume_bg_shell_tests {
             proxy: None,
             tools_path: None,
         };
-        let receipt = crate::tools::bash::bg_launch::launch(
-            crate::tools::bash::bg_launch::BgLaunchRequest {
+        let receipt =
+            crate::tools::bash::bg_launch::launch(crate::tools::bash::bg_launch::BgLaunchRequest {
                 session_id: sid,
                 command: "sleep 30",
                 workdir: dir.path(),
@@ -601,10 +601,9 @@ mod resume_bg_shell_tests {
                 ctx: &ctx,
                 parent_cancel: None,
                 on_exit: None,
-            },
-        )
-        .await
-        .unwrap();
+            })
+            .await
+            .unwrap();
 
         let store: Arc<dyn Store> = Arc::new(TursoStore::open_memory().await.unwrap());
         store.create_session(&meta(sid)).await.unwrap();

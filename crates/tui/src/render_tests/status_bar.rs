@@ -639,7 +639,6 @@ fn status_bar_act_chip_lights_warn_for_task_plan() {
     );
 }
 
-
 #[test]
 fn status_bar_renders_bg_shell_badge_and_spinner() {
     let backend = TestBackend::new(120, 1);

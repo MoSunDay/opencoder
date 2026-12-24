@@ -20,12 +20,12 @@ use crate::tools::command::{merge_streams, spawn_shell_process, SpawnedShell};
 #[path = "bg_registry.rs"]
 mod registry;
 
+use registry::{
+    active_running_count, generate_bg_id, store, BgShellEntry, BgShellMutable, MAX_ACTIVE_BG_SHELLS,
+};
 pub use registry::{
     clear_for_session, get_for_session, list_for_session, stop_all_for_session, stop_for_session,
     BgShellSnapshot, BgShellStatus, StopOutcome,
-};
-use registry::{
-    active_running_count, generate_bg_id, store, BgShellEntry, BgShellMutable, MAX_ACTIVE_BG_SHELLS,
 };
 
 /// Terminal payload delivered to an optional runner completion hook.
@@ -228,8 +228,13 @@ pub(crate) async fn launch(req: BgLaunchRequest<'_>) -> Result<BgLaunchReceipt, 
         }
 
         if let Some(cb) = on_exit {
-            let output =
-                build_exit_output(&stdout, &stderr, limit_err.as_deref(), exit_code, was_cancelled);
+            let output = build_exit_output(
+                &stdout,
+                &stderr,
+                limit_err.as_deref(),
+                exit_code,
+                was_cancelled,
+            );
             cb(BgShellExit {
                 bg_id: entry_bg.bg_id.clone(),
                 session_id: entry_bg.session_id.clone(),

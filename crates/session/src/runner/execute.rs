@@ -351,7 +351,11 @@ pub(super) async fn execute_call_with_timeout(
                     Some(d) => Box::pin(tokio::time::sleep(d)),
                     None => Box::pin(std::future::pending()),
                 };
-            let heartbeat_tx = matches!(tc.name.as_str(), "bash" | "powershell")
+            // Keep the parent idle watchdog alive while a `build` subagent waits on
+            // a long quiet foreground shell (compile/test/deploy); other subagents
+            // (e.g. `explore`) stay subject to `task_timeout_secs` on stalled calls.
+            let heartbeat_tx = (matches!(tc.name.as_str(), "bash" | "powershell")
+                && session.agent.name == "build")
                 .then(|| session.activity_tx.clone())
                 .flatten();
             let heartbeat_step = (session.config.task_timeout() / 3)

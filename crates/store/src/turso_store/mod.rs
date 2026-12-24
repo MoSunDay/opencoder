@@ -2,12 +2,12 @@ use std::path::Path;
 
 use anyhow::Result;
 
+#[path = "conversation/bg_shells.rs"]
+mod bg_shells;
 #[path = "execution/brain.rs"]
 mod brain;
 #[path = "execution/brain_layered.rs"]
 mod brain_layered;
-#[path = "conversation/bg_shells.rs"]
-mod bg_shells;
 #[path = "conversation/chat_tables.rs"]
 mod chat_tables;
 #[path = "bootstrap/connection/mod.rs"]

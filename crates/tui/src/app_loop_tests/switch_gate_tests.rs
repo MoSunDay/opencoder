@@ -237,7 +237,6 @@ async fn mode_switch_request_defers_the_token_estimate() {
     );
 }
 
-
 #[tokio::test]
 async fn mode_switch_refused_while_bg_shells_running() {
     for mode in [ModeSwitch::Plan, ModeSwitch::Act] {

@@ -96,10 +96,7 @@ pub async fn cancel_bg_shell(
 /// Terminate every live background shell owned by `session_id`, wait briefly
 /// for process-group reaping, and converge durable `Running` rows to `Cancelled`.
 /// Never touches any other session's shells.
-pub async fn cancel_all_bg_shells(
-    session_id: &str,
-    store: Option<&Arc<dyn Store>>,
-) -> Vec<String> {
+pub async fn cancel_all_bg_shells(session_id: &str, store: Option<&Arc<dyn Store>>) -> Vec<String> {
     let mut ids: Vec<String> = bg_launch::list_for_session(session_id)
         .into_iter()
         .filter(|s| !s.status.is_terminal())

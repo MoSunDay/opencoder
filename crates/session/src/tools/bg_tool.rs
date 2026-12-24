@@ -121,7 +121,9 @@ fn snapshot_from_record(rec: BgShellRecord) -> BgShellSnapshot {
         StoreBgShellStatus::Cancelled => BgShellStatus::Cancelled,
     };
     let output_path = PathBuf::from(rec.output_path);
-    let output_bytes = std::fs::metadata(&output_path).map(|m| m.len()).unwrap_or(0);
+    let output_bytes = std::fs::metadata(&output_path)
+        .map(|m| m.len())
+        .unwrap_or(0);
     BgShellSnapshot {
         bg_id: rec.bg_id,
         session_id: rec.session_id,
@@ -158,11 +160,8 @@ pub(crate) async fn run(
 
 async fn run_list(session_id: &str, store: Option<&Arc<dyn Store>>) -> ToolOutput {
     let live = list_for_session(session_id);
-    let mut live_by_id: HashMap<String, BgShellSnapshot> = live
-        .iter()
-        .cloned()
-        .map(|s| (s.bg_id.clone(), s))
-        .collect();
+    let mut live_by_id: HashMap<String, BgShellSnapshot> =
+        live.iter().cloned().map(|s| (s.bg_id.clone(), s)).collect();
     let mut merged: Vec<BgShellSnapshot> = Vec::new();
     if let Some(store) = store {
         if let Ok(records) = store.list_bg_shells(session_id).await {
@@ -213,16 +212,15 @@ fn compact_command_preview(cmd: &str, max_chars: usize) -> String {
     if count <= max_chars {
         collapsed
     } else {
-        let head: String = collapsed.chars().take(max_chars.saturating_sub(1)).collect();
+        let head: String = collapsed
+            .chars()
+            .take(max_chars.saturating_sub(1))
+            .collect();
         format!("{head}…")
     }
 }
 
-async fn run_read(
-    session_id: &str,
-    store: Option<&Arc<dyn Store>>,
-    input: &Value,
-) -> ToolOutput {
+async fn run_read(session_id: &str, store: Option<&Arc<dyn Store>>, input: &Value) -> ToolOutput {
     let id = match input.get("id").and_then(|v| v.as_str()) {
         Some(id) if !id.is_empty() => id,
         _ => return ToolOutput::err("bg read requires an id"),
@@ -241,7 +239,9 @@ async fn run_read(
             };
             match from_store {
                 Some(snap) => snap,
-                None => return ToolOutput::err(format!("no background shell {id} in this session")),
+                None => {
+                    return ToolOutput::err(format!("no background shell {id} in this session"))
+                }
             }
         }
     };
@@ -273,11 +273,7 @@ async fn run_read(
     ToolOutput::ok(format!("{header}\n{}", page.content))
 }
 
-async fn run_stop(
-    session_id: &str,
-    store: Option<&Arc<dyn Store>>,
-    input: &Value,
-) -> ToolOutput {
+async fn run_stop(session_id: &str, store: Option<&Arc<dyn Store>>, input: &Value) -> ToolOutput {
     let id = match input.get("id").and_then(|v| v.as_str()) {
         Some(id) if !id.is_empty() => id,
         _ => return ToolOutput::err("bg stop requires an id"),

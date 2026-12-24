@@ -19,7 +19,9 @@ use opencoder_core::identity::{token_hash, Role};
 use opencoder_core::{Tool, ToolContext};
 use opencoder_session::list_live_bg_shells;
 use opencoder_session::tools::bash::BashTool;
-use opencoder_store::{BgShellRecord, BgShellStatus, SessionMeta, Store, TursoStore, TASK_TYPE_NODE};
+use opencoder_store::{
+    BgShellRecord, BgShellStatus, SessionMeta, Store, TursoStore, TASK_TYPE_NODE,
+};
 
 const SEED_TOKEN: &str = "seed-test-token";
 const VIEWER_TOKEN: &str = "viewer-test-token";
@@ -31,7 +33,10 @@ async fn build_test_app() -> (Router, Arc<opencoder_web::AppState>) {
         ("viewer-u", VIEWER_TOKEN, Role::Viewer),
         ("editor-u", EDITOR_TOKEN, Role::Editor),
     ] {
-        store.create_user(u, &token_hash(tok), role, 1).await.unwrap();
+        store
+            .create_user(u, &token_hash(tok), role, 1)
+            .await
+            .unwrap();
     }
     let state = Arc::new(opencoder_web::AppState {
         config_home: None,
@@ -101,7 +106,10 @@ async fn call_json(
     let resp = app.clone().oneshot(req).await.unwrap();
     let status = resp.status();
     let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 #[tokio::test]
@@ -180,7 +188,10 @@ async fn output_pagination_and_cross_session_isolation() {
     assert_eq!(p1["limit"], 2);
     assert_eq!(p1["has_more"], true);
     let c1 = p1["content"].as_str().unwrap();
-    assert!(c1.contains("L1") && c1.contains("L2") && !c1.contains("L3"), "{c1}");
+    assert!(
+        c1.contains("L1") && c1.contains("L2") && !c1.contains("L3"),
+        "{c1}"
+    );
 
     let (st, p2) = call_json(
         &app,
@@ -193,7 +204,10 @@ async fn output_pagination_and_cross_session_isolation() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(p2["has_more"], false);
     let c2 = p2["content"].as_str().unwrap();
-    assert!(c2.contains("L4") && c2.contains("L5") && !c2.contains("L3"), "{c2}");
+    assert!(
+        c2.contains("L4") && c2.contains("L5") && !c2.contains("L3"),
+        "{c2}"
+    );
 
     // Cross-session read MUST return 404.
     let (st, _) = call_json(
@@ -246,33 +260,65 @@ async fn cancel_live_finished_stale_foreign_node_and_role_gates() {
 
     // Viewer can read list & output (200), but CANNOT cancel (403).
     assert_eq!(
-        call_json(&app, "GET", &format!("/api/sessions/{sid}/bg"), VIEWER_TOKEN, None).await.0,
+        call_json(
+            &app,
+            "GET",
+            &format!("/api/sessions/{sid}/bg"),
+            VIEWER_TOKEN,
+            None
+        )
+        .await
+        .0,
         StatusCode::OK
     );
     assert_eq!(
-        call_json(&app, "GET", &format!("/api/sessions/{sid}/bg/{bg_id}/output"), VIEWER_TOKEN, None)
-            .await
-            .0,
+        call_json(
+            &app,
+            "GET",
+            &format!("/api/sessions/{sid}/bg/{bg_id}/output"),
+            VIEWER_TOKEN,
+            None
+        )
+        .await
+        .0,
         StatusCode::OK
     );
     assert_eq!(
-        call_json(&app, "POST", &format!("/api/sessions/{sid}/bg/{bg_id}/cancel"), VIEWER_TOKEN, Some(json!({})))
-            .await
-            .0,
+        call_json(
+            &app,
+            "POST",
+            &format!("/api/sessions/{sid}/bg/{bg_id}/cancel"),
+            VIEWER_TOKEN,
+            Some(json!({}))
+        )
+        .await
+        .0,
         StatusCode::FORBIDDEN
     );
 
     // Foreign session -> 404; synthetic node session -> 409.
     assert_eq!(
-        call_json(&app, "POST", &format!("/api/sessions/{foreign}/bg/{bg_id}/cancel"), EDITOR_TOKEN, Some(json!({})))
-            .await
-            .0,
+        call_json(
+            &app,
+            "POST",
+            &format!("/api/sessions/{foreign}/bg/{bg_id}/cancel"),
+            EDITOR_TOKEN,
+            Some(json!({}))
+        )
+        .await
+        .0,
         StatusCode::NOT_FOUND
     );
     assert_eq!(
-        call_json(&app, "POST", &format!("/api/sessions/{node_sid}/bg/{bg_id}/cancel"), EDITOR_TOKEN, Some(json!({})))
-            .await
-            .0,
+        call_json(
+            &app,
+            "POST",
+            &format!("/api/sessions/{node_sid}/bg/{bg_id}/cancel"),
+            EDITOR_TOKEN,
+            Some(json!({}))
+        )
+        .await
+        .0,
         StatusCode::CONFLICT
     );
 
@@ -288,18 +334,38 @@ async fn cancel_live_finished_stale_foreign_node_and_role_gates() {
     assert_eq!(st, StatusCode::OK, "body={body}");
     assert_eq!(body["ok"], true);
     assert_eq!(
-        call_json(&app, "POST", &format!("/api/sessions/{sid}/bg/{bg_id}/cancel"), EDITOR_TOKEN, Some(json!({})))
-            .await
-            .0,
+        call_json(
+            &app,
+            "POST",
+            &format!("/api/sessions/{sid}/bg/{bg_id}/cancel"),
+            EDITOR_TOKEN,
+            Some(json!({}))
+        )
+        .await
+        .0,
         StatusCode::CONFLICT
     );
 
     // Stale Running row without live handle -> 409.
-    seed_bg(&state, sid, "bg_stale", BgShellStatus::Running, "/tmp/nonexistent.log", None).await;
+    seed_bg(
+        &state,
+        sid,
+        "bg_stale",
+        BgShellStatus::Running,
+        "/tmp/nonexistent.log",
+        None,
+    )
+    .await;
     assert_eq!(
-        call_json(&app, "POST", &format!("/api/sessions/{sid}/bg/bg_stale/cancel"), SEED_TOKEN, Some(json!({})))
-            .await
-            .0,
+        call_json(
+            &app,
+            "POST",
+            &format!("/api/sessions/{sid}/bg/bg_stale/cancel"),
+            SEED_TOKEN,
+            Some(json!({}))
+        )
+        .await
+        .0,
         StatusCode::CONFLICT
     );
 

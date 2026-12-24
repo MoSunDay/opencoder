@@ -69,7 +69,13 @@ impl BgUi {
     }
 
     /// Poll completed oneshot fetches and periodically refresh live shells.
-    pub(crate) fn tick(&mut self, store: &Arc<dyn Store>, sid: &str, cfg: &Config, remote: bool) -> bool {
+    pub(crate) fn tick(
+        &mut self,
+        store: &Arc<dyn Store>,
+        sid: &str,
+        cfg: &Config,
+        remote: bool,
+    ) -> bool {
         let Some(view) = self.view.as_mut() else {
             return false;
         };
@@ -147,7 +153,11 @@ impl BgUi {
 fn spawn_refresh(view: &mut BgView, store: &Arc<dyn Store>, sid: &str, cfg: &Config, remote: bool) {
     let (tx, rx) = oneshot::channel();
     view.refresh_rx = Some(rx);
-    let (store, sid, proxy) = (Arc::clone(store), sid.to_string(), cfg.network.proxy.clone());
+    let (store, sid, proxy) = (
+        Arc::clone(store),
+        sid.to_string(),
+        cfg.network.proxy.clone(),
+    );
     tokio::spawn(async move {
         let res = if remote {
             fetch_remote_entries(&store, &sid, proxy.as_deref()).await
@@ -224,7 +234,11 @@ async fn fetch_local_entries(store: &Arc<dyn Store>, session_id: &str) -> Result
         .collect();
     let mut merged = Vec::new();
     for rec in store.list_bg_shells(session_id).await.unwrap_or_default() {
-        merged.push(live_map.remove(&rec.bg_id).unwrap_or_else(|| entry_from_record(rec)));
+        merged.push(
+            live_map
+                .remove(&rec.bg_id)
+                .unwrap_or_else(|| entry_from_record(rec)),
+        );
     }
     for snap in live {
         if let Some(item) = live_map.remove(&snap.bg_id) {
@@ -299,7 +313,9 @@ async fn fetch_remote_entries(
         Bare(Vec<BgEntry>),
     }
     let client = remote_client_for(store, session_id, proxy).await?;
-    let payload: Payload = client.get(&format!("/api/sessions/{session_id}/bg")).await?;
+    let payload: Payload = client
+        .get(&format!("/api/sessions/{session_id}/bg"))
+        .await?;
     Ok(match payload {
         Payload::Wrapped { shells } => shells,
         Payload::Bare(shells) => shells,

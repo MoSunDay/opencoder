@@ -33,9 +33,7 @@ fn entry(id: &str, status: &str, cmd: &str) -> BgEntry {
 fn render_to_string(view: &BgView, width: u16, height: u16) -> String {
     let backend = TestBackend::new(width, height);
     let mut terminal = Terminal::new(backend).unwrap();
-    terminal
-        .draw(|f| render_detail(f, f.area(), view))
-        .unwrap();
+    terminal.draw(|f| render_detail(f, f.area(), view)).unwrap();
     let buf = terminal.backend().buffer();
     let mut out = String::new();
     for y in 0..height {
@@ -71,7 +69,10 @@ fn list_navigation_clamps_resets_scroll_and_requests_output() {
     assert_eq!(view.selected_bg_id(), Some("bg-2"));
 
     // Down at bottom is a clamped no-op.
-    assert_eq!(view.handle_key(key(KeyCode::Down), 5), BgKeyOutcome::Consumed);
+    assert_eq!(
+        view.handle_key(key(KeyCode::Down), 5),
+        BgKeyOutcome::Consumed
+    );
     assert_eq!(view.selected_bg_id(), Some("bg-2"));
 
     // Scroll then move up: selection changes, scroll resets, output requested.
@@ -89,7 +90,10 @@ fn list_navigation_clamps_resets_scroll_and_requests_output() {
     assert_eq!(view.scroll, 0);
 
     // Up at top stays clamped at index 0.
-    assert_eq!(view.handle_key(key(KeyCode::Char('k')), 5), BgKeyOutcome::Consumed);
+    assert_eq!(
+        view.handle_key(key(KeyCode::Char('k')), 5),
+        BgKeyOutcome::Consumed
+    );
     assert_eq!(view.selected, 0);
 
     // Scroll down clamps at last_detail_lines; PageUp clamps at 0.
@@ -109,7 +113,10 @@ fn two_click_cancel_guards_against_accidental_stop_and_ignores_terminal_entries(
     assert_eq!(view.selected_bg_id(), Some("bg-live"));
 
     // First `c` arms confirmation; does NOT emit RequestCancel yet.
-    assert_eq!(view.handle_key(key(KeyCode::Char('c')), 5), BgKeyOutcome::Consumed);
+    assert_eq!(
+        view.handle_key(key(KeyCode::Char('c')), 5),
+        BgKeyOutcome::Consumed
+    );
     assert_eq!(view.confirm_cancel_id.as_deref(), Some("bg-live"));
     assert!(view
         .status_hint
@@ -124,7 +131,10 @@ fn two_click_cancel_guards_against_accidental_stop_and_ignores_terminal_entries(
     assert!(view.confirm_cancel_id.is_none());
 
     // Arm again, then confirm with second `c` -> emits RequestCancel("bg-live").
-    assert_eq!(view.handle_key(key(KeyCode::Char('c')), 5), BgKeyOutcome::Consumed);
+    assert_eq!(
+        view.handle_key(key(KeyCode::Char('c')), 5),
+        BgKeyOutcome::Consumed
+    );
     assert_eq!(
         view.handle_key(key(KeyCode::Char('c')), 5),
         BgKeyOutcome::RequestCancel("bg-live".into())
@@ -134,7 +144,10 @@ fn two_click_cancel_guards_against_accidental_stop_and_ignores_terminal_entries(
     // Selecting completed entry: `c` refuses without arming or cancelling.
     view.move_selection(-1);
     assert_eq!(view.selected_bg_id(), Some("bg-done"));
-    assert_eq!(view.handle_key(key(KeyCode::Char('c')), 5), BgKeyOutcome::Consumed);
+    assert_eq!(
+        view.handle_key(key(KeyCode::Char('c')), 5),
+        BgKeyOutcome::Consumed
+    );
     assert!(view.confirm_cancel_id.is_none());
     assert!(view
         .status_hint

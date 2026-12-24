@@ -22,12 +22,22 @@ fn ctx(session_id: &str, dir: &std::path::Path) -> ToolContext {
 
 #[test]
 fn background_requested_accepts_only_explicit_bool_true() {
-    assert!(background_requested(&json!({"command": "echo hi", "background": true})));
-    assert!(!background_requested(&json!({"command": "echo hi", "background": false})));
+    assert!(background_requested(
+        &json!({"command": "echo hi", "background": true})
+    ));
+    assert!(!background_requested(
+        &json!({"command": "echo hi", "background": false})
+    ));
     assert!(!background_requested(&json!({"command": "echo hi"})));
-    assert!(!background_requested(&json!({"command": "echo hi", "background": null})));
-    assert!(!background_requested(&json!({"command": "echo hi", "background": "true"})));
-    assert!(!background_requested(&json!({"command": "echo hi", "background": 1})));
+    assert!(!background_requested(
+        &json!({"command": "echo hi", "background": null})
+    ));
+    assert!(!background_requested(
+        &json!({"command": "echo hi", "background": "true"})
+    ));
+    assert!(!background_requested(
+        &json!({"command": "echo hi", "background": 1})
+    ));
 }
 
 #[test]
@@ -36,7 +46,9 @@ fn bash_schema_exposes_minimal_background_param_and_hides_timeout() {
     let props = schema.get("properties").expect("properties");
     assert!(props.get("command").is_some());
     assert!(props.get("workdir").is_some());
-    let bg = props.get("background").expect("background parameter present");
+    let bg = props
+        .get("background")
+        .expect("background parameter present");
     assert_eq!(bg.get("type").and_then(|v| v.as_str()), Some("boolean"));
     assert!(props.get("timeout").is_none());
 }
@@ -56,8 +68,16 @@ async fn bash_background_true_returns_immediately_streams_to_file_and_completes(
         .await
         .unwrap();
     assert!(!out.is_error, "launch failed: {}", out.content);
-    assert!(out.content.starts_with("bg bg-"), "unexpected ack: {}", out.content);
-    assert!(out.content.contains("pid "), "ack missing pid: {}", out.content);
+    assert!(
+        out.content.starts_with("bg bg-"),
+        "unexpected ack: {}",
+        out.content
+    );
+    assert!(
+        out.content.contains("pid "),
+        "ack missing pid: {}",
+        out.content
+    );
 
     let snaps = list_for_session(sid);
     assert_eq!(snaps.len(), 1);
@@ -82,7 +102,10 @@ async fn bash_background_true_returns_immediately_streams_to_file_and_completes(
     assert_eq!(done.status, BgShellStatus::Completed);
     assert_eq!(done.exit_code, Some(0));
     let content = std::fs::read_to_string(&done.output_path).unwrap();
-    assert!(content.contains("line1") && content.contains("line2"), "output: {content}");
+    assert!(
+        content.contains("line1") && content.contains("line2"),
+        "output: {content}"
+    );
 
     clear_for_session(sid);
 }
@@ -99,7 +122,10 @@ async fn session_isolation_and_stop_kill_process_group_only_in_owner_session() {
     let child_pid_file = dir.path().join("child.pid");
     let cmd = format!("sleep 60 & echo $! > {}; wait", child_pid_file.display());
     let out = BashTool::default()
-        .execute(json!({"command": cmd, "background": true}), &ctx(sid_a, dir.path()))
+        .execute(
+            json!({"command": cmd, "background": true}),
+            &ctx(sid_a, dir.path()),
+        )
         .await
         .unwrap();
     assert!(!out.is_error, "launch failed: {}", out.content);
@@ -111,7 +137,10 @@ async fn session_isolation_and_stop_kill_process_group_only_in_owner_session() {
     })
     .await
     .expect("descendant pid published");
-    let descendant_pid = std::fs::read_to_string(&child_pid_file).unwrap().trim().to_string();
+    let descendant_pid = std::fs::read_to_string(&child_pid_file)
+        .unwrap()
+        .trim()
+        .to_string();
 
     let snaps_a = list_for_session(sid_a);
     assert_eq!(snaps_a.len(), 1);

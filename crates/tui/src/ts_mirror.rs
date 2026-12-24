@@ -488,12 +488,13 @@ impl Store for TsMirrorStore {
         bg_id: &str,
         summary: Option<&str>,
     ) -> Result<()> {
-        self.inner
-            .cancel_bg_shell(session_id, bg_id, summary)
-            .await
+        self.inner.cancel_bg_shell(session_id, bg_id, summary).await
     }
 
-    async fn list_bg_shells(&self, session_id: &str) -> Result<Vec<opencoder_store::BgShellRecord>> {
+    async fn list_bg_shells(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<opencoder_store::BgShellRecord>> {
         self.inner.list_bg_shells(session_id).await
     }
 

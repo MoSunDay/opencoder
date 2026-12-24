@@ -332,12 +332,24 @@ async fn warm_open_of_preexisting_v43_database_installs_table_without_bumping_sc
     let first = TursoStore::open(&db_path).await.unwrap();
     drop(first);
 
-    // Simulate a preexisting v43 database created before project_ontology_changes existed.
+    // Simulate a preexisting database created before project_ontology_changes existed.
     let db = turso::Builder::new_local(db_path.to_str().unwrap())
         .build()
         .await
         .unwrap();
     let conn = db.connect().unwrap();
+    let mut before_rows = conn
+        .query("SELECT version FROM schema_version LIMIT 1", ())
+        .await
+        .unwrap();
+    let before_version = before_rows
+        .next()
+        .await
+        .unwrap()
+        .unwrap()
+        .get::<i64>(0)
+        .unwrap();
+    drop(before_rows);
     conn.execute("DROP TABLE IF EXISTS project_ontology_changes", ())
         .await
         .unwrap();
@@ -381,6 +393,6 @@ async fn warm_open_of_preexisting_v43_database_installs_table_without_bumping_sc
         .unwrap();
     assert_eq!(
         rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
-        43
+        before_version
     );
 }

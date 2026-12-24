@@ -148,8 +148,8 @@ pub(crate) async fn spawn_shell_process(
 
     #[cfg(unix)]
     if lease.is_none() {
-        let creds: Option<(libc::uid_t, libc::gid_t, Box<[libc::gid_t]>)> = run_as
-            .map(|id| (id.uid, id.gid, id.groups.clone().into_boxed_slice()));
+        let creds: Option<(libc::uid_t, libc::gid_t, Box<[libc::gid_t]>)> =
+            run_as.map(|id| (id.uid, id.gid, id.groups.clone().into_boxed_slice()));
         unsafe {
             cmd.pre_exec(move || {
                 let arg = creds
@@ -218,9 +218,7 @@ impl Tool for ShellTool {
         );
         props.insert(
             "background".into(),
-            json::prop_bool(
-                "Run in background; result arrives on exit. Default false.",
-            ),
+            json::prop_bool("Run in background; result arrives on exit. Default false."),
         );
         json::object_schema(Value::Object(props), &["command"])
     }

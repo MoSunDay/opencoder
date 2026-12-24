@@ -8,8 +8,9 @@ use async_trait::async_trait;
 use opencoder_core::Message;
 
 use crate::types::{
-    BgShellRecord, ImportReport, MessageChunkPage, MessageRow, SessionEventPage, SessionEventRecord,
-    SessionFilter, SessionInput, SessionListItem, SessionMeta, SessionPatch, SubagentTaskRecord,
+    BgShellRecord, ImportReport, MessageChunkPage, MessageRow, SessionEventPage,
+    SessionEventRecord, SessionFilter, SessionInput, SessionListItem, SessionMeta, SessionPatch,
+    SubagentTaskRecord,
 };
 use crate::{
     BrainCapabilityDetail, BrainCapabilityRecord, BrainEngInputRecord, BrainVectorHit,

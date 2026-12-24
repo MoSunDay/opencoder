@@ -4,7 +4,9 @@ use opencoder_core::{Tool, ToolContext};
 use serde_json::json;
 
 use super::*;
-use crate::tools::bash::bg_launch::{clear_for_session, get_for_session, list_for_session, BgShellStatus};
+use crate::tools::bash::bg_launch::{
+    clear_for_session, get_for_session, list_for_session, BgShellStatus,
+};
 use crate::tools::bash::BashTool;
 use crate::tools::bg::test_registry_mutex;
 
@@ -60,9 +62,7 @@ async fn bg_list_and_read_paginate_output_with_line_window_semantics() {
 
     let bg_id = list_for_session(sid)[0].bg_id.clone();
     tokio::time::timeout(Duration::from_secs(5), async {
-        while !get_for_session(sid, &bg_id)
-            .is_some_and(|s| s.status.is_terminal())
-        {
+        while !get_for_session(sid, &bg_id).is_some_and(|s| s.status.is_terminal()) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
@@ -77,21 +77,36 @@ async fn bg_list_and_read_paginate_output_with_line_window_semantics() {
     assert!(listed.content.contains("exit 0"), "{}", listed.content);
 
     // read supports offset + limit pagination with 1-based line numbers.
-    let page1 = run(sid, None, &json!({"action": "read", "id": bg_id, "offset": 1, "limit": 4})).await;
+    let page1 = run(
+        sid,
+        None,
+        &json!({"action": "read", "id": bg_id, "offset": 1, "limit": 4}),
+    )
+    .await;
     assert!(!page1.is_error, "{}", page1.content);
     assert!(page1.content.contains("12 lines"), "{}", page1.content);
     assert!(page1.content.contains("1: row-1"), "{}", page1.content);
     assert!(page1.content.contains("4: row-4"), "{}", page1.content);
     assert!(!page1.content.contains("5: row-5"), "{}", page1.content);
 
-    let page2 = run(sid, None, &json!({"action": "read", "id": bg_id, "offset": 5, "limit": 3})).await;
+    let page2 = run(
+        sid,
+        None,
+        &json!({"action": "read", "id": bg_id, "offset": 5, "limit": 3}),
+    )
+    .await;
     assert!(!page2.is_error, "{}", page2.content);
     assert!(page2.content.contains("5: row-5"), "{}", page2.content);
     assert!(page2.content.contains("7: row-7"), "{}", page2.content);
     assert!(!page2.content.contains("8: row-8"), "{}", page2.content);
 
     // Invalid limit < 1 rejected cleanly.
-    let bad = run(sid, None, &json!({"action": "read", "id": bg_id, "limit": 0})).await;
+    let bad = run(
+        sid,
+        None,
+        &json!({"action": "read", "id": bg_id, "limit": 0}),
+    )
+    .await;
     assert!(bad.is_error && bad.content.contains("at least 1"));
 
     clear_for_session(sid);
@@ -117,7 +132,12 @@ async fn bg_stop_is_idempotent_and_strictly_isolated_across_sessions() {
     let bg_id = list_for_session(sid_owner)[0].bg_id.clone();
 
     // Another session cannot list, read, or stop the owner's shell.
-    assert_eq!(run(sid_other, None, &json!({"action": "list"})).await.content, "no background shells");
+    assert_eq!(
+        run(sid_other, None, &json!({"action": "list"}))
+            .await
+            .content,
+        "no background shells"
+    );
     let foreign_read = run(sid_other, None, &json!({"action": "read", "id": bg_id})).await;
     assert!(foreign_read.is_error && foreign_read.content.contains("no background shell"));
     let foreign_stop = run(sid_other, None, &json!({"action": "stop", "id": bg_id})).await;
@@ -207,7 +227,12 @@ async fn bg_falls_back_to_persisted_store_rows_after_memory_cleared() {
     assert!(page.content.contains("2: beta"));
     assert!(page.content.contains("3: gamma"));
 
-    let stop = run(sid, Some(&store), &json!({"action": "stop", "id": "bg-hist-1"})).await;
+    let stop = run(
+        sid,
+        Some(&store),
+        &json!({"action": "stop", "id": "bg-hist-1"}),
+    )
+    .await;
     assert!(!stop.is_error, "{}", stop.content);
     assert!(stop.content.contains("already completed"));
 }

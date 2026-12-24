@@ -109,7 +109,10 @@ async fn build_subagent_nested_bg_shell_survives_watchdog_and_cancels_on_parent_
         if !is_child {
             p2 += 1;
             if p2 == 1 {
-                tool_turn(vec![build_task_call("sub-build-cancel", "BUILD_CANCEL_TASK")])
+                tool_turn(vec![build_task_call(
+                    "sub-build-cancel",
+                    "BUILD_CANCEL_TASK",
+                )])
             } else {
                 text_turn("done")
             }

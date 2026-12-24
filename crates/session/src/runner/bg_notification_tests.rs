@@ -203,7 +203,8 @@ fn shell_notification_uses_bg_read_pointer_and_concise_headers() {
         Some("background shell bg-abc finished (exit 0)")
     );
     assert!(
-        msg.text().contains("bg(action=\"read\", id=\"bg-abc\", offset=2)"),
+        msg.text()
+            .contains("bg(action=\"read\", id=\"bg-abc\", offset=2)"),
         "expected bg read pointer, got: {}",
         msg.text()
     );

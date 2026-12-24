@@ -157,50 +157,6 @@ impl LayeredPlan {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rollback_paths_cover_every_executed_layer_without_changing_old_versions() {
-        let mut plan: LayeredPlan = serde_json::from_value(serde_json::json!({
-            "schema_version": 7, "title": "work", "objective": "finish",
-            "nodes": [], "layers": [
-                {"layer_id":"a","title":"A","objective":"A","success_criteria":"done"},
-                {"layer_id":"b","title":"B","objective":"B","success_criteria":"done"},
-                {"layer_id":"c","title":"C","objective":"C","success_criteria":"done"}
-            ]
-        }))
-        .unwrap();
-        let generated = plan.clone().with_rollback_paths();
-        let paths = generated
-            .transitions
-            .iter()
-            .map(|edge| (edge.from.as_str(), edge.to.as_str()))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            paths,
-            [
-                ("a", "b"),
-                ("a", "a"),
-                ("b", "c"),
-                ("b", "a"),
-                ("b", "b"),
-                ("c", "a"),
-                ("c", "b"),
-                ("c", "c"),
-            ]
-        );
-        assert_eq!(generated.clone().with_rollback_paths(), generated);
-        plan.transitions.push(LayeredTransition {
-            from: "a".into(),
-            to: "b".into(),
-            condition: "historical rule".into(),
-        });
-        assert_eq!(plan.clone().with_rollback_paths(), plan);
-    }
-}
-
 /// Frozen origin of a run, kept for the workbench even if the plan changes.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -260,4 +216,48 @@ pub struct LayeredPlanCapability {
     pub kind: ExecutionKind,
     pub node_count: usize,
     pub layer_count: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rollback_paths_cover_every_executed_layer_without_changing_old_versions() {
+        let mut plan: LayeredPlan = serde_json::from_value(serde_json::json!({
+            "schema_version": 7, "title": "work", "objective": "finish",
+            "nodes": [], "layers": [
+                {"layer_id":"a","title":"A","objective":"A","success_criteria":"done"},
+                {"layer_id":"b","title":"B","objective":"B","success_criteria":"done"},
+                {"layer_id":"c","title":"C","objective":"C","success_criteria":"done"}
+            ]
+        }))
+        .unwrap();
+        let generated = plan.clone().with_rollback_paths();
+        let paths = generated
+            .transitions
+            .iter()
+            .map(|edge| (edge.from.as_str(), edge.to.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            paths,
+            [
+                ("a", "b"),
+                ("a", "a"),
+                ("b", "c"),
+                ("b", "a"),
+                ("b", "b"),
+                ("c", "a"),
+                ("c", "b"),
+                ("c", "c"),
+            ]
+        );
+        assert_eq!(generated.clone().with_rollback_paths(), generated);
+        plan.transitions.push(LayeredTransition {
+            from: "a".into(),
+            to: "b".into(),
+            condition: "historical rule".into(),
+        });
+        assert_eq!(plan.clone().with_rollback_paths(), plan);
+    }
 }

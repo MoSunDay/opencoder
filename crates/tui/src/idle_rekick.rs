@@ -28,6 +28,101 @@ pub(crate) async fn stranded_pending(store: &Arc<dyn Store>, sid: &str) -> bool 
     false
 }
 
+/// Result of folding an admitter-actor completion at the app-loop select arm.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AdmitDoneFlow {
+    /// Nothing further to do (failure rolled back, drain already running,
+    /// or no stranded rows remain in the store).
+    Ok,
+    /// A stranded pending row was found while idle and the drain loop was
+    /// restarted — the caller flips `running`/`follow` and begins the turn.
+    Started,
+    /// The worker command channel is closed: the caller marks the worker
+    /// dead and breaks the main loop.
+    WorkerDead,
+}
+
+/// Combined outcome: the failure flash [`queue_admitter::apply_done`] produced
+/// (if any) plus the re-kick decision.
+pub(crate) struct AdmitDoneOutcome {
+    pub(crate) flash: Option<&'static str>,
+    pub(crate) flow: AdmitDoneFlow,
+}
+
+/// Fold an `AdmitDone` at the app-loop select arm: reconcile the optimistic
+/// queue mirror, then the A1 stranded-admit re-kick — the row is now DURABLE,
+/// so if the UI is idle (the runner's turn already ended, possibly right past
+/// its final pending check) nothing else will ever consume it. Re-check the
+/// STORE and restart the drain loop with an empty prompt (drain mode),
+/// mirroring the Done-handler's `drain_pending` re-kick in `app_loop`.
+///
+/// Session-mismatched completions are dropped inside `apply_done` (ghost-row
+/// guard) while the stranded re-kick decision below still evaluates the
+/// CURRENT session — that is its purpose.
+///
+/// The re-kick is generation-guarded: an admit requested under turn `done.turn`
+/// that completes after the user hard-cancelled (or after a newer turn
+/// started — bumping the generation) must NOT restart the drain. Restarting
+/// there resurrected work right after an interrupt — the "cancel did
+/// nothing" regression: pending rows are deliberately preserved by cancel,
+/// so a late completion would otherwise always find them stranded. The
+/// hard-cancel latch (`chat.interrupt_latched`) is the second guard: even a
+/// CURRENT-generation admit completing while idle must not auto-commit rows
+/// the user queued after an interrupt — they wait for an explicit submit.
+/// `apply_done` still runs in both cases, so the temp row reconciles to its
+/// real store seq and stays visible.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn on_admit_done(
+    done: crate::queue_admitter::AdmitDone,
+    st: &mut crate::queue_admitter::AdmitUiState,
+    queue_items: &mut Vec<(i64, String)>,
+    steer_items: &mut Vec<(i64, String)>,
+    pending_images: &mut Vec<(String, String)>,
+    running: bool,
+    turn_gen: &mut u64,
+    store: &Arc<dyn Store>,
+    session_id: &str,
+    cmd_tx: &tokio::sync::mpsc::Sender<crate::worker::UiCmd>,
+    cancel: &mut tokio_util::sync::CancellationToken,
+    interrupt_latched: bool,
+) -> AdmitDoneOutcome {
+    // Capture the outcome before `apply_done` consumes `done`.
+    let admit_ok = done.result.is_ok();
+    let done_turn = done.turn;
+    let flash = crate::queue_admitter::apply_done(
+        st,
+        done,
+        queue_items,
+        steer_items,
+        pending_images,
+        session_id,
+    );
+    if !admit_ok
+        || running
+        || interrupt_latched
+        || done_turn != *turn_gen
+        || !stranded_pending(store, session_id).await
+    {
+        return AdmitDoneOutcome {
+            flash,
+            flow: AdmitDoneFlow::Ok,
+        };
+    }
+    let flow = if crate::app_helpers::start_turn(
+        cmd_tx,
+        cancel,
+        turn_gen,
+        crate::worker::UiCmd::Prompt(String::new(), Vec::new()),
+    )
+    .await
+    {
+        AdmitDoneFlow::Started
+    } else {
+        AdmitDoneFlow::WorkerDead
+    };
+    AdmitDoneOutcome { flash, flow }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,99 +483,4 @@ mod tests {
             Arc::new(opencoder_store::TursoStore::open_memory().await.unwrap());
         assert!(!stranded_pending(&store, "no-such-session").await);
     }
-}
-
-/// Result of folding an admitter-actor completion at the app-loop select arm.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum AdmitDoneFlow {
-    /// Nothing further to do (failure rolled back, drain already running,
-    /// or no stranded rows remain in the store).
-    Ok,
-    /// A stranded pending row was found while idle and the drain loop was
-    /// restarted — the caller flips `running`/`follow` and begins the turn.
-    Started,
-    /// The worker command channel is closed: the caller marks the worker
-    /// dead and breaks the main loop.
-    WorkerDead,
-}
-
-/// Combined outcome: the failure flash [`queue_admitter::apply_done`] produced
-/// (if any) plus the re-kick decision.
-pub(crate) struct AdmitDoneOutcome {
-    pub(crate) flash: Option<&'static str>,
-    pub(crate) flow: AdmitDoneFlow,
-}
-
-/// Fold an `AdmitDone` at the app-loop select arm: reconcile the optimistic
-/// queue mirror, then the A1 stranded-admit re-kick — the row is now DURABLE,
-/// so if the UI is idle (the runner's turn already ended, possibly right past
-/// its final pending check) nothing else will ever consume it. Re-check the
-/// STORE and restart the drain loop with an empty prompt (drain mode),
-/// mirroring the Done-handler's `drain_pending` re-kick in `app_loop`.
-///
-/// Session-mismatched completions are dropped inside `apply_done` (ghost-row
-/// guard) while the stranded re-kick decision below still evaluates the
-/// CURRENT session — that is its purpose.
-///
-/// The re-kick is generation-guarded: an admit requested under turn `done.turn`
-/// that completes after the user hard-cancelled (or after a newer turn
-/// started — bumping the generation) must NOT restart the drain. Restarting
-/// there resurrected work right after an interrupt — the "cancel did
-/// nothing" regression: pending rows are deliberately preserved by cancel,
-/// so a late completion would otherwise always find them stranded. The
-/// hard-cancel latch (`chat.interrupt_latched`) is the second guard: even a
-/// CURRENT-generation admit completing while idle must not auto-commit rows
-/// the user queued after an interrupt — they wait for an explicit submit.
-/// `apply_done` still runs in both cases, so the temp row reconciles to its
-/// real store seq and stays visible.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn on_admit_done(
-    done: crate::queue_admitter::AdmitDone,
-    st: &mut crate::queue_admitter::AdmitUiState,
-    queue_items: &mut Vec<(i64, String)>,
-    steer_items: &mut Vec<(i64, String)>,
-    pending_images: &mut Vec<(String, String)>,
-    running: bool,
-    turn_gen: &mut u64,
-    store: &Arc<dyn Store>,
-    session_id: &str,
-    cmd_tx: &tokio::sync::mpsc::Sender<crate::worker::UiCmd>,
-    cancel: &mut tokio_util::sync::CancellationToken,
-    interrupt_latched: bool,
-) -> AdmitDoneOutcome {
-    // Capture the outcome before `apply_done` consumes `done`.
-    let admit_ok = done.result.is_ok();
-    let done_turn = done.turn;
-    let flash = crate::queue_admitter::apply_done(
-        st,
-        done,
-        queue_items,
-        steer_items,
-        pending_images,
-        session_id,
-    );
-    if !admit_ok
-        || running
-        || interrupt_latched
-        || done_turn != *turn_gen
-        || !stranded_pending(store, session_id).await
-    {
-        return AdmitDoneOutcome {
-            flash,
-            flow: AdmitDoneFlow::Ok,
-        };
-    }
-    let flow = if crate::app_helpers::start_turn(
-        cmd_tx,
-        cancel,
-        turn_gen,
-        crate::worker::UiCmd::Prompt(String::new(), Vec::new()),
-    )
-    .await
-    {
-        AdmitDoneFlow::Started
-    } else {
-        AdmitDoneFlow::WorkerDead
-    };
-    AdmitDoneOutcome { flash, flow }
 }

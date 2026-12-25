@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet } from '../../api.js';
 import { openStream } from '../../sse.js';
+import { startVisibilityPoll } from '../../ui/usePoll.js';
 import { applyDagFrame, checkedSnapshot, isActive } from './model.js';
 
 export function useDagProgress({ id, status, onStatus }) {
@@ -77,8 +78,11 @@ export function useDagProgress({ id, status, onStatus }) {
     };
     reload.current = load;
     void load().catch(() => {});
-    const timer = setInterval(() => { void load().catch(() => {}); }, 3000);
-    return () => { controller.abort(); clearInterval(timer); stream?.abort(); reload.current = null; };
+    const stopPoll = startVisibilityPoll(() => {
+      if (!state.current || isActive(state.current.execution_status)) return load().catch(() => {});
+      return undefined;
+    }, 3000);
+    return () => { controller.abort(); stopPoll(); stream?.abort(); reload.current = null; };
   }, [id, revision]);
 
   useEffect(() => { void reload.current?.().catch(() => {}); }, [status]);

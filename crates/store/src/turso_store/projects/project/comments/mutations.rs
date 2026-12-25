@@ -14,7 +14,8 @@ pub(super) async fn initialize(conn: &Connection) -> Result<()> {
         (),
     )
     .await?;
-    conn.execute(
+    opencoder_database::execute_cached(
+        conn,
         "CREATE TRIGGER IF NOT EXISTS project_todo_comment_state_delete
         AFTER DELETE ON project_todos BEGIN
         DELETE FROM project_todo_comment_state WHERE todo_id=OLD.id; END",
@@ -30,7 +31,7 @@ pub(super) async fn check_deleted_request(
     user: &str,
     request: &str,
 ) -> Result<()> {
-    if conn.query(
+    if opencoder_database::query_cached(conn,
         "SELECT 1 FROM project_todo_comment_state WHERE todo_id=? AND submitted_by=? AND request_id=? AND deleted=1",
         params![todo,user,request],
     ).await?.next().await?.is_some() {
@@ -57,7 +58,7 @@ fn authorize(change: &CommentMutation, submitted_by: &str) -> Result<()> {
 }
 
 async fn deleted_retry(conn: &Connection, change: &CommentMutation) -> Result<Option<Comment>> {
-    let mut rows = conn.query(
+    let mut rows = opencoder_database::query_cached(conn,
         "SELECT submitted_by,revision FROM project_todo_comment_state WHERE todo_id=? AND seq=? AND deleted=1",
         params![change.todo_id.as_str(),change.seq],
     ).await?;
@@ -84,7 +85,7 @@ pub(crate) async fn apply(conn: &Connection, change: &CommentMutation) -> Result
         return Err(CommentError::InvalidInput.into());
     }
     super::super::super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async {
-        if conn.query("SELECT 1 FROM project_todos WHERE id=?", params![change.todo_id.as_str()]).await?.next().await?.is_none() {
+        if opencoder_database::query_cached(conn, "SELECT 1 FROM project_todos WHERE id=?", params![change.todo_id.as_str()]).await?.next().await?.is_none() {
             return Err(CommentError::MissingTodo.into());
         }
         let Some(old) = current(conn, &change.todo_id, change.seq).await? else {
@@ -98,19 +99,19 @@ pub(crate) async fn apply(conn: &Connection, change: &CommentMutation) -> Result
             return Ok(Some(old));
         }
         let original = old.original_body_md.as_deref().unwrap_or(&old.entry.body_md);
-        conn.execute(
+        opencoder_database::execute_cached(conn,
             "INSERT INTO project_todo_comment_state(seq,todo_id,submitted_by,request_id,original_body_md,revision,updated_at,deleted)
             VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(seq) DO UPDATE SET revision=excluded.revision,updated_at=excluded.updated_at,deleted=excluded.deleted",
             params![old.seq,change.todo_id.as_str(),old.entry.submitted_by.as_str(),old.entry.request_id.as_str(),original,old.revision+1,change.now,i64::from(change.body_md.is_none())],
         ).await?;
         if let Some(body) = &change.body_md {
-            conn.execute("UPDATE project_todo_comments SET body_md=? WHERE todo_id=? AND seq=?",
+            opencoder_database::execute_cached(conn, "UPDATE project_todo_comments SET body_md=? WHERE todo_id=? AND seq=?",
                 params![body.as_str(),change.todo_id.as_str(),old.seq]).await?;
         } else {
-            conn.execute("DELETE FROM project_todo_comments WHERE todo_id=? AND seq=?",
+            opencoder_database::execute_cached(conn, "DELETE FROM project_todo_comments WHERE todo_id=? AND seq=?",
                 params![change.todo_id.as_str(),old.seq]).await?;
         }
-        conn.execute("UPDATE project_todos SET updated_at=MAX(updated_at,?) WHERE id=?",
+        opencoder_database::execute_cached(conn, "UPDATE project_todos SET updated_at=MAX(updated_at,?) WHERE id=?",
             params![change.now,change.todo_id.as_str()]).await?;
         current(conn, &change.todo_id, old.seq).await
     }).await

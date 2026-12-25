@@ -143,17 +143,101 @@ pub async fn summaries(
     };
     let ids: Vec<String> = indexes.iter().map(|ix| ix.id.clone()).collect();
     let op_map = std::sync::Arc::new(state.fleet.execution_operators_map(&ids).await?);
-    // Filter internal indexes before waking historical runtimes. Bound detail
-    // reads while preserving index order, so hundreds of dialogs do not add
-    // their round-trip latency serially on every sidebar refresh.
-    let rows = futures::stream::iter(
-        indexes
+    // Filter internal indexes before waking historical runtimes, then satisfy
+    // summaries from the bounded LRU cache first and batch remaining misses
+    // into 1 `BatchSummaries` RPC per node (gracefully falling back to per-id
+    // `Command { action: "summary" }` on older nodes).
+    let visible_indexes: Vec<ExecutionIndex> = indexes
+        .into_iter()
+        .filter(|index| index.kind != ExecutionKind::Agent || index.id.starts_with("agent-"))
+        .collect();
+    let mut resolved: Vec<Option<Value>> = vec![None; visible_indexes.len()];
+    let mut misses_by_node: std::collections::HashMap<String, Vec<usize>> =
+        std::collections::HashMap::new();
+    for (pos, index) in visible_indexes.iter().enumerate() {
+        if let Some(cached) =
+            state
+                .session_summary_cache
+                .get(&index.node_id, &index.id, index.status)
+        {
+            resolved[pos] = Some(cached);
+        } else {
+            misses_by_node
+                .entry(index.node_id.clone())
+                .or_default()
+                .push(pos);
+        }
+    }
+
+    let node_futs = misses_by_node.into_iter().map(|(node_id, positions)| {
+        let state = state.clone();
+        let batch_items: Vec<(usize, ExecutionIndex)> = positions
             .into_iter()
-            .filter(|index| index.kind != ExecutionKind::Agent || index.id.starts_with("agent-")),
-    )
-    .map(|index| {
-        let op_map = op_map.clone();
-        async move {
+            .map(|pos| (pos, visible_indexes[pos].clone()))
+            .collect();
+        async move { fetch_node_summaries(&state, &node_id, batch_items).await }
+    });
+    for node_results in futures::future::join_all(node_futs).await {
+        for (pos, meta) in node_results {
+            resolved[pos] = Some(meta);
+        }
+    }
+
+    let mut rows = Vec::with_capacity(visible_indexes.len());
+    for (index, meta_opt) in visible_indexes.into_iter().zip(resolved) {
+        let Some(mut meta) = meta_opt else { continue };
+        if !visible_chat_session(index.kind, &meta) {
+            continue;
+        }
+        meta["kind"] = json!(index.kind);
+        meta["execution_ref"] = json!({"id": index.id, "kind": index.kind});
+        meta["node_id"] = json!(index.node_id);
+        if let Some(op_id) = op_map.get(&index.id) {
+            meta["operator_id"] = json!(op_id);
+        }
+        rows.push(meta);
+    }
+    Ok(rows)
+}
+
+async fn fetch_node_summaries(
+    state: &Arc<AppState>,
+    node_id: &str,
+    items: Vec<(usize, ExecutionIndex)>,
+) -> Vec<(usize, Value)> {
+    let executions: Vec<ExecutionRef> = items.iter().map(|(_, ix)| ix.execution_ref()).collect();
+    let batch_reply = state
+        .hub
+        .call(node_id, NodeOperation::BatchSummaries { executions })
+        .await;
+    if batch_reply.status == 200 {
+        if let Some(summary_map) = batch_reply.body.get("summaries").and_then(Value::as_object) {
+            let error_map = batch_reply.body.get("errors").and_then(Value::as_object);
+            return items
+                .into_iter()
+                .map(|(pos, index)| {
+                    if let Some(meta) = summary_map.get(&index.id).filter(|v| v.is_object()) {
+                        state.session_summary_cache.put(
+                            &index.node_id,
+                            &index.id,
+                            index.status,
+                            meta.clone(),
+                        );
+                        (pos, meta.clone())
+                    } else {
+                        let detail_err = error_map
+                            .and_then(|e| e.get(&index.id))
+                            .cloned()
+                            .unwrap_or_else(|| json!({"error": "session not found"}));
+                        (pos, degraded_summary(&index, detail_err))
+                    }
+                })
+                .collect();
+        }
+    }
+    // Graceful legacy fallback when an older node rejects BatchSummaries.
+    futures::stream::iter(items)
+        .map(|(pos, index)| async move {
             let reply = state
                 .hub
                 .call(
@@ -167,32 +251,31 @@ pub async fn summaries(
                     },
                 )
                 .await;
-            let mut meta = reply.body.clone();
-            if reply.status != 200 || !meta.is_object() {
-                meta = json!({
-                    "id": index.id,
-                    "created_at": index.created_at,
-                    "status": index.status,
-                    "detail_error": reply.body
-                });
-            }
-            if !visible_chat_session(index.kind, &meta) {
-                return None;
-            }
-            meta["kind"] = json!(index.kind);
-            meta["execution_ref"] = json!({"id":index.id,"kind":index.kind});
-            meta["node_id"] = json!(index.node_id);
-            if let Some(op_id) = op_map.get(&index.id) {
-                meta["operator_id"] = json!(op_id);
-            }
-            Some(meta)
-        }
+            let meta = if reply.status == 200 && reply.body.is_object() {
+                state.session_summary_cache.put(
+                    &index.node_id,
+                    &index.id,
+                    index.status,
+                    reply.body.clone(),
+                );
+                reply.body
+            } else {
+                degraded_summary(&index, reply.body)
+            };
+            (pos, meta)
+        })
+        .buffered(16)
+        .collect()
+        .await
+}
+
+fn degraded_summary(index: &ExecutionIndex, detail_error: Value) -> Value {
+    json!({
+        "id": index.id,
+        "created_at": index.created_at,
+        "status": index.status,
+        "detail_error": detail_error
     })
-    .buffered(16)
-    .filter_map(futures::future::ready)
-    .collect()
-    .await;
-    Ok(rows)
 }
 
 /// Agent child sessions are execution details, not top-level chat rows. The
@@ -267,6 +350,9 @@ pub async fn relay(State(state): State<Arc<AppState>>, request: Request) -> Resp
         if let Err(error) = opencoder_core::image_input::validate_images_json(body.get("images")) {
             return error_400(error);
         }
+    }
+    if method != "GET" && method != "HEAD" {
+        state.session_summary_cache.invalidate(id);
     }
     let command = ExecutionCommand {
         action: "http".into(),

@@ -4,26 +4,28 @@ import { ConversationInput } from '../chat/conversationInput.jsx';
 import { QueuePanel } from '../queuePanel.jsx';
 import { QuestionModal } from '../questionModal.jsx';
 import { useCanEdit } from '../ui/permissions.jsx';
-import { DagRunResult } from '../dag/run/result.jsx';
 import { DagRunContext } from '../dag/run/context.jsx';
 import { Alert, Button, Collapse, Descriptions, Drawer, Empty, Input, Progress, Select, Space, Spin, Typography } from 'antd';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiGet, apiPost } from '../api.js';
 import { openStream } from '../sse.js';
 import { StatusTag } from '../ui/statusTag.jsx';
+import { usePoll } from '../ui/usePoll.js';
 import { TimeText } from '../ui/timeText.jsx';
-import { KIND_LABELS, appendMessagePage, executionActions, messagePagePath } from './model.js';
+import { KIND_LABELS, appendMessagePage, executionActions, messagePagePath, messagesPageSignature } from './model.js';
 import { LiveTranscriptFlow } from '../transcript.jsx';
 import { turnsFromMessages } from '../reduce.js';
 import { useExecutionTranscript } from './detail/liveTranscript.js';
 import { Artifacts } from './artifacts.jsx';
 import { DetailFields, PayloadWindows } from './detail/fields.jsx';
 import { WorkloadDetail, todoInitializationNotice } from './detail/workloads.jsx';
-import { BrainRunEmbed } from './detail/brainRun.jsx';
-import { TodoRunEmbed } from './detail/todoFiles.jsx';
 import { Markdown } from '../project/markdown.jsx';
 import { prepareInput } from '../chat/inputAttempt.js';
 import { err } from '../notice.js';
+
+const DagRunResult = lazy(() => import('../dag/run/result.jsx').then((m) => ({ default: m.DagRunResult })));
+const BrainRunEmbed = lazy(() => import('./detail/brainRun.jsx').then((m) => ({ default: m.BrainRunEmbed })));
+const TodoRunEmbed = lazy(() => import('./detail/todoFiles.jsx').then((m) => ({ default: m.TodoRunEmbed })));
 
 const EVENT_TEXT_CHARS = 64 * 1024;
 const RETAINED_EVENT_CHARS = 2 * 1024 * 1024;
@@ -108,12 +110,13 @@ export function ExecutionView({ executionRef, summary, onNotice, mode = 'full', 
     if (!id) return undefined;
     setDetail(null); setEvents([]); setMessages({ messages: [], partial: null, large: [], nextCursor: null, more: false });
     setMessageWindows([{ cursor: null, leading: new Uint8Array() }]); setMessageWindow(0); setError(''); load();
-    const timer = setInterval(load, 3000);
-    return () => { clearInterval(timer); detailRequest.current?.controller.abort(); messageRequest.current?.abort(); };
+    return () => { detailRequest.current?.controller.abort(); messageRequest.current?.abort(); };
   }, [id, load]);
   const index = detail?.execution || summary || null;
   const kind = detail?.request?.kind || index?.kind;
   const detailReady = detail?.execution?.id === id;
+  const detailPolling = Boolean(id) && (!detailReady || !['done', 'error', 'cancelled'].includes(index?.status));
+  usePoll({ poll: load, intervalMs: 3000, enabled: detailPolling, deps: [id] });
   const todoInitialization = kind === 'todos' && !detail?.workflow && todoInitializationNotice(detail);
   const hasMessages = detailReady && ['agent', 'maintenance', 'operator'].includes(kind);
   useEffect(() => {
@@ -138,7 +141,7 @@ export function ExecutionView({ executionRef, summary, onNotice, mode = 'full', 
       if (controller.signal.aborted) return;
       setMessages((old) => {
         const next = appendMessagePage(reset ? null : { ...old, partial: rewind ? null : old.partial, large: [] }, page, leading);
-        return JSON.stringify(next) === JSON.stringify(old) ? old : next;
+        return messagesPageSignature(next) === messagesPageSignature(old) ? old : next;
       });
       setMessageWindow(windowIndex);
     } catch (e) { if (!controller.signal.aborted) setError(e.message); }
@@ -151,15 +154,17 @@ export function ExecutionView({ executionRef, summary, onNotice, mode = 'full', 
     onError: setError,
   });
   const showLive = messageWindow === 0 && live.caughtUp && ['pending', 'running'].includes(index?.status);
+  const msgRefresh = hasMessages ? messageRefreshMode(index?.status, messageWindow) : 'paused';
   useEffect(() => {
-    if (!hasMessages) return undefined;
-    const refresh = messageRefreshMode(index?.status, messageWindow);
-    if (refresh === 'paused') return undefined;
+    if (msgRefresh === 'paused') return;
     loadMessages({ reset: true });
-    if (refresh !== 'poll') return undefined;
-    const timer = setInterval(() => loadMessages({ reset: true }), 3000);
-    return () => clearInterval(timer);
-  }, [id, kind, hasMessages, index?.status, loadMessages, messageWindow]);
+  }, [id, kind, msgRefresh, loadMessages]);
+  usePoll({
+    poll: () => loadMessages({ reset: true }),
+    intervalMs: 3000,
+    enabled: msgRefresh === 'poll',
+    deps: [id, kind, messageWindow],
+  });
   const nextMessages = () => {
     if (!messages.nextCursor) return;
     const lastLarge = messages.large?.[messages.large.length - 1];
@@ -218,15 +223,15 @@ export function ExecutionView({ executionRef, summary, onNotice, mode = 'full', 
       {!messages.large?.length && (messages.more || messages.partial) && <Button block loading={messagesBusy} onClick={nextMessages}>继续加载消息</Button>}
       {messagesBusy && !messages.messages.length && !messages.partial ? <Spin size="small" /> : null}
     </div>}
-    {kind === 'dag' && (detail?.definition?.spec || detail?.definition)?.steps && <DagRunResult key={id} id={id}
+    {kind === 'dag' && (detail?.definition?.spec || detail?.definition)?.steps && <Suspense fallback={<Spin size="small" />}><DagRunResult key={id} id={id}
       spec={detail.definition.spec || detail.definition} status={execution?.status}
-      onStatus={(status) => { if (status !== execution?.status) load(); }} />}
+      onStatus={(status) => { if (status !== execution?.status) load(); }} /></Suspense>}
     {kind !== 'team' && typeof detail?.topic?.final_summary === 'string' && <Markdown text={detail.topic.final_summary} />}
     {/* 过程视图只在完整明细挂载：inline 模式（brain 工作台 Inspector 的「执行过程」页，
         ~380px 窄列）不嵌 PlanCanvas/TODO 画布与第二条 SSE，内联仍由下方 Transcript/
         WorkloadDetail 等轻量块承载过程信息。 */}
-    {mode === 'full' && kind === 'brain' && <BrainRunEmbed id={id} onNotice={onNotice} />}
-    {mode === 'full' && kind === 'todos' && detailReady && detail.workflow && <TodoRunEmbed id={id} />}
+    {mode === 'full' && kind === 'brain' && <Suspense fallback={<Spin size="small" />}><BrainRunEmbed id={id} onNotice={onNotice} /></Suspense>}
+    {mode === 'full' && kind === 'todos' && detailReady && detail.workflow && <Suspense fallback={<Spin size="small" />}><TodoRunEmbed id={id} /></Suspense>}
     <WorkloadDetail id={id} detail={detail} kind={kind} onOpen={setChildId} />
 </>;
   const guidance = canEdit && allowGuidance && onGuidance && (managed || kind === 'team') && <Space orientation="vertical" style={{ width: '100%', marginTop: 16 }}>

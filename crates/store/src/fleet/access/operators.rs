@@ -22,7 +22,7 @@ impl FleetStore {
     pub async fn get_operator(&self, id: &str) -> Result<Option<OperatorSpec>> {
         let id = id.to_owned();
         self.db
-            .read(move |conn| async move { FleetConnection { conn }.get_operator(&id).await })
+            .read_one(move |conn| async move { FleetConnection { conn }.get_operator(&id).await })
             .await
     }
 
@@ -34,7 +34,7 @@ impl FleetStore {
         let node_id = node_id.to_owned();
         let name = name.to_owned();
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 FleetConnection { conn }
                     .get_operator_by_name(&node_id, &name)
                     .await
@@ -45,7 +45,7 @@ impl FleetStore {
     pub async fn list_operators(&self, node_id: Option<&str>) -> Result<Vec<OperatorSpec>> {
         let node_id = node_id.map(str::to_owned);
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 FleetConnection { conn }
                     .list_operators(node_id.as_deref())
                     .await
@@ -82,7 +82,7 @@ impl FleetStore {
     pub async fn execution_operator(&self, execution_id: &str) -> Result<Option<String>> {
         let execution_id = execution_id.to_owned();
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 FleetConnection { conn }
                     .execution_operator(&execution_id)
                     .await
@@ -93,7 +93,7 @@ impl FleetStore {
     pub async fn execution_operators_map(&self, ids: &[String]) -> Result<HashMap<String, String>> {
         let ids = ids.to_owned();
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 FleetConnection { conn }.execution_operators_map(&ids).await
             })
             .await
@@ -107,7 +107,7 @@ impl FleetStore {
     ) -> Result<Vec<ExecutionIndex>> {
         let operator_id = operator_id.to_owned();
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 FleetConnection { conn }
                     .indexes_by_operator(&operator_id, kind, limit)
                     .await
@@ -118,7 +118,7 @@ impl FleetStore {
     pub async fn count_active_executions_for_operator(&self, operator_id: &str) -> Result<u64> {
         let operator_id = operator_id.to_owned();
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 FleetConnection { conn }
                     .count_active_executions_for_operator(&operator_id)
                     .await

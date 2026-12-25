@@ -55,6 +55,30 @@ impl Store {
         Ok(items)
     }
 
+    /// Fetch every `text_revisions` row for one entity in a single indexed query,
+    /// grouped by `attribute_definition_id` and sorted newest-first (`revision DESC`).
+    pub(crate) async fn all_text_revisions_by_attr(
+        &self,
+        env: i64,
+        entity: Uuid,
+    ) -> Result<std::collections::HashMap<i64, Vec<Value>>, AppError> {
+        let rows = self.entity_values("text_revisions", env, entity).await?;
+        let mut grouped: std::collections::HashMap<i64, Vec<Value>> =
+            std::collections::HashMap::new();
+        for item in rows {
+            if let Some(attr_id) = item["attribute_definition_id"]
+                .as_str()
+                .and_then(|id| id.parse::<i64>().ok())
+            {
+                grouped.entry(attr_id).or_default().push(item);
+            }
+        }
+        for items in grouped.values_mut() {
+            items.sort_by_key(|item| std::cmp::Reverse(item["revision"].as_i64().unwrap_or(0)));
+        }
+        Ok(grouped)
+    }
+
     pub(crate) async fn save_text_revision(
         &self,
         files: &TextStore,

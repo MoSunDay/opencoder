@@ -1,0 +1,1 @@
+import{r as s,j as r,B as n,u as t}from"./app.js";function a(){const{identity:s}=t();return!s||["admin","editor"].includes(s.role)}const e=s.forwardRef(function({disabled:s,...t},e){const o=a();return r.jsx(n,{ref:e,...t,disabled:!o||s})});export{e as E,a as u};

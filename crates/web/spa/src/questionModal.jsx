@@ -14,6 +14,7 @@ import { Button, Input, Typography } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet, apiPost } from './api.js';
 import { ResponsiveSheet } from './ui/responsiveSheet.jsx';
+import { usePoll } from './ui/usePoll.js';
 
 const { Text, Paragraph } = Typography;
 
@@ -55,27 +56,22 @@ export function QuestionModal({ sessionId, active, refreshSignal = 0, onQuestion
     }
   }, [sessionId]);
 
+  const pollEnabled = Boolean(active && sessionId);
   useEffect(() => {
-    if (!active || !sessionId) {
+    if (!pollEnabled) {
       setQuestion(null);
       setText('');
       return undefined;
     }
-    poll();
-    const timer = setInterval(poll, POLL_MS);
-    const onResume = () => {
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        poll();
-      }
+    const onOnline = () => {
+      if (typeof document === 'undefined' || !document.hidden) poll();
     };
-    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onResume);
-    if (typeof window !== 'undefined') window.addEventListener('online', onResume);
+    if (typeof window !== 'undefined') window.addEventListener('online', onOnline);
     return () => {
-      clearInterval(timer);
-      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onResume);
-      if (typeof window !== 'undefined') window.removeEventListener('online', onResume);
+      if (typeof window !== 'undefined') window.removeEventListener('online', onOnline);
     };
-  }, [active, sessionId, poll]);
+  }, [pollEnabled, poll]);
+  usePoll({ first: poll, poll, intervalMs: POLL_MS, enabled: pollEnabled, deps: [sessionId] });
 
   useEffect(() => {
     if (active && sessionId && refreshSignal > 0) {

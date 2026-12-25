@@ -12,7 +12,8 @@ use crate::{
 };
 use uuid::Uuid;
 
-const ANCHORED_RELATIONSHIPS_SQL: &str = "SELECT body FROM relationships WHERE env_num=?1 AND id IN (SELECT id FROM relationships WHERE env_num=?1 AND json_extract(body,'$.source_entity_id')=?2 UNION SELECT id FROM relationships WHERE env_num=?1 AND json_extract(body,'$.target_entity_id')=?2) AND (?3 OR NOT json_extract(body,'$.is_deleted')) ORDER BY id";
+const ANCHORED_RELATIONSHIPS_SQL: &str = "SELECT id, body FROM (SELECT id, body FROM relationships INDEXED BY relationships_source_entity_id WHERE env_num=?1 AND json_extract(body,'$.source_entity_id')=?2 UNION SELECT id, body FROM relationships INDEXED BY relationships_target_entity_id WHERE env_num=?1 AND json_extract(body,'$.target_entity_id')=?2) ORDER BY id";
+const ALL_RELATIONSHIPS_SQL: &str = "SELECT body FROM relationships WHERE env_num=?1 ORDER BY id";
 
 impl Store {
     pub(crate) async fn relationship_types(
@@ -143,21 +144,33 @@ impl Store {
         anchor: Option<Uuid>,
         deleted: bool,
     ) -> Result<Vec<Relationship>, AppError> {
-        let sql = if anchor.is_some() {
-            ANCHORED_RELATIONSHIPS_SQL
-        } else {
-            "SELECT body FROM relationships WHERE env_num=?1 AND ?2 IS NULL AND (?3 OR NOT json_extract(body,'$.is_deleted')) ORDER BY id"
-        };
-        let mut rows = self
-            .connection
-            .query(
-                sql,
-                turso::params![env, anchor.map(|id| id.to_string()), deleted as i64],
+        let mut items = Vec::new();
+        if let Some(anchor_id) = anchor {
+            let mut rows = opencoder_database::query_cached(
+                &self.connection,
+                ANCHORED_RELATIONSHIPS_SQL,
+                turso::params![env, anchor_id.to_string()],
             )
             .await?;
-        let mut items = Vec::new();
-        while let Some(row) = rows.next().await? {
-            items.push(super::super::store::decode(&row.get::<String>(0)?)?);
+            while let Some(row) = rows.next().await? {
+                let item: Relationship = super::super::store::decode(&row.get::<String>(1)?)?;
+                if deleted || !item.is_deleted {
+                    items.push(item);
+                }
+            }
+        } else {
+            let mut rows = opencoder_database::query_cached(
+                &self.connection,
+                ALL_RELATIONSHIPS_SQL,
+                turso::params![env],
+            )
+            .await?;
+            while let Some(row) = rows.next().await? {
+                let item: Relationship = super::super::store::decode(&row.get::<String>(0)?)?;
+                if deleted || !item.is_deleted {
+                    items.push(item);
+                }
+            }
         }
         Ok(items)
     }
@@ -289,7 +302,7 @@ mod tests {
             .connection
             .query(
                 &format!("EXPLAIN QUERY PLAN {}", super::ANCHORED_RELATIONSHIPS_SQL),
-                turso::params![1, uuid::Uuid::new_v4().to_string(), 0],
+                turso::params![1, uuid::Uuid::new_v4().to_string()],
             )
             .await
             .unwrap();

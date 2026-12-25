@@ -47,6 +47,7 @@ pub mod handle;
 mod handle_lifecycle;
 mod handle_questions;
 pub mod html;
+pub mod http_perf;
 pub mod nfs_exports;
 pub mod nodes_state;
 pub mod sse_dag;
@@ -628,7 +629,7 @@ pub fn build_app(state: Arc<AppState>, token: Option<String>, web: bool) -> axum
             auth_mw::require_bearer,
         ));
     }
-    app
+    app.layer(http_perf::compression_layer())
 }
 
 pub use opencoder_core::data_dir_for;

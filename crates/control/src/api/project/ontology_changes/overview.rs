@@ -6,19 +6,23 @@ use crate::api::project::ontology_conflicts::{
 };
 use crate::AppState;
 use opencoder_store::project::ontology_changes::DEFAULT_ONTOLOGY_ENV;
+use opencoder_store::{ProjectGoalRecord, ProjectInitiativeRecord};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-/// Attach lightweight `ontology_summary` onto every goal and initiative in `/api/project/overview`.
-pub async fn attach_overview_summaries(state: &AppState, overview: &mut Value) {
-    let Ok(changes) = state.projects.list_ontology_changes(None).await else {
-        return;
-    };
-    let (goals, initiatives) = match tokio::try_join!(
-        state.projects.list_goals(),
-        state.projects.list_initiatives(None),
+/// Attach lightweight `ontology_summary` onto every goal and initiative in `/api/project/overview`,
+/// reusing already-fetched `goals` and `initiatives` so zero duplicate Turso reads are issued.
+pub async fn attach_overview_summaries_with_records(
+    state: &AppState,
+    overview: &mut Value,
+    goals: &[ProjectGoalRecord],
+    initiatives: &[ProjectInitiativeRecord],
+) {
+    let (changes, skips) = match tokio::try_join!(
+        state.projects.list_ontology_changes(None),
+        state.projects.list_ontology_skips(None),
     ) {
-        Ok(pair) => pair,
+        Ok(tuple) => tuple,
         Err(_) => return,
     };
     let (snapshots, ontology_available) = if changes.is_empty() {
@@ -29,9 +33,10 @@ pub async fn attach_overview_summaries(state: &AppState, overview: &mut Value) {
             .unwrap_or_default()
     };
     let input = AnalysisInput {
-        goals: &goals,
-        initiatives: &initiatives,
+        goals,
+        initiatives,
         changes: &changes,
+        skips: &skips,
         snapshots: &snapshots,
         ontology_available,
         options: ConflictOptions {
@@ -67,4 +72,16 @@ pub async fn attach_overview_summaries(state: &AppState, overview: &mut Value) {
             }
         }
     }
+}
+
+/// Backward-compatible wrapper when callers did not pre-fetch `goals`/`initiatives`.
+pub async fn attach_overview_summaries(state: &AppState, overview: &mut Value) {
+    let (goals, initiatives) = match tokio::try_join!(
+        state.projects.list_goals(),
+        state.projects.list_initiatives(None),
+    ) {
+        Ok(tuple) => tuple,
+        Err(_) => return,
+    };
+    attach_overview_summaries_with_records(state, overview, &goals, &initiatives).await;
 }

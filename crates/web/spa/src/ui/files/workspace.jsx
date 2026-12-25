@@ -1,8 +1,9 @@
-import {useEffect,useMemo, useRef, useState} from 'react';
-import {Empty, Input} from 'antd';
+import {lazy, Suspense, useEffect, useMemo, useRef, useState} from 'react';
+import {Empty, Input, Spin} from 'antd';
 import {directoryPaths, fileTree} from './format.js';
-import {FileEditor} from './editor.jsx';
 import {FileTree} from './tree.jsx';
+
+const LazyFileEditor = lazy(() => import('./editor.jsx').then((mod) => ({default: mod.FileEditor})));
 
 export function FileWorkspace({files, directories = [], selected, onSelect, onOperation, operationsReadOnly, allowCreateDirectory, diagnostics = [], changed = [], children, ...editorProps}) {
   const [search,setSearch] = useState(''); const sessions = useRef(new Map());
@@ -20,7 +21,7 @@ export function FileWorkspace({files, directories = [], selected, onSelect, onOp
       {children}
     </FileTree>
     <main className="file-workspace-content">{Object.hasOwn(files,selected)
-      ? <FileEditor path={selected} value={files[selected]} sessions={sessions.current} diagnostics={diagnostics} {...editorProps}/>
+      ? <Suspense fallback={<Spin size="small" />}><LazyFileEditor path={selected} value={files[selected]} sessions={sessions.current} diagnostics={diagnostics} {...editorProps}/></Suspense>
       : <Empty description="选择文件查看内容"/>}</main>
   </div>;
 }

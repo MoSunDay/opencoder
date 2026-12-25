@@ -2,6 +2,7 @@ import { Alert, Button, Form, Popconfirm, Select, Space, Spin, Typography } from
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiDel, apiGet, apiPost } from '../../api.js';
 import { EditButton, useCanEdit } from '../../ui/permissions.jsx';
+import { usePoll } from '../../ui/usePoll.js';
 import { ExecutionView } from '../../fleet/detail.jsx';
 import { KIND_LABELS, newId } from '../../fleet/model.js';
 import { executionHref } from '../../fleet/navigation/links.js';
@@ -9,6 +10,24 @@ import { err, ok } from '../../notice.js';
 import { ProjectTable } from '../views/projectTable.jsx';
 import { capabilityOptions, useCapabilities } from './catalog.js';
 import { CapabilityLauncher } from './launcher.jsx';
+
+const hashText = (text) => {
+  let h = 2166136261;
+  const s = String(text ?? '');
+  for (let i = 0; i < s.length; i += 1) {
+    h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  }
+  return `${s.length}:${h >>> 0}`;
+};
+
+const assignmentsDigest = (list) => list.map((item) => (
+  `${item.execution_id ?? ''}|${item.created_at ?? ''}|${item.updated_at ?? ''}|${item.status ?? ''}`
+)).join('');
+
+const indexesDigest = (map) => Object.keys(map).sort().map((key) => {
+  const row = map[key] || {};
+  return `${key}|${row.kind ?? ''}|${row.status ?? ''}|${row.updated_at ?? ''}|${hashText(row.name)}|${hashText(row.readError)}`;
+}).join('');
 
 export function TodoExecution({ todoId, active, save, source, onSourceOpened, onBusyChange, onNotice }) {
   const canEdit = useCanEdit();
@@ -32,16 +51,16 @@ export function TodoExecution({ todoId, active, save, source, onSourceOpened, on
   const visible = useRef(active);
   visible.current = active;
   const sourceRef = useRef(source); sourceRef.current = source;
-  const linksKey = useRef('[]');
-  const indexesKey = useRef('{}');
+  const linksKey = useRef('');
+  const indexesKey = useRef('');
   const loadedRecords = useRef(false);
   const guidanceAttempt = useRef(null);
   const mutation = useRef(false);
   const path = `/api/project/todos/${encodeURIComponent(todoId)}/executions`;
   const navigate = (next) => { navigation.current += 1; setMode(next); };
   useEffect(() => {
-    linksKey.current = '[]';
-    indexesKey.current = '{}';
+    linksKey.current = '';
+    indexesKey.current = '';
     loadedRecords.current = false;
   }, [path, revision]);
   const loadLinks = useCallback(async (force = false) => {
@@ -58,7 +77,7 @@ export function TodoExecution({ todoId, active, save, source, onSourceOpened, on
       })));
       if (request.signal.aborted) return null;
       loadedRecords.current = true;
-      const nextLinksKey = JSON.stringify(assignments);
+      const nextLinksKey = assignmentsDigest(assignments);
       if (nextLinksKey !== linksKey.current) {
         linksKey.current = nextLinksKey;
         setLinks(assignments);
@@ -66,7 +85,7 @@ export function TodoExecution({ todoId, active, save, source, onSourceOpened, on
       setIndexes((old) => {
         const next = sourceRef.current && old[sourceRef.current]
           ? { ...resolved, [sourceRef.current]: resolved[sourceRef.current] || old[sourceRef.current] } : resolved;
-        const nextKey = JSON.stringify(next);
+        const nextKey = indexesDigest(next);
         if (nextKey === indexesKey.current) return old;
         indexesKey.current = nextKey;
         return next;
@@ -75,8 +94,8 @@ export function TodoExecution({ todoId, active, save, source, onSourceOpened, on
       return resolved;
     } catch (failure) {
       if (!request.signal.aborted) {
-        linksKey.current = '[]';
-        indexesKey.current = '{}';
+        linksKey.current = '';
+        indexesKey.current = '';
         setLinks([]);
         setIndexes({});
         setError(failure.message);
@@ -97,25 +116,17 @@ export function TodoExecution({ todoId, active, save, source, onSourceOpened, on
     pendingRead.current = null;
     navigation.current += 1;
   }, []);
-  useEffect(() => {
-    if (!active || mode !== 'records' || source) return undefined;
-    if (!loadedRecords.current) setLoading(true);
-    loadLinks();
-    let timer = null;
-    const stop = () => { if (timer !== null) { clearInterval(timer); timer = null; } };
-    const start = () => { stop(); timer = setInterval(() => loadLinks(), 5000); };
-    const onVisibility = () => {
-      if (document.hidden) { stop(); return; }
-      loadLinks();
-      start();
-    };
-    if (!document.hidden) start();
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      stop();
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [active, mode, source, loadLinks, revision]);
+  const pollActive = active && mode === 'records' && !source;
+  usePoll({
+    enabled: pollActive,
+    intervalMs: 5000,
+    deps: [path, revision],
+    first: () => {
+      if (!loadedRecords.current) setLoading(true);
+      return loadLinks();
+    },
+    poll: () => loadLinks(),
+  });
   useEffect(() => {
     if (!active || !source) return;
     const request = new AbortController();
@@ -125,7 +136,7 @@ export function TodoExecution({ todoId, active, save, source, onSourceOpened, on
       if (!request.signal.aborted && navigation.current === attempt) {
         setIndexes((old) => {
           const next = { ...old, [source]: index };
-          indexesKey.current = JSON.stringify(next);
+          indexesKey.current = indexesDigest(next);
           return next;
         });
       }

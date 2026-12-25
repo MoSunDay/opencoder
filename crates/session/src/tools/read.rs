@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use opencoder_core::{json, Tool, ToolContext, ToolOutput};
 use serde_json::Value;
 
-use super::line_window::render_line_window;
+use super::read_guard::read_bounded_window;
 
 /// Default number of lines to read when no `limit` is specified.
 const DEFAULT_LIMIT: usize = 200;
@@ -42,16 +42,9 @@ pub(crate) async fn execute_as(
     run_as: Option<&opencoder_core::platform::RunAsIdentity>,
 ) -> Result<ToolOutput> {
     let path = input.get("path").and_then(|v| v.as_str()).unwrap_or("");
-    let full = resolve(ctx, path);
-    let read_path = full.clone();
-    let content = match super::fs_identity::run_as_fs(run_as.cloned(), move || {
-        std::fs::read_to_string(&read_path)
-    })
-    .await?
-    {
-        Ok(c) => c,
-        Err(e) => return Ok(ToolOutput::err(format!("read {}: {e}", full.display()))),
-    };
+    if path.is_empty() {
+        return Ok(ToolOutput::err("read requires a non-empty 'path'"));
+    }
     let offset = input
         .get("offset")
         .and_then(|v| v.as_u64())
@@ -63,12 +56,16 @@ pub(crate) async fn execute_as(
         .map(|n| (n as usize).min(MAX_LIMIT))
         .unwrap_or(DEFAULT_LIMIT)
         .min(MAX_LIMIT);
-
-    let lines: Vec<&str> = content.lines().collect();
-    // Window rendering (numbering, tab expansion, token budget, resume
-    // footer, metadata) is shared with `task_result`; see line_window.rs.
-    let out = render_line_window(&lines, offset, limit).0;
-    Ok(ToolOutput::ok(out))
+    let full = resolve(ctx, path);
+    let read_path = full.clone();
+    let rendered = super::fs_identity::run_as_fs(run_as.cloned(), move || {
+        read_bounded_window(&read_path, offset, limit)
+    })
+    .await?;
+    match rendered {
+        Ok(out) => Ok(ToolOutput::ok(out)),
+        Err(err) => Ok(ToolOutput::err(err)),
+    }
 }
 
 pub(crate) fn resolve(ctx: &ToolContext, path: &str) -> std::path::PathBuf {

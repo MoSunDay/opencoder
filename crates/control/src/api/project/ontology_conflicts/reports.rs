@@ -7,13 +7,24 @@ use super::{
     EnrichedRelationshipChange, GlobalConflictSummary, GlobalConflictsReport, OntologyConflict,
     OverviewSummaries, ProposedChange, ScopeOntologyReport,
 };
-use opencoder_store::project::{OntologyChangeScope, OntologyTargetKind};
-use std::collections::{HashMap, HashSet};
+use opencoder_store::project::{OntologyChangeScope, OntologyTargetKind, ProjectOntologySkip};
+use std::collections::HashSet;
+
+fn find_skip<'a>(
+    skips: &'a [ProjectOntologySkip],
+    scope_type: OntologyChangeScope,
+    scope_id: &str,
+) -> Option<&'a ProjectOntologySkip> {
+    skips
+        .iter()
+        .find(|s| s.scope_type == scope_type && s.scope_id == scope_id)
+}
 
 fn summarize_scope(
     entities: &[EnrichedEntityChange],
     relationships: &[EnrichedRelationshipChange],
     conflicts: &[OntologyConflict],
+    raw_skipped: bool,
 ) -> ChangeSummary {
     let unique_entities: HashSet<(&str, &str)> = entities
         .iter()
@@ -44,8 +55,10 @@ fn summarize_scope(
             .filter(|r| matches!(r.resolved.status.as_str(), "missing" | "deleted"))
             .count();
     let count_sev = |sev| conflicts.iter().filter(|c| c.severity == sev).count();
+    let recorded = !entities.is_empty() || !relationships.is_empty();
     ChangeSummary {
-        recorded: !entities.is_empty() || !relationships.is_empty(),
+        recorded,
+        skipped: raw_skipped && !recorded,
         entity_count: unique_entities.len(),
         relationship_count: unique_relationships.len(),
         direct_count,
@@ -61,8 +74,8 @@ fn summarize_scope(
 }
 
 /// Build the full enriched change & conflict report for a single Project or Initiative.
-pub fn build_scope_report(
-    input: &AnalysisInput<'_>,
+pub fn build_scope_report<S: std::borrow::Borrow<opencoder_ontology::OntologyInspectSnapshot>>(
+    input: &AnalysisInput<'_, S>,
     scope_type: OntologyChangeScope,
     scope_id: &str,
 ) -> Option<ScopeOntologyReport> {
@@ -143,10 +156,18 @@ pub fn build_scope_report(
         }
     }
     sort_conflicts(&mut conflicts);
-    let summary = summarize_scope(&entities, &relationships, &conflicts);
+    let skip_row = find_skip(input.skips, scope_type, scope_id);
+    let summary = summarize_scope(&entities, &relationships, &conflicts, skip_row.is_some());
+    let skip_note = if summary.skipped {
+        skip_row.map(|s| s.note.clone()).unwrap_or_default()
+    } else {
+        String::new()
+    };
     Some(ScopeOntologyReport {
         scope: header,
         recorded: summary.recorded,
+        skipped: summary.skipped,
+        skip_note,
         ontology_available: input.ontology_available,
         summary,
         entities,
@@ -156,8 +177,10 @@ pub fn build_scope_report(
 }
 
 /// Build global (or filtered by goal/initiative/env) conflict report across all recorded changes.
-pub fn build_global_conflicts(
-    input: &AnalysisInput<'_>,
+pub fn build_global_conflicts<
+    S: std::borrow::Borrow<opencoder_ontology::OntologyInspectSnapshot>,
+>(
+    input: &AnalysisInput<'_, S>,
     goal_filter: Option<&str>,
     initiative_filter: Option<&str>,
     env_filter: Option<&str>,
@@ -249,8 +272,10 @@ pub fn build_global_conflicts(
 }
 
 /// Dry-run preflight conflict check for proposed changes before persisting.
-pub fn check_proposed_changes(
-    input: &AnalysisInput<'_>,
+pub fn check_proposed_changes<
+    S: std::borrow::Borrow<opencoder_ontology::OntologyInspectSnapshot>,
+>(
+    input: &AnalysisInput<'_, S>,
     exclude_scope: Option<(OntologyChangeScope, &str)>,
     proposed: &[ProposedChange],
 ) -> GlobalConflictsReport {
@@ -321,27 +346,12 @@ pub fn check_proposed_changes(
 }
 
 /// Lightweight per-goal and per-initiative summaries attached to `GET /api/project/overview`.
-pub fn build_overview_summaries(input: &AnalysisInput<'_>) -> OverviewSummaries {
-    let mut goals = HashMap::with_capacity(input.goals.len());
-    let mut initiatives = HashMap::with_capacity(input.initiatives.len());
-    if input.changes.is_empty() {
-        for g in input.goals {
-            goals.insert(g.id.clone(), ChangeSummary::default());
-        }
-        for i in input.initiatives {
-            initiatives.insert(i.id.clone(), ChangeSummary::default());
-        }
-        return OverviewSummaries { goals, initiatives };
-    }
-    for g in input.goals {
-        if let Some(report) = build_scope_report(input, OntologyChangeScope::Project, &g.id) {
-            goals.insert(g.id.clone(), report.summary);
-        }
-    }
-    for i in input.initiatives {
-        if let Some(report) = build_scope_report(input, OntologyChangeScope::Initiative, &i.id) {
-            initiatives.insert(i.id.clone(), report.summary);
-        }
-    }
-    OverviewSummaries { goals, initiatives }
+/// Delegates to [`super::overview_index::build_overview_summaries`] (single `ContextIndex`
+/// + inverted-index O(C) conflict bucketing).
+pub fn build_overview_summaries<
+    S: std::borrow::Borrow<opencoder_ontology::OntologyInspectSnapshot>,
+>(
+    input: &AnalysisInput<'_, S>,
+) -> OverviewSummaries {
+    super::overview_index::build_overview_summaries(input)
 }

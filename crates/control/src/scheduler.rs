@@ -33,11 +33,15 @@ use opencoder_store::{
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+mod interval_cache;
 pub mod telemetry;
 mod timing;
 
 /// Scan cadence when `schedules.json` does not pin `scan_interval_secs`.
 const DEFAULT_SCAN_SECS: u64 = 15;
+/// Upper safety-net sleep cap when enabled schedules exist.
+const MAX_NEXT_FIRE_SLEEP_SECS: u64 = 60;
+const MIN_NEXT_FIRE_SLEEP_MS: u64 = 250;
 
 pub fn start(state: &Arc<AppState>) {
     if state
@@ -50,6 +54,7 @@ pub fn start(state: &Arc<AppState>) {
     let weak = Arc::downgrade(state);
     tokio::spawn(async move {
         let mut interval = DEFAULT_SCAN_SECS;
+        let mut interval_cache = interval_cache::IntervalCache::new(DEFAULT_SCAN_SECS);
         let mut pending = HashMap::new();
         loop {
             let Some(state) = weak.upgrade() else {
@@ -62,21 +67,49 @@ pub fn start(state: &Arc<AppState>) {
             {
                 return;
             }
+            // Arm wakeup BEFORE scanning so schedule CRUD mutations racing the
+            // DB read never get missed.
+            let wakeup = state.schedule_wakeup.notified();
+            tokio::pin!(wakeup);
+            wakeup.as_mut().enable();
+
             state.lifecycle.scheduler.scan_started(now_ms());
-            if let Err(error) = scan(&state, &mut pending).await {
-                state.lifecycle.scheduler.scan_error();
-                tracing::error!(%error, "schedule scan failed");
-            }
+            let next_sleep = match scan(&state, &mut pending, interval).await {
+                Ok(sleep) => sleep,
+                Err(error) => {
+                    state.lifecycle.scheduler.scan_error();
+                    tracing::error!(%error, "schedule scan failed");
+                    Some(Duration::from_secs(interval))
+                }
+            };
             state.lifecycle.scheduler.scan_completed(now_ms());
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(interval)) => {}
-                _ = state.lifecycle.retired() => return,
+
+            match next_sleep {
+                None => {
+                    // 0 enabled schedules: park until a schedule mutation or retirement
+                    // (0 idle DB scans, 0 disk stat calls).
+                    tokio::select! {
+                        _ = &mut wakeup => {}
+                        _ = state.lifecycle.retired() => return,
+                    }
+                }
+                Some(sleep_dur) => {
+                    tokio::select! {
+                        _ = tokio::time::sleep(sleep_dur) => {}
+                        _ = &mut wakeup => {}
+                        _ = state.lifecycle.retired() => return,
+                    }
+                    // Pick up `scan_interval_secs` edits without blocking async workers.
+                    let (next_interval, next_cache) = interval_cache::load_scan_interval_secs(
+                        state.workdir.clone(),
+                        interval_cache,
+                        DEFAULT_SCAN_SECS,
+                    )
+                    .await;
+                    interval = next_interval;
+                    interval_cache = next_cache;
+                }
             }
-            // Pick up `scan_interval_secs` edits without a restart.
-            interval = opencoder_core::config::load_schedules(&state.workdir)
-                .scan_interval_secs
-                .unwrap_or(DEFAULT_SCAN_SECS)
-                .max(1);
         }
     });
 }
@@ -88,17 +121,22 @@ pub fn start(state: &Arc<AppState>) {
 async fn scan(
     state: &Arc<AppState>,
     pending: &mut HashMap<String, tokio::task::JoinHandle<()>>,
-) -> Result<(), anyhow::Error> {
+    retry_interval_secs: u64,
+) -> Result<Option<Duration>, anyhow::Error> {
     pending.retain(|_, task| !task.is_finished());
     let defs = match state.store.list_schedules().await {
         Ok(defs) => defs,
         Err(error) => {
             state.lifecycle.scheduler.scan_error();
             tracing::error!(%error, "schedule scan read failed");
-            return Ok(());
+            return Ok(Some(Duration::from_secs(retry_interval_secs)));
         }
     };
+    let mut enabled_count = 0usize;
+    let mut earliest_next_ms: Option<i64> = None;
+    let scan_now = now_ms();
     for def in defs.iter().filter(|def| def.job.enabled) {
+        enabled_count += 1;
         let job = &def.job;
         if pending.contains_key(&job.id) {
             continue;
@@ -124,8 +162,24 @@ async fn scan(
                 }
             }),
         );
+        if let Ok(expr) = CronExpr::parse(&job.cron, job.timezone.as_deref()) {
+            if let Some(next_tick) = expr.next_after(opencoder_core::schedule::to_utc(scan_now)) {
+                let ts = next_tick.timestamp_millis();
+                earliest_next_ms = Some(earliest_next_ms.map_or(ts, |cur| cur.min(ts)));
+            }
+        }
     }
-    Ok(())
+    if enabled_count == 0 {
+        return Ok(None);
+    }
+    let sleep_dur = match earliest_next_ms {
+        Some(next_ms) => {
+            let delta_ms = (next_ms - now_ms()).max(MIN_NEXT_FIRE_SLEEP_MS as i64) as u64;
+            Duration::from_millis(delta_ms).min(Duration::from_secs(MAX_NEXT_FIRE_SLEEP_SECS))
+        }
+        None => Duration::from_secs(retry_interval_secs.min(MAX_NEXT_FIRE_SLEEP_SECS)),
+    };
+    Ok(Some(sleep_dur))
 }
 
 /// Compute the ticks due for `job` and fire the newest (older → `missed`).

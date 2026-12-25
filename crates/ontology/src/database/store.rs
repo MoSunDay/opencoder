@@ -1,5 +1,5 @@
 use crate::error::AppError;
-use opencoder_database::ConnectionLease;
+use opencoder_database::{execute_cached, query_cached, ConnectionLease};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -23,13 +23,8 @@ impl Store {
         table: &str,
         env: i64,
     ) -> Result<Vec<T>, AppError> {
-        let mut rows = self
-            .connection
-            .query(
-                &format!("SELECT body FROM {table} WHERE env_num=?1 ORDER BY id"),
-                params![env],
-            )
-            .await?;
+        let sql = format!("SELECT body FROM {table} WHERE env_num=?1 ORDER BY id");
+        let mut rows = query_cached(&self.connection, &sql, params![env]).await?;
         let mut values = Vec::new();
         while let Some(row) = rows.next().await? {
             values.push(decode(&row.get::<String>(0)?)?);
@@ -43,10 +38,9 @@ impl Store {
         env: i64,
         entity: Uuid,
     ) -> Result<Vec<Value>, AppError> {
-        let mut rows = self
-            .connection
-            .query(&entity_values_sql(table), params![env, entity.to_string()])
-            .await?;
+        let sql = entity_values_sql(table);
+        let mut rows =
+            query_cached(&self.connection, &sql, params![env, entity.to_string()]).await?;
         let mut items = Vec::new();
         while let Some(row) = rows.next().await? {
             items.push(decode(&row.get::<String>(0)?)?);
@@ -71,13 +65,8 @@ impl Store {
         env: i64,
         id: impl ToString,
     ) -> Result<Option<T>, AppError> {
-        let mut rows = self
-            .connection
-            .query(
-                &format!("SELECT body FROM {table} WHERE env_num=?1 AND id=?2"),
-                params![env, id.to_string()],
-            )
-            .await?;
+        let sql = format!("SELECT body FROM {table} WHERE env_num=?1 AND id=?2");
+        let mut rows = query_cached(&self.connection, &sql, params![env, id.to_string()]).await?;
         rows.next()
             .await?
             .map(|row| decode(&row.get::<String>(0)?))
@@ -93,7 +82,8 @@ impl Store {
     ) -> Result<(), AppError> {
         let body = serde_json::to_string(value)
             .map_err(|error| AppError::dependency(error.to_string()))?;
-        self.connection.execute(&format!("INSERT INTO {table}(env_num,id,body) VALUES(?1,?2,?3) ON CONFLICT(env_num,id) DO UPDATE SET body=excluded.body"), params![env, id.to_string(), body]).await?;
+        let sql = format!("INSERT INTO {table}(env_num,id,body) VALUES(?1,?2,?3) ON CONFLICT(env_num,id) DO UPDATE SET body=excluded.body");
+        execute_cached(&self.connection, &sql, params![env, id.to_string(), body]).await?;
         Ok(())
     }
 

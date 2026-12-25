@@ -11,6 +11,7 @@ mod lifecycle;
 mod routing;
 pub mod runtime;
 mod service;
+mod sync_util;
 #[cfg(test)]
 mod tests;
 
@@ -137,7 +138,8 @@ impl Host {
                 .checked_add(1)
                 .ok_or_else(|| anyhow::anyhow!("host epoch exhausted"))?
         };
-        self.snapshot.write().unwrap().generation = format!("host-{epoch:020}-{}", self.instance);
+        sync_util::write_recover(&self.snapshot, "host.snapshot.generation").generation =
+            format!("host-{epoch:020}-{}", self.instance);
         self.store
             .put_definition(
                 "host",

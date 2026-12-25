@@ -273,4 +273,32 @@ async fn project_ontology_cli_roundtrip_against_real_server() {
         .await,
         4
     );
+
+    // After removing all changes from g1, marking g1 skipped succeeds and exposes skipped=true.
+    assert_ok(
+        &s,
+        &[
+            "project",
+            "goals",
+            "ontology-skip",
+            &g1,
+            "--note",
+            "non-ontology",
+        ],
+    )
+    .await;
+    let g1_skipped = api_get(&s, &format!("/api/project/goals/{g1}/ontology-changes")).await;
+    assert_eq!(g1_skipped["skipped"], true);
+    assert_eq!(g1_skipped["skip_note"], "non-ontology");
+
+    // Undo clears skipped status cleanly.
+    assert_ok(&s, &["project", "goals", "ontology-skip", &g1, "--undo"]).await;
+    let g1_unskipped = api_get(&s, &format!("/api/project/goals/{g1}/ontology-changes")).await;
+    assert_eq!(g1_unskipped["skipped"], false);
+
+    // Skipping g2 (which still has recorded changes) fails with CLI exit code 4 (409 conflict).
+    assert_eq!(
+        cli(&s, TOKEN, &["project", "goals", "ontology-skip", &g2]).await,
+        4
+    );
 }

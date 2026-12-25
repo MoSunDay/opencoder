@@ -16,7 +16,7 @@ Commit: 6c3491fd94ec48f28aa51058feb4dd7c9e3daf83
 - `crates/store/src/project/people.rs` — 人员归属与关注人字段规范化
 - `crates/store/src/project/acceptance.rs` — 看板完成前提纯校验
 - `crates/store/src/project/comments.rs` — TODO 评论数据与幂等追加
-- `crates/store/src/project/ontology_changes.rs`、`turso_store/projects/project/ontology_changes.rs` — 项目/子项 Ontology 变更记录（表 `project_ontology_changes`，保持 v43 回滚兼容与删除触发器清理）
+- `crates/store/src/project/ontology_changes.rs`、`turso_store/projects/project/ontology_changes.rs` — 项目/子项 Ontology 变更与跳过状态记录（表 `project_ontology_changes`、`project_ontology_skips`，保持回滚兼容与删除触发器清理）
 - `crates/control/src/api/project/ontology_conflicts/`、`ontology_changes/` — 纯函数式四类冲突引擎（同实体/同关系/端点耦合/非目录邻接依赖）、实时本体富化、概览轻量摘要与预检接口
 - `crates/control/src/api/project_links.rs`、`project_links/` — 关联既有
   执行与派发适配

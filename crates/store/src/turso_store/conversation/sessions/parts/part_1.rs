@@ -6,8 +6,7 @@ pub async fn harness_runtime(
     conn: &Connection,
     id: &str,
 ) -> Result<Option<opencoder_core::harness::HarnessRuntime>> {
-    let mut rows = conn
-        .query(
+    let mut rows = opencoder_database::query_cached(conn,
             "SELECT harness_runtime FROM sessions WHERE id = ?",
             params![id],
         )
@@ -26,8 +25,7 @@ pub async fn set_harness_runtime(
     runtime: &opencoder_core::harness::HarnessRuntime,
 ) -> Result<()> {
     super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
-        let count = conn
-            .execute(
+        let count = opencoder_database::execute_cached(conn,
                 "UPDATE sessions SET harness_runtime = ? WHERE id = ?",
                 params![serde_json::to_string(runtime)?, id],
             )
@@ -52,7 +50,7 @@ pub(super) async fn create_in_tx_with_model_overrides(
         .map(serde_json::to_string)
         .transpose()
         .context("serialize session model overrides")?;
-    conn.execute(
+    opencoder_database::execute_cached(conn,
         INSERT_SESSION,
         params![
             meta.id.as_str(),
@@ -101,8 +99,7 @@ pub async fn get_model_overrides(
     conn: &Connection,
     id: &str,
 ) -> Result<Option<crate::SessionModelOverrides>> {
-    let mut rows = conn
-        .query(
+    let mut rows = opencoder_database::query_cached(conn,
             "SELECT model_overrides_json FROM sessions WHERE id = ?",
             params![id],
         )
@@ -125,8 +122,7 @@ pub async fn set_model_overrides(
         .transpose()
         .context("serialize session model overrides")?;
     super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
-        let count = conn
-            .execute(
+        let count = opencoder_database::execute_cached(conn,
                 "UPDATE sessions SET model_overrides_json = ? WHERE id = ?",
                 params![json.as_deref(), id],
             )
@@ -146,6 +142,31 @@ pub async fn get(conn: &Connection, id: &str) -> Result<Option<SessionMeta>> {
         Some(r) => Ok(Some(row_to_meta(id, &r)?)),
         None => Ok(None),
     }
+}
+
+pub async fn get_batch(
+    conn: &Connection,
+    ids: &[String],
+) -> Result<std::collections::HashMap<String, SessionMeta>> {
+    let mut out = std::collections::HashMap::with_capacity(ids.len());
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    const CHUNK: usize = 250;
+    for chunk in ids.chunks(CHUNK) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT id, kind, title, agent, model, workdir_hash, created_at, updated_at, summary, summary_seq, summary_images_json, handoff_seq, handoff_plan, skill, task_type, requirement FROM sessions WHERE id IN ({placeholders})"
+        );
+        let vals: Vec<Value> = chunk.iter().cloned().map(Value::from).collect();
+        let mut rows = conn.query(&sql, turso::params_from_iter(vals)).await?;
+        while let Some(r) = rows.next().await? {
+            let id: String = r.get(0)?;
+            let meta = row_to_meta(&id, &r)?;
+            out.insert(id, meta);
+        }
+    }
+    Ok(out)
 }
 
 pub async fn list(conn: &Connection, filter: &SessionFilter) -> Result<Vec<SessionListItem>> {
@@ -325,7 +346,7 @@ pub async fn delete(conn: &Connection, id: &str) -> Result<()> {
     // pool's short busy_timeout, so a foreign long transaction would surface
     // as a user-visible failure instead of queuing on the write lock.
     super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
-        conn.execute("DELETE FROM sessions WHERE id = ?", params![id]).await?;
+        opencoder_database::execute_cached(conn, "DELETE FROM sessions WHERE id = ?", params![id]).await?;
         Ok(())
     })
     .await
@@ -336,8 +357,7 @@ pub async fn delete(conn: &Connection, id: &str) -> Result<()> {
 /// Returns the count of deleted session rows.
 pub async fn clear_others(conn: &Connection, keep_id: &str) -> Result<u64> {
     super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
-        let affected = conn
-            .execute("DELETE FROM sessions WHERE id != ?", params![keep_id])
+        let affected = opencoder_database::execute_cached(conn, "DELETE FROM sessions WHERE id != ?", params![keep_id])
             .await?;
         Ok(affected as u64)
     })

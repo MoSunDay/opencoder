@@ -21,7 +21,7 @@ it('opens the standalone Tag table and reloads it after saving', async () => {
   fireEvent.click((await screen.findAllByText('项目一')).find((el) => el.classList.contains('ant-select-item-option-content')));
   fireEvent.click(screen.getByRole('button', { name: '保存 Tag' }));
   await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/project/tags', { name: '后端', scope_type: 'project', scope_id: 'p' }));
-  expect(apiGet.mock.calls.filter(([path]) => path === '/api/project/overview').length).toBeGreaterThan(1);
+  expect(apiGet.mock.calls.filter(([path]) => path.startsWith('/api/project/overview')).length).toBeGreaterThan(1);
 });
 
 it('failed initial loading shows the error and can retry instead of showing an empty table', async () => {

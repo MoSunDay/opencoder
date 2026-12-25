@@ -56,9 +56,9 @@ pub async fn create(State(state): State<Arc<AppState>>, Json(body): Json<CreateB
         return error_400("initiative title must not be empty");
     }
     if let Some(goal_id) = &body.goal_id {
-        match deps.projects.list_goals().await {
-            Ok(goals) if goals.iter().any(|goal| &goal.id == goal_id) => {}
-            Ok(_) => return error_404(format!("project not found: {goal_id}")),
+        match deps.projects.get_goal(goal_id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return error_404(format!("project not found: {goal_id}")),
             Err(error) => return error_500(error.to_string()),
         }
     }
@@ -108,9 +108,9 @@ pub async fn patch(
         return error_400("initiative title must not be empty");
     }
     if let Some(Some(goal_id)) = &body.goal_id {
-        match deps.projects.list_goals().await {
-            Ok(goals) if goals.iter().any(|goal| &goal.id == goal_id) => {}
-            Ok(_) => return error_404(format!("project not found: {goal_id}")),
+        match deps.projects.get_goal(goal_id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return error_404(format!("project not found: {goal_id}")),
             Err(error) => return error_500(error.to_string()),
         }
     }

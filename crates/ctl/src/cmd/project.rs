@@ -91,6 +91,16 @@ pub enum GoalsCmd {
     },
     /// DELETE /api/project/goals/{id}/ontology-changes/{change_id}.
     OntologyRemove { id: String, change_id: String },
+    /// PUT /api/project/goals/{id}/ontology-status — mark or unmark a goal as skipping Ontology entry.
+    OntologySkip {
+        id: String,
+        /// Clear the skipped status instead of marking skipped.
+        #[arg(long)]
+        undo: bool,
+        /// Optional reason note for skipping Ontology entry.
+        #[arg(long)]
+        note: Option<String>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -142,6 +152,16 @@ pub enum InitiativesCmd {
     },
     /// DELETE /api/project/initiatives/{id}/ontology-changes/{change_id}.
     OntologyRemove { id: String, change_id: String },
+    /// PUT /api/project/initiatives/{id}/ontology-status — mark or unmark an initiative as skipping Ontology entry.
+    OntologySkip {
+        id: String,
+        /// Clear the skipped status instead of marking skipped.
+        #[arg(long)]
+        undo: bool,
+        /// Optional reason note for skipping Ontology entry.
+        #[arg(long)]
+        note: Option<String>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -278,6 +298,9 @@ fn plan_goals(sub: &GoalsCmd) -> Result<RequestPlan> {
         GoalsCmd::OntologyRemove { id, change_id } => {
             ontology::scope_remove_plan("goals", id, change_id)
         }
+        GoalsCmd::OntologySkip { id, undo, note } => {
+            ontology::scope_skip_plan("goals", id, *undo, note.as_deref())
+        }
     })
 }
 
@@ -317,6 +340,9 @@ fn plan_initiatives(sub: &InitiativesCmd) -> Result<RequestPlan> {
         }
         InitiativesCmd::OntologyRemove { id, change_id } => {
             ontology::scope_remove_plan("initiatives", id, change_id)
+        }
+        InitiativesCmd::OntologySkip { id, undo, note } => {
+            ontology::scope_skip_plan("initiatives", id, *undo, note.as_deref())
         }
     })
 }
@@ -523,5 +549,37 @@ mod tests {
         assert_eq!(plan.method, reqwest::Method::POST);
         assert_eq!(plan.path, "/api/project/runs/r9/cancel");
         assert!(plan.body.is_none());
+    }
+
+    #[test]
+    fn ontology_skip_routes_map_for_goals_and_initiatives() {
+        let skip_goal = plan_goals(&GoalsCmd::OntologySkip {
+            id: "g1".into(),
+            undo: false,
+            note: Some("docs only".into()),
+        })
+        .unwrap();
+        assert_eq!(skip_goal.method, reqwest::Method::PUT);
+        assert_eq!(skip_goal.path, "/api/project/goals/g1/ontology-status");
+        assert_eq!(
+            skip_goal.body.unwrap(),
+            serde_json::json!({"skipped": true, "note": "docs only"})
+        );
+
+        let undo_init = plan_initiatives(&InitiativesCmd::OntologySkip {
+            id: "i1".into(),
+            undo: true,
+            note: None,
+        })
+        .unwrap();
+        assert_eq!(undo_init.method, reqwest::Method::PUT);
+        assert_eq!(
+            undo_init.path,
+            "/api/project/initiatives/i1/ontology-status"
+        );
+        assert_eq!(
+            undo_init.body.unwrap(),
+            serde_json::json!({"skipped": false, "note": ""})
+        );
     }
 }

@@ -4,7 +4,7 @@ use opencoder_core::fleet::{
     ExecutionCursor, ExecutionIndex, ExecutionKind, ExecutionPage, NodeRegistration,
     EXECUTION_PAGE_MAX,
 };
-use opencoder_database::busy;
+use opencoder_database::{busy, query_cached};
 use serde_json::Value;
 use turso::params;
 
@@ -31,10 +31,12 @@ impl FleetConnection {
         Ok(removed > 0)
     }
     pub async fn nodes(&self) -> Result<Vec<NodeRegistration>> {
-        let mut rows = self
-            .conn
-            .query("SELECT registration FROM fleet_nodes ORDER BY id", ())
-            .await?;
+        let mut rows = query_cached(
+            &self.conn,
+            "SELECT registration FROM fleet_nodes ORDER BY id",
+            (),
+        )
+        .await?;
         let mut result = vec![];
         while let Some(row) = rows.next().await? {
             result.push(serde_json::from_str(&row.get::<String>(0)?)?);
@@ -191,8 +193,11 @@ impl FleetConnection {
         kind: Option<ExecutionKind>,
         limit: u32,
     ) -> Result<Vec<ExecutionIndex>> {
-        let mut rows = self.conn.query("SELECT id,created_at,kind,node_id,status FROM execution_index WHERE (?1 IS NULL OR node_id=?1) AND (?2 IS NULL OR kind=?2) ORDER BY created_at DESC,id LIMIT ?3",
-            params![node.map(str::to_owned), kind.map(|value| value.prefix().to_owned()), limit.clamp(1, 10000)]).await?;
+        let mut rows = query_cached(
+            &self.conn,
+            "SELECT id,created_at,kind,node_id,status FROM execution_index WHERE (?1 IS NULL OR node_id=?1) AND (?2 IS NULL OR kind=?2) ORDER BY created_at DESC,id LIMIT ?3",
+            params![node.map(str::to_owned), kind.map(|value| value.prefix().to_owned()), limit.clamp(1, 10000)],
+        ).await?;
         let mut result = vec![];
         while let Some(row) = rows.next().await? {
             result.push(decode_index(row)?);
@@ -207,22 +212,21 @@ impl FleetConnection {
         limit: u32,
     ) -> Result<ExecutionPage<ExecutionIndex>> {
         let limit = limit.clamp(1, EXECUTION_PAGE_MAX);
-        let mut rows = self
-            .conn
-            .query(
-                "SELECT id,created_at,kind,node_id,status FROM execution_index \
+        let mut rows = query_cached(
+            &self.conn,
+            "SELECT id,created_at,kind,node_id,status FROM execution_index \
              WHERE (?1 IS NULL OR node_id=?1) AND (?2 IS NULL OR kind=?2) \
              AND (?3 IS NULL OR created_at<?3 OR (created_at=?3 AND id>?4)) \
              ORDER BY created_at DESC,id ASC LIMIT ?5",
-                params![
-                    node.map(str::to_owned),
-                    kind.map(|value| value.prefix().to_owned()),
-                    cursor.map(|value| value.created_at),
-                    cursor.map(|value| value.id.clone()),
-                    limit as i64 + 1,
-                ],
-            )
-            .await?;
+            params![
+                node.map(str::to_owned),
+                kind.map(|value| value.prefix().to_owned()),
+                cursor.map(|value| value.created_at),
+                cursor.map(|value| value.id.clone()),
+                limit as i64 + 1,
+            ],
+        )
+        .await?;
         let mut executions = Vec::with_capacity(limit as usize + 1);
         while let Some(row) = rows.next().await? {
             executions.push(decode_index(row)?);
@@ -245,36 +249,52 @@ impl FleetConnection {
         self.definition_locked(kind, id).await
     }
     pub(super) async fn definition_locked(&self, kind: &str, id: &str) -> Result<Option<Value>> {
-        let mut rows = self
-            .conn
-            .query(
-                "SELECT body FROM fleet_definitions WHERE kind=?1 AND id=?2",
-                params![kind, id],
-            )
-            .await?;
+        let mut rows = query_cached(
+            &self.conn,
+            "SELECT body FROM fleet_definitions WHERE kind=?1 AND id=?2",
+            params![kind, id],
+        )
+        .await?;
         rows.next()
             .await?
             .map(|r| super::inventory_meta::decode(kind, &r.get::<String>(0)?))
             .transpose()
     }
     pub async fn definitions(&self, kind: &str) -> Result<Vec<Value>> {
-        let mut rows = self
-            .conn
-            .query(
-                "SELECT body FROM fleet_definitions WHERE kind=?1 ORDER BY id",
-                [kind],
-            )
-            .await?;
+        let mut rows = query_cached(
+            &self.conn,
+            "SELECT body FROM fleet_definitions WHERE kind=?1 ORDER BY id",
+            [kind],
+        )
+        .await?;
         let mut result = vec![];
         while let Some(row) = rows.next().await? {
             result.push(super::inventory_meta::decode(kind, &row.get::<String>(0)?)?);
         }
         Ok(result)
     }
+    pub async fn definitions_map(
+        &self,
+        kind: &str,
+    ) -> Result<std::collections::HashMap<String, Value>> {
+        let mut rows = query_cached(
+            &self.conn,
+            "SELECT id, body FROM fleet_definitions WHERE kind=?1 ORDER BY id",
+            [kind],
+        )
+        .await?;
+        let mut result = std::collections::HashMap::new();
+        while let Some(row) = rows.next().await? {
+            let id: String = row.get(0)?;
+            let body: String = row.get(1)?;
+            result.insert(id, super::inventory_meta::decode(kind, &body)?);
+        }
+        Ok(result)
+    }
     pub async fn delete_definition(&self, kind: &str, id: &str) -> Result<()> {
         busy::run_tx(&self.conn, "BEGIN IMMEDIATE", || async {
             self.conn
-                .execute(
+                .execute_cached(
                     "DELETE FROM fleet_definitions WHERE kind=?1 AND id=?2",
                     params![kind, id],
                 )
@@ -304,12 +324,12 @@ pub(super) async fn read_index(
     conn: &turso::Connection,
     id: &str,
 ) -> Result<Option<ExecutionIndex>> {
-    let mut rows = conn
-        .query(
-            "SELECT id,created_at,kind,node_id,status FROM execution_index WHERE id=?1",
-            [id],
-        )
-        .await?;
+    let mut rows = query_cached(
+        conn,
+        "SELECT id,created_at,kind,node_id,status FROM execution_index WHERE id=?1",
+        [id],
+    )
+    .await?;
     rows.next().await?.map(decode_index).transpose()
 }
 

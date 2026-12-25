@@ -4,6 +4,8 @@
 //! styled `Line<'static>` / `Span<'static>`. Rendering is deferred to turn
 //! completion (never during streaming) so the hot path stays cheap.
 
+use std::sync::Arc;
+
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -36,8 +38,19 @@ pub(crate) const CODE_ROW_EMPTY: &str = "\u{2502}";
 /// than as its own span.
 pub(crate) const QUOTE_PREFIX: &str = "\u{258e} ";
 
-/// Render a markdown string into styled ratatui lines.
+/// Render a markdown string into styled ratatui lines via the bounded cache.
 pub fn render(text: &str) -> Vec<Line<'static>> {
+    crate::markdown_cache::render_cached(text)
+}
+
+/// Render a markdown string into a shared `Arc<[Line<'static>]>` via the cache.
+pub fn render_arc(text: &str) -> Arc<[Line<'static>]> {
+    crate::markdown_cache::render_cached_arc(text)
+}
+
+/// Uncached Markdown → ratatui `Line` renderer (invoked on cache misses and
+/// by equivalence benchmarks).
+pub fn render_uncached(text: &str) -> Vec<Line<'static>> {
     let text = crate::terminal_text::sanitize_multiline(text);
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
     let parser = Parser::new_ext(&text, opts);
@@ -174,7 +187,7 @@ impl MdRenderer {
                 .push(Style::default().add_modifier(Modifier::CROSSED_OUT)),
             Tag::BlockQuote(_) => {
                 self.style_stack.push(Style::default().fg(theme::muted()));
-                self.push_str(QUOTE_PREFIX.to_string());
+                self.spans.push(Span::styled(QUOTE_PREFIX, self.style()));
             }
             Tag::List(None) => self.list_stack.push((ListKind::Unordered, 0)),
             Tag::List(Some(_)) => self.list_stack.push((ListKind::Ordered, 0)),
@@ -200,7 +213,7 @@ impl MdRenderer {
                         .fg(theme::info_color())
                         .add_modifier(Modifier::UNDERLINED),
                 );
-                self.push_str("[".to_string());
+                self.spans.push(Span::styled("[", self.style()));
             }
             Tag::Table(_) => {
                 // 先收束挂起的段落，再切换进表格缓冲模式；单元格文本由
@@ -250,7 +263,7 @@ impl MdRenderer {
                 self.in_para = false;
             }
             TagEnd::Link => {
-                self.push_str("]".to_string());
+                self.spans.push(Span::styled("]", self.style()));
                 self.style_stack.pop();
             }
             TagEnd::TableCell => {
@@ -351,7 +364,7 @@ fn table_row_line(cells: &[Vec<Span<'static>>], widths: &[usize], header: bool) 
     for (c, width) in widths.iter().enumerate() {
         if c > 0 {
             spans.push(Span::styled(
-                " \u{2502} ".to_string(),
+                " \u{2502} ",
                 Style::default().fg(theme::muted()),
             ));
         }

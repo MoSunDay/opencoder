@@ -36,7 +36,8 @@ impl Host {
                 runtime.generation = None;
                 runtime.sleep_revision = None;
             }
-            let mut snapshot = self.snapshot.write().unwrap();
+            let mut snapshot =
+                super::sync_util::write_recover(&self.snapshot, "host.inventory.snapshot");
             snapshot.ready = false;
             snapshot.resource_error = Some(error.to_string());
             return Err(error);
@@ -158,7 +159,8 @@ impl HostInventory {
                 }
             }
         }
-        let mut snapshot = host.snapshot.write().unwrap();
+        let mut snapshot =
+            super::sync_util::write_recover(&host.snapshot, "host.inventory.reconcile");
         snapshot.active_agent_loops = active_loops;
         snapshot.active_runs = capacity.running;
         snapshot.pending_runs = capacity.queued;

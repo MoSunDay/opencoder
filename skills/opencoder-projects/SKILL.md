@@ -31,7 +31,7 @@ opencoder-cli --server https://opencoder.example --no-auth project overview
 - 删除项目保留专项与 TODO，专项解除项目归属；含 TODO 的专项拒绝删除。若用户只要求删除专项，不擅自删除其 TODO；可以在已授权范围内先移动或解除 TODO 归属。删除 TODO 不取消其关联的原生执行。
 - 本 Skill 的 CRUD 不发起执行。明确要求派发、关联、运行编排或继续会话时，按 [references/execution.md](references/execution.md) 操作，使用真实能力和稳定执行 ID；项目 TODO 与 `opencoder-cli todo` 的工作流任务是不同对象。
 - 概述按需用 `project initiatives summary-context ID`、`project goals summary-context ID` 收集证据，通过 PATCH 的 `current_summary` 保存。证据读取失败明确报告来源，不视为已完成验收。
-- 项目或子项涉及 Ontology 变更时，用 `project goals|initiatives ontology-record ID --json ...` 录入变更的实体或关系，`ontology-changes ID` 查看实时本体状态与冲突，`ontology-remove ID CHANGE_ID` 移除记录，`project ontology-conflicts list|check` 执行全局冲突查看或录入前只读预检。
+- 项目或子项涉及 Ontology 变更时，用 `project goals|initiatives ontology-record ID --json ...` 录入变更的实体或关系，`ontology-changes ID` 查看实时本体状态与冲突，`ontology-remove ID CHANGE_ID` 移除记录，无需入 Ontology 时用 `ontology-skip ID [--note ...]` / `--undo` 标记或取消跳过，`project ontology-conflicts list|check` 执行全局冲突查看或录入前只读预检。
 - 了解 TODO 的执行上下文时，用 `project todos context TODO_ID` 读取任务、全部评论和关联执行的原生详情、消息、事件、完整字段；历史较多时使用 `--execution EXECUTION_ID` 只读取指定关联。`assignments` 保留全部关联，`executions` 是本次读取的证据。`complete:false` 与 `issues` 表示证据缺失，退出码 4，不能当作完整上下文；运行中仍可能产生新消息。轻量查看用 `links`、`result`、`messages`，分页用返回的 `next_cursor.seq/offset` 传给 `--seq/--offset`。具体示例见参考文档。
 
 命令成功后读取对象验证关键字段；删除后确认 GET 返回 404 或列表已移除。只重试可确认结果的请求；创建超时先按已创建 ID、名称和时间查重。输出用户关心的名称、ID、归属、状态与实际结果。CLI 返回 0 表示请求成功；1 为连接或配置错误，2 为 401/403，4 为请求拒绝或 context 的证据读取不完整，不将局部成功写成全部成功。

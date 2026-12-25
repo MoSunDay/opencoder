@@ -51,6 +51,19 @@ macro_rules! store_contract_0 {
         self.create_session(meta).await
     }
     async fn get_session(&self, id: &str) -> Result<Option<SessionMeta>>;
+    /// Batch-load session metadata for multiple IDs in a single store call.
+    async fn get_sessions(
+        &self,
+        ids: &[String],
+    ) -> Result<std::collections::HashMap<String, SessionMeta>> {
+        let mut out = std::collections::HashMap::with_capacity(ids.len());
+        for id in ids {
+            if let Some(meta) = self.get_session(id).await? {
+                out.insert(id.clone(), meta);
+            }
+        }
+        Ok(out)
+    }
     /// `None` means a legacy row (or a store without mode metadata).
     async fn get_session_model_overrides(
         &self,

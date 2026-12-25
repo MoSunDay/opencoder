@@ -3,18 +3,25 @@ import '../test/setup-dom.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 
-vi.mock('../api.js', () => ({ apiGet: vi.fn() }));
-import { apiGet } from '../api.js';
-import { useOverview } from './useOverview.js';
+const { mockApiGet, mockNotModified } = vi.hoisted(() => ({
+  mockApiGet: vi.fn(),
+  mockNotModified: Symbol.for('opencoder.http.not_modified'),
+}));
+vi.mock('../api.js', () => ({
+  apiGet: mockApiGet,
+  NOT_MODIFIED: mockNotModified,
+}));
+import { OVERVIEW_SUMMARY_PATH, useOverview } from './useOverview.js';
+import { invalidateRecordDetail, useRecordDetail } from './useRecordDetail.js';
 
 const snapshotA = () => ({
-  goals: [{ id: 'g1', title: 'Project A', status: 'active', initiatives: [] }],
+  goals: [{ id: 'g1', title: 'Project A', status: 'active', updated_at: 100, has_detail_md: true, detail_md_len: 120, initiatives: [] }],
   standalone_initiatives: [],
   backlog: [],
   tags: [],
 });
 const snapshotB = () => ({
-  goals: [{ id: 'g1', title: 'Project B', status: 'active', initiatives: [] }],
+  goals: [{ id: 'g1', title: 'Project B', status: 'active', updated_at: 200, has_detail_md: true, detail_md_len: 240, initiatives: [] }],
   standalone_initiatives: [],
   backlog: [],
   tags: [],
@@ -31,63 +38,137 @@ afterEach(() => {
 });
 
 describe('useOverview', () => {
-  it('starts in loading state and keeps overview identity stable across unchanged polls', async () => {
+  it('fetches ?view=summary with If-None-Match and skips setState on 304 without JSON.stringify', async () => {
+    const stringifySpy = vi.spyOn(JSON, 'stringify');
     let resolveFirst;
-    apiGet.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }));
+    mockApiGet.mockImplementationOnce((_path, opts) => new Promise((resolve) => {
+      resolveFirst = () => {
+        opts?.onEtag?.('"ov-1-0-summary"');
+        resolve(snapshotA());
+      };
+    }));
+
     const view = renderHook(() => useOverview());
     expect(view.result.current.loading).toBe(true);
     expect(view.result.current.overview).toBeNull();
-    expect(apiGet).toHaveBeenCalledTimes(1);
-    expect(apiGet).toHaveBeenCalledWith('/api/project/overview');
+    expect(mockApiGet).toHaveBeenCalledWith(OVERVIEW_SUMMARY_PATH, expect.any(Object));
 
-    await act(async () => { resolveFirst(snapshotA()); });
+    await act(async () => { resolveFirst(); });
     expect(view.result.current.loading).toBe(false);
     const firstOverview = view.result.current.overview;
     const firstUpdated = view.result.current.updated;
     expect(firstOverview.goals[0].title).toBe('Project A');
 
-    // Unchanged 8s poll must not replace the overview reference or bump updated.
-    apiGet.mockResolvedValueOnce(snapshotA());
+    // Unchanged 8s poll sends If-None-Match and handles 304 NOT_MODIFIED with zero state churn.
+    mockApiGet.mockImplementationOnce(async (_path, opts) => {
+      expect(opts.ifNoneMatch).toBe('"ov-1-0-summary"');
+      opts?.onEtag?.('"ov-1-0-summary"');
+      return mockNotModified;
+    });
     await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
-    expect(apiGet).toHaveBeenCalledTimes(2);
+    expect(mockApiGet).toHaveBeenCalledTimes(2);
     expect(view.result.current.overview).toBe(firstOverview);
     expect(view.result.current.updated).toBe(firstUpdated);
+    expect(stringifySpy).not.toHaveBeenCalled();
 
-    // Changed 8s poll publishes the new snapshot.
-    apiGet.mockResolvedValueOnce(snapshotB());
+    // Changed ETag updates overview cleanly.
+    mockApiGet.mockImplementationOnce(async (_path, opts) => {
+      expect(opts.ifNoneMatch).toBe('"ov-1-0-summary"');
+      opts?.onEtag?.('"ov-2-0-summary"');
+      return snapshotB();
+    });
     await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
-    expect(apiGet).toHaveBeenCalledTimes(3);
-    expect(view.result.current.overview).not.toBe(firstOverview);
     expect(view.result.current.overview.goals[0].title).toBe('Project B');
+    expect(stringifySpy).not.toHaveBeenCalled();
+    stringifySpy.mockRestore();
   });
 
-  it('skips overlapping background polls while in flight but allows explicit refresh to supersede initial load', async () => {
+  it('pauses polling while document.hidden and refreshes on visibilitychange', async () => {
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    mockApiGet.mockResolvedValue(snapshotA());
+    renderHook(() => useOverview());
+    await act(async () => {});
+    expect(mockApiGet).toHaveBeenCalledTimes(1);
+
+    hidden = true;
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(24000);
+    });
+    expect(mockApiGet).toHaveBeenCalledTimes(1);
+
+    hidden = false;
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(mockApiGet).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores stale earlier responses superseded by an explicit refresh', async () => {
     let resolveInitial;
     let resolveRefresh;
-    apiGet
+    mockApiGet
       .mockImplementationOnce(() => new Promise((resolve) => { resolveInitial = resolve; }))
-      .mockImplementationOnce(() => new Promise((resolve) => { resolveRefresh = resolve; }));
+      .mockImplementationOnce((_path, opts) => new Promise((resolve) => {
+        resolveRefresh = () => {
+          opts?.onEtag?.('"ov-5-0-summary"');
+          resolve(snapshotB());
+        };
+      }));
 
     const view = renderHook(() => useOverview());
-    expect(apiGet).toHaveBeenCalledTimes(1);
-
-    // Background poll while initial request is still in flight is skipped.
-    await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
-    expect(apiGet).toHaveBeenCalledTimes(1);
-
-    // Explicit refresh runs even while initial load is in flight.
     let refreshPromise;
     await act(async () => { refreshPromise = view.result.current.refresh(); });
-    expect(apiGet).toHaveBeenCalledTimes(2);
-
-    // Superseded initial load must not overwrite or prematurely clear loading.
     await act(async () => { resolveInitial(snapshotA()); });
     expect(view.result.current.overview).toBeNull();
     expect(view.result.current.loading).toBe(true);
 
-    // Winning refresh populates overview and clears loading.
-    await act(async () => { resolveRefresh(snapshotB()); await refreshPromise; });
+    await act(async () => { resolveRefresh(); await refreshPromise; });
     expect(view.result.current.overview.goals[0].title).toBe('Project B');
     expect(view.result.current.loading).toBe(false);
+  });
+});
+
+describe('useRecordDetail', () => {
+  it('lazily fetches and caches summary-stripped todo draft and invalidates on save', async () => {
+    invalidateRecordDetail('todos', 'pt-1');
+    mockApiGet.mockResolvedValueOnce({ id: 'pt-1', draft: '# Full Draft Body' });
+    const base = { id: 'pt-1', title: 'Task', updated_at: 10, has_draft: true, draft_len: 17 };
+
+    const { result, unmount } = renderHook(() => useRecordDetail({
+      collection: 'todos',
+      id: 'pt-1',
+      record: base,
+      needsFetch: true,
+    }));
+    await act(async () => {});
+    expect(mockApiGet).toHaveBeenCalledWith('/api/project/todos/pt-1', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(result.current.record.draft).toBe('# Full Draft Body');
+    unmount();
+
+    // Second open hits bounded cache (zero extra fetch).
+    const second = renderHook(() => useRecordDetail({
+      collection: 'todos',
+      id: 'pt-1',
+      record: base,
+      needsFetch: true,
+    }));
+    expect(mockApiGet).toHaveBeenCalledTimes(1);
+    expect(second.result.current.record.draft).toBe('# Full Draft Body');
+    second.unmount();
+
+    // Invalidation forces fresh fetch on next open.
+    invalidateRecordDetail('todos', 'pt-1');
+    mockApiGet.mockResolvedValueOnce({ id: 'pt-1', draft: '# Updated Draft' });
+    const third = renderHook(() => useRecordDetail({
+      collection: 'todos',
+      id: 'pt-1',
+      record: base,
+      needsFetch: true,
+    }));
+    await act(async () => {});
+    expect(mockApiGet).toHaveBeenCalledTimes(2);
+    expect(third.result.current.record.draft).toBe('# Updated Draft');
   });
 });

@@ -21,14 +21,18 @@ impl FleetConnection {
             return Ok(());
         }
         let tx = busy::immediate_with_retry(&self.conn).await?;
-        let mut registered = tx
-            .query("SELECT 1 FROM host_runtimes WHERE id=?1", [runtime])
-            .await?;
+        let mut registered = opencoder_database::query_cached(
+            &tx,
+            "SELECT 1 FROM host_runtimes WHERE id=?1",
+            [runtime],
+        )
+        .await?;
         ensure!(registered.next().await?.is_some(), "no registered runtime");
         drop(registered);
         // Another connection may have assigned an ID after the optimistic read.
         has_unassigned(&tx, runtime, &encoded).await?;
-        tx.execute(
+        opencoder_database::execute_cached(
+            &tx,
             "INSERT INTO runtime_owners(execution_id,runtime_id)
              SELECT DISTINCT requested.value,?2 FROM json_each(?1) requested
              WHERE NOT EXISTS(SELECT 1 FROM runtime_owners owner
@@ -42,7 +46,7 @@ impl FleetConnection {
 }
 
 async fn has_unassigned(conn: &Connection, runtime: &str, encoded: &str) -> Result<bool> {
-    let mut rows = conn.query(OWNER_LOOKUP, [encoded]).await?;
+    let mut rows = opencoder_database::query_cached(conn, OWNER_LOOKUP, [encoded]).await?;
     let mut missing = false;
     while let Some(row) = rows.next().await? {
         match row.get::<Option<String>>(0)? {

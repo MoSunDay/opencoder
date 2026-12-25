@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {openStream} from '../../sse.js';
+import {usePoll} from '../../ui/usePoll.js';
 import {readOverview} from './api.js';
 import {applyFrame} from './model.js';
 
@@ -21,9 +22,9 @@ export function useReview(id) {
   },[id]);
   useEffect(()=>{
     epoch.current++;pending.current=false;setSnapshot(null);setLoading(true);setLastSuccess(0);setError('');refresh();
-    const timer=setInterval(()=>{setNow(Date.now());refresh();},3000);
-    return()=>{epoch.current++;clearInterval(timer);};
+    return()=>{epoch.current++;};
   },[refresh]);
+  usePoll({poll:()=>{setNow(Date.now());return refresh();},intervalMs:3000,deps:[id]});
   const anchor=snapshot?.workflow?`${snapshot.workflow.id}:${snapshot.workflow.world_epoch}:${snapshot.execution_status}`:'';
   const latest=useRef(snapshot);latest.current=snapshot;
   useEffect(()=>{

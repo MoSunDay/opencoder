@@ -62,7 +62,7 @@ macro_rules! store_implementation_1 {
         after_seq: i64,
     ) -> Result<Vec<SessionEventRecord>> {
         let session_id = session_id.to_owned();
-        self.db.read(move |conn| async move {
+        self.db.read_one(move |conn| async move {
             let session_id = session_id.as_str();
 
         events::after(&conn, session_id, after_seq).await
@@ -116,7 +116,7 @@ macro_rules! store_implementation_1 {
     }
     async fn last_event_seq(&self, session_id: &str) -> Result<i64> {
         let session_id = session_id.to_owned();
-        self.db.read(move |conn| async move {
+        self.db.read_one(move |conn| async move {
             let session_id = session_id.as_str();
 
         events::last_seq(&conn, session_id).await
@@ -258,7 +258,7 @@ macro_rules! store_implementation_1 {
     }
     async fn list_bg_shells(&self, session_id: &str) -> Result<Vec<BgShellRecord>> {
         let session_id = session_id.to_owned();
-        self.db.read(move |conn| async move {
+        self.db.read_one(move |conn| async move {
             bg_shells::list(&conn, &session_id).await
         }).await
     }

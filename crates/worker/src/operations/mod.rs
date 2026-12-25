@@ -1,4 +1,5 @@
 mod admission;
+mod batch_summary;
 mod command;
 mod create;
 mod dag_control;
@@ -75,6 +76,9 @@ pub(crate) async fn handle(worker: &Worker, operation: NodeOperation) -> Result<
         NodeOperation::Artifact { request } => artifacts::read_request(worker, request).await,
         NodeOperation::Command { execution, command } => {
             command::command(worker, &execution, command).await
+        }
+        NodeOperation::BatchSummaries { executions } => {
+            batch_summary::run(worker, executions).await
         }
         NodeOperation::Maintenance { command } => maintenance::run(worker, command).await,
     }

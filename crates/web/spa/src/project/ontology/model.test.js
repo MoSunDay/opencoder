@@ -33,23 +33,30 @@ describe('project ontology model helpers', () => {
   });
 
   it('normalizes summary/report payloads and computes search text & active conflict counts', () => {
-    expect(normalizeSummary(null)).toMatchObject({ recorded: false, entity_count: 0, has_conflicts: false });
+    expect(normalizeSummary(null)).toMatchObject({ recorded: false, skipped: false, entity_count: 0, has_conflicts: false });
+    expect(normalizeSummary({ recorded: false, skipped: true })).toMatchObject({ recorded: false, skipped: true });
+    expect(normalizeSummary({ recorded: true, skipped: true })).toMatchObject({ recorded: true, skipped: false });
     expect(ontologySummarySearchText({})).toBe('未录入');
+    expect(ontologySummarySearchText({ ontology_summary: { recorded: false, skipped: true } })).toBe('已跳过');
     expect(
       ontologySummarySearchText({
         ontology_summary: { recorded: true, entity_count: 2, relationship_count: 1, has_conflicts: true, conflict_count: 3 },
       }),
-    ).toBe('已录入 2实体 1关系 冲突 3');
+    ).toBe('已录入 2实体 冲突 3');
     expect(
       ontologySummarySearchText({
         ontology_summary: { recorded: true, entity_count: 1, relationship_count: 0, has_conflicts: false, conflict_count: 0 },
       }),
-    ).toBe('已录入 1实体 0关系 无冲突');
+    ).toBe('已录入 1实体 无冲突');
 
     const report = normalizeScopeReport({ entities: [{ change: { id: 'c1' } }] });
     expect(report.recorded).toBe(true);
+    expect(report.skipped).toBe(false);
     expect(report.ontology_available).toBe(true);
     expect(report.relationships).toEqual([]);
+    const skippedReport = normalizeScopeReport({ recorded: false, skipped: true, skip_note: '仅文档' });
+    expect(skippedReport.skipped).toBe(true);
+    expect(skippedReport.skip_note).toBe('仅文档');
 
     const overview = {
       goals: [

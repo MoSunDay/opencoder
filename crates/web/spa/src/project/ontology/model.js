@@ -65,8 +65,10 @@ export function resolvedStatusMeta(status) {
 }
 
 export function normalizeSummary(summary) {
+  const recorded = Boolean(summary?.recorded);
   return {
-    recorded: Boolean(summary?.recorded),
+    recorded,
+    skipped: Boolean(summary?.skipped) && !recorded,
     entity_count: Number(summary?.entity_count || 0),
     relationship_count: Number(summary?.relationship_count || 0),
     direct_count: Number(summary?.direct_count || 0),
@@ -82,13 +84,19 @@ export function normalizeSummary(summary) {
 }
 
 export function normalizeScopeReport(data) {
-  const summary = normalizeSummary(data?.summary);
+  const rawSummary = normalizeSummary(data?.summary);
   const entities = Array.isArray(data?.entities) ? data.entities : [];
   const relationships = Array.isArray(data?.relationships) ? data.relationships : [];
   const conflicts = Array.isArray(data?.conflicts) ? data.conflicts : [];
+  const recorded = Boolean(data?.recorded ?? (entities.length > 0 || relationships.length > 0));
+  const skipped = Boolean(data?.skipped ?? rawSummary.skipped) && !recorded;
+  const skip_note = skipped ? String(data?.skip_note || '') : '';
+  const summary = { ...rawSummary, recorded, skipped };
   return {
     scope: data?.scope || null,
-    recorded: Boolean(data?.recorded ?? (entities.length > 0 || relationships.length > 0)),
+    recorded,
+    skipped,
+    skip_note,
     ontology_available: data?.ontology_available !== false,
     summary,
     entities,
@@ -105,9 +113,12 @@ export function filterConflictsBySeverity(conflicts, severity) {
 
 export function ontologySummarySearchText(record) {
   const summary = normalizeSummary(record?.ontology_summary);
-  if (!summary.recorded) return '未录入';
-  const status = summary.has_conflicts ? `冲突 ${summary.conflict_count}` : '无冲突';
-  return `已录入 ${summary.entity_count}实体 ${summary.relationship_count}关系 ${status}`;
+  if (summary.recorded) {
+    const status = summary.has_conflicts ? `冲突 ${summary.conflict_count}` : '无冲突';
+    return `已录入 ${summary.entity_count}实体 ${status}`;
+  }
+  if (summary.skipped) return '已跳过';
+  return '未录入';
 }
 
 export function countConflictingActiveScopes(overview) {

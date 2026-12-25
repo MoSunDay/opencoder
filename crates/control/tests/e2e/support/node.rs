@@ -25,6 +25,10 @@ struct Tables {
     inspects: HashMap<String, RpcReply>,
     /// (execution id, action) -> reply.
     commands: HashMap<(String, String), RpcReply>,
+    /// Optional raw override for `NodeOperation::BatchSummaries` (legacy fallback tests).
+    batch_summaries_override: Option<RpcReply>,
+    batch_summary_rpcs: usize,
+    single_summary_rpcs: usize,
     /// brain action ("snapshot", "layered_context", "pause", ...) -> reply.
     /// Absent actions keep the default 501 so v3/v4 tests opt in explicitly.
     brain: HashMap<String, RpcReply>,
@@ -89,6 +93,7 @@ pub struct MockNode {
     /// once with the handshake, so it must be chosen before the node links.
     brain_kind: bool,
     revision: tokio::sync::watch::Sender<u64>,
+    event_notices: tokio::sync::broadcast::Sender<(String, i64)>,
 }
 
 impl MockNode {
@@ -104,6 +109,7 @@ impl MockNode {
 
     fn build(id: &str, brain_kind: bool) -> Arc<Self> {
         let (revision, _) = tokio::sync::watch::channel(0);
+        let (event_notices, _) = tokio::sync::broadcast::channel(256);
         Arc::new(Self {
             id: id.into(),
             open: AtomicBool::new(true),
@@ -116,11 +122,37 @@ impl MockNode {
             brain_calls: Mutex::new(Vec::new()),
             brain_kind,
             revision,
+            event_notices,
         })
+    }
+
+    /// Emit a real `NodeFrame::ExecutionEventNotice` push wakeup over the WS link.
+    pub fn push_event_notice(&self, execution_id: &str, latest_seq: i64) {
+        let _ = self
+            .event_notices
+            .send((execution_id.to_owned(), latest_seq));
     }
 
     pub fn seen_commands(&self) -> Vec<(String, String, Value)> {
         self.seen.lock().unwrap().clone()
+    }
+
+    pub fn set_batch_summaries_override(&self, reply: Option<RpcReply>) {
+        self.tables.lock().unwrap().batch_summaries_override = reply;
+    }
+
+    pub fn batch_summary_rpc_count(&self) -> usize {
+        self.tables.lock().unwrap().batch_summary_rpcs
+    }
+
+    pub fn single_summary_rpc_count(&self) -> usize {
+        self.tables.lock().unwrap().single_summary_rpcs
+    }
+
+    pub fn reset_summary_rpc_counts(&self) {
+        let mut t = self.tables.lock().unwrap();
+        t.batch_summary_rpcs = 0;
+        t.single_summary_rpcs = 0;
     }
 
     /// Cursors of every `Events` poll served for `id`, in arrival order.

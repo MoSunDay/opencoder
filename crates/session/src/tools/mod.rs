@@ -17,6 +17,7 @@ pub mod line_window;
 pub mod ls;
 pub mod question;
 pub mod read;
+pub(crate) mod read_guard;
 pub mod search;
 pub mod ssh_pty;
 pub mod task;

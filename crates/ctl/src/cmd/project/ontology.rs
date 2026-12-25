@@ -73,6 +73,17 @@ pub fn scope_remove_plan(collection: &str, id: &str, change_id: &str) -> Request
     ))
 }
 
+pub fn scope_skip_plan(collection: &str, id: &str, undo: bool, note: Option<&str>) -> RequestPlan {
+    RequestPlan::put(format!(
+        "/api/project/{collection}/{}/ontology-status",
+        urlencode(id)
+    ))
+    .with_body(serde_json::json!({
+        "skipped": !undo,
+        "note": note.unwrap_or(""),
+    }))
+}
+
 pub fn plan_conflicts(sub: &OntologyConflictsCmd) -> Result<RequestPlan> {
     Ok(match sub {
         OntologyConflictsCmd::List {

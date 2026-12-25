@@ -105,13 +105,13 @@ pub async fn page(
     payload_budget: usize,
 ) -> Result<SessionEventPage> {
     let limit = limit.clamp(1, 200) as usize;
-    let mut rows = conn
-        .query(
-            "SELECT seq,type,sse_kind,ts,length(CAST(payload_json AS BLOB)) \
+    let mut rows = opencoder_database::query_cached(
+        conn,
+        "SELECT seq,type,sse_kind,ts,length(CAST(payload_json AS BLOB)) \
              FROM session_events WHERE session_id=?1 AND seq>?2 ORDER BY seq ASC LIMIT ?3",
-            params![session_id, after_seq, limit as i64 + 1],
-        )
-        .await?;
+        params![session_id, after_seq, limit as i64 + 1],
+    )
+    .await?;
     let mut metas = Vec::with_capacity(limit + 1);
     while let Some(row) = rows.next().await? {
         metas.push((
@@ -147,12 +147,12 @@ pub async fn page(
         if used.saturating_add(row_bytes) > payload_budget {
             break;
         }
-        let mut payload_rows = conn
-            .query(
-                "SELECT payload_json FROM session_events WHERE session_id=?1 AND seq=?2",
-                params![session_id, *seq],
-            )
-            .await?;
+        let mut payload_rows = opencoder_database::query_cached(
+            conn,
+            "SELECT payload_json FROM session_events WHERE session_id=?1 AND seq=?2",
+            params![session_id, *seq],
+        )
+        .await?;
         let Some(row) = payload_rows.next().await? else {
             anyhow::bail!("event {seq} disappeared during pagination");
         };
@@ -190,13 +190,13 @@ pub async fn tail(
     payload_budget: usize,
 ) -> Result<SessionEventPage> {
     let max_rows = max_rows.clamp(1, 2000) as usize;
-    let mut rows = conn
-        .query(
-            "SELECT seq,type,sse_kind,ts,length(CAST(payload_json AS BLOB)) \
+    let mut rows = opencoder_database::query_cached(
+        conn,
+        "SELECT seq,type,sse_kind,ts,length(CAST(payload_json AS BLOB)) \
              FROM session_events WHERE session_id=?1 AND seq>?2 ORDER BY seq DESC LIMIT ?3",
-            params![session_id, after_seq, max_rows as i64 + 1],
-        )
-        .await?;
+        params![session_id, after_seq, max_rows as i64 + 1],
+    )
+    .await?;
     let mut metas = Vec::with_capacity(max_rows + 1);
     while let Some(row) = rows.next().await? {
         metas.push((
@@ -232,12 +232,12 @@ pub async fn tail(
         if used.saturating_add(row_bytes) > payload_budget {
             break;
         }
-        let mut payload_rows = conn
-            .query(
-                "SELECT payload_json FROM session_events WHERE session_id=?1 AND seq=?2",
-                params![session_id, *seq],
-            )
-            .await?;
+        let mut payload_rows = opencoder_database::query_cached(
+            conn,
+            "SELECT payload_json FROM session_events WHERE session_id=?1 AND seq=?2",
+            params![session_id, *seq],
+        )
+        .await?;
         let Some(row) = payload_rows.next().await? else {
             anyhow::bail!("event {seq} disappeared during tail replay");
         };
@@ -271,14 +271,14 @@ pub async fn payload_chunk(
 ) -> Result<Option<crate::PayloadChunkRecord>> {
     let take = max_bytes.clamp(1, 64 * 1024) as i64;
     let start = i64::try_from(offset)?.saturating_add(1);
-    let mut rows = conn
-        .query(
-            "SELECT length(CAST(payload_json AS BLOB)), \
+    let mut rows = opencoder_database::query_cached(
+        conn,
+        "SELECT length(CAST(payload_json AS BLOB)), \
              CAST(substr(CAST(payload_json AS BLOB),?3,?4) AS BLOB) \
              FROM session_events WHERE session_id=?1 AND seq=?2",
-            params![session_id, seq, start, take],
-        )
-        .await?;
+        params![session_id, seq, start, take],
+    )
+    .await?;
     let Some(row) = rows.next().await? else {
         return Ok(None);
     };

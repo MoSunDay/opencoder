@@ -27,7 +27,7 @@ pub async fn nodes(State(state): State<Arc<AppState>>) -> Response {
             } else {
                 "idle"
             };
-            let mut value = serde_json::to_value(node).expect("finite node snapshot");
+            let mut value = serde_json::to_value(node).unwrap_or_else(|_| json!({}));
             value["status"] = json!(status);
             value
         })
@@ -111,12 +111,16 @@ pub async fn save_team(
     if let Err(error) = team.validate() {
         return error_400(error);
     }
+    let serialized = match serde_json::to_value(&team) {
+        Ok(value) => value,
+        Err(error) => return error_500(format!("serialize team: {error}")),
+    };
     match state
         .fleet
-        .put_definition("team", &team.name, &serde_json::to_value(&team).unwrap())
+        .put_definition("team", &team.name, &serialized)
         .await
     {
-        Ok(()) => response(RpcReply::ok(json!(team))),
+        Ok(()) => response(RpcReply::ok(serialized)),
         Err(error) => error_500(error.to_string()),
     }
 }
@@ -155,7 +159,9 @@ pub async fn save_dag(State(state): State<Arc<AppState>>, Json(body): Json<Value
         .as_ref()
         .is_some_and(|old| dag_unchanged(old, &spec, estimate))
     {
-        return response(RpcReply::ok(previous.expect("existing definition")));
+        if let Some(old) = previous {
+            return response(RpcReply::ok(old));
+        }
     }
     match crate::catalog_guard::duplicate_dag(&state, &spec).await {
         Ok(Some(reply)) => return response(reply),
@@ -301,9 +307,12 @@ pub async fn resolve(
                 .await
                 .map_err(fail)?
                 .ok_or_else(|| RpcReply::error(404, "todo not found"))?;
-            Some(
-                json!({"todo":todo,"goals":state.projects.list_goals().await.map_err(fail)?,"milestones":state.projects.list_initiatives(None).await.map_err(fail)?}),
-            )
+            let (goals, milestones) = state
+                .ontology_snapshot_cache
+                .load_project_scopes(state)
+                .await
+                .map_err(|e| RpcReply::error(500, format!("definition: {e}")))?;
+            Some(json!({"todo":todo,"goals":*goals,"milestones":*milestones}))
         }
         ExecutionKind::Agent | ExecutionKind::Maintenance | ExecutionKind::Operator => None,
     };

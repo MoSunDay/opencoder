@@ -35,6 +35,8 @@ mod project_crud_extra;
 mod project_links;
 #[path = "project_api/ontology_changes/mod.rs"]
 mod project_ontology_changes;
+#[path = "project_api/overview_cache.rs"]
+mod project_overview_cache;
 mod project_store_failure;
 mod project_tags;
 mod release_status;
@@ -55,3 +57,6 @@ mod todo_workflows;
 mod users_api;
 
 mod dag_instances;
+mod http_compression;
+mod sessions_batch_cache;
+mod sse_push_scheduler;

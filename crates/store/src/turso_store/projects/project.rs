@@ -144,6 +144,21 @@ pub async fn delete_goal(conn: &Connection, id: &str) -> Result<bool> {
 }
 
 /// Ordered by `sort_key` then `created_at`.
+const GOAL_GET_SQL: &str = "SELECT id, title, detail_md, status, sort_key, created_at, updated_at, current_summary, summary_updated_at FROM project_goals WHERE id = ?1";
+const INITIATIVE_GET_SQL: &str = "SELECT id, goal_id, title, detail_md, sort_key, created_at, updated_at, current_summary, summary_updated_at FROM project_initiatives WHERE id = ?1";
+
+pub async fn get_goal(conn: &Connection, id: &str) -> Result<Option<ProjectGoalRecord>> {
+    let mut rows = opencoder_database::query_cached(conn, GOAL_GET_SQL, params![id]).await?;
+    let Some(row) = rows.next().await? else {
+        return Ok(None);
+    };
+    let mut record = row_to_goal(&row)?;
+    drop(rows);
+    let mut people = people::list(conn, "project", Some(id)).await?;
+    record.people = people.remove(id).unwrap_or_default();
+    Ok(Some(record))
+}
+
 pub async fn list_goals(conn: &Connection) -> Result<Vec<ProjectGoalRecord>> {
     let mut people = people::list(conn, "project", None).await?;
     let mut stmt = conn
@@ -295,6 +310,21 @@ pub async fn delete_initiative(conn: &Connection, id: &str) -> Result<bool> {
         Ok(true)
     })
     .await
+}
+
+pub async fn get_initiative(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<ProjectInitiativeRecord>> {
+    let mut rows = opencoder_database::query_cached(conn, INITIATIVE_GET_SQL, params![id]).await?;
+    let Some(row) = rows.next().await? else {
+        return Ok(None);
+    };
+    let mut record = row_to_initiative(&row)?;
+    drop(rows);
+    let mut people = people::list(conn, "initiative", Some(id)).await?;
+    record.people = people.remove(id).unwrap_or_default();
+    Ok(Some(record))
 }
 
 /// `goal_id == None` lists across all goals; ordered by `sort_key` then

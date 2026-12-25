@@ -218,6 +218,12 @@ impl Message {
     /// ToolUse input JSON, and ToolResult content — for token estimation.
     /// `text()` only returns `Text` blocks and would undercount an agent-heavy
     /// transcript by 10–50×, breaking compaction thresholds.
+    /// Zero-allocation exact Unicode scalar count equivalent to
+    /// `self.estimate_chars().chars().count()`.
+    pub fn estimated_char_count(&self) -> usize {
+        crate::message_estimate::message_estimated_char_count(self)
+    }
+
     pub fn estimate_chars(&self) -> String {
         let mut out = String::new();
         for block in &self.blocks {

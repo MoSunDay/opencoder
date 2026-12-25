@@ -3,12 +3,13 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, expect, it, vi } from 'vitest';
 import '../../test/setup-dom.js';
 
-const api = vi.hoisted(() => ({ apiGet: vi.fn(), apiPost: vi.fn(), apiDel: vi.fn() }));
+const api = vi.hoisted(() => ({ apiGet: vi.fn(), apiPost: vi.fn(), apiPut: vi.fn(), apiDel: vi.fn() }));
 vi.mock('../../api.js', () => api);
 
 import { setIdentity } from '../../store.js';
 import { OntologyConflictsModal } from './conflictsModal.jsx';
 import { ProjectOntologyPanel } from './panel.jsx';
+import { OntologySummaryBadge } from './summaryBadge.jsx';
 
 const E1 = '11111111-1111-4111-8111-111111111111';
 const E2 = '22222222-2222-4222-8222-222222222222';
@@ -100,6 +101,8 @@ it('renders changed entities, relationships, drift/deleted badges, conflicts wit
   );
 
   expect(await screen.findByText('发现 2 项冲突（高冲突 1 / 端点耦合 0 / 依赖波及 1）')).toBeTruthy();
+  expect(screen.getByText('1实体')).toBeTruthy();
+  expect(screen.queryByText(/\d+\s*关系/)).toBeNull();
   expect(screen.getByText('版本变更 v1→v3')).toBeTruthy();
   expect(screen.getByText('本体已软删除')).toBeTruthy();
   expect(screen.getByText('本项目直接录入')).toBeTruthy();
@@ -214,7 +217,95 @@ it('displays global Ontology conflicts modal and jumps to conflicting project', 
 
   render(<OntologyConflictsModal open onClose={onClose} onOpenProject={onOpenProject} onOpenInitiative={vi.fn()} />);
   expect(await screen.findByText('同一实体「调度服务」存在并发变更')).toBeTruthy();
+  expect(screen.getByText('涉及实体 2')).toBeTruthy();
+  expect(screen.queryByText(/涉及关系/)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '并行项目乙' }));
   expect(onClose).toHaveBeenCalled();
   expect(onOpenProject).toHaveBeenCalledWith('g2');
+});
+
+it('renders OntologySummaryBadge as entity count only without relationship counts', () => {
+  const onClick = vi.fn();
+  const { rerender } = render(<OntologySummaryBadge summary={{ recorded: false }} />);
+  expect(screen.getByText('未录入')).toBeTruthy();
+
+  rerender(
+    <OntologySummaryBadge
+      summary={{ recorded: true, entity_count: 3, relationship_count: 2, has_conflicts: false, conflict_count: 0 }}
+      onClick={onClick}
+    />,
+  );
+  expect(screen.getByText('3实体')).toBeTruthy();
+  expect(screen.getByText('无冲突')).toBeTruthy();
+  expect(screen.queryByText(/实\/|关系/)).toBeNull();
+  fireEvent.click(screen.getByText('3实体'));
+  expect(onClick).toHaveBeenCalledTimes(1);
+
+  rerender(
+    <OntologySummaryBadge
+      summary={{ recorded: true, entity_count: 0, relationship_count: 2, has_conflicts: true, conflict_count: 1, high_conflict_count: 1 }}
+    />,
+  );
+  expect(screen.getByText('0实体')).toBeTruthy();
+  expect(screen.getByText('冲突 1')).toBeTruthy();
+  expect(screen.queryByText(/实\/|关系/)).toBeNull();
+
+  rerender(<OntologySummaryBadge summary={{ recorded: false, skipped: true }} onClick={onClick} />);
+  expect(screen.getByText('已跳过')).toBeTruthy();
+  fireEvent.click(screen.getByText('已跳过'));
+  expect(onClick).toHaveBeenCalledTimes(2);
+});
+
+it('supports skipping and unskipping Ontology entry inside ProjectOntologyPanel', async () => {
+  const unrecorded = {
+    ...sampleReport,
+    recorded: false,
+    skipped: false,
+    skip_note: '',
+    entities: [],
+    relationships: [],
+    conflicts: [],
+    summary: { recorded: false, skipped: false },
+  };
+  const skipped = {
+    ...unrecorded,
+    skipped: true,
+    skip_note: '无需本体变更',
+    summary: { recorded: false, skipped: true },
+  };
+  api.apiGet.mockResolvedValue(unrecorded);
+  api.apiPut.mockResolvedValueOnce(skipped).mockResolvedValueOnce(unrecorded);
+  const onRefreshOverview = vi.fn();
+
+  render(
+    <ProjectOntologyPanel
+      collection="goals"
+      scopeId="g1"
+      scopeTitle="文档整理"
+      active
+      onNotice={vi.fn()}
+      onRefreshOverview={onRefreshOverview}
+    />,
+  );
+
+  expect(await screen.findByText('尚未录入 Ontology 变更')).toBeTruthy();
+  fireEvent.click(screen.getAllByRole('button', { name: /跳\s*过/ })[0]);
+  await waitFor(() =>
+    expect(api.apiPut).toHaveBeenCalledWith('/api/project/goals/g1/ontology-status', {
+      skipped: true,
+      note: '',
+    }),
+  );
+  expect(await screen.findByText('已跳过 Ontology 录入（无需本体变更）')).toBeTruthy();
+  expect(onRefreshOverview).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(screen.getAllByRole('button', { name: /取消跳过/ })[0]);
+  await waitFor(() =>
+    expect(api.apiPut).toHaveBeenCalledWith('/api/project/goals/g1/ontology-status', {
+      skipped: false,
+      note: '',
+    }),
+  );
+  expect(await screen.findByText('尚未录入 Ontology 变更')).toBeTruthy();
+  expect(onRefreshOverview).toHaveBeenCalledTimes(2);
 });

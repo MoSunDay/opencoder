@@ -51,7 +51,10 @@ impl Managed {
                 continue;
             }
             if let Some(token) = active.get(&key) {
-                self.rows.get_mut(&key).unwrap().pending_operation = Some(command.clone());
+                let Some(row) = self.rows.get_mut(&key) else {
+                    anyhow::bail!("managed step row missing for active command {key:?}");
+                };
+                row.pending_operation = Some(command.clone());
                 self.save()?;
                 token.cancel();
                 continue;
@@ -64,7 +67,10 @@ impl Managed {
                     command.instance,
                     command.expected_attempt,
                 )?;
-                self.rows.get_mut(&key).unwrap().pending_operation = Some(command.clone());
+                let Some(row) = self.rows.get_mut(&key) else {
+                    anyhow::bail!("managed step row missing for pending command {key:?}");
+                };
+                row.pending_operation = Some(command.clone());
                 self.save()?;
                 completions.push(StepDone {
                     name: command.step.clone(),
@@ -79,7 +85,9 @@ impl Managed {
                     },
                 });
             } else {
-                let row = self.rows.get_mut(&key).unwrap();
+                let Some(row) = self.rows.get_mut(&key) else {
+                    anyhow::bail!("managed step row missing for command {key:?}");
+                };
                 row.phase = if command.action == Action::Pause {
                     Phase::Paused
                 } else {

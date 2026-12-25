@@ -4,26 +4,33 @@
 
 use opencoder_core::Message;
 
-const CHARS_PER_TOKEN: usize = 4;
+pub const CHARS_PER_TOKEN: usize = 4;
 const PER_MESSAGE_OVERHEAD: usize = 4;
 
+/// Convert a precomputed Unicode scalar (`char`) count to estimated tokens
+/// (`ceil(chars / CHARS_PER_TOKEN)`).
+#[inline]
+pub fn estimate_from_chars(chars: usize) -> usize {
+    chars.div_ceil(CHARS_PER_TOKEN)
+}
+
 /// Estimate tokens in a raw string (≈ chars/4, minimum 1 for non-empty).
+#[inline]
 pub fn estimate(text: &str) -> usize {
     if text.is_empty() {
         return 0;
     }
-    let chars = text.chars().count();
-    chars.div_ceil(CHARS_PER_TOKEN)
+    estimate_from_chars(opencoder_core::str_char_count(text))
 }
 
 /// Estimate tokens for a slice of messages: sum of each message's full
 /// content (text + reasoning + tool-use input + tool-result content) plus a
-/// small structural overhead per message.
+/// small structural overhead per message, without intermediate String allocs.
 pub fn estimate_messages(messages: &[Message]) -> usize {
     messages
         .iter()
         .map(|m| {
-            estimate(&m.estimate_chars())
+            estimate_from_chars(m.estimated_char_count())
                 .saturating_add(retained_reasoning(m))
                 .saturating_add(PER_MESSAGE_OVERHEAD)
         })
@@ -38,7 +45,9 @@ pub fn estimate_messages(messages: &[Message]) -> usize {
 pub fn estimate_messages_for_display(messages: &[Message]) -> usize {
     messages
         .iter()
-        .map(|m| estimate(&m.estimate_chars()).saturating_add(retained_reasoning(m)))
+        .map(|m| {
+            estimate_from_chars(m.estimated_char_count()).saturating_add(retained_reasoning(m))
+        })
         .sum()
 }
 

@@ -11,12 +11,12 @@ pub(super) async fn insert(
     accepted: &ExecutionIndex,
     receipt_key: Option<&str>,
 ) -> Result<()> {
-    let mut rows = conn
-        .query(
-            "SELECT assignment FROM execution_assignments WHERE id=?1",
-            [accepted.id.as_str()],
-        )
-        .await?;
+    let mut rows = opencoder_database::query_cached(
+        conn,
+        "SELECT assignment FROM execution_assignments WHERE id=?1",
+        [accepted.id.as_str()],
+    )
+    .await?;
     if let Some(row) = rows.next().await? {
         let assignment: Assignment = serde_json::from_str(&row.get::<String>(0)?)?;
         validate_owner(&assignment.index, accepted)?;
@@ -33,7 +33,7 @@ pub(super) async fn insert(
     if let Some(current) = read_index(conn, &accepted.id).await? {
         validate_owner(&current, accepted)?;
     }
-    conn.execute(
+    opencoder_database::execute_cached(conn,
         "INSERT INTO execution_index(id,created_at,kind,node_id,status) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO NOTHING",
         params![accepted.id.clone(), accepted.created_at, accepted.kind.prefix(), accepted.node_id.clone(), accepted.status.as_str()],
     ).await?;

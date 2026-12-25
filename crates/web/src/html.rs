@@ -1,42 +1,189 @@
-//! Single-binary SPA embed.
-//!
-//! The React+antd console is built ahead of time into [`crate`] sibling
-//! directory `../spa/dist/` (fixed file names — see `spa/vite.config.js`,
-//! no content hashes) and embedded at compile time via `include_str!` /
-//! `include_bytes!`. Consequence: `cargo build` never needs node; the
-//! binary serves the exact committed dist output.
-//!
-//! Routing contract: `/` returns the HTML shell, `/static/:name` serves the
-//! whitelisted build outputs. Both paths are auth-exempt (see
-//! `auth_mw`) so the console loads before the token is entered; the
-//! whitelist is deliberate — exempt means the route is reachable without a
-//! signature, not that arbitrary files are served.
+//! Single-binary SPA embed with compile-time chunk whitelist (`build.rs`),
+//! startup SHA-256 ETag, `304 Not Modified`, and lazy one-time pre-compressed
+//! Brotli / Gzip zero-copy serving.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderName, StatusCode, Uri};
-use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode, Uri};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::Router;
 
+use crate::http_perf::{
+    etag_matches, negotiate_encoding, precompress_brotli, precompress_gzip, short_sha256_hex,
+    StaticEncoding,
+};
 use crate::AppState;
 
-const INDEX_HTML: &str = include_str!("../spa/dist/index.html");
-const APP_JS: &[u8] = include_bytes!("../spa/dist/static/app.js");
-const APP_CSS: &[u8] = include_bytes!("../spa/dist/static/app.css");
-const DOWNLOAD_SW: &[u8] = include_bytes!("../spa/dist/static/download-sw.js");
-const FAVICON_PNG: &[u8] = include_bytes!("../spa/dist/static/favicon.png");
-const MANIFEST_WEBMANIFEST: &[u8] = include_bytes!("../spa/dist/static/manifest.webmanifest");
+include!("spa_assets_gen.rs");
 
-/// SPA shell: the compile-time-embedded `spa/dist/index.html`.
-pub async fn index(State(_state): State<Arc<AppState>>) -> Html<&'static str> {
-    Html(INDEX_HTML)
+const INDEX_HTML: &str = include_str!("../spa/dist/index.html");
+
+struct PrecompressedAsset {
+    raw: Bytes,
+    gzip: Option<Bytes>,
+    brotli: Option<Bytes>,
+    etag_raw: String,
+    etag_gzip: String,
+    etag_brotli: String,
+    content_type: &'static str,
+    cache_control: &'static str,
+}
+
+impl PrecompressedAsset {
+    fn build(
+        bytes: &'static [u8],
+        content_type: &'static str,
+        cache_control: &'static str,
+        compress: bool,
+    ) -> Self {
+        let hash = short_sha256_hex(bytes);
+        let (gzip, brotli) = if compress {
+            (
+                Some(precompress_gzip(bytes)),
+                Some(precompress_brotli(bytes)),
+            )
+        } else {
+            (None, None)
+        };
+        Self {
+            raw: Bytes::from_static(bytes),
+            gzip,
+            brotli,
+            etag_raw: format!("\"s-{hash}\""),
+            etag_gzip: format!("\"s-{hash}-gz\""),
+            etag_brotli: format!("\"s-{hash}-br\""),
+            content_type,
+            cache_control,
+        }
+    }
+
+    fn serve(&self, headers: &HeaderMap) -> Response {
+        let accept = headers
+            .get(header::ACCEPT_ENCODING)
+            .and_then(|v| v.to_str().ok());
+        let chosen = if self.gzip.is_some() || self.brotli.is_some() {
+            negotiate_encoding(accept)
+        } else {
+            StaticEncoding::Identity
+        };
+        let (encoding, etag, payload) = match chosen {
+            StaticEncoding::Brotli => match &self.brotli {
+                Some(b) => (StaticEncoding::Brotli, self.etag_brotli.as_str(), b.clone()),
+                None => (
+                    StaticEncoding::Identity,
+                    self.etag_raw.as_str(),
+                    self.raw.clone(),
+                ),
+            },
+            StaticEncoding::Gzip => match &self.gzip {
+                Some(g) => (StaticEncoding::Gzip, self.etag_gzip.as_str(), g.clone()),
+                None => (
+                    StaticEncoding::Identity,
+                    self.etag_raw.as_str(),
+                    self.raw.clone(),
+                ),
+            },
+            StaticEncoding::Identity => (
+                StaticEncoding::Identity,
+                self.etag_raw.as_str(),
+                self.raw.clone(),
+            ),
+        };
+
+        let vary = self.gzip.is_some() || self.brotli.is_some();
+        if headers
+            .get(header::IF_NONE_MATCH)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|inm| etag_matches(inm, etag))
+        {
+            let mut b = Response::builder()
+                .status(StatusCode::NOT_MODIFIED)
+                .header(header::ETAG, etag)
+                .header(header::CACHE_CONTROL, self.cache_control);
+            if vary {
+                b = b.header(header::VARY, "Accept-Encoding");
+            }
+            return b
+                .body(Body::empty())
+                .unwrap_or_else(|_| StatusCode::NOT_MODIFIED.into_response());
+        }
+
+        let mut b = Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, self.content_type)
+            .header(header::ETAG, etag)
+            .header(header::CACHE_CONTROL, self.cache_control);
+        if vary {
+            b = b.header(header::VARY, "Accept-Encoding");
+        }
+        if let Some(enc) = encoding.header_value() {
+            b = b.header(header::CONTENT_ENCODING, HeaderValue::from_static(enc));
+        }
+        b.body(Body::from(payload))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    }
+}
+
+struct LazyAssetSlot {
+    def: &'static EmbeddedStaticDef,
+    compiled: OnceLock<PrecompressedAsset>,
+}
+
+impl LazyAssetSlot {
+    fn get(&self) -> &PrecompressedAsset {
+        self.compiled.get_or_init(|| {
+            PrecompressedAsset::build(
+                self.def.bytes,
+                self.def.content_type,
+                self.def.cache_control,
+                self.def.compress,
+            )
+        })
+    }
+}
+
+fn index_asset() -> &'static PrecompressedAsset {
+    static ASSET: OnceLock<PrecompressedAsset> = OnceLock::new();
+    ASSET.get_or_init(|| {
+        PrecompressedAsset::build(
+            INDEX_HTML.as_bytes(),
+            "text/html; charset=utf-8",
+            "no-cache",
+            true,
+        )
+    })
+}
+
+fn static_registry() -> &'static HashMap<&'static str, LazyAssetSlot> {
+    static REGISTRY: OnceLock<HashMap<&'static str, LazyAssetSlot>> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        EMBEDDED_STATIC_ASSETS
+            .iter()
+            .map(|def| {
+                (
+                    def.name,
+                    LazyAssetSlot {
+                        def,
+                        compiled: OnceLock::new(),
+                    },
+                )
+            })
+            .collect()
+    })
+}
+
+/// SPA shell: compile-time-embedded `spa/dist/index.html` with ETag & br/gzip.
+pub async fn index(State(_state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    index_asset().serve(&headers)
 }
 
 /// Normalize trailing slashes on SPA category paths (`/agent/` → `/agent`) so
-/// relative `./static/*` asset references in `index.html` resolve at the origin
-/// root while preserving query strings (and letting browsers preserve `#hash`).
+/// relative `./static/*` asset references in `index.html` resolve at origin
+/// root while preserving query strings.
 pub async fn redirect_without_trailing_slash(uri: Uri) -> Response {
     let trimmed = uri.path().trim_end_matches('/');
     let target = if trimmed.is_empty() { "/" } else { trimmed };
@@ -48,7 +195,7 @@ pub async fn redirect_without_trailing_slash(uri: Uri) -> Response {
 }
 
 /// Mount all SPA shell paths (`/`, `/project`, `/agent`, `/ontology`, `/admin`),
-/// their trailing-slash normalizers, and `/static/:name`.
+/// their trailing-slash normalizers, and compile-time whitelisted `/static/:name`.
 pub fn attach_routes(app: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
     let mut router = app
         .route("/", get(index))
@@ -62,116 +209,199 @@ pub fn attach_routes(app: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
 }
 
 /// Whitelisted static build outputs (`/static/:name`). Anything outside the
-/// fixed dist contract is 404 — no filesystem access, no traversal.
-pub async fn static_asset(Path(name): Path<String>) -> Response {
-    match name.as_str() {
-        "app.js" => asset_response(APP_JS, "application/javascript"),
-        "app.css" => asset_response(APP_CSS, "text/css"),
-        "download-sw.js" => (
-            [
-                (header::CONTENT_TYPE, "application/javascript"),
-                (HeaderName::from_static("service-worker-allowed"), "/"),
-                (header::CACHE_CONTROL, "no-store"),
-            ],
-            DOWNLOAD_SW,
-        )
-            .into_response(),
-        "favicon.png" => asset_response(FAVICON_PNG, "image/png"),
-        "manifest.webmanifest" => asset_response(MANIFEST_WEBMANIFEST, "application/manifest+json"),
-        _ => StatusCode::NOT_FOUND.into_response(),
+/// compile-time dist manifest is 404 — no filesystem access, no traversal.
+pub async fn static_asset(Path(name): Path<String>, headers: HeaderMap) -> Response {
+    let Some(slot) = static_registry().get(name.as_str()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut resp = slot.get().serve(&headers);
+    if name == "download-sw.js" {
+        resp.headers_mut().insert(
+            HeaderName::from_static("service-worker-allowed"),
+            HeaderValue::from_static("/"),
+        );
     }
-}
-
-/// Pure responder: static bytes with a fixed content type.
-fn asset_response(bytes: &'static [u8], content_type: &'static str) -> Response {
-    ([(header::CONTENT_TYPE, content_type)], bytes).into_response()
+    resp
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
 
-    use axum::body::Bytes;
-
-    async fn body(resp: Response) -> Bytes {
-        axum::body::to_bytes(resp.into_body(), 16 << 20)
+    async fn body(resp: Response) -> Vec<u8> {
+        axum::body::to_bytes(resp.into_body(), 16 * 1024 * 1024)
             .await
-            .expect("body must read")
+            .unwrap()
+            .to_vec()
     }
 
-    /// The bundle must actually mount the React app. A shell without a mounted
-    /// bundle renders an empty #root in every browser — the kind of break no
-    /// byte-level serve test catches (found by real-browser acceptance: main.jsx
-    /// once shipped without its createRoot call while every other gate stayed
-    /// green). Guard the contract at the embedded-bytes level.
     #[test]
     fn bundle_bootstraps_the_react_root() {
+        assert!(INDEX_HTML.contains(r#"id="root""#));
+        let app_js = std::str::from_utf8(static_registry()["app.js"].def.bytes)
+            .expect("app.js must be valid UTF-8");
         assert!(
-            INDEX_HTML.contains(r#"id="root""#),
-            "shell must carry the #root mount node"
+            app_js.contains("createRoot"),
+            "bundle must create a React root"
         );
-        let js = String::from_utf8_lossy(APP_JS);
-        assert!(js.contains("createRoot"), "bundle must create a React root");
         assert!(
-            js.contains(r#"getElementById("root")"#) || js.contains("getElementById('root')"),
+            app_js.contains(r#"getElementById("root")"#)
+                || app_js.contains("getElementById('root')"),
             "bundle must mount into #root"
+        );
+        assert!(
+            static_registry()
+                .keys()
+                .any(|k| k.starts_with("chunk-") && k.ends_with(".js")),
+            "expected lazy chunk-*.js files in compile-time whitelist"
         );
     }
 
-    /// The whitelist serves exactly the fixed build outputs, with the right
-    /// content types; every other name is 404 (exempt ≠ anything goes).
     #[tokio::test]
-    async fn static_whitelist_serves_fixed_build_outputs() {
-        let js = static_asset(Path("app.js".to_string())).await;
+    async fn static_whitelist_serves_bundle_and_rejects_unknown() {
+        let js = static_asset(Path("app.js".to_string()), HeaderMap::new()).await;
         assert_eq!(js.status(), StatusCode::OK);
         assert_eq!(
-            js.headers()
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok()),
-            Some("application/javascript")
+            js.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/javascript"
         );
-        assert!(!body(js).await.is_empty(), "app.js must be non-empty");
 
-        let css = static_asset(Path("app.css".to_string())).await;
+        let css = static_asset(Path("app.css".to_string()), HeaderMap::new()).await;
         assert_eq!(css.status(), StatusCode::OK);
+        assert_eq!(css.headers().get(header::CONTENT_TYPE).unwrap(), "text/css");
+
+        let icon = static_asset(Path("favicon.png".to_string()), HeaderMap::new()).await;
+        assert_eq!(icon.status(), StatusCode::OK);
         assert_eq!(
-            css.headers()
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok()),
-            Some("text/css")
+            icon.headers().get(header::CONTENT_TYPE).unwrap(),
+            "image/png"
         );
-        assert!(!body(css).await.is_empty(), "app.css must be non-empty");
+        assert!(icon.headers().get(header::CONTENT_ENCODING).is_none());
+        assert!(
+            !body(icon).await.is_empty(),
+            "favicon.png must be non-empty"
+        );
 
-        let ico = static_asset(Path("favicon.png".to_string())).await;
-        assert_eq!(ico.status(), StatusCode::OK);
-
-        let manifest = static_asset(Path("manifest.webmanifest".to_string())).await;
+        let manifest =
+            static_asset(Path("manifest.webmanifest".to_string()), HeaderMap::new()).await;
         assert_eq!(manifest.status(), StatusCode::OK);
         assert_eq!(
             manifest.headers().get(header::CONTENT_TYPE).unwrap(),
             "application/manifest+json"
         );
-        let manifest_body = axum::body::to_bytes(manifest.into_body(), 1 << 16)
-            .await
-            .unwrap();
-        let manifest_text = std::str::from_utf8(&manifest_body).unwrap();
-        assert!(manifest_text.contains("\"display\": \"standalone\""));
-        assert_eq!(
-            ico.headers()
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok()),
-            Some("image/png")
-        );
-        assert!(!body(ico).await.is_empty(), "favicon.png must be non-empty");
+        let manifest_body = body(manifest).await;
+        assert!(std::str::from_utf8(&manifest_body)
+            .unwrap()
+            .contains("\"display\": \"standalone\""));
 
-        for name in ["nope.js", "index.html"] {
-            let miss = static_asset(Path(name.to_string())).await;
+        let sw = static_asset(Path("download-sw.js".to_string()), HeaderMap::new()).await;
+        assert_eq!(sw.status(), StatusCode::OK);
+        assert_eq!(
+            sw.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        assert_eq!(
+            sw.headers()
+                .get("service-worker-allowed")
+                .and_then(|v| v.to_str().ok()),
+            Some("/")
+        );
+
+        for name in ["nope.js", "index.html", "../app.js"] {
+            let miss = static_asset(Path(name.to_string()), HeaderMap::new()).await;
             assert_eq!(miss.status(), StatusCode::NOT_FOUND, "{name} must 404");
         }
     }
 
-    /// Pure scan: every `static/NAME` reference in the shell (chars up to the
-    /// closing quote after each `static/` occurrence).
+    #[tokio::test]
+    async fn precompressed_br_gzip_and_etag_304_roundtrip() {
+        let app_js_bytes = static_registry()["app.js"].def.bytes;
+        let mut h_br = HeaderMap::new();
+        h_br.insert(
+            header::ACCEPT_ENCODING,
+            HeaderValue::from_static("gzip, br"),
+        );
+        let resp_br = static_asset(Path("app.js".to_string()), h_br.clone()).await;
+        assert_eq!(resp_br.status(), StatusCode::OK);
+        assert_eq!(
+            resp_br.headers().get(header::CONTENT_ENCODING).unwrap(),
+            "br"
+        );
+        assert_eq!(
+            resp_br.headers().get(header::VARY).unwrap(),
+            "Accept-Encoding"
+        );
+        let etag_br = resp_br
+            .headers()
+            .get(header::ETAG)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let br_bytes = body(resp_br).await;
+        assert!(
+            br_bytes.len() * 100 < app_js_bytes.len() * 35,
+            "expected >=65% brotli reduction on app.js (raw={}, br={})",
+            app_js_bytes.len(),
+            br_bytes.len()
+        );
+        let mut decoded = Vec::new();
+        brotli::Decompressor::new(&br_bytes[..], 4096)
+            .read_to_end(&mut decoded)
+            .unwrap();
+        assert_eq!(decoded.as_slice(), app_js_bytes);
+
+        h_br.insert(
+            header::IF_NONE_MATCH,
+            HeaderValue::from_str(&etag_br).unwrap(),
+        );
+        let resp_304 = static_asset(Path("app.js".to_string()), h_br).await;
+        assert_eq!(resp_304.status(), StatusCode::NOT_MODIFIED);
+        assert!(body(resp_304).await.is_empty());
+
+        let mut h_gz = HeaderMap::new();
+        h_gz.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
+        let resp_gz = static_asset(Path("app.js".to_string()), h_gz).await;
+        assert_eq!(resp_gz.status(), StatusCode::OK);
+        assert_eq!(
+            resp_gz.headers().get(header::CONTENT_ENCODING).unwrap(),
+            "gzip"
+        );
+        let gz_bytes = body(resp_gz).await;
+        let mut gz_decoded = Vec::new();
+        flate2::read::GzDecoder::new(&gz_bytes[..])
+            .read_to_end(&mut gz_decoded)
+            .unwrap();
+        assert_eq!(gz_decoded.as_slice(), app_js_bytes);
+    }
+
+    #[tokio::test]
+    async fn every_embedded_lazy_chunk_serves_br_and_304() {
+        let mut checked = 0usize;
+        for &name in static_registry().keys() {
+            if !name.starts_with("chunk-") {
+                continue;
+            }
+            let mut headers = HeaderMap::new();
+            headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("br"));
+            let resp = static_asset(Path(name.to_string()), headers.clone()).await;
+            assert_eq!(resp.status(), StatusCode::OK, "chunk {name} must serve 200");
+            assert_eq!(resp.headers().get(header::CONTENT_ENCODING).unwrap(), "br");
+            let etag = resp.headers().get(header::ETAG).unwrap().clone();
+            headers.insert(header::IF_NONE_MATCH, etag);
+            let resp_304 = static_asset(Path(name.to_string()), headers).await;
+            assert_eq!(resp_304.status(), StatusCode::NOT_MODIFIED);
+            checked += 1;
+        }
+        assert!(
+            checked >= 5,
+            "expected multiple lazy chunks, found {checked}"
+        );
+    }
+
     fn static_refs(shell: &'static str) -> Vec<String> {
         let mut names = Vec::new();
         let mut rest = shell;
@@ -186,8 +416,6 @@ mod tests {
         names
     }
 
-    /// Dist contract pin: the shell must never reference an asset the
-    /// whitelist does not serve.
     #[tokio::test]
     async fn shell_references_resolve_through_the_whitelist() {
         let refs = static_refs(INDEX_HTML);
@@ -196,7 +424,7 @@ mod tests {
             "shell must reference at least one static asset"
         );
         for name in refs {
-            let resp = static_asset(Path(name.clone())).await;
+            let resp = static_asset(Path(name.clone()), HeaderMap::new()).await;
             assert_eq!(
                 resp.status(),
                 StatusCode::OK,
@@ -205,7 +433,6 @@ mod tests {
         }
     }
 
-    /// Single binary, zero network: no external script/style/CDN references.
     #[test]
     fn shell_has_no_external_references() {
         assert!(!INDEX_HTML.contains("src=\"http"), "no external scripts");
@@ -213,8 +440,6 @@ mod tests {
         assert!(!INDEX_HTML.contains("//cdn"), "no CDN references");
     }
 
-    /// The shell is the console entry: React mounts into #root, title names
-    /// the product.
     #[test]
     fn shell_is_the_console_entry() {
         assert!(INDEX_HTML.contains("<div id=\"root\">"));

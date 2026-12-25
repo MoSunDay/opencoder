@@ -1,4 +1,4 @@
-import { apiDel, apiGet, apiPost } from '../../api.js';
+import { apiDel, apiGet, apiPost, apiPut } from '../../api.js';
 
 function scopePath(collection, id) {
   return `/api/project/${encodeURIComponent(collection)}/${encodeURIComponent(id)}/ontology-changes`;
@@ -33,6 +33,13 @@ export function recordScopeOntologyChanges(collection, id, body) {
 
 export function deleteScopeOntologyChange(collection, id, changeId) {
   return apiDel(`${scopePath(collection, id)}/${encodeURIComponent(changeId)}`);
+}
+
+export function setScopeOntologyStatus(collection, id, { skipped, note = '' }) {
+  return apiPut(
+    `/api/project/${encodeURIComponent(collection)}/${encodeURIComponent(id)}/ontology-status`,
+    { skipped: Boolean(skipped), note },
+  );
 }
 
 export function fetchGlobalOntologyConflicts({

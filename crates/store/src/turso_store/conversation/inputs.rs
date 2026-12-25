@@ -14,7 +14,8 @@ pub async fn admit(conn: &Connection, input: &SessionInput) -> Result<i64> {
     super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
         let admitted_seq = next_admitted_seq(conn, &input.session_id).await?;
         let images_json = serde_json::to_string(&input.images).unwrap_or_else(|_| "[]".into());
-        conn.execute(
+        opencoder_database::execute_cached(
+            conn,
             INSERT_INPUT,
             params![
                 input.id.as_str(),
@@ -40,8 +41,7 @@ pub async fn admit_once(conn: &Connection, input: &SessionInput) -> Result<Input
     let images_json = serde_json::to_string(&input.images).context("serialize input images")?;
     super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
         let admitted_seq = next_admitted_seq(conn, &input.session_id).await?;
-        let inserted = conn
-            .execute(
+        let inserted = opencoder_database::execute_cached(conn,
                 "INSERT INTO session_inputs (id, session_id, delivery, prompt, images_json, admitted_seq, promoted_seq, display_text) \
                  VALUES (?, ?, ?, ?, ?, ?, NULL, ?) \
                  ON CONFLICT(session_id, id) DO NOTHING",
@@ -170,8 +170,7 @@ pub async fn promote(
         for s in &seqs {
             // recorded is reset on (re)promotion: a row recovering from an
             // orphaned promote (see recover_orphans) starts unconsumed again.
-            let n = conn
-                .execute(
+            let n = opencoder_database::execute_cached(conn,
                     "UPDATE session_inputs SET promoted_seq = ?, recorded = 0 WHERE seq = ?",
                     params![promoted_seq, s],
                 )
@@ -193,7 +192,7 @@ pub async fn unpromote(conn: &Connection, session_id: &str, seqs: &[i64]) -> Res
     }
     super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
         for s in seqs {
-            conn.execute(
+            opencoder_database::execute_cached(conn,
                 "UPDATE session_inputs SET promoted_seq = NULL WHERE session_id = ? AND seq = ? AND promoted_seq IS NOT NULL",
                 params![session_id, s],
             )
@@ -214,7 +213,8 @@ pub async fn mark_recorded(conn: &Connection, session_id: &str, seqs: &[i64]) ->
     }
     super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
         for s in seqs {
-            conn.execute(
+            opencoder_database::execute_cached(
+                conn,
                 "UPDATE session_inputs SET recorded = 1 WHERE session_id = ? AND seq = ?",
                 params![session_id, s],
             )
@@ -230,7 +230,8 @@ pub async fn mark_recorded(conn: &Connection, session_id: &str, seqs: &[i64]) ->
 /// hard-cancel between promote and consume). Flip them back to pending so the
 /// next drain re-claims them. Idempotent. Returns the number of recovered rows.
 pub async fn recover_orphans(conn: &Connection, session_id: &str) -> Result<u64> {
-    conn.execute(
+    opencoder_database::execute_cached(
+        conn,
         "UPDATE session_inputs SET promoted_seq = NULL, recorded = 0 \
          WHERE session_id = ? AND promoted_seq IS NOT NULL AND recorded = 0",
         params![session_id],
@@ -261,7 +262,7 @@ pub async fn promote_next_queued(conn: &Connection, session_id: &str) -> Result<
         drop(rows);
         if let Some(s) = target {
             let promoted_seq = last_input_seq_in_tx(conn, session_id).await? + 1;
-            conn.execute(
+            opencoder_database::execute_cached(conn,
                 "UPDATE session_inputs SET promoted_seq = ? WHERE seq = ? AND recorded = 0",
                 params![promoted_seq, s],
             )
@@ -320,7 +321,8 @@ pub async fn claim_next_queue(
 /// matches 0 rows and is not an error (idempotent).
 pub async fn delete_input(conn: &Connection, seq: i64) -> Result<()> {
     super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
-        conn.execute(
+        opencoder_database::execute_cached(
+            conn,
             "DELETE FROM session_inputs WHERE seq = ? AND promoted_seq IS NULL",
             params![seq],
         )
@@ -363,7 +365,7 @@ pub async fn swap_input_order(
         };
         drop(stmt);
         drop(rows);
-        conn.execute(
+        opencoder_database::execute_cached(conn,
             "UPDATE session_inputs SET admitted_seq = CASE WHEN seq = ? THEN ? WHEN seq = ? THEN ? END WHERE seq IN (?, ?)",
             params![seq_a, b_val, seq_b, a_val, seq_a, seq_b],
         )

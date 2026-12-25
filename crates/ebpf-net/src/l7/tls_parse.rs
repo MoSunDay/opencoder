@@ -32,13 +32,25 @@ const HTTP1_METHOD_PREFIXES: &[&[u8]] = &[
 /// Parse SNI (`0x0000`) and ALPN (`0x0010`) from a raw TLS record buffer.
 /// Returns `Ok(None)` when more bytes are needed, `Ok(Some(_))` when complete,
 /// or `Err(_)` if the bytes are not a valid TLS ClientHello record.
+/// Incremental classification outcome for an incoming TCP stream prefix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProtocolProbe {
+    Matched(DetectedL7Protocol),
+    NeedMoreBytes,
+    DefinitelyUnknown,
+}
+
 pub fn parse_tls_client_hello(buf: &[u8]) -> Result<Option<TlsClientHello>, &'static str> {
-    if buf.len() < 5 {
+    if buf.is_empty() {
         return Ok(None);
     }
-    // TLS Handshake record type = 0x16, legacy version 0x03 0x00..=0x04
-    if buf[0] != 0x16 || buf[1] != 0x03 || buf[2] > 0x04 {
+    // TLS Handshake record type = 0x16, legacy version 0x03 0x00..=0x04.
+    // Fail fast on invalid leading bytes instead of waiting for 5 bytes.
+    if buf[0] != 0x16 || (buf.len() >= 2 && buf[1] != 0x03) || (buf.len() >= 3 && buf[2] > 0x04) {
         return Err("not a TLS handshake record");
+    }
+    if buf.len() < 5 {
+        return Ok(None);
     }
     let record_len = u16::from_be_bytes([buf[3], buf[4]]) as usize;
     if !(4..=16384 + 2048).contains(&record_len) {
@@ -179,38 +191,45 @@ pub fn parse_tls_client_hello(buf: &[u8]) -> Result<Option<TlsClientHello>, &'st
     Ok(Some(TlsClientHello { sni, alpn }))
 }
 
-/// Classify an incoming byte prefix into TLS, HTTP/2 prior knowledge (h2c),
-/// HTTP/1.1, or Unknown. Returns `None` if additional bytes are required.
-pub fn detect_protocol(buf: &[u8]) -> Option<DetectedL7Protocol> {
+/// Incrementally probe an incoming byte prefix, distinguishing definitely
+/// unsupported protocols (so callers fail fast on the first packet without
+/// waiting for `PEEK_TIMEOUT`) from genuine partial prefixes.
+pub fn probe_protocol(buf: &[u8]) -> ProtocolProbe {
     if buf.is_empty() {
-        return None;
+        return ProtocolProbe::NeedMoreBytes;
     }
     if buf[0] == 0x16 {
         return match parse_tls_client_hello(buf) {
-            Ok(Some(hello)) => Some(DetectedL7Protocol::Tls(hello)),
-            Ok(None) => None,
-            Err(_) => Some(DetectedL7Protocol::Unknown),
+            Ok(Some(hello)) => ProtocolProbe::Matched(DetectedL7Protocol::Tls(hello)),
+            Ok(None) => ProtocolProbe::NeedMoreBytes,
+            Err(_) => ProtocolProbe::DefinitelyUnknown,
         };
     }
     let check_len = buf.len().min(HTTP2_CLIENT_PREFACE.len());
     if buf[..check_len] == HTTP2_CLIENT_PREFACE[..check_len] {
         return if buf.len() >= HTTP2_CLIENT_PREFACE.len() {
-            Some(DetectedL7Protocol::Http2PriorKnowledge)
+            ProtocolProbe::Matched(DetectedL7Protocol::Http2PriorKnowledge)
         } else {
-            None
+            ProtocolProbe::NeedMoreBytes
         };
     }
     for prefix in HTTP1_METHOD_PREFIXES {
         if buf.len() >= prefix.len() && &buf[..prefix.len()] == *prefix {
-            return Some(DetectedL7Protocol::Http1);
+            return ProtocolProbe::Matched(DetectedL7Protocol::Http1);
         }
         if buf.len() < prefix.len() && prefix.starts_with(buf) {
-            return None;
+            return ProtocolProbe::NeedMoreBytes;
         }
     }
-    if buf.len() < 8 {
-        None
-    } else {
-        Some(DetectedL7Protocol::Unknown)
+    ProtocolProbe::DefinitelyUnknown
+}
+
+/// Classify an incoming byte prefix into TLS, HTTP/2 prior knowledge (h2c),
+/// HTTP/1.1, or Unknown. Returns `None` if additional bytes are required.
+pub fn detect_protocol(buf: &[u8]) -> Option<DetectedL7Protocol> {
+    match probe_protocol(buf) {
+        ProtocolProbe::Matched(proto) => Some(proto),
+        ProtocolProbe::DefinitelyUnknown => Some(DetectedL7Protocol::Unknown),
+        ProtocolProbe::NeedMoreBytes => None,
     }
 }

@@ -58,5 +58,10 @@ pub trait NodeService: Send + Sync {
     async fn brain_frames(&self) -> anyhow::Result<Vec<NodeFrame>> {
         Ok(Vec::new())
     }
+    /// Optional push stream of `(execution_id, latest_seq)` event notices for
+    /// low-latency control-plane SSE wakeup.
+    fn event_notices(&self) -> Option<tokio::sync::broadcast::Receiver<(String, i64)>> {
+        None
+    }
     async fn handle(&self, operation: NodeOperation) -> RpcReply;
 }

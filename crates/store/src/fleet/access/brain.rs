@@ -36,7 +36,7 @@ impl FleetStore {
     pub async fn brain_plan_version(&self, id: &str, version: u64) -> Result<Option<PlanVersion>> {
         let id = id.to_owned();
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 let id = &id;
                 FleetConnection { conn }
                     .brain_plan_version(id, version)
@@ -51,7 +51,7 @@ impl FleetStore {
     ) -> Result<Option<PlanVersion<Value>>> {
         let id = id.to_owned();
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 let id = &id;
                 FleetConnection { conn }
                     .brain_plan_document(id, version)
@@ -66,7 +66,7 @@ impl FleetStore {
     ) -> Result<Vec<PlanVersion>> {
         let id = id.to_owned();
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 let id = &id;
                 FleetConnection { conn }
                     .brain_plan_versions(id, before)
@@ -81,7 +81,7 @@ impl FleetStore {
     ) -> Result<Vec<PlanVersion<Value>>> {
         let id = id.to_owned();
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 let id = &id;
                 FleetConnection { conn }
                     .brain_plan_documents(id, before)

@@ -29,7 +29,7 @@ impl FleetConnection {
         );
         busy::run_tx(&self.conn, "BEGIN IMMEDIATE", || async {
             self.conn
-                .execute(
+                .execute_cached(
                     "INSERT INTO host_capacity VALUES (1,?1) ON CONFLICT(singleton) DO NOTHING",
                     [max_runs as i64],
                 )
@@ -44,14 +44,14 @@ impl FleetConnection {
             "invalid host capacity"
         );
         busy::run_tx(&self.conn, "BEGIN IMMEDIATE", || async {
-            self.conn.execute("INSERT INTO host_capacity VALUES (1,?1) ON CONFLICT(singleton) DO UPDATE SET max_runs=excluded.max_runs", [max_runs as i64]).await?;
+            self.conn.execute_cached("INSERT INTO host_capacity VALUES (1,?1) ON CONFLICT(singleton) DO UPDATE SET max_runs=excluded.max_runs", [max_runs as i64]).await?;
             Ok(())
         })
         .await
     }
 
     pub async fn capacity(&self) -> Result<CapacitySnapshot> {
-        let mut rows = self.conn.query("SELECT max_runs,
+        let mut rows = self.conn.query_cached("SELECT max_runs,
             (SELECT count(*) FROM capacity_queue INDEXED BY one_live_slot WHERE phase!='done' AND phase='running'),
             (SELECT count(*) FROM capacity_queue INDEXED BY one_live_slot WHERE phase!='done' AND phase='queued')
             FROM host_capacity WHERE singleton=1", ()).await?;
@@ -81,7 +81,7 @@ impl FleetConnection {
             return Ok(sequence);
         }
         busy::run_tx(&self.conn, "BEGIN IMMEDIATE", || async {
-            self.conn.execute("INSERT INTO capacity_queue(ticket,execution_id,runtime_id,phase) VALUES (?1,?2,?3,'queued') ON CONFLICT(ticket) DO NOTHING", params![ticket,execution,runtime]).await?;
+            self.conn.execute_cached("INSERT INTO capacity_queue(ticket,execution_id,runtime_id,phase) VALUES (?1,?2,?3,'queued') ON CONFLICT(ticket) DO NOTHING", params![ticket,execution,runtime]).await?;
             Ok(())
         })
         .await?;
@@ -100,7 +100,7 @@ impl FleetConnection {
     ) -> Result<Option<i64>> {
         let mut rows = self
             .conn
-            .query(
+            .query_cached(
                 "SELECT sequence,execution_id,runtime_id,phase FROM capacity_queue WHERE ticket=?1",
                 [ticket],
             )
@@ -154,7 +154,7 @@ impl FleetConnection {
         let changed = busy::run_tx(&self.conn, "BEGIN IMMEDIATE", || async {
             Ok(self
                 .conn
-                .execute(
+                .execute_cached(
                     "UPDATE capacity_queue SET phase='done' WHERE ticket=?1 AND runtime_id=?2",
                     params![ticket, runtime],
                 )
@@ -177,12 +177,12 @@ impl FleetConnection {
     ) -> Result<bool> {
         let tx = busy::immediate_with_retry(&self.conn).await?;
         let row = {
-            let mut rows = tx
-                .query(
-                    "SELECT execution_id,runtime_id,phase FROM capacity_queue WHERE ticket=?1",
-                    [ticket],
-                )
-                .await?;
+            let mut rows = opencoder_database::query_cached(
+                &tx,
+                "SELECT execution_id,runtime_id,phase FROM capacity_queue WHERE ticket=?1",
+                [ticket],
+            )
+            .await?;
             match rows.next().await? {
                 Some(row) => Some((
                     row.get::<String>(0)?,
@@ -204,8 +204,7 @@ impl FleetConnection {
             return Ok(false);
         }
         ensure!(phase == "running", "capacity ticket is not running");
-        let changed = tx
-            .execute(
+        let changed = opencoder_database::execute_cached(&tx,
                 "UPDATE capacity_queue SET phase='done' WHERE ticket=?1 AND execution_id=?2 AND runtime_id=?3 AND phase='running'",
                 [ticket, execution, runtime],
             )
@@ -216,7 +215,7 @@ impl FleetConnection {
     }
 
     pub async fn runtime_tickets(&self, runtime: &str) -> Result<Vec<(String, String, String)>> {
-        let mut rows = self.conn.query("SELECT ticket,execution_id,phase FROM capacity_queue INDEXED BY one_live_slot WHERE runtime_id=?1 AND phase!='done' ORDER BY sequence", [runtime]).await?;
+        let mut rows = self.conn.query_cached("SELECT ticket,execution_id,phase FROM capacity_queue INDEXED BY one_live_slot WHERE runtime_id=?1 AND phase!='done' ORDER BY sequence", [runtime]).await?;
         let mut tickets = Vec::new();
         while let Some(row) = rows.next().await? {
             tickets.push((row.get(0)?, row.get(1)?, row.get(2)?));

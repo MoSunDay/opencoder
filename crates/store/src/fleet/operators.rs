@@ -35,7 +35,8 @@ pub(super) async fn ensure_root_in_tx(conn: &turso::Connection, node_id: &str) -
     let now_ms = opencoder_core::message::now_ms();
     let root = OperatorSpec::builtin_root(node_id, now_ms);
     let body = serde_json::to_string(&root)?;
-    conn.execute(
+    opencoder_database::execute_cached(
+        conn,
         "INSERT OR IGNORE INTO fleet_definitions (kind, id, body) VALUES (?1, ?2, ?3)",
         params![KIND_NODE_OPERATOR, id, body],
     )
@@ -49,12 +50,12 @@ fn decode_operator(body: String) -> Result<OperatorSpec> {
 }
 
 async fn read_operator(conn: &turso::Connection, id: &str) -> Result<Option<OperatorSpec>> {
-    let mut rows = conn
-        .query(
-            "SELECT body FROM fleet_definitions WHERE kind=?1 AND id=?2",
-            params![KIND_NODE_OPERATOR, id],
-        )
-        .await?;
+    let mut rows = opencoder_database::query_cached(
+        conn,
+        "SELECT body FROM fleet_definitions WHERE kind=?1 AND id=?2",
+        params![KIND_NODE_OPERATOR, id],
+    )
+    .await?;
     rows.next()
         .await?
         .map(|row| decode_operator(row.get::<String>(0)?))
@@ -62,12 +63,12 @@ async fn read_operator(conn: &turso::Connection, id: &str) -> Result<Option<Oper
 }
 
 async fn list_all_operators(conn: &turso::Connection) -> Result<Vec<OperatorSpec>> {
-    let mut rows = conn
-        .query(
-            "SELECT body FROM fleet_definitions WHERE kind=?1",
-            [KIND_NODE_OPERATOR],
-        )
-        .await?;
+    let mut rows = opencoder_database::query_cached(
+        conn,
+        "SELECT body FROM fleet_definitions WHERE kind=?1",
+        [KIND_NODE_OPERATOR],
+    )
+    .await?;
     let mut out = Vec::new();
     while let Some(row) = rows.next().await? {
         out.push(decode_operator(row.get::<String>(0)?)?);
@@ -131,7 +132,7 @@ impl FleetConnection {
                 }
             }
             self.conn
-                .execute(
+                .execute_cached(
                     "INSERT INTO fleet_definitions (kind, id, body) VALUES (?1, ?2, ?3)
                      ON CONFLICT(kind, id) DO UPDATE SET body=excluded.body",
                     params![KIND_NODE_OPERATOR, spec.id.clone(), body.clone()],
@@ -177,7 +178,7 @@ impl FleetConnection {
             }
             let affected = self
                 .conn
-                .execute(
+                .execute_cached(
                     "DELETE FROM fleet_definitions WHERE kind=?1 AND id=?2",
                     params![KIND_NODE_OPERATOR, id],
                 )
@@ -202,7 +203,7 @@ impl FleetConnection {
         })?;
         busy::run_tx(&self.conn, "BEGIN IMMEDIATE", || async {
             self.conn
-                .execute(
+                .execute_cached(
                     "INSERT OR IGNORE INTO fleet_definitions (kind, id, body) VALUES (?1, ?2, ?3)",
                     params![KIND_EXECUTION_OPERATOR, execution_id, body.clone()],
                 )
@@ -216,7 +217,7 @@ impl FleetConnection {
     pub async fn execution_operator(&self, execution_id: &str) -> Result<Option<String>> {
         let mut rows = self
             .conn
-            .query(
+            .query_cached(
                 "SELECT body FROM fleet_definitions WHERE kind=?1 AND id=?2",
                 params![KIND_EXECUTION_OPERATOR, execution_id],
             )
@@ -233,9 +234,24 @@ impl FleetConnection {
 
     pub async fn execution_operators_map(&self, ids: &[String]) -> Result<HashMap<String, String>> {
         let mut out = HashMap::new();
-        for id in ids {
-            if let Some(op_id) = self.execution_operator(id).await? {
-                out.insert(id.clone(), op_id);
+        if ids.is_empty() {
+            return Ok(out);
+        }
+        const CHUNK: usize = 250;
+        for chunk in ids.chunks(CHUNK) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT id, body FROM fleet_definitions WHERE kind = ? AND id IN ({placeholders})"
+            );
+            let mut vals: Vec<turso::Value> = Vec::with_capacity(chunk.len() + 1);
+            vals.push(KIND_EXECUTION_OPERATOR.into());
+            vals.extend(chunk.iter().cloned().map(turso::Value::from));
+            let mut rows = self.conn.query(&sql, turso::params_from_iter(vals)).await?;
+            while let Some(row) = rows.next().await? {
+                let id: String = row.get(0)?;
+                let b: ExecutionOperatorBinding = serde_json::from_str(&row.get::<String>(1)?)
+                    .context("decode execution_operator binding")?;
+                out.insert(id, b.operator_id);
             }
         }
         Ok(out)
@@ -250,7 +266,7 @@ impl FleetConnection {
         let cap = limit.clamp(1, 10000) as usize;
         let mut rows = self
             .conn
-            .query(
+            .query_cached(
                 "SELECT e.id, e.created_at, e.kind, e.node_id, e.status, d.body
                  FROM execution_index e
                  LEFT JOIN fleet_definitions d
@@ -289,7 +305,7 @@ impl FleetConnection {
     pub async fn count_active_executions_for_operator(&self, operator_id: &str) -> Result<u64> {
         let mut rows = self
             .conn
-            .query(
+            .query_cached(
                 "SELECT d.body
                  FROM execution_index e
                  INNER JOIN fleet_definitions d

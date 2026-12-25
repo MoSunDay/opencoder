@@ -7,6 +7,10 @@
 //! row-offset table so the visible window can be located in O(log n) via binary
 //! search and only those lines cloned for the `Paragraph` widget.
 
+mod block_cache;
+
+use block_cache::BlockCacheState;
+pub use block_cache::IncrementalStats;
 use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Wrap};
 
@@ -48,6 +52,11 @@ pub struct ViewportCache {
     /// Copy-mode view over `lines`, built on first [`Self::cleaned`] call at
     /// a given width and rebuilt when that width changes.
     clean: Option<CleanModel>,
+    /// Per-block incremental cache and slot prefix sums.
+    block_cache: BlockCacheState,
+    /// Set by `app.rs` when `body_refresh_pending` fires so `render_body`
+    /// runs an incremental refresh instead of dropping the whole cache.
+    stale: bool,
 }
 
 /// Decoration-stripped projection of a [`ViewportCache`]'s lines for copy
@@ -169,39 +178,95 @@ impl ViewportCache {
         now_ms: i64,
         include_live: bool,
     ) -> Self {
-        if width == 0 {
-            return ViewportCache {
-                lines: Vec::new(),
-                // Preserve the invariant cum_rows.len() == lines.len() + 1.
-                cum_rows: vec![0],
-                total_rows: 0,
-                width: 0,
-                include_live,
-                clean: None,
-            };
-        }
-        let lines = if include_live {
-            chat.flatten_with(anim_tick, now_ms)
-        } else {
-            chat.flatten_for_copy(anim_tick, now_ms)
-        };
-        // cum_rows[i] = rows consumed by lines[0..i]; cum_rows[0] == 0.
-        let mut cum_rows = Vec::with_capacity(lines.len() + 1);
-        cum_rows.push(0);
-        let mut acc = 0usize;
-        for line in &lines {
-            acc += wrapped_rows(line, width);
-            cum_rows.push(acc);
-        }
-        let total_rows = acc;
-        ViewportCache {
-            lines,
-            cum_rows,
-            total_rows,
-            width,
+        let mut cache = ViewportCache {
+            lines: Vec::new(),
+            cum_rows: vec![0],
+            total_rows: 0,
+            width: 0,
             include_live,
             clean: None,
+            block_cache: BlockCacheState::default(),
+            stale: false,
+        };
+        cache.refresh_for_mode(chat, width, anim_tick, now_ms, include_live);
+        cache
+    }
+
+    /// Incrementally synchronize this cache against `chat` at `width`, keeping
+    /// the current `include_live` mode. Re-flattens and re-wraps only dirty or
+    /// animated blocks (amortized O(1) for tail streaming updates).
+    pub fn refresh_incremental(
+        &mut self,
+        chat: &crate::chat::ChatView,
+        width: u16,
+        anim_tick: u32,
+        now_ms: i64,
+    ) {
+        let mode = self.include_live;
+        self.refresh_for_mode(chat, width, anim_tick, now_ms, mode);
+    }
+
+    pub(crate) fn refresh_for_mode(
+        &mut self,
+        chat: &crate::chat::ChatView,
+        width: u16,
+        anim_tick: u32,
+        now_ms: i64,
+        include_live: bool,
+    ) {
+        self.stale = false;
+        if width == 0 {
+            self.lines.clear();
+            self.cum_rows.clear();
+            self.cum_rows.push(0);
+            self.total_rows = 0;
+            self.width = 0;
+            self.include_live = include_live;
+            self.clean = None;
+            self.block_cache.clear_for_empty(chat, anim_tick, now_ms);
+            return;
         }
+        let changed = self.block_cache.sync(
+            chat,
+            self.width,
+            width,
+            self.include_live,
+            include_live,
+            anim_tick,
+            now_ms,
+            &mut self.lines,
+            &mut self.cum_rows,
+            &mut self.total_rows,
+        );
+        self.width = width;
+        self.include_live = include_live;
+        if changed {
+            self.clean = None;
+        }
+    }
+
+    pub(crate) fn mark_stale(&mut self) {
+        self.stale = true;
+    }
+
+    pub(crate) fn is_fresh(
+        &self,
+        chat: &crate::chat::ChatView,
+        width: u16,
+        include_live: bool,
+    ) -> bool {
+        !self.stale
+            && self.width == width
+            && self.include_live == include_live
+            && self.block_cache.view_id == chat.dirty.view_id
+            && self.block_cache.last_blocks_len == chat.blocks.len()
+            && self.block_cache.last_clock == chat.dirty.clock
+            && self.block_cache.structure_gen == chat.dirty.structure_gen
+    }
+
+    /// Observable incremental cache counters (rebuilds, refreshes, blocks reused/recomputed).
+    pub fn stats(&self) -> IncrementalStats {
+        self.block_cache.stats
     }
 
     /// `true` when this cache carries the decorated (live-region-including)
@@ -312,13 +377,14 @@ pub(crate) fn refresh_copy_cache(
     anim_tick: u32,
     now_ms: i64,
 ) {
-    if viewport
-        .as_ref()
-        .is_none_or(|v| v.width() != width || v.includes_live())
-    {
-        *viewport = Some(ViewportCache::build_for_copy(
-            chat, width, anim_tick, now_ms,
-        ));
+    match viewport.as_mut() {
+        Some(cache) if cache.is_fresh(chat, width, false) => {}
+        Some(cache) => cache.refresh_for_mode(chat, width, anim_tick, now_ms, false),
+        None => {
+            *viewport = Some(ViewportCache::build_for_copy(
+                chat, width, anim_tick, now_ms,
+            ));
+        }
     }
 }
 

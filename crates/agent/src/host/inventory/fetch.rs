@@ -132,16 +132,16 @@ impl RuntimeInventory {
             changes.removed_ids.extend(page.removed_ids);
             final_snapshot = update.inventory.snapshot;
             query.page = page.next;
-            if query.page.is_none() {
+            let Some(next_token) = query.page.as_ref() else {
                 break;
-            }
+            };
             ensure!(
-                page_tokens.insert(query.page.clone().expect("next page")),
+                page_tokens.insert(next_token.clone()),
                 "inventory page cursor repeated"
             );
         }
         self.generation = generation;
         self.snapshot = Some(final_snapshot);
-        Ok(collected.expect("first inventory page"))
+        collected.ok_or_else(|| anyhow::anyhow!("missing first inventory page"))
     }
 }

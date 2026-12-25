@@ -156,8 +156,13 @@ fn encode(
 ) {
     let mut entries = entries.to_vec();
     if entries.len() == 3 {
-        let group = entries.iter().find(|entry| entry.0 == 4).unwrap().2;
-        entries.insert(2, (16, 0, group));
+        if let Some(group) = entries
+            .iter()
+            .find(|entry| entry.0 == 4)
+            .map(|entry| entry.2)
+        {
+            entries.insert(2, (16, 0, group));
+        }
     }
     put(
         output,
@@ -214,9 +219,9 @@ fn read_acl(path: &std::path::Path, default: bool) -> Result<Option<Vec<(u32, u3
             .iter()
             .map(|entry| {
                 (
-                    u16::from_le_bytes(entry[..2].try_into().unwrap()) as u32,
-                    u32::from_le_bytes(entry[4..].try_into().unwrap()),
-                    u16::from_le_bytes(entry[2..4].try_into().unwrap()) as u32,
+                    u16::from_le_bytes([entry[0], entry[1]]) as u32,
+                    u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]),
+                    u16::from_le_bytes([entry[2], entry[3]]) as u32,
                 )
             })
             .collect(),
@@ -263,5 +268,25 @@ mod tests {
             true,
         );
         assert_eq!(output, [0, 0, 0, 4, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn malformed_three_entry_acl_without_group_obj_does_not_panic() {
+        let mut output = vec![];
+        encode(
+            &mut output,
+            &[(1, 0, 6), (2, 1000, 4), (32, 0, 4)],
+            true,
+            false,
+            false,
+        );
+        let mut input = Cursor::new(output.as_slice());
+        assert_eq!(word(&mut input).unwrap(), 3);
+        assert_eq!(word(&mut input).unwrap(), 3);
+        for (kind, id, permission) in [(1, 0, 6), (2, 1000, 4), (32, 0, 4)] {
+            assert_eq!(word(&mut input).unwrap(), kind);
+            assert_eq!(word(&mut input).unwrap(), id);
+            assert_eq!(word(&mut input).unwrap(), permission);
+        }
     }
 }

@@ -187,6 +187,12 @@ async fn serve(
                     // acknowledgement sequence: nodes only count index
                     // fragments, and ACKing anything else disconnects them.
                 }
+                NodeFrame::ExecutionEventNotice {
+                    execution_id,
+                    latest_seq,
+                } => {
+                    state.sse_groups.notify_execution(&execution_id, latest_seq);
+                }
                 NodeFrame::Hello { .. } => anyhow::bail!("duplicate hello"),
                 NodeFrame::Snapshot { snapshot } => {
                     snapshot_sequence = snapshot.sequence;

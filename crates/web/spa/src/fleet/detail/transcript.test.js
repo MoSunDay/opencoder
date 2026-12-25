@@ -1,3 +1,4 @@
+import { messagesPageSignature } from '../model.js';
 import { describe, expect, it } from 'vitest';
 import { initialExecutionTranscript, reduceExecutionFrame } from './transcript.js';
 import { itemsFromTurns } from '../../bubbleItems.js';
@@ -21,5 +22,32 @@ describe('execution replay and continuation', () => {
   it('marks continued activity streaming after a completed turn', () => {
     const state = reduceExecutionFrame(initialExecutionTranscript(), { event: 'done', seq: 1 }, 0);
     expect(reduceExecutionFrame(state, { event: 'reasoning_delta', seq: 2, data: { text: 'next' } }, 1).status).toBe('streaming');
+  });
+});
+
+describe('messagesPageSignature (12-2)', () => {
+  it('matches structurally equivalent pages in O(1) and detects content/cursor changes', () => {
+    const a = {
+      messages: [{ seq: 1, role: 'assistant', blocks: [{ kind: 'text', text: 'hello' }] }],
+      nextCursor: { seq: 1, offset: 0 },
+      partial: null,
+      large: [],
+      more: false,
+      trimmed: false,
+    };
+    const b = {
+      messages: [{ seq: 1, role: 'assistant', blocks: [{ kind: 'text', text: 'hello' }] }],
+      nextCursor: { seq: 1, offset: 0 },
+      partial: null,
+      large: [],
+      more: false,
+      trimmed: false,
+    };
+    const c = {
+      ...b,
+      messages: [{ seq: 1, role: 'assistant', blocks: [{ kind: 'text', text: 'hello world' }] }],
+    };
+    expect(messagesPageSignature(a)).toBe(messagesPageSignature(b));
+    expect(messagesPageSignature(a)).not.toBe(messagesPageSignature(c));
   });
 });

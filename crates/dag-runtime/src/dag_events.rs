@@ -55,7 +55,11 @@ impl RunEventSink {
     }
 
     pub(crate) fn step_log(&self, step: &str) -> crate::exec::logs::StepLog {
-        crate::exec::logs::StepLog::new(step.to_owned(), self.tx.as_ref().unwrap().clone())
+        let tx = self
+            .tx
+            .clone()
+            .unwrap_or_else(|| mpsc::unbounded_channel().0);
+        crate::exec::logs::StepLog::new(step.to_owned(), tx)
     }
 
     /// Close the queue and WAIT until the uploader flushed the tail — the

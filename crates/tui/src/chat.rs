@@ -82,6 +82,9 @@ mod compaction_block;
 mod context;
 #[path = "chat_flatten.rs"]
 mod flatten;
+pub(crate) use flatten::{
+    steps_group_before_say, steps_render_order, steps_say_after_group, FlattenStepState,
+};
 #[path = "chat_headers.rs"]
 mod headers;
 #[path = "chat_sidecar.rs"]

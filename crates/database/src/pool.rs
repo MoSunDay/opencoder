@@ -2,6 +2,7 @@ use crate::engine;
 use crate::lease::ConnectionLease;
 use crate::maintenance_lock::MaintenanceLease;
 use crate::runtime;
+use crate::stmt_cache::{self, PreparedStatementCache};
 use anyhow::{Context, Result};
 use std::{
     collections::HashMap,
@@ -13,7 +14,11 @@ use std::{
 use tokio::sync::{OwnedSemaphorePermit, RwLock, RwLockWriteGuard, Semaphore};
 use turso::Connection;
 
-const ACTIVE_OPERATIONS: usize = 4;
+/// Bounded queued writers admitted onto the database executor.
+const WRITE_ADMISSION_QUEUE: usize = 4;
+/// Maximum read connections pre-warmed eagerly at open time; remaining slots
+/// up to `read_concurrency` open lazily on demand and stay pooled.
+const INITIAL_PREWARM_READERS: usize = 16;
 
 /// Per-statement busy wait on every pooled connection. Cross-process
 /// `BEGIN IMMEDIATE` never waits here (the engine takes that lock with one
@@ -47,7 +52,9 @@ pub(crate) struct Inner {
     db: turso::Database,
     intent: Intent,
     path: PathBuf,
-    admission: Arc<Semaphore>,
+    read_concurrency: usize,
+    read_admission: Arc<Semaphore>,
+    write_admission: Arc<Semaphore>,
     reads: Lane,
     writes: Lane,
     connections: RwLock<()>,
@@ -112,9 +119,32 @@ fn canonical_key(path: &Path) -> Result<PathBuf> {
     )
 }
 
+struct PooledConn {
+    conn: Connection,
+    stmt_cache: Arc<Mutex<PreparedStatementCache>>,
+}
+
+impl PooledConn {
+    fn new(conn: Connection) -> Self {
+        Self {
+            conn,
+            stmt_cache: Arc::new(Mutex::new(PreparedStatementCache::new(
+                stmt_cache::configured_capacity(),
+            ))),
+        }
+    }
+
+    fn needs_recycle(&self) -> bool {
+        self.stmt_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .needs_recycle()
+    }
+}
+
 struct Lane {
     permits: Arc<Semaphore>,
-    idle: Mutex<Vec<Connection>>,
+    idle: Mutex<Vec<PooledConn>>,
 }
 
 impl Lane {
@@ -155,6 +185,16 @@ impl Database {
     /// coexist inside a process and a repeated open of the same file reuses
     /// the pool that already serves it.
     pub async fn open_with(path: impl AsRef<Path>, intent: Intent) -> Result<Self> {
+        Self::open_with_read_concurrency(path, intent, runtime::configured_read_concurrency()).await
+    }
+
+    /// Open `path` with an explicit `intent` and read-lane concurrency (`1..=64`).
+    pub async fn open_with_read_concurrency(
+        path: impl AsRef<Path>,
+        intent: Intent,
+        read_concurrency: usize,
+    ) -> Result<Self> {
+        let read_concurrency = read_concurrency.clamp(1, 64);
         let path = path.as_ref().to_path_buf();
         runtime::run(true, async move {
             static OPEN: OnceLock<tokio::sync::Mutex<Registry>> = OnceLock::new();
@@ -206,30 +246,36 @@ impl Database {
                     intent,
                     path: key.clone().unwrap_or_else(|| path.clone()),
                     lease,
-                    admission: Arc::new(Semaphore::new(ACTIVE_OPERATIONS)),
-                    reads: Lane::new(4),
+                    read_concurrency,
+                    read_admission: Arc::new(Semaphore::new(read_concurrency)),
+                    write_admission: Arc::new(Semaphore::new(WRITE_ADMISSION_QUEUE)),
+                    reads: Lane::new(read_concurrency),
                     writes: Lane::new(1),
                     connections: RwLock::new(()),
                 });
                 let database = Self(inner.clone());
                 // Turso reconciles shared WAL state when a connection is opened.
-                // Establish the bounded pool before any transaction can be active.
-                // Readers get read lanes only: nothing may ever write.
-                let lanes: &[bool] = if intent == Intent::Writer {
-                    &[true, false, false, false, false]
-                } else {
-                    &[false, false, false, false]
-                };
-                for write in lanes.iter().copied() {
+                // Establish initial connections before any transaction can be active;
+                // extra read connections up to `read_concurrency` open lazily on demand.
+                let prewarm_readers = read_concurrency.min(INITIAL_PREWARM_READERS);
+                if intent == Intent::Writer {
                     let connection = database.new_connection().await?;
-                    if !write {
-                        connection.execute("PRAGMA query_only=1", ()).await?;
-                    }
-                    let lane = if write { &inner.writes } else { &inner.reads };
-                    lane.idle
+                    inner
+                        .writes
+                        .idle
                         .lock()
-                        .expect("database idle pool poisoned")
-                        .push(connection);
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(PooledConn::new(connection));
+                }
+                for _ in 0..prewarm_readers {
+                    let connection = database.new_connection().await?;
+                    connection.execute("PRAGMA query_only=1", ()).await?;
+                    inner
+                        .reads
+                        .idle
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(PooledConn::new(connection));
                 }
                 if let Some(key) = &key {
                     registry.retain(|_, db| db.strong_count() > 0);
@@ -285,6 +331,11 @@ impl Database {
         self.0.intent
     }
 
+    /// Configured concurrent read-lane capacity for this pool.
+    pub fn read_concurrency(&self) -> usize {
+        self.0.read_concurrency
+    }
+
     pub async fn open_memory() -> Result<Self> {
         Self::open(":memory:").await
     }
@@ -299,7 +350,14 @@ impl Database {
         runtime::run(false, async move {
             let _exclusive = this.0.connections.write().await;
             let connection = this.new_connection().await?;
-            Ok(ConnectionLease::new(Arc::clone(&this.0), connection))
+            let stmt_cache = Arc::new(Mutex::new(PreparedStatementCache::new(
+                stmt_cache::configured_capacity(),
+            )));
+            Ok(ConnectionLease::new(
+                Arc::clone(&this.0),
+                connection,
+                stmt_cache,
+            ))
         })
         .await
     }
@@ -326,7 +384,19 @@ impl Database {
         Fut: Future<Output = Result<T>> + Send + 'static,
         T: Send + 'static,
     {
-        self.run(false, work).await
+        self.run(false, true, work).await
+    }
+
+    /// Single-statement autocommit read on the read lane. Skips explicit
+    /// `BEGIN`/`COMMIT` round-trips while preserving `PRAGMA query_only=1`
+    /// and SQLite/Turso's implicit per-statement read snapshot.
+    pub async fn read_one<F, Fut, T>(&self, work: F) -> Result<T>
+    where
+        F: FnOnce(ConnectionLease) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T>> + Send + 'static,
+        T: Send + 'static,
+    {
+        self.run(false, false, work).await
     }
 
     /// Serializes this pool's writers; readers have separate connections.
@@ -344,10 +414,10 @@ impl Database {
             "database {} was opened read-only; writes need a writer open",
             self.0.path.display()
         );
-        self.run(true, work).await
+        self.run(true, false, work).await
     }
 
-    async fn run<F, Fut, T>(&self, write: bool, work: F) -> Result<T>
+    async fn run<F, Fut, T>(&self, write: bool, wrap_read_tx: bool, work: F) -> Result<T>
     where
         F: FnOnce(ConnectionLease) -> Fut + Send + 'static,
         Fut: Future<Output = Result<T>> + Send + 'static,
@@ -355,13 +425,14 @@ impl Database {
     {
         let queued = Instant::now();
         let this = self.clone();
-        // Admit in request order up to the connection budget. Keeping this
-        // queue bounded prevents fast reads from leaving every caller waiting
-        // at the write lane. The admitted reads and write still run together.
-        let admission = this
-            .0
-            .admission
-            .clone()
+        // Decoupled read and write admission: read bursts never block or starve
+        // writer admission, and serialized writes never reduce read parallelism.
+        let admission_sem = if write {
+            this.0.write_admission.clone()
+        } else {
+            this.0.read_admission.clone()
+        };
+        let admission = admission_sem
             .acquire_owned()
             .await
             .context("database admission closed")?;
@@ -374,7 +445,8 @@ impl Database {
                 .acquire_owned()
                 .await
                 .context("database pool closed")?;
-            this.execute(write, permit, queued, work).await
+            this.execute(write, wrap_read_tx, permit, queued, work)
+                .await
         })
         .await
     }
@@ -382,6 +454,7 @@ impl Database {
     async fn execute<F, Fut, T>(
         &self,
         write: bool,
+        wrap_read_tx: bool,
         _permit: OwnedSemaphorePermit,
         queued: Instant,
         work: F,
@@ -394,9 +467,9 @@ impl Database {
         let queue_us = queued.elapsed().as_micros() as u64;
         let lane = if write { &self.0.writes } else { &self.0.reads };
         let mut access = self.0.connections.read().await;
-        let cached = lane.idle.lock().expect("database idle pool poisoned").pop();
-        let conn = match cached {
-            Some(conn) => conn,
+        let cached = lane.idle.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        let pooled = match cached {
+            Some(pooled) => pooled,
             None => {
                 drop(access);
                 let exclusive = self.0.connections.write().await;
@@ -405,13 +478,19 @@ impl Database {
                     conn.execute("PRAGMA query_only=1", ()).await?;
                 }
                 access = RwLockWriteGuard::downgrade(exclusive);
-                conn
+                PooledConn::new(conn)
             }
         };
-        if !write {
+        let conn = &pooled.conn;
+        if !write && wrap_read_tx {
             conn.prepare_cached("BEGIN").await?.execute(()).await?;
         }
-        let result = work(ConnectionLease::new(Arc::clone(&self.0), conn.clone())).await;
+        let result = work(ConnectionLease::new(
+            Arc::clone(&self.0),
+            conn.clone(),
+            Arc::clone(&pooled.stmt_cache),
+        ))
+        .await;
         // Keep the shared guard through transaction cleanup, including COMMIT.
         let _access = access;
         // Turso defers Transaction::drop rollback until the next operation.
@@ -422,7 +501,7 @@ impl Database {
                 return result;
             }
         }
-        let finish = if !write && result.is_ok() {
+        let finish = if !write && wrap_read_tx && result.is_ok() {
             "COMMIT"
         } else {
             "ROLLBACK"
@@ -439,11 +518,11 @@ impl Database {
             Ok(())
         };
         let incomplete_write = write && active && result.is_ok();
-        if cleanup.is_ok() && !incomplete_write {
+        if cleanup.is_ok() && !incomplete_write && !pooled.needs_recycle() {
             lane.idle
                 .lock()
-                .expect("database idle pool poisoned")
-                .push(conn);
+                .unwrap_or_else(|e| e.into_inner())
+                .push(pooled);
         }
         tracing::debug!(
             write,
@@ -490,7 +569,7 @@ mod tests {
             .await
         });
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while database.0.admission.available_permits() == ACTIVE_OPERATIONS {
+            while database.0.write_admission.available_permits() == WRITE_ADMISSION_QUEUE {
                 tokio::task::yield_now().await;
             }
         })
@@ -499,7 +578,7 @@ mod tests {
         task.abort();
         drop(held);
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while database.0.admission.available_permits() != ACTIVE_OPERATIONS {
+            while database.0.write_admission.available_permits() != WRITE_ADMISSION_QUEUE {
                 tokio::task::yield_now().await;
             }
         })

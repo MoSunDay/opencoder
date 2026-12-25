@@ -3,6 +3,8 @@
 //! more than one row run inside a single `run_tx` transaction.
 
 use anyhow::{Context, Result};
+use opencoder_database::{execute_cached, query_cached};
+use std::collections::HashMap;
 use turso::{params, Connection, Row};
 
 use crate::{
@@ -104,9 +106,13 @@ pub async fn update_with_vector_if_version(
 /// the schema's `ON DELETE CASCADE` (foreign_keys=ON is a connection pragma).
 pub async fn delete(conn: &Connection, id: &str) -> Result<()> {
     super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
-        conn.execute("DELETE FROM brain_capabilities WHERE id=?1", params![id])
-            .await
-            .context("delete brain capability")?;
+        execute_cached(
+            conn,
+            "DELETE FROM brain_capabilities WHERE id=?1",
+            params![id],
+        )
+        .await
+        .context("delete brain capability")?;
         Ok(())
     })
     .await
@@ -114,8 +120,8 @@ pub async fn delete(conn: &Connection, id: &str) -> Result<()> {
 
 /// Fetch one capability with its exemplar inputs ordered by `position, id`.
 pub async fn get(conn: &Connection, id: &str) -> Result<Option<BrainCapabilityDetail>> {
-    let mut rows = conn
-        .query(
+    let mut rows = query_cached(
+        conn,
             "SELECT id,capability_type,summary,input_desc,output_desc,created_at,updated_at FROM brain_capabilities WHERE id=?1",
             params![id],
         )
@@ -131,30 +137,50 @@ pub async fn get(conn: &Connection, id: &str) -> Result<Option<BrainCapabilityDe
     }))
 }
 
-/// Fetch every capability (newest first) with its exemplar inputs. One query
-/// per capability for the inputs — the catalog is small, simple wins over a
-/// join-aggregation.
+/// Fetch every capability (newest first) with its exemplar inputs in two
+/// cached batch queries (eliminating the per-capability N+1 `eng_inputs` loop).
 pub async fn list(conn: &Connection) -> Result<Vec<BrainCapabilityDetail>> {
-    let mut rows = conn
-        .query(
-            "SELECT id,capability_type,summary,input_desc,output_desc,created_at,updated_at FROM brain_capabilities ORDER BY created_at DESC, id DESC",
-            (),
-        )
-        .await?;
-    let mut ids = Vec::new();
-    let mut out = Vec::new();
+    let mut rows = query_cached(
+        conn,
+        "SELECT id,capability_type,summary,input_desc,output_desc,created_at,updated_at FROM brain_capabilities ORDER BY created_at DESC, id DESC",
+        (),
+    )
+    .await?;
+    let mut caps = Vec::new();
     while let Some(row) = rows.next().await? {
-        let capability = row_capability(&row)?;
-        ids.push(capability.id.clone());
-        out.push(BrainCapabilityDetail {
-            capability,
-            eng_inputs: Vec::new(),
-        });
+        caps.push(row_capability(&row)?);
     }
-    for (detail, id) in out.iter_mut().zip(ids) {
-        detail.eng_inputs = eng_inputs(conn, &id).await?;
+    if caps.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(out)
+    let mut eng_rows = query_cached(
+        conn,
+        "SELECT id,capability_id,content,position FROM brain_eng_inputs ORDER BY capability_id, position, id",
+        (),
+    )
+    .await?;
+    let mut eng_by_cap: HashMap<String, Vec<BrainEngInputRecord>> =
+        HashMap::with_capacity(caps.len());
+    while let Some(row) = eng_rows.next().await? {
+        let capability_id: String = row.get(1)?;
+        let rec = BrainEngInputRecord {
+            id: Some(row.get(0)?),
+            capability_id: capability_id.clone(),
+            content: row.get(2)?,
+            position: row.get(3)?,
+        };
+        eng_by_cap.entry(capability_id).or_default().push(rec);
+    }
+    Ok(caps
+        .into_iter()
+        .map(|capability| {
+            let eng_inputs = eng_by_cap.remove(&capability.id).unwrap_or_default();
+            BrainCapabilityDetail {
+                capability,
+                eng_inputs,
+            }
+        })
+        .collect())
 }
 
 /// INSERT OR REPLACE the embedding for a capability (`capability_id` is the
@@ -199,8 +225,8 @@ pub async fn search(
     query_emb: &[u8],
     limit: u32,
 ) -> Result<Vec<BrainVectorHit>> {
-    let mut rows = conn
-        .query(
+    let mut rows = query_cached(
+        conn,
             "SELECT c.id, c.capability_type, c.summary, c.input_desc, c.output_desc, c.created_at, c.updated_at, \
              vector_distance_cos(v.emb, vector32(?1)) AS d \
              FROM brain_vectors v JOIN brain_capabilities c ON c.id = v.capability_id \
@@ -219,7 +245,7 @@ pub async fn search(
 }
 
 async fn insert_capability(conn: &Connection, c: &BrainCapabilityRecord) -> Result<()> {
-    conn.execute(
+    execute_cached(conn,
         "INSERT INTO brain_capabilities (id,capability_type,summary,input_desc,output_desc,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         params![
             c.id.as_str(),
@@ -239,7 +265,7 @@ async fn insert_capability(conn: &Connection, c: &BrainCapabilityRecord) -> Resu
 /// UPDATE every mutable column of one capability row — shared by `update`
 /// and `update_with_vector` so the statement lives in exactly one place.
 async fn update_capability_fields(conn: &Connection, c: &BrainCapabilityRecord) -> Result<()> {
-    conn.execute(
+    execute_cached(conn,
         "UPDATE brain_capabilities SET capability_type=?1,summary=?2,input_desc=?3,output_desc=?4,updated_at=?5 WHERE id=?6",
         params![
             c.capability_type.as_str(),
@@ -264,7 +290,7 @@ async fn insert_or_replace_vector(
     capability_id: &str,
     vector: &BrainVectorWrite,
 ) -> Result<()> {
-    conn.execute(
+    execute_cached(conn,
         "INSERT OR REPLACE INTO brain_vectors (capability_id,dim,model,emb,updated_at) VALUES (?1,?2,?3,?4,?5)",
         params![
             capability_id,
@@ -281,7 +307,8 @@ async fn insert_or_replace_vector(
 
 async fn insert_eng_inputs(conn: &Connection, inputs: &[BrainEngInputRecord]) -> Result<()> {
     for input in inputs {
-        conn.execute(
+        execute_cached(
+            conn,
             "INSERT INTO brain_eng_inputs (capability_id,content,position) VALUES (?1,?2,?3)",
             params![
                 input.capability_id.as_str(),
@@ -300,7 +327,8 @@ async fn replace_eng_inputs(
     capability_id: &str,
     inputs: &[BrainEngInputRecord],
 ) -> Result<()> {
-    conn.execute(
+    execute_cached(
+        conn,
         "DELETE FROM brain_eng_inputs WHERE capability_id=?1",
         params![capability_id],
     )
@@ -310,8 +338,8 @@ async fn replace_eng_inputs(
 }
 
 async fn eng_inputs(conn: &Connection, capability_id: &str) -> Result<Vec<BrainEngInputRecord>> {
-    let mut rows = conn
-        .query(
+    let mut rows = query_cached(
+        conn,
             "SELECT id,capability_id,content,position FROM brain_eng_inputs WHERE capability_id=?1 ORDER BY position, id",
             params![capability_id],
         )

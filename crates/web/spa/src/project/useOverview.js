@@ -1,31 +1,93 @@
-// Shared project snapshot. TODO status is user-managed, not execution-driven.
+// Shared project snapshot. Polls `/api/project/overview?view=summary` with
+// `If-None-Match` so unchanged polls resolve as 304 (0 bytes, zero JSON parse,
+// zero JSON.stringify) and keeps overview reference identity stable.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet } from '../api.js';
+
+const NOT_MODIFIED = Symbol.for('opencoder.http.not_modified');
 import { usePoll } from '../ui/usePoll.js';
+
 const POLL_IDLE_MS = 8000;
+export const OVERVIEW_SUMMARY_PATH = '/api/project/overview?view=summary';
 const EMPTY_OVERVIEW = { goals: [], standalone_initiatives: [], backlog: [] };
 
-/// useOverview({ onNotice }) → { overview, loading, refresh }
-/// - overview: latest snapshot; null before the first load lands, and the
-///   canonical empty catalog shape for empty payloads.
-/// - loading: true during the initial loud load — panels pass this to
-///   tableLoading / Spin so the first paint never flashes an empty table.
-/// - refresh(): SILENT reload handed to tabs/drawers so every write converges
-///   into this one snapshot without flickering the spinner.
+function todoDigest(t) {
+  return [
+    t?.id,
+    t?.title,
+    t?.board_status,
+    t?.status,
+    t?.updated_at,
+    t?.initiative_id,
+    t?.draft_len ?? t?.draft?.length ?? 0,
+    t?.current_summary?.length ?? 0,
+    t?.capability_id,
+    t?.owner_user_name,
+    Array.isArray(t?.tag_ids) ? t.tag_ids.join(',') : '',
+    Array.isArray(t?.follower_user_names) ? t.follower_user_names.join(',') : '',
+    t?.latest_run?.id,
+    t?.latest_run?.status,
+  ].join('\x1f');
+}
+
+function initiativeDigest(init) {
+  const todos = Array.isArray(init?.todos) ? init.todos.map(todoDigest).join('\x1e') : '';
+  return [
+    init?.id,
+    init?.title,
+    init?.status,
+    init?.updated_at,
+    init?.goal_id,
+    init?.detail_md_len ?? init?.detail_md?.length ?? 0,
+    init?.current_summary?.length ?? 0,
+    init?.ontology_summary?.conflict_count ?? '',
+    todos,
+  ].join('\x1d');
+}
+
+function goalDigest(goal) {
+  const inits = Array.isArray(goal?.initiatives)
+    ? goal.initiatives.map(initiativeDigest).join('\x1c')
+    : '';
+  return [
+    goal?.id,
+    goal?.title,
+    goal?.status,
+    goal?.updated_at,
+    goal?.detail_md_len ?? goal?.detail_md?.length ?? 0,
+    goal?.current_summary?.length ?? 0,
+    goal?.ontology_summary?.conflict_count ?? '',
+    inits,
+  ].join('\x1b');
+}
+
+/// Lightweight structural digest used ONLY as a fallback when a server/mock
+/// omits the HTTP ETag header. Never calls `JSON.stringify` on large blobs.
+function overviewDigest(ov) {
+  if (!ov || typeof ov !== 'object') return '';
+  const goals = Array.isArray(ov.goals) ? ov.goals.map(goalDigest).join('|') : '';
+  const standalone = Array.isArray(ov.standalone_initiatives)
+    ? ov.standalone_initiatives.map(initiativeDigest).join('|')
+    : '';
+  const backlog = Array.isArray(ov.backlog) ? ov.backlog.map(todoDigest).join('|') : '';
+  const tags = Array.isArray(ov.tags)
+    ? ov.tags.map((t) => `${t?.id}:${t?.name}:${t?.color}:${t?.goal_id ?? ''}`).join('|')
+    : '';
+  return `${goals}#${standalone}#${backlog}#${tags}`;
+}
+
 export function useOverview({ onNotice } = {}) {
   const [overview, setOverview] = useState(null);
   const [error, setError] = useState('');
   const [updated, setUpdated] = useState(null);
   const serial = useRef(0);
   const inFlight = useRef(0);
-  const snapshotKey = useRef('');
+  const etagRef = useRef('');
+  const digestRef = useRef('');
   const [loading, setLoading] = useState(true);
   const alive = useRef(true);
 
-  // Keep `load` identity STABLE regardless of the onNotice prop identity: a
-  // caller passing a fresh inline arrow (tests, memo boundaries) must not
-  // re-arm the mount effect into a fetch→setState→render loop.
   const noticeRef = useRef(onNotice);
   useEffect(() => {
     noticeRef.current = onNotice;
@@ -39,14 +101,41 @@ export function useOverview({ onNotice } = {}) {
       setLoading(true);
     }
     try {
-      const j = await apiGet('/api/project/overview');
+      let responseEtag = '';
+      const opts = etagRef.current
+        ? {
+            ifNoneMatch: etagRef.current,
+            onEtag: (tag) => {
+              if (tag) responseEtag = tag;
+            },
+          }
+        : {
+            onEtag: (tag) => {
+              if (tag) responseEtag = tag;
+            },
+          };
+      const result = await apiGet(OVERVIEW_SUMMARY_PATH, opts);
       if (alive.current && request === serial.current) {
-        const next = j || EMPTY_OVERVIEW;
-        const nextKey = JSON.stringify(next);
-        if (nextKey !== snapshotKey.current) {
-          snapshotKey.current = nextKey;
-          setOverview(next);
-          setUpdated(Date.now());
+        if (result === NOT_MODIFIED) {
+          if (responseEtag) etagRef.current = responseEtag;
+          setError('');
+          return;
+        }
+        const next = result || EMPTY_OVERVIEW;
+        if (responseEtag) {
+          if (responseEtag !== etagRef.current) {
+            etagRef.current = responseEtag;
+            digestRef.current = '';
+            setOverview(next);
+            setUpdated(Date.now());
+          }
+        } else {
+          const nextDigest = overviewDigest(next);
+          if (nextDigest !== digestRef.current) {
+            digestRef.current = nextDigest;
+            setOverview(next);
+            setUpdated(Date.now());
+          }
         }
         setError('');
       }
@@ -68,7 +157,9 @@ export function useOverview({ onNotice } = {}) {
 
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; };
+    return () => {
+      alive.current = false;
+    };
   }, []);
 
   usePoll({

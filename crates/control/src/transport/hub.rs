@@ -449,6 +449,12 @@ impl Hub {
             .is_some_and(|p| p.node_id == node && p.generation == generation)
         {
             if let Some(pending) = state.pending.remove(id) {
+                if state.pending.capacity() > 128
+                    && state.pending.len() * 4 < state.pending.capacity()
+                {
+                    let target = state.pending.len().max(32);
+                    state.pending.shrink_to(target);
+                }
                 let Some(execution) = pending.execution else {
                     let _ = pending.tx.send(reply);
                     return None;

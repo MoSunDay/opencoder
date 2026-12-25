@@ -30,7 +30,9 @@ fn execution_id(operation: &NodeOperation) -> Option<&str> {
         {
             command.input["execution"]["id"].as_str()
         }
-        NodeOperation::Admission { .. } | NodeOperation::Maintenance { .. } => None,
+        NodeOperation::Admission { .. }
+        | NodeOperation::BatchSummaries { .. }
+        | NodeOperation::Maintenance { .. } => None,
     }
 }
 
@@ -253,6 +255,45 @@ impl Host {
                 _ => {}
             }
         }
+        if let NodeOperation::BatchSummaries { executions } = operation {
+            if executions.is_empty() {
+                return Ok(RpcReply::ok(json!({"summaries": {}, "errors": {}})));
+            }
+            let default_rt = self.active_runtime().await?;
+            let mut by_runtime: std::collections::HashMap<String, Vec<ExecutionRef>> =
+                std::collections::HashMap::new();
+            for exec in executions {
+                let rt = match self.store.owner(&exec.id).await? {
+                    Some(owner) => owner.runtime_id,
+                    None => default_rt.clone(),
+                };
+                by_runtime.entry(rt).or_default().push(exec);
+            }
+            let mut merged_summaries = serde_json::Map::new();
+            let mut merged_errors = serde_json::Map::new();
+            for (rt, chunk) in by_runtime {
+                let reply = self
+                    .call_runtime(&rt, &NodeOperation::BatchSummaries { executions: chunk })
+                    .await?;
+                if reply.status != 200 {
+                    return Ok(reply);
+                }
+                if let Some(obj) = reply.body.get("summaries").and_then(Value::as_object) {
+                    for (k, v) in obj {
+                        merged_summaries.insert(k.clone(), v.clone());
+                    }
+                }
+                if let Some(obj) = reply.body.get("errors").and_then(Value::as_object) {
+                    for (k, v) in obj {
+                        merged_errors.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            return Ok(RpcReply::ok(json!({
+                "summaries": Value::Object(merged_summaries),
+                "errors": Value::Object(merged_errors),
+            })));
+        }
         let runtime = if let NodeOperation::Create { assignment } = &operation {
             let inherited = match self.store.owner(&assignment.index.id).await? {
                 Some(owner) => Some(owner.runtime_id),
@@ -375,7 +416,8 @@ impl NodeService for Host {
         self.registration.clone()
     }
     fn snapshot(&self) -> NodeSnapshot {
-        let mut snapshot = self.snapshot.read().unwrap().clone();
+        let mut snapshot =
+            super::sync_util::read_recover(&self.snapshot, "host.service.snapshot").clone();
         snapshot.sequence = self
             .sequence
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
@@ -434,7 +476,8 @@ impl NodeService for Host {
         match self.sync_inventory().await {
             Ok(indexes) => Ok(indexes),
             Err(error) => {
-                let mut snapshot = self.snapshot.write().unwrap();
+                let mut snapshot =
+                    super::sync_util::write_recover(&self.snapshot, "host.service.indexes_err");
                 snapshot.ready = false;
                 snapshot.resource_error = Some(error.to_string());
                 Err(error)

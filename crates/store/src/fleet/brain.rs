@@ -26,19 +26,19 @@ impl FleetConnection {
                 return Ok(false);
             }
             self.conn
-                .execute(
+                .execute_cached(
                     "DELETE FROM brain_plan_versions WHERE id=?1",
                     [id],
                 )
                 .await?;
             self.conn
-                .execute(
+                .execute_cached(
                     "DELETE FROM fleet_definitions WHERE kind='brain_plan' AND id=?1",
                     [id],
                 )
                 .await?;
             self.conn
-                .execute(
+                .execute_cached(
                     "DELETE FROM fleet_definitions WHERE kind='brain_capability_meta' AND substr(id,1,length(?1))=?1",
                     [format!("plan-{id}@")],
                 )
@@ -125,7 +125,7 @@ impl FleetConnection {
             updated_at: version.created_at,
         };
         self.conn
-            .execute(
+            .execute_cached(
                 "INSERT INTO brain_plan_versions VALUES (?1,?2,?3)",
                 params![
                     version.id.clone(),
@@ -163,7 +163,7 @@ impl FleetConnection {
     ) -> Result<Option<PlanVersion<Value>>> {
         let mut rows = self
             .conn
-            .query(
+            .query_cached(
                 "SELECT body FROM brain_plan_versions WHERE id=?1 AND version=?2",
                 params![id, version as i64],
             )
@@ -190,7 +190,7 @@ impl FleetConnection {
         id: &str,
         before: Option<u64>,
     ) -> Result<Vec<PlanVersion<Value>>> {
-        let mut rows = self.conn.query("SELECT body FROM brain_plan_versions WHERE id=?1 AND (?2 IS NULL OR version<?2) ORDER BY version DESC LIMIT 20",params![id,before.map(|v|v as i64)]).await?;
+        let mut rows = self.conn.query_cached("SELECT body FROM brain_plan_versions WHERE id=?1 AND (?2 IS NULL OR version<?2) ORDER BY version DESC LIMIT 20",params![id,before.map(|v|v as i64)]).await?;
         let mut result = vec![];
         while let Some(row) = rows.next().await? {
             result.push(serde_json::from_str(&row.get::<String>(0)?)?);

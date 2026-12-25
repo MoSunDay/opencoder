@@ -267,7 +267,15 @@ async fn run_dag(
             .map_err(pre_session_failure)?
     };
     let spec = claimed.spec.clone();
-    let workflow_root = run_root.parent().unwrap().to_path_buf();
+    let workflow_root = run_root
+        .parent()
+        .ok_or_else(|| {
+            pre_session_failure(anyhow::anyhow!(
+                "run_root has no parent directory: {}",
+                run_root.display()
+            ))
+        })?
+        .to_path_buf();
     if deps
         .store
         .get_session(run_id)

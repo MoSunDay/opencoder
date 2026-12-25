@@ -206,32 +206,38 @@ pub async fn save(
     if let Err(response) = check_files(&root, &files) {
         return invalid(response);
     }
-    let dir = path.parent().expect("template parent");
+    let Some(dir) = path.parent() else {
+        return error_500("todo.json 缺少父目录".into());
+    };
     // Include unpublished directories left by a failed metadata write.
     let next = next_version(&share_fs::list_child_dirs(dir));
     if let Err(e) = directory::write_new(&dir.join(&next), &files) {
         return error_500(format!("保存版本失败: {e:#}"));
     }
-    meta["versions"].as_array_mut().expect("validated versions").push(json!({"version":next,"note":body["note"].as_str().unwrap_or(""),"created_at":now_ms()}));
     meta["current"] = json!(next);
     // Retention: only the most recent MAX_TEMPLATE_VERSIONS versions survive
     // and `current` always keeps one of the slots. Metadata is written before
     // the pruned directories go away, so a crash leaves orphan directories
     // (tolerated by `next_version`), never dangling metadata references.
-    let pruned = prunable_versions(
-        meta["versions"].as_array().expect("validated versions"),
-        Some(&next),
-    );
-    if !pruned.is_empty() {
-        meta["versions"]
-            .as_array_mut()
-            .expect("validated versions")
-            .retain(|v| {
+    let pruned = {
+        let Some(versions_mut) = meta.get_mut("versions").and_then(Value::as_array_mut) else {
+            return error_500("todo.json versions 格式错误".into());
+        };
+        versions_mut.push(json!({
+            "version": next,
+            "note": body["note"].as_str().unwrap_or(""),
+            "created_at": now_ms()
+        }));
+        let pruned = prunable_versions(versions_mut, Some(&next));
+        if !pruned.is_empty() {
+            versions_mut.retain(|v| {
                 v.get("version")
                     .and_then(Value::as_str)
                     .is_none_or(|name| !pruned.iter().any(|p| p == name))
             });
-    }
+        }
+        pruned
+    };
     if let Err(e) = share_fs::atomic_write_json(&path, &meta) {
         return error_500(format!("发布版本失败: {e:#}"));
     }

@@ -40,7 +40,7 @@ impl FleetConnection {
     pub async fn receipt(&self, scope: &str, id: &str) -> Result<Option<Receipt>> {
         let mut rows = self
             .conn
-            .query(
+            .query_cached(
                 "SELECT fingerprint,phase,payload FROM dispatch_receipts WHERE scope=?1 AND id=?2",
                 params![scope, id],
             )
@@ -58,7 +58,7 @@ impl FleetConnection {
     /// First writer owns the original intent. Returns false on content reuse.
     pub async fn claim_request(&self, scope: &str, id: &str, fingerprint: &str) -> Result<bool> {
         busy::run_tx(&self.conn, "BEGIN IMMEDIATE", || async {
-            self.conn.execute(
+            self.conn.execute_cached(
                 "INSERT INTO dispatch_receipts VALUES (?1,?2,?3,'claimed','null') ON CONFLICT(scope,id) DO NOTHING",
                 params![scope,id,fingerprint],
             ).await?;
@@ -67,19 +67,22 @@ impl FleetConnection {
         .await?;
         let mut rows = self
             .conn
-            .query(
+            .query_cached(
                 "SELECT fingerprint FROM dispatch_receipts WHERE scope=?1 AND id=?2",
                 params![scope, id],
             )
             .await?;
-        Ok(rows.next().await?.unwrap().get::<String>(0)? == fingerprint)
+        let Some(row) = rows.next().await? else {
+            return Ok(false);
+        };
+        Ok(row.get::<String>(0)? == fingerprint)
     }
 
     /// Caller holds request_lock for this key. Updates cannot change intent.
     pub async fn save_receipt(&self, scope: &str, id: &str, receipt: &Receipt) -> Result<()> {
         let changed = busy::run_tx(&self.conn, "BEGIN IMMEDIATE", || async {
             Ok(self.conn
-                .execute(
+                .execute_cached(
                     "UPDATE dispatch_receipts SET phase=?4,payload=?5 WHERE scope=?1 AND id=?2 AND fingerprint=?3",
                     params![scope,id,receipt.fingerprint.clone(),receipt.phase.clone(),serde_json::to_string(&receipt.payload)?],
                 )
@@ -93,7 +96,7 @@ impl FleetConnection {
     pub async fn assignment(&self, id: &str) -> Result<Option<Assignment>> {
         let mut rows = self
             .conn
-            .query(
+            .query_cached(
                 "SELECT assignment FROM execution_assignments WHERE id=?1",
                 [id],
             )
@@ -153,12 +156,12 @@ impl FleetConnection {
         );
         let tx = busy::immediate_with_retry(&self.conn).await?;
         let i = &assignment.index;
-        let mut rows = tx
-            .query(
-                "SELECT assignment FROM execution_assignments WHERE id=?1",
-                [i.id.as_str()],
-            )
-            .await?;
+        let mut rows = opencoder_database::query_cached(
+            &tx,
+            "SELECT assignment FROM execution_assignments WHERE id=?1",
+            [i.id.as_str()],
+        )
+        .await?;
         if let Some(row) = rows.next().await? {
             let old: Assignment = serde_json::from_str(&row.get::<String>(0)?)?;
             ensure!(
@@ -177,12 +180,12 @@ impl FleetConnection {
                     && dispatch_key(&old.request) != dispatch_key(&assignment.request),
                 "assignment conflict"
             );
-            let mut rejected = tx
-                .query(
-                    "SELECT phase FROM dispatch_receipts WHERE scope='execution' AND id=?1",
-                    [dispatch_key(&old.request)],
-                )
-                .await?;
+            let mut rejected = opencoder_database::query_cached(
+                &tx,
+                "SELECT phase FROM dispatch_receipts WHERE scope='execution' AND id=?1",
+                [dispatch_key(&old.request)],
+            )
+            .await?;
             ensure!(
                 rejected
                     .next()
@@ -195,12 +198,12 @@ impl FleetConnection {
         if !matches!(i.kind, ExecutionKind::Agent | ExecutionKind::Operator) {
             super::acceptance::insert(&tx, i, None).await?;
         }
-        let mut rows = tx
-            .query(
-                "SELECT node_id,kind,created_at FROM execution_index WHERE id=?1",
-                [i.id.as_str()],
-            )
-            .await?;
+        let mut rows = opencoder_database::query_cached(
+            &tx,
+            "SELECT node_id,kind,created_at FROM execution_index WHERE id=?1",
+            [i.id.as_str()],
+        )
+        .await?;
         if let Some(row) = rows.next().await? {
             ensure!(
                 row.get::<String>(0)? == i.node_id
@@ -210,12 +213,12 @@ impl FleetConnection {
             );
         }
         drop(rows);
-        tx.execute(
+        opencoder_database::execute_cached(&tx,
             "INSERT INTO execution_assignments VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET assignment=excluded.assignment",
             params![i.id.clone(), serde_json::to_string(assignment)?],
         )
         .await?;
-        let changed = tx.execute("UPDATE dispatch_receipts SET phase='prepared' WHERE scope='execution' AND id=?1 AND fingerprint=?2", params![dispatch_key(&assignment.request),fingerprint]).await?;
+        let changed = opencoder_database::execute_cached(&tx, "UPDATE dispatch_receipts SET phase='prepared' WHERE scope='execution' AND id=?1 AND fingerprint=?2", params![dispatch_key(&assignment.request),fingerprint]).await?;
         ensure!(changed == 1, "missing dispatch receipt");
         tx.commit().await?;
         Ok(())
@@ -234,7 +237,7 @@ impl FleetConnection {
         let accepted = serde_json::from_value(reply.body.clone())?;
         let tx = busy::immediate_with_retry(&self.conn).await?;
         super::acceptance::insert(&tx, &accepted, Some(id)).await?;
-        let changed = tx.execute(
+        let changed = opencoder_database::execute_cached(&tx,
             "UPDATE dispatch_receipts SET phase='accepted',payload=?3 WHERE scope='execution' AND id=?1 AND fingerprint=?2",
             params![id, fingerprint, serde_json::to_string(reply)?],
         ).await?;

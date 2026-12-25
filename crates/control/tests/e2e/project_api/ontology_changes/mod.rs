@@ -242,3 +242,100 @@ async fn project_ontology_changes_conflicts_drift_permissions_and_cleanup() {
     assert_eq!(i1_after["recorded"], true);
     assert_eq!(i1_after["entities"].as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn project_ontology_skip_status_permissions_conflicts_and_auto_clear() {
+    let h = Harness::new().await;
+    let w = seed_world(&h).await;
+
+    let g1_status = format!("/api/project/goals/{}/ontology-status", w.g1);
+    let g1_changes = format!("/api/project/goals/{}/ontology-changes", w.g1);
+
+    // Missing scope returns 404.
+    assert_eq!(
+        h.req(
+            Method::PUT,
+            "/api/project/goals/pg-missing/ontology-status",
+            Some(json!({"skipped": true})),
+        )
+        .await
+        .0,
+        404
+    );
+
+    // Viewer is forbidden from mutating ontology status.
+    assert_eq!(
+        h.req_raw(
+            Method::PUT,
+            &g1_status,
+            Some(json!({"skipped": true})),
+            Some(&w.viewer_token),
+        )
+        .await
+        .status(),
+        403
+    );
+
+    // Editor can mark a clean project skipped with optional note.
+    let skip_resp = h
+        .req_raw(
+            Method::PUT,
+            &g1_status,
+            Some(json!({"skipped": true, "note": "non-ontology work"})),
+            Some(&w.editor_token),
+        )
+        .await;
+    assert_eq!(skip_resp.status(), 200);
+    let skip_body: Value = skip_resp.json().await.unwrap();
+    assert_eq!(skip_body["skipped"], true);
+    assert_eq!(skip_body["recorded"], false);
+    assert_eq!(skip_body["skip_note"], "non-ontology work");
+    assert_eq!(skip_body["summary"]["skipped"], true);
+
+    // Overview exposes ontology_summary.skipped = true.
+    let (ov_st, overview) = h.req(Method::GET, "/api/project/overview", None).await;
+    assert_eq!(ov_st, 200);
+    let ov_g1 = overview["goals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == w.g1)
+        .unwrap();
+    assert_eq!(ov_g1["ontology_summary"]["skipped"], true);
+    assert_eq!(ov_g1["ontology_summary"]["recorded"], false);
+
+    // Recording a change on a skipped project automatically clears skipped.
+    let (rec_st, rec_body) = h
+        .req(
+            Method::POST,
+            &g1_changes,
+            Some(json!({"target_kind":"entity","target_id":w.entity_a,"action":"update"})),
+        )
+        .await;
+    assert_eq!(rec_st, 200);
+    assert_eq!(rec_body["recorded"], true);
+    assert_eq!(rec_body["skipped"], false);
+    assert_eq!(rec_body["summary"]["skipped"], false);
+
+    // Trying to mark skipped while changes exist returns 409 Conflict.
+    assert_eq!(
+        h.req(Method::PUT, &g1_status, Some(json!({"skipped": true})))
+            .await
+            .0,
+        409
+    );
+
+    // Unskipping a skipped initiative clears its skipped flag.
+    let i3_status = format!("/api/project/initiatives/{}/ontology-status", w.i3);
+    let (i_skip_st, i_skip_body) = h
+        .req(Method::PUT, &i3_status, Some(json!({"skipped": true})))
+        .await;
+    assert_eq!(i_skip_st, 200);
+    assert_eq!(i_skip_body["skipped"], true);
+    let (i_unskip_st, i_unskip_body) = h
+        .req(Method::PUT, &i3_status, Some(json!({"skipped": false})))
+        .await;
+    assert_eq!(i_unskip_st, 200);
+    assert_eq!(i_unskip_body["skipped"], false);
+    assert_eq!(i_unskip_body["recorded"], false);
+}

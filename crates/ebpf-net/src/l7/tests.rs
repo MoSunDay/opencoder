@@ -248,3 +248,296 @@ fn mitm_ca_generates_isolated_ca_and_dynamic_sni_server_config() {
         .unwrap();
     assert_eq!(cfg.alpn_protocols.len(), 2);
 }
+
+#[test]
+fn probe_protocol_fails_fast_on_short_unknown_and_handles_partial_prefixes() {
+    use crate::l7::tls_parse::{probe_protocol, ProtocolProbe};
+
+    // Short binary greetings (<8 bytes) must be rejected immediately, not spun on.
+    assert_eq!(
+        probe_protocol(b"\x05\x01\x00"),
+        ProtocolProbe::DefinitelyUnknown
+    );
+    assert_eq!(
+        probe_protocol(b"PING\r\n"),
+        ProtocolProbe::DefinitelyUnknown
+    );
+    assert_eq!(
+        probe_protocol(b"\x16\x99"),
+        ProtocolProbe::DefinitelyUnknown
+    );
+
+    // Genuine partial prefixes keep waiting for more bytes.
+    assert_eq!(probe_protocol(b"GE"), ProtocolProbe::NeedMoreBytes);
+    assert_eq!(
+        probe_protocol(b"PRI * HTTP/2"),
+        ProtocolProbe::NeedMoreBytes
+    );
+    let raw = synthetic_client_hello(Some("api.example.com"), &["http/1.1"]);
+    assert_eq!(probe_protocol(&raw[..3]), ProtocolProbe::NeedMoreBytes);
+    assert_eq!(probe_protocol(&raw[..12]), ProtocolProbe::NeedMoreBytes);
+    assert!(matches!(
+        probe_protocol(&raw),
+        ProtocolProbe::Matched(DetectedL7Protocol::Tls(_))
+    ));
+}
+
+#[test]
+fn sanitize_rejects_duplicate_or_conflicting_hosts_and_strips_hop_by_hop() {
+    use crate::l7::sanitize::{strip_hop_by_hop_headers, validate_and_extract_host};
+    use http::{HeaderMap, HeaderValue, Request};
+
+    let dup_req = Request::builder()
+        .uri("/v1/data")
+        .header("host", "a.example.com")
+        .header("host", "b.example.com")
+        .body(())
+        .unwrap();
+    assert_eq!(
+        validate_and_extract_host(&dup_req),
+        Err("multiple_host_headers")
+    );
+
+    let conflict_req = Request::builder()
+        .uri("http://a.example.com/v1/data")
+        .header("host", "evil.example.com")
+        .body(())
+        .unwrap();
+    assert_eq!(
+        validate_and_extract_host(&conflict_req),
+        Err("conflicting_host_authority")
+    );
+
+    let ok_req = Request::builder()
+        .uri("http://API.example.com:80/v1/data")
+        .header("host", "api.example.com:80")
+        .body(())
+        .unwrap();
+    assert_eq!(
+        validate_and_extract_host(&ok_req).unwrap().as_deref(),
+        Some("API.example.com:80")
+    );
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "connection",
+        HeaderValue::from_static("keep-alive, x-hop-secret, te"),
+    );
+    headers.insert("keep-alive", HeaderValue::from_static("timeout=5"));
+    headers.insert("proxy-connection", HeaderValue::from_static("keep-alive"));
+    headers.insert("upgrade", HeaderValue::from_static("h2c"));
+    headers.insert("x-hop-secret", HeaderValue::from_static("drop-me"));
+    headers.insert("te", HeaderValue::from_static("trailers"));
+    headers.insert("x-keep", HeaderValue::from_static("ok"));
+
+    let mut h1 = headers.clone();
+    strip_hop_by_hop_headers(&mut h1, false);
+    assert!(!h1.contains_key("connection"));
+    assert!(!h1.contains_key("keep-alive"));
+    assert!(!h1.contains_key("proxy-connection"));
+    assert!(!h1.contains_key("upgrade"));
+    assert!(!h1.contains_key("x-hop-secret"));
+    assert!(!h1.contains_key("te"));
+    assert_eq!(h1.get("x-keep").unwrap(), "ok");
+
+    let mut grpc = headers;
+    strip_hop_by_hop_headers(&mut grpc, true);
+    assert_eq!(grpc.get("te").unwrap(), "trailers");
+    assert!(!grpc.contains_key("x-hop-secret"));
+    assert_eq!(grpc.get("x-keep").unwrap(), "ok");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn server_rejects_short_unknown_binary_protocol_fast_and_strips_http1_hop_headers() {
+    use crate::abi::OrigDstVal;
+    use crate::l7::policy::{AuditLogStore, L7PolicyStore};
+    use crate::l7::server::{L7ProxyServer, L7ServerConfig, OrigDstResolver};
+    use std::collections::BTreeMap;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use std::sync::Arc;
+    use std::time::Instant;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    // Start a tiny upstream TCP server that echoes received request headers.
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    let upstream_task = tokio::spawn(async move {
+        let (mut sock, _) = upstream_listener.accept().await.unwrap();
+        let mut req_buf = vec![0u8; 4096];
+        let n = sock.read(&mut req_buf).await.unwrap();
+        let captured = String::from_utf8_lossy(&req_buf[..n]).into_owned();
+        let body = format!("CAPTURED:\n{captured}");
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        sock.write_all(resp.as_bytes()).await.unwrap();
+    });
+
+    let policies = Arc::new(L7PolicyStore::new());
+    policies.set(
+        4242,
+        OperatorL7Policy {
+            operator_id: "op-l7-test".into(),
+            block_private_ssrf: false,
+            rules: vec![L7HttpRule {
+                hosts: vec!["api.example.test".into()],
+                methods: vec!["GET".into()],
+                path_prefixes: vec!["/v1/".into()],
+                protocols: vec![L7Proto::Http1],
+                tls_mode: TlsInspectMode::MitmL7,
+            }],
+        },
+    );
+    let audit = Arc::new(AuditLogStore::new(64));
+    let ca = Arc::new(MitmCaAuthority::generate("op-l7-test").unwrap());
+
+    let orig_port = upstream_addr.port();
+    let resolver: OrigDstResolver = Arc::new(move |_| {
+        Ok(Some(OrigDstVal {
+            uid: 4242,
+            pid: 9999,
+            family: 4,
+            _pad: 0,
+            orig_port,
+            orig_ip: [u32::from_ne_bytes([127, 0, 0, 1]), 0, 0, 0],
+            sock_cookie: 0,
+            comm: [0; 16],
+        }))
+    });
+
+    let mut dns_overrides = BTreeMap::new();
+    dns_overrides.insert(
+        "api.example.test".into(),
+        vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+    );
+    let server = L7ProxyServer::start_with_resolver(
+        resolver,
+        policies,
+        Arc::clone(&audit),
+        ca,
+        L7ServerConfig {
+            bind_v4: SocketAddr::from(([127, 0, 0, 1], 0)),
+            bind_v6: None,
+            verify_dns_binding: true,
+            dns_overrides,
+            upstream_extra_ca_pems: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let proxy_addr = SocketAddr::from(([127, 0, 0, 1], server.port_v4()));
+
+    // 1. Short unknown binary protocol must be rejected in << 20ms (no 5s spin).
+    let start = Instant::now();
+    let mut bad = TcpStream::connect(proxy_addr).await.unwrap();
+    bad.write_all(b"\x05\x01\x00").await.unwrap();
+    let mut sink = [0u8; 64];
+    let n = bad.read(&mut sink).await.unwrap();
+    let elapsed = start.elapsed();
+    assert_eq!(n, 0, "unknown binary stream must be closed immediately");
+    assert!(
+        elapsed.as_millis() < 20,
+        "unknown binary rejection took too long: {elapsed:?}"
+    );
+    assert!(
+        audit
+            .recent(None, 64)
+            .iter()
+            .any(|e| e.reason.as_deref() == Some("unsupported_l7_protocol")),
+        "expected unsupported_l7_protocol audit entry"
+    );
+
+    // 2. Fragmented HTTP/1.1 request must succeed and strip hop-by-hop headers.
+    let mut good = TcpStream::connect(proxy_addr).await.unwrap();
+    good.write_all(b"GE").await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    good.write_all(
+        b"T /v1/ping HTTP/1.1\r\nHost: api.example.test\r\nProxy-Connection: keep-alive\r\nConnection: keep-alive, x-smuggle-hop\r\nX-Smuggle-Hop: bad\r\nX-Safe: yes\r\n\r\n",
+    )
+    .await
+    .unwrap();
+    let mut resp = Vec::new();
+    let _ = good.read_to_end(&mut resp).await.unwrap();
+    let resp_text = String::from_utf8_lossy(&resp);
+    assert!(resp_text.contains("200 OK"), "{resp_text}");
+    assert!(
+        resp_text.contains("X-Safe: yes") || resp_text.contains("x-safe: yes"),
+        "{resp_text}"
+    );
+    assert!(
+        !resp_text.to_ascii_lowercase().contains("proxy-connection"),
+        "{resp_text}"
+    );
+    assert!(
+        !resp_text.to_ascii_lowercase().contains("x-smuggle-hop"),
+        "{resp_text}"
+    );
+
+    upstream_task.await.unwrap();
+    server.shutdown();
+}
+
+#[tokio::test]
+async fn upstream_pool_enforces_per_key_global_caps_and_idle_ttl() {
+    use crate::l7::http_handler::ProxyBody;
+    use crate::l7::upstream_pool::{PoolKey, UpstreamPool};
+    use hyper_util::rt::TokioIo;
+    use std::net::SocketAddr;
+    use std::time::Duration;
+
+    async fn make_sender() -> (
+        hyper::client::conn::http1::SendRequest<ProxyBody>,
+        tokio::io::DuplexStream,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let (client, server) = tokio::io::duplex(4096);
+        let (sender, conn) =
+            hyper::client::conn::http1::handshake::<_, ProxyBody>(TokioIo::new(client))
+                .await
+                .unwrap();
+        let drv = tokio::spawn(async move {
+            let _ = conn.await;
+        });
+        (sender, server, drv)
+    }
+
+    let pool = UpstreamPool::with_limits(2, 3, Duration::from_millis(40));
+    let k1 = PoolKey::new(SocketAddr::from(([127, 0, 0, 1], 8081)), None);
+    let k2 = PoolKey::new(
+        SocketAddr::from(([127, 0, 0, 1], 8082)),
+        Some("a.test".into()),
+    );
+
+    let (s1, _p1, d1) = make_sender().await;
+    let (s2, _p2, d2) = make_sender().await;
+    let (s3, _p3, d3) = make_sender().await;
+    let (s4, _p4, d4) = make_sender().await;
+    let (s5, _p5, d5) = make_sender().await;
+
+    pool.checkin(k1.clone(), s1);
+    pool.checkin(k1.clone(), s2);
+    pool.checkin(k1.clone(), s3); // evicts oldest in k1 (per-key cap = 2)
+    assert_eq!(pool.stats().total_idle, 2);
+    assert_eq!(pool.stats().evictions, 1);
+
+    pool.checkin(k2.clone(), s4);
+    assert_eq!(pool.stats().total_idle, 3);
+    pool.checkin(k2.clone(), s5); // evicts globally oldest (global cap = 3)
+    assert_eq!(pool.stats().total_idle, 3);
+    assert_eq!(pool.stats().evictions, 2);
+
+    // Wait past idle TTL (40ms): checkout_ready drops expired entries cleanly.
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert!(pool.checkout_ready(&k1).await.is_none());
+    assert!(pool.checkout_ready(&k2).await.is_none());
+    assert_eq!(pool.stats().total_idle, 0);
+    assert!(pool.stats().stale_dropped >= 3);
+
+    for d in [d1, d2, d3, d4, d5] {
+        d.abort();
+    }
+}

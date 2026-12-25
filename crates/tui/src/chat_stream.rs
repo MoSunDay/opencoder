@@ -37,6 +37,7 @@ impl ChatView {
             }) = self.blocks.last_mut()
             {
                 raw.push_str(text);
+                self.dirty.mark_last(self.blocks.len());
                 return;
             }
         }

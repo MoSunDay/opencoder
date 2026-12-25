@@ -62,7 +62,7 @@ impl AdmissionGate {
     }
 
     pub async fn snapshot(&self) -> Result<AdmissionSnapshot> {
-        let state = load_state(&self.path)?;
+        let state = load_state_async(self.path.clone()).await?;
         Ok(AdmissionSnapshot {
             mode: state.mode,
             inflight_admissions: self.inflight.load(Ordering::SeqCst),
@@ -70,7 +70,7 @@ impl AdmissionGate {
     }
 
     pub async fn enter(&self) -> Result<AdmissionPermit, &'static str> {
-        let state = load_state(&self.path).map_err(|error| {
+        let state = load_state_async(self.path.clone()).await.map_err(|error| {
             tracing::error!(%error, "read shared admission");
             "server admission state unavailable"
         })?;
@@ -93,7 +93,7 @@ impl AdmissionGate {
     }
 
     pub async fn is_open(&self) -> bool {
-        match load_state(&self.path) {
+        match load_state_async(self.path.clone()).await {
             Ok(state) => state.mode == AdmissionMode::Open,
             Err(error) => {
                 tracing::error!(%error, "read shared admission");
@@ -113,7 +113,7 @@ impl AdmissionGate {
             version: STATE_VERSION,
             mode: AdmissionMode::Frozen,
         };
-        persist_state(&self.path, &frozen)?;
+        persist_state_async(self.path.clone(), frozen.clone()).await?;
         *state = frozen;
         Ok(())
     }
@@ -121,14 +121,14 @@ impl AdmissionGate {
     pub async fn reopen(&self, placement: &Mutex<()>) -> Result<()> {
         let _placement = placement.lock().await;
         let mut state = self.state.lock().await;
-        if load_state(&self.path)?.mode == AdmissionMode::Open {
+        if load_state_async(self.path.clone()).await?.mode == AdmissionMode::Open {
             return Ok(());
         }
         let open = PersistedState {
             version: STATE_VERSION,
             mode: AdmissionMode::Open,
         };
-        persist_state(&self.path, &open)?;
+        persist_state_async(self.path.clone(), open.clone()).await?;
         *state = open;
         Ok(())
     }
@@ -142,6 +142,18 @@ impl Drop for AdmissionPermit {
     fn drop(&mut self) {
         self.inflight.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+async fn load_state_async(path: PathBuf) -> Result<PersistedState> {
+    tokio::task::spawn_blocking(move || load_state(&path))
+        .await
+        .context("join admission state read")?
+}
+
+async fn persist_state_async(path: PathBuf, state: PersistedState) -> Result<()> {
+    tokio::task::spawn_blocking(move || persist_state(&path, &state))
+        .await
+        .context("join admission state write")?
 }
 
 fn load_state(path: &Path) -> Result<PersistedState> {
@@ -367,5 +379,19 @@ mod tests {
             "status",
             serde_json::Value::Null,
         )));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn async_gate_operations_offload_fs_io_without_stalling_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("admission.json");
+        let placement = Mutex::new(());
+        let gate = AdmissionGate::load(path).unwrap();
+        assert!(gate.is_open().await);
+        gate.freeze(&placement).await.unwrap();
+        assert!(!gate.is_open().await);
+        assert_eq!(gate.snapshot().await.unwrap().mode, AdmissionMode::Frozen);
+        gate.reopen(&placement).await.unwrap();
+        assert!(gate.is_open().await);
     }
 }

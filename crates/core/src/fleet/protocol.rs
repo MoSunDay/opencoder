@@ -372,6 +372,10 @@ pub enum NodeOperation {
     Artifact {
         request: ArtifactRequest,
     },
+    /// Batch-read session summaries for many executions on one node in one RPC.
+    BatchSummaries {
+        executions: Vec<ExecutionRef>,
+    },
     /// Structured local maintenance; execution control uses Command with an ID.
     Maintenance {
         command: ExecutionCommand,
@@ -401,7 +405,8 @@ impl NodeOperation {
             | Self::DagInstanceEvents { .. }
             | Self::DagSteps { .. }
             | Self::DagStepEvents { .. }
-            | Self::Artifact { .. } => false,
+            | Self::Artifact { .. }
+            | Self::BatchSummaries { .. } => false,
         }
     }
 }
@@ -454,6 +459,11 @@ pub enum NodeFrame {
     Reply {
         request_id: String,
         reply: RpcReply,
+    },
+    /// Coalesced push wakeup: execution has persisted events up to `latest_seq`.
+    ExecutionEventNotice {
+        execution_id: String,
+        latest_seq: i64,
     },
 }
 

@@ -14,7 +14,7 @@ const TODO_COLS: &str = "id, initiative_id, title, draft, plan_md, status, agent
 // ---- todos ----
 
 pub async fn create_todo(conn: &Connection, rec: &ProjectTodoRecord) -> Result<()> {
-    conn.execute(
+    opencoder_database::execute_cached(conn,
         "INSERT INTO project_todos (id, initiative_id, title, draft, plan_md, status, agent, active_session_id, created_at, updated_at, executor_kind, executor_ref, executor_spec, board_status, position, capability_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         params![
             rec.id.as_str(),
@@ -78,25 +78,32 @@ pub async fn delete_todo(conn: &Connection, id: &str) -> Result<bool> {
         if !exists {
             return Ok(false);
         }
-        conn.execute(
+        opencoder_database::execute_cached(
+            conn,
             "DELETE FROM project_todo_executions WHERE todo_id = ?1",
             params![id],
         )
         .await?;
-        conn.execute(
+        opencoder_database::execute_cached(
+            conn,
             "DELETE FROM project_todo_runs WHERE todo_id = ?1",
             params![id],
         )
         .await
         .context("cascade delete todo runs")?;
-        conn.execute(
+        opencoder_database::execute_cached(
+            conn,
             "DELETE FROM project_todo_tags WHERE todo_id = ?1",
             params![id],
         )
         .await?;
-        conn.execute("DELETE FROM project_todos WHERE id = ?1", params![id])
-            .await
-            .context("delete project todo")?;
+        opencoder_database::execute_cached(
+            conn,
+            "DELETE FROM project_todos WHERE id = ?1",
+            params![id],
+        )
+        .await
+        .context("delete project todo")?;
         Ok(true)
     })
     .await
@@ -126,18 +133,18 @@ pub async fn get_todo_summary(
     conn: &Connection,
     id: &str,
 ) -> Result<Option<crate::ProjectTodoSummary>> {
-    let mut rows = conn
-        .query(
-            "SELECT id,initiative_id,title, \
+    let mut rows = opencoder_database::query_cached(
+        conn,
+        "SELECT id,initiative_id,title, \
              CASE WHEN length(CAST(draft AS BLOB))<=65536 THEN draft END, \
              length(CAST(draft AS BLOB)), \
              CASE WHEN length(CAST(plan_md AS BLOB))<=65536 THEN plan_md END, \
              length(CAST(plan_md AS BLOB)),status,agent,active_session_id,created_at,updated_at, \
              executor_kind,executor_ref \
              FROM project_todos WHERE id=?1 LIMIT 1",
-            params![id],
-        )
-        .await?;
+        params![id],
+    )
+    .await?;
     let Some(row) = rows.next().await? else {
         return Ok(None);
     };
@@ -165,13 +172,13 @@ pub async fn get_todo_summary(
 /// `false` = not found or already running; both mean "no claim".
 pub async fn claim_todo_running(conn: &Connection, id: &str, now_ms: i64) -> Result<bool> {
     let running = ProjectTodoStatus::Running.as_str();
-    let n = conn
-        .execute(
-            "UPDATE project_todos SET status = ?1, updated_at = ?2 WHERE id = ?3 AND status <> ?1",
-            params![running, now_ms, id],
-        )
-        .await
-        .context("claim project todo running")?;
+    let n = opencoder_database::execute_cached(
+        conn,
+        "UPDATE project_todos SET status = ?1, updated_at = ?2 WHERE id = ?3 AND status <> ?1",
+        params![running, now_ms, id],
+    )
+    .await
+    .context("claim project todo running")?;
     Ok(n > 0)
 }
 
@@ -193,31 +200,32 @@ pub async fn claim_todo_running_with_run(
 ) -> Result<bool> {
     validate_claim_run(rec)?;
     super::super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
-        let mut rows = conn
-            .query(
-                "SELECT status FROM project_todos WHERE id=?1",
-                params![rec.todo_id.as_str()],
-            )
-            .await?;
+        let mut rows = opencoder_database::query_cached(
+            conn,
+            "SELECT status FROM project_todos WHERE id=?1",
+            params![rec.todo_id.as_str()],
+        )
+        .await?;
         let Some(row) = rows.next().await? else {
             return Ok(false);
         };
         if row.get::<String>(0)? == "running" {
             return Ok(false);
         }
-        let mut rows = conn
-            .query(
-                "SELECT 1 FROM project_todo_runs WHERE todo_id=?1 AND status='running' LIMIT 1",
-                params![rec.todo_id.as_str()],
-            )
-            .await?;
+        let mut rows = opencoder_database::query_cached(
+            conn,
+            "SELECT 1 FROM project_todo_runs WHERE todo_id=?1 AND status='running' LIMIT 1",
+            params![rec.todo_id.as_str()],
+        )
+        .await?;
         if rows.next().await?.is_some() {
             return Ok(false);
         }
         let mut accepted = rec.clone();
         accepted.version = next_todo_version(conn, &rec.todo_id).await?;
         if rec.kind == ProjectTodoRunKind::Execute {
-            conn.execute(
+            opencoder_database::execute_cached(
+                conn,
                 "UPDATE project_todos SET status='running', updated_at=?1 WHERE id=?2",
                 params![now_ms, rec.todo_id.as_str()],
             )

@@ -129,7 +129,7 @@ const FIXTURES = {
   '/api/project/overview': { goals: [GOAL('g1', '发布 1.0'), GOAL('g2', '站点改版')],
     backlog: [TODO('b1', '整理测试脚本', 'planned', null)], standalone_milestones: [] },
   '/api/project/ontology-conflicts': { ontology_available: true, summary: { recorded_projects: 0, recorded_initiatives: 0, total_entities: 0, total_relationships: 0, total_conflicts: 0, high_conflicts: 0, medium_conflicts: 0, low_conflicts: 0 }, conflicts: [] },
-  '/api/project/goals/g1/ontology-changes': { scope: { scope_type: 'project', scope_id: 'g1', title: '发布 1.0', status: 'active', goal_id: 'g1', goal_title: '发布 1.0', archived: false }, recorded: false, ontology_available: true, summary: { recorded: false, entity_count: 0, relationship_count: 0, direct_count: 0, inherited_count: 0, conflict_count: 0, high_conflict_count: 0, medium_conflict_count: 0, low_conflict_count: 0, drifted_count: 0, missing_or_deleted_count: 0, has_conflicts: false }, entities: [], relationships: [], conflicts: [] },
+  '/api/project/goals/g1/ontology-changes': { scope: { scope_type: 'project', scope_id: 'g1', title: '发布 1.0', status: 'active', goal_id: 'g1', goal_title: '发布 1.0', archived: false }, recorded: false, skipped: false, skip_note: '', ontology_available: true, summary: { recorded: false, skipped: false, entity_count: 0, relationship_count: 0, direct_count: 0, inherited_count: 0, conflict_count: 0, high_conflict_count: 0, medium_conflict_count: 0, low_conflict_count: 0, drifted_count: 0, missing_or_deleted_count: 0, has_conflicts: false }, entities: [], relationships: [], conflicts: [] },
 };
 
 // Endpoints that require the bearer token (src/admin/*).

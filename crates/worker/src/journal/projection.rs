@@ -4,16 +4,19 @@ impl Journal {
     /// Install metadata only after the original record is durably available.
     pub(super) fn install(&mut self, record: Record, location: RecordLocation) {
         let id = record.assignment.index.id.clone();
-        self.revision = self
-            .revision
-            .checked_add(1)
-            .expect("journal revision exhausted");
+        self.revision = self.revision.saturating_add(1);
         self.summaries.insert(
             id.clone(),
             summary::Summary::new(&record, location, self.revision),
         );
-        self.cache.lock().unwrap().remove(&id);
-        self.inspection_cache.lock().unwrap().remove(&id);
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id);
+        self.inspection_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id);
         if self.report_candidates.contains(&id) {
             self.records.insert(id, report_projection(&record));
         } else {

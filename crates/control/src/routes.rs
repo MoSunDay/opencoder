@@ -172,11 +172,13 @@ pub fn build_app_with_auth(
         .route("/api/project/goals/:id", get(project::details::goal).patch(api_project::patch_goal).delete(api_project::delete_goal))
         .route("/api/project/goals/:id/ontology-changes", get(project::ontology_changes::get_goal_changes).post(project::ontology_changes::record_goal_changes))
         .route("/api/project/goals/:id/ontology-changes/:change_id", axum::routing::delete(project::ontology_changes::delete_goal_change))
+        .route("/api/project/goals/:id/ontology-status", put(project::ontology_changes::set_goal_status))
         .route("/api/project/initiatives", get(api_project_initiatives::list).post(api_project_initiatives::create))
         .route("/api/project/goals/:id/initiatives/order", put(api_project_initiatives::reorder))
         .route("/api/project/initiatives/:id", get(project::details::initiative).patch(api_project_initiatives::patch).delete(api_project_initiatives::delete))
         .route("/api/project/initiatives/:id/ontology-changes", get(project::ontology_changes::get_initiative_changes).post(project::ontology_changes::record_initiative_changes))
         .route("/api/project/initiatives/:id/ontology-changes/:change_id", axum::routing::delete(project::ontology_changes::delete_initiative_change))
+        .route("/api/project/initiatives/:id/ontology-status", put(project::ontology_changes::set_initiative_status))
         .route("/api/project/ontology-conflicts", get(project::ontology_changes::list_conflicts))
         .route("/api/project/ontology-conflicts/check", post(project::ontology_changes::check_conflicts))
         .route("/api/project/tags", get(api_project_tags::list).post(api_project_tags::create))
@@ -231,6 +233,10 @@ pub fn build_app_with_auth(
         ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
+            crate::api::project::overview_cache::invalidate_on_mutation,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
             crate::ontology_catalog::notify_changes,
         ))
         .layer(axum::middleware::from_fn_with_state(
@@ -257,7 +263,7 @@ pub fn build_app_with_auth(
             auth_mw::require_bearer,
         ));
     }
-    app
+    app.layer(http_perf::compression_layer())
 }
 
 pub(crate) fn binary_resources(state: Arc<AppState>) -> Router<Arc<AppState>> {

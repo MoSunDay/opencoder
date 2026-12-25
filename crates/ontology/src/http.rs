@@ -1,11 +1,18 @@
-use crate::{api, auth::Actor, database::Database, error::AppError, text_store::TextStore};
+use crate::{
+    api::{self, graph::GraphSnapshotCache},
+    auth::Actor,
+    database::Database,
+    error::AppError,
+    text_store::TextStore,
+};
 use axum::{middleware, Extension, Json, Router};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) database: Database,
     pub(crate) text_store: TextStore,
+    pub(crate) graph_cache: Arc<GraphSnapshotCache>,
 }
 
 impl AppState {
@@ -23,6 +30,7 @@ impl AppState {
         Ok(Self {
             database,
             text_store,
+            graph_cache: Arc::new(GraphSnapshotCache::new()),
         })
     }
 

@@ -44,10 +44,10 @@ fn empty_relationship(status: &str) -> ResolvedRelationship {
 }
 
 impl<'a> ContextIndex<'a> {
-    pub(super) fn build(
+    pub(super) fn build<S: std::borrow::Borrow<OntologyInspectSnapshot>>(
         goals: &'a [ProjectGoalRecord],
         initiatives: &'a [ProjectInitiativeRecord],
-        snapshots: &'a HashMap<String, OntologyInspectSnapshot>,
+        snapshots: &'a HashMap<String, S>,
         ontology_available: bool,
     ) -> Self {
         let goals_map: HashMap<&str, &ProjectGoalRecord> =
@@ -64,7 +64,7 @@ impl<'a> ContextIndex<'a> {
         }
         let envs = snapshots
             .iter()
-            .map(|(k, snap)| (k.as_str(), build_env_index(snap)))
+            .map(|(k, snap)| (k.as_str(), build_env_index(snap.borrow())))
             .collect();
         Self {
             goals: goals_map,

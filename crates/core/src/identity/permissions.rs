@@ -306,5 +306,25 @@ mod tests {
             "DELETE",
             "/api/project/initiatives/i1/ontology-changes/c1"
         ));
+        assert!(!allowed(
+            Role::Viewer,
+            "PUT",
+            "/api/project/goals/g1/ontology-status"
+        ));
+        assert!(!allowed(
+            Role::Viewer,
+            "PUT",
+            "/api/project/initiatives/i1/ontology-status"
+        ));
+        assert!(allowed(
+            Role::Editor,
+            "PUT",
+            "/api/project/goals/g1/ontology-status"
+        ));
+        assert!(allowed(
+            Role::Editor,
+            "PUT",
+            "/api/project/initiatives/i1/ontology-status"
+        ));
     }
 }

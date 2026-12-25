@@ -99,6 +99,41 @@ macro_rules! project_implementation_0 {
             ontology_changes::delete(&conn, scope, scope_id.as_str(), change_id.as_str()).await
         }).await
     }
+    async fn list_ontology_skips(
+        &self,
+        scope: Option<(crate::project::OntologyChangeScope, &str)>,
+    ) -> Result<Vec<crate::project::ProjectOntologySkip>> {
+        let scope = scope.map(|(kind, id)| (kind, id.to_owned()));
+        self.db.read(move |conn| async move {
+            let borrowed = scope.as_ref().map(|(kind, id)| (*kind, id.as_str()));
+            ontology_changes::list_skips(&conn, borrowed).await
+        }).await
+    }
+    async fn set_ontology_skip(
+        &self,
+        scope: crate::project::OntologyChangeScope,
+        scope_id: &str,
+        skipped: bool,
+        note: &str,
+        actor: Option<&str>,
+        now_ms: i64,
+    ) -> Result<Option<bool>> {
+        let scope_id = scope_id.to_owned();
+        let note = note.to_owned();
+        let actor = actor.map(ToOwned::to_owned);
+        self.db.write(move |conn| async move {
+            ontology_changes::set_skip(
+                &conn,
+                scope,
+                scope_id.as_str(),
+                skipped,
+                note.as_str(),
+                actor.as_deref(),
+                now_ms,
+            )
+            .await
+        }).await
+    }
     async fn summary_versions(
         &self,
         scope: SummaryScope,
@@ -139,6 +174,12 @@ macro_rules! project_implementation_0 {
 
         tags::links(&conn).await
 
+        }).await
+    }
+    async fn list_tags_for_todo(&self, todo_id: &str) -> Result<Vec<String>> {
+        let todo_id = todo_id.to_owned();
+        self.db.read(move |conn| async move {
+            tags::links_for_todo(&conn, &todo_id).await
         }).await
     }
     async fn write_tag(&self, tag: &crate::project::ProjectTag) -> Result<()> {
@@ -285,6 +326,12 @@ macro_rules! project_implementation_0 {
 
         }).await
     }
+    async fn get_goal(&self, id: &str) -> Result<Option<ProjectGoalRecord>> {
+        let id = id.to_owned();
+        self.db.read(move |conn| async move {
+            get_goal(&conn, &id).await
+        }).await
+    }
     async fn list_goals(&self) -> Result<Vec<ProjectGoalRecord>> {
         self.db.read(move |conn| async move {
 
@@ -331,6 +378,12 @@ macro_rules! project_implementation_0 {
 
         delete_initiative(&conn, id).await
 
+        }).await
+    }
+    async fn get_initiative(&self, id: &str) -> Result<Option<ProjectInitiativeRecord>> {
+        let id = id.to_owned();
+        self.db.read(move |conn| async move {
+            get_initiative(&conn, &id).await
         }).await
     }
     async fn list_initiatives(

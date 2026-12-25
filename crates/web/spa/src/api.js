@@ -2,6 +2,8 @@
 
 import { clearToken, getState, setConn, urlFor } from './store.js';
 
+export const NOT_MODIFIED = Symbol.for('opencoder.http.not_modified');
+
 function token() {
   return getState().token;
 }
@@ -12,8 +14,9 @@ export async function authFetch(method, pathAndQuery, bodyObj, opts = {}) {
   const m = String(method).toUpperCase();
   const bodyText = bodyObj === undefined ? '' : JSON.stringify(bodyObj);
   const rawBody = opts.rawBody;
-  const headers = {};
+  const headers = opts.headers ? { ...opts.headers } : {};
   if (getState().authEnabled !== false && token()) headers.Authorization = 'Bearer ' + token();
+  if (opts.ifNoneMatch) headers['If-None-Match'] = opts.ifNoneMatch;
   if (rawBody !== undefined && opts.contentType) headers['content-type'] = opts.contentType;
   if (bodyText) {
     headers['content-type'] = 'application/json';
@@ -37,7 +40,8 @@ function noteConn(ok) {
 }
 
 /// JSON convenience: throws Error({status, message}) on non-2xx, returns the
-/// parsed body. Errors carry the server's `error` field when present.
+/// parsed body. When `opts.ifNoneMatch` is supplied and the server replies 304,
+/// skips JSON parsing and returns `NOT_MODIFIED`.
 export async function apiJson(method, pathAndQuery, bodyObj, opts = {}) {
   let resp;
   try {
@@ -48,6 +52,12 @@ export async function apiJson(method, pathAndQuery, bodyObj, opts = {}) {
     }
     noteConn(false);
     throw Object.assign(new Error('网络错误: ' + (e && e.message)), { status: 0 });
+  }
+  const etag = resp.headers?.get?.('etag') || '';
+  if (resp.status === 304) {
+    noteConn(true);
+    opts.onEtag?.(etag || opts.ifNoneMatch || '');
+    return NOT_MODIFIED;
   }
   let body = null;
   try {
@@ -61,6 +71,7 @@ export async function apiJson(method, pathAndQuery, bodyObj, opts = {}) {
     throw Object.assign(new Error(msg), { status: resp.status, body });
   }
   noteConn(true);
+  if (etag) opts.onEtag?.(etag);
   return body;
 }
 

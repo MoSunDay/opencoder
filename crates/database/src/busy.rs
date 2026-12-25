@@ -15,7 +15,7 @@ use turso::transaction::{Transaction, TransactionBehavior};
 use turso::Connection;
 
 /// First backoff after a contended `BEGIN IMMEDIATE`, in milliseconds.
-const RETRY_BACKOFF_START_MS: u64 = 25;
+const RETRY_BACKOFF_START_MS: u64 = 2;
 /// Backoff ceiling between begin retries, in milliseconds.
 const RETRY_BACKOFF_MAX_MS: u64 = 1_000;
 /// Total wall-clock budget for begin retries before surfacing the error.
@@ -48,7 +48,7 @@ fn begin_retry_delay(
         return None;
     }
     let base = RETRY_BACKOFF_START_MS
-        .saturating_mul(1_u64 << attempt.min(6))
+        .saturating_mul(1_u64 << attempt.min(9))
         .min(RETRY_BACKOFF_MAX_MS);
     let jitter = jitter_entropy % base.div_ceil(4);
     Some(Duration::from_millis(base + jitter))
@@ -228,27 +228,30 @@ mod tests {
                 .unwrap()
                 .as_millis()
         };
-        assert_eq!(exact(0), 25);
-        assert_eq!(exact(1), 50);
-        assert_eq!(exact(2), 100);
-        assert_eq!(exact(3), 200);
-        assert_eq!(exact(4), 400);
-        assert_eq!(exact(5), 800);
-        assert_eq!(exact(6), 1_000, "1600 ms is capped at the ceiling");
-        assert_eq!(exact(9), 1_000);
+        assert_eq!(exact(0), 2);
+        assert_eq!(exact(1), 4);
+        assert_eq!(exact(2), 8);
+        assert_eq!(exact(3), 16);
+        assert_eq!(exact(4), 32);
+        assert_eq!(exact(5), 64);
+        assert_eq!(exact(6), 128);
+        assert_eq!(exact(7), 256);
+        assert_eq!(exact(8), 512);
+        assert_eq!(exact(9), 1_000, "1024 ms is capped at the ceiling");
+        assert_eq!(exact(12), 1_000);
     }
 
     #[test]
     fn begin_retry_delay_jitter_stays_within_a_quarter_of_base() {
-        // attempt 2 has a 100 ms base, so the jitter quarter is 0..=24.
+        // attempt 5 has a 64 ms base, so the jitter quarter is 0..=15.
         let with = |jitter: u64| {
-            begin_retry_delay(2, 0, RETRY_BUDGET_MS, jitter)
+            begin_retry_delay(5, 0, RETRY_BUDGET_MS, jitter)
                 .unwrap()
                 .as_millis()
         };
-        assert_eq!(with(0), 100);
-        for jitter in [1u64, 7, 24, 25, 10_000, u64::MAX] {
-            assert_eq!(with(jitter), u128::from(100 + jitter % 25));
+        assert_eq!(with(0), 64);
+        for jitter in [1u64, 7, 15, 16, 10_000, u64::MAX] {
+            assert_eq!(with(jitter), u128::from(64 + jitter % 16));
         }
     }
 

@@ -37,20 +37,16 @@ pub async fn start_plan(
     if let Err(r) = require_deps(&state) {
         return *r;
     }
-    let mut input = body.map(|Json(body)| body).unwrap_or_else(|| json!({}));
-    if !input.is_object() {
-        return error_400("project input must be an object");
-    }
-    let run_id = input.as_object_mut().unwrap().remove("run_id");
-    if run_id.as_ref().is_some_and(|id| !id.is_string()) {
-        return error_400("invalid project run id");
-    }
+    let (run_id, input) = match parse_attempt_input(body) {
+        Ok(parsed) => parsed,
+        Err(response) => return response,
+    };
     match state
         .project
         .start_attempt(
             &id,
             opencoder_store::ProjectTodoRunKind::Plan,
-            run_id.as_ref().and_then(|id| id.as_str()),
+            run_id.as_deref(),
             None,
             input,
         )
@@ -71,20 +67,16 @@ pub async fn start_execute(
     if let Err(r) = require_deps(&state) {
         return *r;
     }
-    let mut input = body.map(|Json(body)| body).unwrap_or_else(|| json!({}));
-    if !input.is_object() {
-        return error_400("project input must be an object");
-    }
-    let run_id = input.as_object_mut().unwrap().remove("run_id");
-    if run_id.as_ref().is_some_and(|id| !id.is_string()) {
-        return error_400("invalid project run id");
-    }
+    let (run_id, input) = match parse_attempt_input(body) {
+        Ok(parsed) => parsed,
+        Err(response) => return response,
+    };
     match state
         .project
         .start_attempt(
             &id,
             opencoder_store::ProjectTodoRunKind::Execute,
-            run_id.as_ref().and_then(|id| id.as_str()),
+            run_id.as_deref(),
             None,
             input,
         )
@@ -134,5 +126,44 @@ pub async fn cancel_run(State(state): State<Arc<AppState>>, Path(rid): Path<Stri
     match state.project.cancel(&rid).await {
         Ok(cancelled) => Json(json!({ "cancelled": cancelled })).into_response(),
         Err(e) => error_500(format!("cancel run: {e:#}")),
+    }
+}
+
+#[allow(clippy::result_large_err)]
+fn parse_attempt_input(
+    body: Option<Json<serde_json::Value>>,
+) -> Result<(Option<String>, serde_json::Value), Response> {
+    let mut input = body.map(|Json(body)| body).unwrap_or_else(|| json!({}));
+    let Some(obj) = input.as_object_mut() else {
+        return Err(error_400("project input must be an object"));
+    };
+    let run_id = match obj.remove("run_id") {
+        None => None,
+        Some(serde_json::Value::String(id)) => Some(id),
+        Some(_) => return Err(error_400("invalid project run id")),
+    };
+    Ok((run_id, input))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_attempt_input_handles_valid_and_malformed_bodies() {
+        let (run_id, input) =
+            parse_attempt_input(Some(Json(json!({"run_id": "r-1", "extra": true})))).unwrap();
+        assert_eq!(run_id.as_deref(), Some("r-1"));
+        assert_eq!(input, json!({"extra": true}));
+
+        let (none_id, empty) = parse_attempt_input(None).unwrap();
+        assert_eq!(none_id, None);
+        assert_eq!(empty, json!({}));
+
+        let err_non_obj = parse_attempt_input(Some(Json(json!([1, 2, 3])))).unwrap_err();
+        assert_eq!(err_non_obj.status(), StatusCode::BAD_REQUEST);
+
+        let err_bad_id = parse_attempt_input(Some(Json(json!({"run_id": 123})))).unwrap_err();
+        assert_eq!(err_bad_id.status(), StatusCode::BAD_REQUEST);
     }
 }

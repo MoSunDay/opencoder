@@ -100,6 +100,10 @@ opencoder-cli --no-auth project initiatives ontology-changes INITIATIVE_ID --inc
 # 移除单条直接录入记录
 opencoder-cli --no-auth project goals ontology-remove PROJECT_ID CHANGE_ID
 
+# 标记或取消跳过 Ontology 录入（已有变更记录时拒绝）
+opencoder-cli --no-auth project goals ontology-skip PROJECT_ID --note "不涉及本体变更"
+opencoder-cli --no-auth project goals ontology-skip PROJECT_ID --undo
+
 # 全局冲突总览与写入前只读预检
 opencoder-cli --no-auth project ontology-conflicts list --goal PROJECT_ID
 opencoder-cli --no-auth project ontology-conflicts check --json '{"exclude_scope_type":"project","exclude_scope_id":"PROJECT_ID","items":[{"target_kind":"entity","target_id":"ENTITY_UUID","action":"update"}]}'

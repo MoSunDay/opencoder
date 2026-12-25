@@ -59,12 +59,12 @@ pub(crate) async fn transaction(
                 })
                 .await;
             if write {
-                let finish = if response.status().is_success() {
-                    "COMMIT"
-                } else {
-                    "ROLLBACK"
-                };
+                let committed = response.status().is_success();
+                let finish = if committed { "COMMIT" } else { "ROLLBACK" };
                 connection.execute(finish, ()).await?;
+                if committed {
+                    state.database.bump_graph_revision();
+                }
             }
             Ok::<_, anyhow::Error>(response)
         };

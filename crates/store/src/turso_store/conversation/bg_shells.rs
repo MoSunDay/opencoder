@@ -50,13 +50,15 @@ fn row_to_record(row: &turso::Row) -> Result<BgShellRecord> {
 }
 
 async fn pair_exists(conn: &Connection, session_id: &str, bg_id: &str) -> Result<bool> {
-    let mut rows = conn.query(EXISTS, params![session_id, bg_id]).await?;
+    let mut rows =
+        opencoder_database::query_cached(conn, EXISTS, params![session_id, bg_id]).await?;
     Ok(rows.next().await?.is_some())
 }
 
 pub async fn create(conn: &Connection, rec: &BgShellRecord) -> Result<()> {
     super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
-        conn.execute(
+        opencoder_database::execute_cached(
+            conn,
             INSERT,
             params![
                 rec.bg_id.as_str(),
@@ -97,7 +99,8 @@ pub async fn complete(
     };
     let now = opencoder_core::message::now_ms();
     let rows = super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
-        conn.execute(
+        opencoder_database::execute_cached(
+            conn,
             COMPLETE,
             params![
                 status.as_str(),
@@ -129,7 +132,7 @@ pub async fn cancel(
 ) -> Result<()> {
     let now = opencoder_core::message::now_ms();
     let rows = super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
-        conn.execute(CANCEL, params![now, summary, session_id, bg_id])
+        opencoder_database::execute_cached(conn, CANCEL, params![now, summary, session_id, bg_id])
             .await
             .context("cancel bg_shell")
     })
@@ -141,7 +144,8 @@ pub async fn cancel(
 }
 
 pub async fn list(conn: &Connection, session_id: &str) -> Result<Vec<BgShellRecord>> {
-    let mut rows = conn.query(SELECT_BY_SESSION, params![session_id]).await?;
+    let mut rows =
+        opencoder_database::query_cached(conn, SELECT_BY_SESSION, params![session_id]).await?;
     let mut out = Vec::new();
     while let Some(row) = rows.next().await? {
         out.push(row_to_record(&row)?);
@@ -154,9 +158,9 @@ pub async fn get_in_session(
     session_id: &str,
     bg_id: &str,
 ) -> Result<Option<BgShellRecord>> {
-    let mut rows = conn
-        .query(SELECT_IN_SESSION, params![session_id, bg_id])
-        .await?;
+    let mut rows =
+        opencoder_database::query_cached(conn, SELECT_IN_SESSION, params![session_id, bg_id])
+            .await?;
     match rows.next().await? {
         Some(row) => Ok(Some(row_to_record(&row)?)),
         None => Ok(None),

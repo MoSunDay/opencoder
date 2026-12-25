@@ -9,6 +9,9 @@ const CREATE_NODES: &str =
 const CREATE_DEFINITIONS: &str = "CREATE TABLE IF NOT EXISTS fleet_definitions (kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(kind,id))";
 const CREATE_INDEX: &str = "CREATE TABLE execution_index (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, kind TEXT NOT NULL, node_id TEXT NOT NULL, status TEXT NOT NULL)";
 const CREATE_LOOKUP_INDEX: &str = "CREATE INDEX IF NOT EXISTS execution_node_kind_v3 ON execution_index(node_id, kind, created_at)";
+const CREATE_KIND_CREATED_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_execution_kind_created ON execution_index(kind, created_at DESC)";
+const CREATE_KIND_STATUS_INDEX: &str =
+    "CREATE INDEX IF NOT EXISTS idx_execution_kind_status ON execution_index(kind, status)";
 const LEGACY_BACKUP: &str = "execution_index_v2_backup";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -72,6 +75,8 @@ async fn initialize_tx(conn: &Connection) -> Result<()> {
         ),
     }
     conn.execute(CREATE_LOOKUP_INDEX, ()).await?;
+    conn.execute(CREATE_KIND_CREATED_INDEX, ()).await?;
+    conn.execute(CREATE_KIND_STATUS_INDEX, ()).await?;
     Ok(())
 }
 

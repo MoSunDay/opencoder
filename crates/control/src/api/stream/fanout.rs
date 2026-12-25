@@ -21,8 +21,15 @@ use crate::release::Lifecycle;
 use serde_json::Value;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicBool, AtomicI64, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
+    time::Duration,
 };
+
+/// Relaxed safety-net poll interval once push notices are active for a stream.
+pub(crate) const FALLBACK_POLL_CAP: Duration = Duration::from_secs(5);
 
 /// Recover the guard even after an unrelated poller panic so a single task
 /// failure cannot wedge the shared registry or trigger a double-panic abort
@@ -41,6 +48,14 @@ pub enum StreamKey {
     Events(String),
     DagStep(String, String),
     DagInstance(String, String, usize),
+}
+
+impl StreamKey {
+    pub fn execution_id(&self) -> &str {
+        match self {
+            Self::Events(id) | Self::DagStep(id, _) | Self::DagInstance(id, _, _) => id,
+        }
+    }
 }
 
 /// Registry key: one stream at the poller's current cursor.
@@ -108,10 +123,28 @@ struct Group {
     sinks: Mutex<Vec<mpsc::Sender<Notice>>>,
 }
 
+/// Per-execution push wakeup signal shared by all viewer groups of that execution.
+struct ExecutionNotice {
+    latest_seq: AtomicI64,
+    push_enabled: AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+impl ExecutionNotice {
+    fn new() -> Self {
+        Self {
+            latest_seq: AtomicI64::new(0),
+            push_enabled: AtomicBool::new(false),
+            notify: tokio::sync::Notify::new(),
+        }
+    }
+}
+
 /// Live `(stream, cursor)` groups; clones share one map.
 #[derive(Clone, Default)]
 pub struct Registry {
     groups: Arc<Mutex<HashMap<GroupKey, Arc<Group>>>>,
+    notifiers: Arc<Mutex<HashMap<String, Arc<ExecutionNotice>>>>,
 }
 
 /// Backstop for a poller that ends without unregistering (panic): its
@@ -124,18 +157,40 @@ struct Registered {
 impl Drop for Registered {
     fn drop(&mut self) {
         let mut groups = lock_or_recover(&self.registry.groups);
-        unregister(&mut groups, &lock_or_recover(&self.group.key), &self.group);
+        let key = lock_or_recover(&self.group.key).clone();
+        unregister(&mut groups, &key, &self.group);
+        cleanup_notifier(&self.registry.notifiers, &groups, key.stream.execution_id());
     }
 }
 
 /// Removes `group` only while it is still the group registered at `key`
-/// (a re-keyed or merged group is no longer there).
+/// (a re-keyed or merged group is no longer there) and shrinks idle capacity.
 fn unregister(groups: &mut HashMap<GroupKey, Arc<Group>>, key: &GroupKey, group: &Arc<Group>) {
     if groups
         .get(key)
         .is_some_and(|registered| Arc::ptr_eq(registered, group))
     {
         groups.remove(key);
+        if groups.capacity() > 64 && groups.len() * 4 < groups.capacity() {
+            let target = groups.len().max(16);
+            groups.shrink_to(target);
+        }
+    }
+}
+
+fn cleanup_notifier(
+    notifiers: &Mutex<HashMap<String, Arc<ExecutionNotice>>>,
+    groups: &HashMap<GroupKey, Arc<Group>>,
+    exec_id: &str,
+) {
+    let still_watched = groups.keys().any(|k| k.stream.execution_id() == exec_id);
+    if !still_watched {
+        let mut map = lock_or_recover(notifiers);
+        map.remove(exec_id);
+        if map.capacity() > 64 && map.len() * 4 < map.capacity() {
+            let target = map.len().max(16);
+            map.shrink_to(target);
+        }
     }
 }
 
@@ -153,6 +208,13 @@ impl Registry {
         fetch: PageFetch,
     ) -> mpsc::Receiver<Notice> {
         let (sink, viewer) = mpsc::channel(VIEWER_QUEUE);
+        let exec_id = stream.execution_id().to_owned();
+        let notice = {
+            let mut map = lock_or_recover(&self.notifiers);
+            map.entry(exec_id)
+                .or_insert_with(|| Arc::new(ExecutionNotice::new()))
+                .clone()
+        };
         let key = GroupKey { stream, cursor };
         let (group, created) = {
             let mut groups = lock_or_recover(&self.groups);
@@ -174,9 +236,35 @@ impl Registry {
             (group, created)
         };
         if created {
-            tokio::spawn(poll(self.clone(), group, lifecycle, fetch, empty_polls));
+            tokio::spawn(poll(
+                self.clone(),
+                group,
+                notice,
+                lifecycle,
+                fetch,
+                empty_polls,
+            ));
         }
         viewer
+    }
+
+    /// Wake every SSE poller watching `execution_id` when a node pushes an
+    /// `ExecutionEventNotice`. Safe to call even if no viewers are attached.
+    pub fn notify_execution(&self, execution_id: &str, latest_seq: i64) {
+        let notice = {
+            let map = lock_or_recover(&self.notifiers);
+            map.get(execution_id).cloned()
+        };
+        if let Some(notice) = notice {
+            notice.push_enabled.store(true, Ordering::Release);
+            notice.latest_seq.fetch_max(latest_seq, Ordering::Release);
+            notice.notify.notify_waiters();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn notifier_len(&self) -> usize {
+        lock_or_recover(&self.notifiers).len()
     }
 
     /// Number of live groups; an inspection hook for the unit tests.
@@ -193,6 +281,7 @@ impl Registry {
 async fn poll(
     registry: Registry,
     group: Arc<Group>,
+    notice: Arc<ExecutionNotice>,
     lifecycle: Arc<Lifecycle>,
     fetch: PageFetch,
     mut empty_polls: u32,
@@ -207,9 +296,23 @@ async fn poll(
         if !prune(&registry, &group) {
             return;
         }
-        tokio::select! {
-            _ = tokio::time::sleep(poll_delay(empty_polls)) => {}
-            _ = lifecycle.retired() => return,
+        // Arm the waiter BEFORE inspecting `latest_seq` so a push notice that
+        // arrived during the previous fetch or races this check is never lost.
+        let woken = notice.notify.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        let current_cursor = lock_or_recover(&group.key).cursor;
+        if notice.latest_seq.load(Ordering::Acquire) <= current_cursor {
+            let wait = if notice.push_enabled.load(Ordering::Acquire) {
+                FALLBACK_POLL_CAP
+            } else {
+                poll_delay(empty_polls)
+            };
+            tokio::select! {
+                _ = &mut woken => {}
+                _ = tokio::time::sleep(wait) => {}
+                _ = lifecycle.retired() => return,
+            }
         }
         // A viewer that left during the wait releases this round as well.
         if !prune(&registry, &group) {
@@ -286,7 +389,9 @@ fn prune(registry: &Registry, group: &Arc<Group>) -> bool {
     let mut sinks = lock_or_recover(&group.sinks);
     sinks.retain(|sink| !sink.is_closed());
     if sinks.is_empty() {
-        unregister(&mut groups, &lock_or_recover(&group.key), group);
+        let key = lock_or_recover(&group.key).clone();
+        unregister(&mut groups, &key, group);
+        cleanup_notifier(&registry.notifiers, &groups, key.stream.execution_id());
         return false;
     }
     true

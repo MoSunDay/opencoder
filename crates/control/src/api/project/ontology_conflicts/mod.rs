@@ -1,6 +1,7 @@
 //! Pure-functional enrichment and multi-dimensional Ontology conflict detection
 //! for Server Project goals and initiatives.
 
+mod overview_index;
 mod pair;
 mod reports;
 mod resolve;
@@ -10,6 +11,7 @@ mod tests;
 use opencoder_ontology::OntologyInspectSnapshot;
 use opencoder_store::project::{
     OntologyChangeAction, OntologyChangeScope, OntologyTargetKind, ProjectOntologyChange,
+    ProjectOntologySkip,
 };
 use opencoder_store::{ProjectGoalRecord, ProjectGoalStatus, ProjectInitiativeRecord};
 use serde::Serialize;
@@ -61,6 +63,7 @@ pub struct ProposedChange {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ChangeSummary {
     pub recorded: bool,
+    pub skipped: bool,
     pub entity_count: usize,
     pub relationship_count: usize,
     pub direct_count: usize,
@@ -181,6 +184,8 @@ pub struct OntologyConflict {
 pub struct ScopeOntologyReport {
     pub scope: ScopeHeader,
     pub recorded: bool,
+    pub skipped: bool,
+    pub skip_note: String,
     pub ontology_available: bool,
     pub summary: ChangeSummary,
     pub entities: Vec<EnrichedEntityChange>,
@@ -213,11 +218,12 @@ pub struct OverviewSummaries {
     pub initiatives: HashMap<String, ChangeSummary>,
 }
 
-pub struct AnalysisInput<'a> {
+pub struct AnalysisInput<'a, S = OntologyInspectSnapshot> {
     pub goals: &'a [ProjectGoalRecord],
     pub initiatives: &'a [ProjectInitiativeRecord],
     pub changes: &'a [ProjectOntologyChange],
-    pub snapshots: &'a HashMap<String, OntologyInspectSnapshot>,
+    pub skips: &'a [ProjectOntologySkip],
+    pub snapshots: &'a HashMap<String, S>,
     pub ontology_available: bool,
     pub options: ConflictOptions,
 }

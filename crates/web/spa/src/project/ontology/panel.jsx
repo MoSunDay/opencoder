@@ -2,7 +2,7 @@ import { Alert, Button, Checkbox, Empty, Segmented, Space, Spin, Tag, Typography
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EditButton, useCanEdit } from '../../ui/permissions.jsx';
 import { err, ok } from '../../notice.js';
-import { deleteScopeOntologyChange, fetchScopeOntologyChanges } from './api.js';
+import { deleteScopeOntologyChange, fetchScopeOntologyChanges, setScopeOntologyStatus } from './api.js';
 import { ChangedEntitiesTable, ChangedRelationshipsTable } from './changeTables.jsx';
 import { ConflictList } from './conflictList.jsx';
 import {
@@ -32,6 +32,7 @@ export function ProjectOntologyPanel({
   const [severityFilter, setSeverityFilter] = useState('all');
   const [recordOpen, setRecordOpen] = useState(false);
   const [deletingId, setDeletingId] = useState('');
+  const [togglingSkip, setTogglingSkip] = useState(false);
   const requestSeq = useRef(0);
   const abortRef = useRef(null);
 
@@ -68,6 +69,7 @@ export function ProjectOntologyPanel({
     setError('');
     setSeverityFilter('all');
     setRecordOpen(false);
+    setTogglingSkip(false);
   }, [collection, scopeId]);
 
   useEffect(() => {
@@ -86,6 +88,32 @@ export function ProjectOntologyPanel({
       onNotice?.(err(failure?.message || '移除失败'));
     } finally {
       setDeletingId('');
+    }
+  };
+
+  const handleToggleSkip = async (nextSkipped) => {
+    if (togglingSkip) return;
+    abortRef.current?.abort();
+    const seq = ++requestSeq.current;
+    setTogglingSkip(true);
+    try {
+      const updated = await setScopeOntologyStatus(collection, scopeId, { skipped: nextSkipped });
+      if (requestSeq.current !== seq) return;
+      if (updated && !includeArchived && includeAdjacent) {
+        setReport(normalizeScopeReport(updated));
+      } else {
+        await load();
+      }
+      onNotice?.(ok(nextSkipped ? '已标记跳过 Ontology' : '已取消跳过 Ontology'));
+      await onRefreshOverview?.();
+    } catch (failure) {
+      if (requestSeq.current === seq) {
+        onNotice?.(err(failure?.message || '更新 Ontology 跳过状态失败'));
+      }
+    } finally {
+      if (requestSeq.current === seq) {
+        setTogglingSkip(false);
+      }
     }
   };
 
@@ -118,6 +146,15 @@ export function ProjectOntologyPanel({
           <EditButton type="primary" size="small" onClick={() => setRecordOpen(true)}>
             录入变更
           </EditButton>
+          {report && !report.recorded && (
+            <EditButton
+              size="small"
+              loading={togglingSkip}
+              onClick={() => handleToggleSkip(!report.skipped)}
+            >
+              {report.skipped ? '取消跳过' : '跳过'}
+            </EditButton>
+          )}
           <Button size="small" loading={loading} onClick={load}>
             重新检查冲突
           </Button>
@@ -134,16 +171,17 @@ export function ProjectOntologyPanel({
             包含已归档项目
           </Checkbox>
         </Space>
-        {summary?.recorded && (
+        {summary?.recorded ? (
           <Space wrap size={6}>
-            <Tag>{summary.entity_count} 实体</Tag>
-            <Tag>{summary.relationship_count} 关系</Tag>
+            <Tag>{summary.entity_count}实体</Tag>
             {summary.drifted_count > 0 && <Tag color="warning">版本漂移 {summary.drifted_count}</Tag>}
             {summary.missing_or_deleted_count > 0 && (
               <Tag color="error">失效引用 {summary.missing_or_deleted_count}</Tag>
             )}
           </Space>
-        )}
+        ) : report?.skipped ? (
+          <Tag>已跳过</Tag>
+        ) : null}
       </div>
 
       {error && (
@@ -163,11 +201,34 @@ export function ProjectOntologyPanel({
         <div className="project-ontology-loading">
           <Spin />
         </div>
+      ) : !error && report && !report.recorded && report.skipped ? (
+        <Empty
+          description={
+            report.skip_note
+              ? `已跳过 Ontology 录入（${report.skip_note}）`
+              : '已跳过 Ontology 录入'
+          }
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+        >
+          <Space wrap>
+            <EditButton loading={togglingSkip} onClick={() => handleToggleSkip(false)}>
+              取消跳过
+            </EditButton>
+            <EditButton type="primary" onClick={() => setRecordOpen(true)}>
+              录入 Ontology 变更
+            </EditButton>
+          </Space>
+        </Empty>
       ) : !error && report && !report.recorded ? (
         <Empty description="尚未录入 Ontology 变更" image={Empty.PRESENTED_IMAGE_SIMPLE}>
-          <EditButton type="primary" onClick={() => setRecordOpen(true)}>
-            录入 Ontology 变更
-          </EditButton>
+          <Space wrap>
+            <EditButton type="primary" onClick={() => setRecordOpen(true)}>
+              录入 Ontology 变更
+            </EditButton>
+            <EditButton loading={togglingSkip} onClick={() => handleToggleSkip(true)}>
+              跳过
+            </EditButton>
+          </Space>
         </Empty>
       ) : report ? (
         <Space orientation="vertical" size={16} style={{ width: '100%' }}>

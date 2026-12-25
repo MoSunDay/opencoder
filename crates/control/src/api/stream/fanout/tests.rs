@@ -460,3 +460,52 @@ async fn poisoned_registry_mutex_recovers_without_aborting_future_subscribers() 
     assert_eq!(viewer.recv().await, None);
     assert_eq!(registry.len(), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn push_notice_wakes_immediately_relaxes_fallback_to_5s_and_cleans_up() {
+    let registry = Registry::default();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let next_seq = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let seq_clone = next_seq.clone();
+    let mut viewer = registry.subscribe(
+        Arc::new(Lifecycle::default()),
+        key(),
+        0,
+        1,
+        source(&calls, move |cursor| {
+            let latest = seq_clone.load(std::sync::atomic::Ordering::SeqCst);
+            if latest > cursor {
+                page((cursor + 1..=latest).collect(), false, false)
+            } else {
+                page(vec![], false, false)
+            }
+        }),
+    );
+    tokio::task::yield_now().await;
+    assert_eq!(registry.notifier_len(), 1);
+
+    // Push notice wakes immediately without waiting 300ms/1000ms.
+    next_seq.store(1, std::sync::atomic::Ordering::SeqCst);
+    registry.notify_execution(key().execution_id(), 1);
+    assert_eq!(viewer.recv().await, Some(served(vec![1], false)));
+    assert_eq!(cursors(&calls), vec![0]);
+
+    // Push notice while push-enabled relaxes idle fallback to 5s (no poll at 4.9s).
+    pass(Duration::from_millis(4900)).await;
+    assert_eq!(cursors(&calls), vec![0], "must not poll before 5s fallback");
+    pass(Duration::from_millis(100)).await;
+    assert_eq!(cursors(&calls), vec![0, 1], "5s fallback fires safely");
+    assert_eq!(viewer.recv().await, Some(served(vec![], false)));
+
+    // Second push wakes immediately again.
+    next_seq.store(2, std::sync::atomic::Ordering::SeqCst);
+    registry.notify_execution(key().execution_id(), 2);
+    assert_eq!(viewer.recv().await, Some(served(vec![2], false)));
+
+    // Dropping the last viewer cleans up both groups and notifiers.
+    drop(viewer);
+    registry.notify_execution(key().execution_id(), 3);
+    pass(Duration::from_millis(10)).await;
+    assert_eq!(registry.len(), 0);
+    assert_eq!(registry.notifier_len(), 0);
+}

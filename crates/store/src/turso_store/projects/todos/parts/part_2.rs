@@ -33,8 +33,7 @@ pub async fn events_after(
     workflow_id: &str,
     after: i64,
 ) -> Result<Vec<TodoEventRecord>> {
-    let mut rows = conn
-        .query(
+    let mut rows = opencoder_database::query_cached(conn,
             "SELECT seq,workflow_id,kind,payload_json,ts FROM todo_events WHERE workflow_id=? AND seq>? ORDER BY seq",
             params![workflow_id, after],
         )
@@ -81,8 +80,7 @@ async fn bounded_events(
     reverse: bool,
 ) -> Result<crate::TodoEventPage> {
     let limit = limit.clamp(1, 200) as usize;
-    let mut rows = conn
-        .query(
+    let mut rows = opencoder_database::query_cached(conn,
             if reverse {
                 "SELECT seq,kind,ts,length(CAST(payload_json AS BLOB)) FROM todo_events \
                  WHERE workflow_id=?1 AND seq<?2 ORDER BY seq DESC LIMIT ?3"
@@ -125,8 +123,7 @@ async fn bounded_events(
         if used.saturating_add(bytes) > payload_budget {
             break;
         }
-        let mut payload = conn
-            .query(
+        let mut payload = opencoder_database::query_cached(conn,
                 "SELECT payload_json FROM todo_events WHERE workflow_id=?1 AND seq=?2",
                 params![workflow_id, *seq],
             )
@@ -158,8 +155,7 @@ pub async fn event_payload_chunk(
 ) -> Result<Option<crate::PayloadChunkRecord>> {
     let take = max_bytes.clamp(1, 64 * 1024) as i64;
     let start = i64::try_from(offset)?.saturating_add(1);
-    let mut rows = conn
-        .query(
+    let mut rows = opencoder_database::query_cached(conn,
             "SELECT length(CAST(payload_json AS BLOB)), \
              CAST(substr(CAST(payload_json AS BLOB),?3,?4) AS BLOB) \
              FROM todo_events WHERE workflow_id=?1 AND seq=?2",

@@ -60,7 +60,7 @@ pub fn register(handle: CheckpointHandle) -> Arc<CheckpointHandle> {
     let handle = Arc::new(handle);
     handles()
         .lock()
-        .expect("checkpoint handle registry poisoned")
+        .unwrap_or_else(|e| e.into_inner())
         .insert(handle.path().to_path_buf(), Arc::clone(&handle));
     handle
 }
@@ -71,7 +71,7 @@ pub fn register(handle: CheckpointHandle) -> Arc<CheckpointHandle> {
 pub fn register_if_absent(handle: CheckpointHandle) {
     handles()
         .lock()
-        .expect("checkpoint handle registry poisoned")
+        .unwrap_or_else(|e| e.into_inner())
         .entry(handle.path().to_path_buf())
         .or_insert_with(|| Arc::new(handle));
 }
@@ -80,7 +80,7 @@ pub fn register_if_absent(handle: CheckpointHandle) {
 fn registered(db: &Path) -> Option<Arc<CheckpointHandle>> {
     handles()
         .lock()
-        .expect("checkpoint handle registry poisoned")
+        .unwrap_or_else(|e| e.into_inner())
         .get(db)
         .cloned()
 }
@@ -90,9 +90,7 @@ fn registered(db: &Path) -> Option<Arc<CheckpointHandle>> {
 /// process, and a late observer must not remove a re-registered handle for
 /// the same path.
 pub(crate) fn prune(handle: &Arc<CheckpointHandle>) {
-    let mut handles = handles()
-        .lock()
-        .expect("checkpoint handle registry poisoned");
+    let mut handles = handles().lock().unwrap_or_else(|e| e.into_inner());
     let stale = handles
         .get(handle.path())
         .is_some_and(|current| Arc::ptr_eq(current, handle));
@@ -117,7 +115,7 @@ pub(crate) fn lookup_key(db: &Path) -> PathBuf {
 pub fn standalone_opens(db: &Path) -> usize {
     standalone_open_counts()
         .lock()
-        .expect("standalone open counter poisoned")
+        .unwrap_or_else(|e| e.into_inner())
         .get(&lookup_key(db))
         .copied()
         .unwrap_or(0)
@@ -139,7 +137,7 @@ pub(crate) fn arm_build_gate(path: &Path) -> Arc<tokio::sync::Semaphore> {
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
     build_gates()
         .lock()
-        .expect("checkpoint build gate registry poisoned")
+        .unwrap_or_else(|e| e.into_inner())
         .insert(path.to_path_buf(), Arc::clone(&gate));
     gate
 }
@@ -150,7 +148,7 @@ pub(crate) fn arm_build_gate(path: &Path) -> Arc<tokio::sync::Semaphore> {
 async fn wait_at_build_gate(path: &Path) {
     let gate = build_gates()
         .lock()
-        .expect("checkpoint build gate registry poisoned")
+        .unwrap_or_else(|e| e.into_inner())
         .remove(path);
     if let Some(gate) = gate {
         gate.acquire().await.expect("build gate closed").forget();
@@ -217,7 +215,7 @@ pub async fn handle_for(db: &Path) -> Result<Arc<CheckpointHandle>> {
         // cancelled mid-open still leaves exactly this one open behind.
         *standalone_open_counts()
             .lock()
-            .expect("standalone open counter poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .entry(path.clone())
             .or_insert(0) += 1;
         // Tuple fields drop in order: a detached task drops the engine

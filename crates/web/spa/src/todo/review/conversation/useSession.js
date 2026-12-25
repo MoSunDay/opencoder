@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {appendMessagePage} from '../../../fleet/model.js';
 import {eventPayload,readReview} from '../api.js';
+import {usePoll} from '../../../ui/usePoll.js';
 
 export function useSession(id,sessionId,active,tab) {
   const [data,setData]=useState({messages:null,events:null,messageError:'',eventError:'',messageBusy:false,eventBusy:false});
@@ -39,18 +40,14 @@ export function useSession(id,sessionId,active,tab) {
     finally{if(owner===epoch.current){pending.current[kind]=false;publish({[`${prefix}Busy`]:false});}}
   };
   const latest=useRef();latest.current={load,tab};
-  useEffect(()=>{
-    if(!active)return undefined;
-    const update=(initial=false)=>{
-      const kind=latest.current.tab==='events'?'events':'messages';
-      const value=current.current;
-      const empty=value[kind]===null;
-      if(initial&&empty || !initial&&(kind==='messages'?!value.messages?.more:!value.moreEvents))latest.current.load(kind,false,!empty);
-    };
-    update(true);
-    const timer=setInterval(()=>update(),3000);
-    return()=>clearInterval(timer);
-  },[active,tab,id,sessionId]);
+  const update=(initial=false)=>{
+    const kind=latest.current.tab==='events'?'events':'messages';
+    const value=current.current;
+    const empty=value[kind]===null;
+    if(initial&&empty || !initial&&(kind==='messages'?!value.messages?.more:!value.moreEvents))return latest.current.load(kind,false,!empty);
+    return undefined;
+  };
+  usePoll({first:()=>update(true),poll:()=>update(false),intervalMs:3000,enabled:Boolean(active),deps:[tab,id,sessionId]});
   useEffect(()=>{
     const messages=data.messages;
     const hasSay=messages?.messages?.some(message=>message.role==='assistant'&&message.blocks?.some(block=>block.kind==='text'&&block.text?.trim()))

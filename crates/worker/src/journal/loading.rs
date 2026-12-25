@@ -104,12 +104,10 @@ impl Journal {
             stamp.and_then(|stamp| Inspection::encode(&record).map(|bytes| (stamp, bytes)));
         self.install(record, location);
         if let Some((stamp, bytes)) = inspection {
-            self.inspection_cache.lock().unwrap().insert(
-                id,
-                self.revision,
-                stamp,
-                std::sync::Arc::new(bytes),
-            );
+            self.inspection_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(id, self.revision, stamp, std::sync::Arc::new(bytes));
         }
         Ok(())
     }

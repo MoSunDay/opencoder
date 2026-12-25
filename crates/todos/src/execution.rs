@@ -110,12 +110,12 @@ pub async fn execute(
         let sink = sink.clone();
         move |ev| {
             if let Err(error) = sink.push(&ev) {
-                *sink_error.lock().unwrap() = Some(error.to_string());
+                *lock_recover(&sink_error) = Some(error.to_string());
                 if let Some(stop) = &stop {
                     stop.cancel();
                 }
             }
-            collected.lock().unwrap().push(ev);
+            lock_recover(&collected).push(ev);
         }
     })
     .await;
@@ -124,14 +124,14 @@ pub async fn execute(
     // the run error propagated.
     drop(sink);
     flusher.await.context("TODO event flusher stopped")??;
-    if let Some(error) = persistence_error.lock().unwrap().take() {
+    if let Some(error) = lock_recover(&persistence_error).take() {
         anyhow::bail!("TODO event persistence failed: {error}");
     }
     run_result?;
-    let events = Arc::into_inner(events)
-        .expect("TODO event buffer still shared after run")
-        .into_inner()
-        .unwrap();
+    let events = match Arc::try_unwrap(events) {
+        Ok(mutex) => mutex.into_inner().unwrap_or_else(|e| e.into_inner()),
+        Err(shared) => std::mem::take(&mut *lock_recover(&shared)),
+    };
     let raw = latest_new_assistant(&session.messages, watermark)
         .context("TODO agent returned no final candidate")?;
     let candidate = parse_candidate(&raw)
@@ -145,6 +145,10 @@ pub async fn execute(
 /// the previous attempt's assistant transcript, so the watermark prevents a
 /// stale candidate from being recycled when the current run produced no new
 /// assistant message.
+fn lock_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn latest_new_assistant(messages: &[Message], watermark: usize) -> Option<String> {
     messages
         .iter()
@@ -442,5 +446,21 @@ mod tests {
 
         assert_eq!(gate["ok"], false);
         assert_eq!(gate["checks"][0]["matched"], false);
+    }
+
+    #[test]
+    fn lock_recover_recovers_poisoned_mutex_without_panicking() {
+        let shared = Arc::new(Mutex::new(vec![1u32]));
+        let poisoner = shared.clone();
+        let _ = std::thread::spawn(move || {
+            let mut guard = poisoner.lock().unwrap();
+            guard.push(2);
+            panic!("intentional poison");
+        })
+        .join();
+        assert!(shared.is_poisoned());
+        let mut recovered = lock_recover(&shared);
+        recovered.push(3);
+        assert_eq!(*recovered, vec![1, 2, 3]);
     }
 }

@@ -62,11 +62,12 @@ async fn submit(state: &Arc<AppState>, todo: &str, body: &Dispatch) -> anyhow::R
             "execution id already belongs to a different project dispatch",
         ));
     }
-    let mut receipt = state
-        .fleet
-        .receipt(scope, &body.execution_id)
-        .await?
-        .unwrap();
+    let Some(mut receipt) = state.fleet.receipt(scope, &body.execution_id).await? else {
+        return Ok(RpcReply::error(
+            500,
+            "claimed project dispatch receipt disappeared",
+        ));
+    };
     if receipt.phase == "claimed" {
         if state.fleet.index(&body.execution_id).await?.is_some()
             || state.fleet.assignment(&body.execution_id).await?.is_some()
@@ -152,7 +153,11 @@ fn request(body: &Dispatch, capability: &Value) -> anyhow::Result<Value> {
             .cloned()
             .unwrap_or(json!([])),
     )?;
-    opencoder_brain::contracts::validate_inputs(&required, body.input.as_object().unwrap())?;
+    let input_obj = body
+        .input
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("dispatch input must be a JSON object"))?;
+    opencoder_brain::contracts::validate_inputs(&required, input_obj)?;
     if kind == ExecutionKind::Brain {
         anyhow::ensure!(
             capability["definition"]["plan_id"].is_string()
@@ -206,5 +211,25 @@ mod tests {
             body.execution_id = "unrelated-test".into();
             assert!(request(&body, &cap).is_err());
         }
+    }
+
+    #[test]
+    fn non_object_input_errors_without_panic() {
+        let capability = json!({
+            "kind": "agent",
+            "required_inputs": [],
+            "definition": {}
+        });
+        let body = Dispatch {
+            execution_id: "agent-123".into(),
+            capability_id: "cap-1".into(),
+            input: json!(["not", "an", "object"]),
+            node_id: Some("node-1".into()),
+        };
+        let err = request(&body, &capability).unwrap_err();
+        assert!(
+            err.to_string().contains("JSON object"),
+            "unexpected err: {err}"
+        );
     }
 }

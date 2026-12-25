@@ -9,13 +9,24 @@ pub(crate) async fn list(
     kind: &str,
     id: Option<&str>,
 ) -> Result<BTreeMap<String, ProjectPeople>> {
-    let mut rows = conn
-        .query(
-            "SELECT object_id,user_name,relation FROM project_people
-        WHERE object_kind=?1 AND (?2 IS NULL OR object_id=?2) ORDER BY object_id,user_name",
-            params![kind, id],
-        )
-        .await?;
+    let mut rows = match id {
+        Some(object_id) => {
+            opencoder_database::query_cached(
+                conn,
+                "SELECT object_id,user_name,relation FROM project_people                  WHERE object_kind=?1 AND object_id=?2 ORDER BY user_name",
+                params![kind, object_id],
+            )
+            .await?
+        }
+        None => {
+            opencoder_database::query_cached(
+                conn,
+                "SELECT object_id,user_name,relation FROM project_people                  WHERE object_kind=?1 ORDER BY object_id,user_name",
+                params![kind],
+            )
+            .await?
+        }
+    };
     let mut result = BTreeMap::<String, ProjectPeople>::new();
     while let Some(row) = rows.next().await? {
         let people = result.entry(row.get(0)?).or_default();

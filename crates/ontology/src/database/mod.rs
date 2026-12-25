@@ -13,14 +13,14 @@ mod vectors;
 
 pub(crate) use freshness::FreshnessPolicyFields;
 pub(crate) use store::Store;
-pub(crate) use values::validate_structured_value;
+pub(crate) use values::{intrinsic_complete_from_loaded, validate_structured_value};
 
 use crate::error::AppError;
 use opencoder_database::ConnectionLease;
 use std::{
     path::Path,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         Arc,
     },
 };
@@ -35,6 +35,7 @@ pub(crate) struct Database {
     fallback: ConnectionLease,
     pub active: Arc<AtomicUsize>,
     pub changed: Arc<Notify>,
+    graph_rev: Arc<AtomicU64>,
 }
 
 impl Database {
@@ -59,6 +60,7 @@ impl Database {
             db,
             active: Arc::new(AtomicUsize::new(0)),
             changed: Arc::new(Notify::new()),
+            graph_rev: Arc::new(AtomicU64::new(1)),
         })
     }
 
@@ -77,10 +79,21 @@ impl Database {
         }
     }
 
+    pub(crate) fn graph_revision(&self) -> u64 {
+        self.graph_rev.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn bump_graph_revision(&self) -> u64 {
+        self.graph_rev.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
     pub async fn ping(&self) -> Result<(), AppError> {
         self.db
             .read(|connection| async move {
-                connection.query("SELECT 1", ()).await?.next().await?;
+                opencoder_database::query_cached(&connection, "SELECT 1", ())
+                    .await?
+                    .next()
+                    .await?;
                 Ok(())
             })
             .await?;

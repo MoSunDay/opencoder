@@ -5,22 +5,20 @@
 //! the same in-process engine, and `.gitignore` / `.ignore` / hidden files are
 //! honoured exactly as ripgrep does by default.
 
-use std::collections::HashSet;
 use std::io;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use async_trait::async_trait;
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{Searcher, Sink, SinkMatch};
 use ignore::overrides::OverrideBuilder;
-use ignore::WalkBuilder;
 use opencoder_core::{json, tool::truncate_output, Tool, ToolContext, ToolOutput};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 mod bounded;
+mod parallel;
 
 /// Maximum number of matching lines returned before the search short-circuits.
 const MAX_MATCHES: usize = 1000;
@@ -85,21 +83,19 @@ pub(crate) async fn execute_as(
         None => ctx.working_dir.clone(),
     };
     let max_output = ctx.max_output;
+    // When `run_as` is active, stay on the single identity-isolated blocking
+    // thread (`threads = 1`) so Linux per-thread `setfsuid`/`setfsgid` never
+    // diverges across spawned walker threads.
+    let threads = if run_as.is_some() {
+        1
+    } else {
+        parallel::default_threads()
+    };
     let out = bounded::run(run_as.cloned(), move |cancel| -> ToolOutput {
         let matcher = match RegexMatcherBuilder::new().build(&pattern) {
             Ok(m) => m,
             Err(e) => return ToolOutput::err(format!("invalid regex: {e}")),
         };
-
-        let mut collector = Collector {
-            results: Vec::new(),
-            rel: String::new(),
-            max: MAX_MATCHES,
-            bytes: 0,
-            truncated: false,
-            cancel: cancel.clone(),
-        };
-        let mut searcher = bounded::searcher();
 
         if let Err(error) = base.metadata() {
             return ToolOutput::err(format!("search {}: {error}", base.display()));
@@ -108,59 +104,31 @@ pub(crate) async fn execute_as(
             if let Err(error) = std::fs::read_dir(&base) {
                 return ToolOutput::err(format!("search {}: {error}", base.display()));
             }
+            return parallel::search_directory(
+                &base,
+                matcher,
+                include.as_deref(),
+                max_output,
+                cancel,
+                threads,
+            );
         }
 
-        if base.is_file() {
-            collector.rel = path_str
+        let mut collector = Collector {
+            results: Vec::new(),
+            rel: path_str
                 .clone()
-                .unwrap_or_else(|| base.display().to_string());
-            if let Err(error) =
-                bounded::search_file(&mut searcher, &matcher, &base, &mut collector, &cancel)
-            {
-                return ToolOutput::err(format!("search {}: {error}", base.display()));
-            }
-        } else {
-            let mut wb = WalkBuilder::new(&base);
-            // Follow symlinks (parity with the former grep tool), but never
-            // re-enter a directory: the walker's built-in loop detection only
-            // catches a directory reappearing in its own ancestor chain. Links
-            // whose hops are distinct directories (`/proc/<pid>/root` resolves
-            // to `/`, sysfs `subsystem/devices` chains grow new paths every
-            // hop) defeat it and expand the walk exponentially without ever
-            // terminating. The `dir_first_visit` guard prunes any physical
-            // directory already visited once, bounding the walk to one visit
-            // per directory while still following links.
-            wb.follow_links(true);
-            let visited: Arc<Mutex<HashSet<(u64, u64)>>> = Arc::new(Mutex::new(HashSet::new()));
-            let walking = cancel.clone();
-            wb.filter_entry(move |e| !walking.is_cancelled() && dir_first_visit(e, &visited));
-            if let Some(inc) = include.as_deref() {
-                if let Ok(built) = ov_build(&base, inc) {
-                    wb.overrides(built);
-                }
-            }
-            for entry in wb.build() {
-                if cancel.is_cancelled() || collector.full() {
-                    break;
-                }
-                let entry = match entry {
-                    Ok(e) => e,
-                    Err(_) => continue,
-                };
-                if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-                    continue;
-                }
-                collector.rel = rel_path(&base, entry.path());
-                if let Err(error) = bounded::search_file(
-                    &mut searcher,
-                    &matcher,
-                    entry.path(),
-                    &mut collector,
-                    &cancel,
-                ) {
-                    return ToolOutput::err(format!("search {}: {error}", entry.path().display()));
-                }
-            }
+                .unwrap_or_else(|| base.display().to_string()),
+            max: MAX_MATCHES,
+            bytes: 0,
+            truncated: false,
+            cancel: cancel.clone(),
+        };
+        let mut searcher = bounded::searcher();
+        if let Err(error) =
+            bounded::search_file(&mut searcher, &matcher, &base, &mut collector, &cancel)
+        {
+            return ToolOutput::err(format!("search {}: {error}", base.display()));
         }
 
         if collector.results.is_empty() {
@@ -178,45 +146,6 @@ pub(crate) async fn execute_as(
     .await;
 
     Ok(out)
-}
-
-/// Re-entry guard for symlink-following walks: returns `true` only the first
-/// time a physical directory (identified by `(dev, ino)`) is seen. Symlinks
-/// may be followed, but a directory already visited anywhere earlier in the
-/// walk is pruned, so no directory is ever re-entered. Without this, link
-/// chains such as `/proc/<pid>/root` (distinct hop dirs, same target `/`)
-/// turn the walk into an unbounded, core-pinning traversal.
-fn dir_first_visit(e: &ignore::DirEntry, visited: &Mutex<HashSet<(u64, u64)>>) -> bool {
-    if !e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        match e.metadata() {
-            Ok(md) => {
-                let mut seen = visited.lock().expect("search walk dedup lock poisoned");
-                seen.insert((md.dev(), md.ino()))
-            }
-            // Un-stat-able directory: let the walker surface the error itself.
-            Err(_) => true,
-        }
-    }
-    #[cfg(windows)]
-    {
-        match opencoder_core::platform::fs::directory_identity(e.path()) {
-            Ok(identity) => visited
-                .lock()
-                .expect("search walk dedup lock poisoned")
-                .insert(identity),
-            Err(_) => true,
-        }
-    }
-    #[cfg(all(not(unix), not(windows)))]
-    {
-        let _ = visited;
-        true
-    }
 }
 
 /// Build an `ignore::Override` whitelist from a single include glob. Kept

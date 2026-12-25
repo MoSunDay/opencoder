@@ -22,6 +22,15 @@ import {
   settleTurnProgress,
 } from './steps/reducer.js';
 import {
+  fastAppendTurn,
+  fastBgShellIndex,
+  fastClearSayStreaming,
+  fastFlushPendingThink,
+  fastReconcileOrphanedBgShells,
+  fastReplaceTurn,
+  fastSubagentIndex,
+} from './reduce/fastPath.js';
+import {
   ensurePendingEcho,
   findOpenTool,
   foldedMessages,
@@ -86,28 +95,14 @@ export function nestedEventOf(raw) {
 /// Index of the open subagent turn for tool-call `id` (last match wins — ids
 /// are unique per run, but a resumed transcript replays them in order).
 function subagentIndex(turns, id) {
-  if (!id) {
-    return -1;
-  }
-  for (let i = turns.length - 1; i >= 0; i -= 1) {
-    if (turns[i].kind === 'subagent' && turns[i].id === id) {
-      return i;
-    }
-  }
-  return -1;
+  return fastSubagentIndex(turns, id);
 }
 
 function bgShellIndex(turns, id) {
-  if (!id) return -1;
-  for (let i = turns.length - 1; i >= 0; i -= 1) {
-    if (turns[i] && turns[i].kind === 'bg_shell' && turns[i].id === id) {
-      return i;
-    }
-  }
-  return -1;
+  return fastBgShellIndex(turns, id);
 }
 
-function reconcileOrphanedBgShells(turns, nowMs) {
+function reconcileOrphanedBgShellsRaw(turns, nowMs) {
   let out = null;
   for (let i = 0; i < turns.length; i += 1) {
     const t = turns[i];
@@ -126,16 +121,20 @@ function reconcileOrphanedBgShells(turns, nowMs) {
   return out || turns;
 }
 
+function reconcileOrphanedBgShells(turns, nowMs) {
+  return fastReconcileOrphanedBgShells(turns, nowMs, reconcileOrphanedBgShellsRaw);
+}
+
+function flushThinkFast(turns) {
+  return fastFlushPendingThink(turns, flushPendingThink);
+}
+
 function withTurns(state, turns) {
   return { ...state, turns };
 }
 
-// Terminal/boundary settle: freeze the ladder's progress AND retire every
-// Say-row running hint (sayStreaming) so no run outlives the sub-turn —
-// done, error, interrupted, transcript_reset and queue/steer user echoes
-// all end the currently-streaming Say for good.
 function settleTerminal(turns) {
-  return clearSayStreaming(settleTurnProgress(turns));
+  return fastClearSayStreaming(settleTurnProgress(turns), clearSayStreaming);
 }
 
 function appendDelta(state, kind, text) {
@@ -309,7 +308,7 @@ function foldFrame(state, frame, nowMs) {
         // block renders the child; task calls never join a step. The round's
         // pending think run folds into the ladder first (no ToolStart can
         // absorb it behind the flat row).
-        const thinkFlushed = flushPendingThink(turns);
+        const thinkFlushed = flushThinkFast(turns);
         thinkFlushed.push(call);
         return withTurns(flushed, thinkFlushed);
       }
@@ -400,7 +399,7 @@ function foldFrame(state, frame, nowMs) {
       const base = flushPendingSay(state);
       // Hard segment boundary: fold the pre-boundary think run into the
       // ladder before the echo lands (a later tool_start can never cross it).
-      const settled = closeOpenText(flushPendingThink(settleTerminal(base.turns)));
+      const settled = closeOpenText(flushThinkFast(settleTerminal(base.turns)));
       // Optimistic-echo dedup (TUI pending_turn_echo contract): a locally
       // predicted echo (chat.jsx's optimistic flag) and the server's echo
       // frame are the SAME user boundary — when the last turn is that
@@ -428,7 +427,7 @@ function foldFrame(state, frame, nowMs) {
       // item stays discoverable across it until a Say or user echo lands.
       // bubbleItems absorbs the row into the adjacent assistant run so a
       // mid-run badge never splits the [steps … say] bubble.
-      return withTurns(state, flushPendingThink(state.turns).concat([{ kind: 'sys', text }]));
+      return withTurns(state, flushThinkFast(state.turns).concat([{ kind: 'sys', text }]));
     }
     case 'compaction': {
       // Finalize the 📝 Compaction block with the complete summary (TUI
@@ -441,7 +440,7 @@ function foldFrame(state, frame, nowMs) {
       // first so the sealed sub-turn precedes the block.
       const summary = typeof data.summary === 'string' ? data.summary : 'compacted';
       const base = flushPendingSay(state);
-      const turns = closeOpenText(flushPendingThink(base.turns));
+      const turns = closeOpenText(flushThinkFast(base.turns));
       const last = turns[turns.length - 1];
       if (last && last.kind === 'compaction' && last.streaming === true) {
         return withTurns(base, turns.slice(0, -1).concat([{ ...last, text: summary, streaming: false }]));
@@ -457,7 +456,7 @@ function foldFrame(state, frame, nowMs) {
       // the pick was announced when it was handed to the runner and the
       // header reads the live value.
       const flushed = flushPendingSay(state);
-      return withTurns(flushed, flushPendingThink(flushed.turns));
+      return withTurns(flushed, flushThinkFast(flushed.turns));
     case 'subagent_start': {
       // Foldable block per subagent (TUI chat.rs parity), keyed by the
       // tool-call id; `subagent_child` frames fold into it via reduceFrame.
@@ -477,7 +476,7 @@ function foldFrame(state, frame, nowMs) {
       // A new subagent block is a boundary too: the streaming Say lands
       // before the 🤖 row, and closeOpenText below seals it.
       const base = flushPendingSay(state);
-      return withTurns(base, closeOpenText(flushPendingThink(base.turns)).concat([turn]));
+      return withTurns(base, fastAppendTurn(closeOpenText(flushThinkFast(base.turns)), turn));
     }
     case 'subagent_child': {
       const idx = subagentIndex(state.turns, data.id);
@@ -488,57 +487,50 @@ function foldFrame(state, frame, nowMs) {
       if (!nested) {
         return state;
       }
-      const turns = state.turns.slice();
-      const t = turns[idx];
-      // The child folds through the same reduceFrame: its own pendingSay
-      // rides on the subagent turn so the child's STREAMING Say survives
-      // across frames (it lands on the child's own boundary frames).
+      const t = state.turns[idx];
       const child = reduceFrame(
         { turns: t.events, usage: t.usage, status: t.status, error: null, attemptTurns: t.attemptTurns, pendingSay: t.pendingSay || '' },
         nested,
         nowMs,
       );
-      turns[idx] = {
+      const nextTurns = fastReplaceTurn(state.turns, idx, {
         ...t,
         events: child.turns,
         attemptTurns: child.attemptTurns,
         pendingSay: child.pendingSay || '',
         usage: child.usage || t.usage,
         status: child.status === 'done' || child.status === 'error' ? child.status : t.status,
-      };
+      });
       const childDeltaTok = nested.event === 'llm_usage' ? usageOf(nested.data).total : 0;
       const nextState = childDeltaTok > 0
         ? { ...state, tokensTotal: (state.tokensTotal || 0) + childDeltaTok }
         : state;
-      return withTurns(nextState, turns);
+      return withTurns(nextState, nextTurns);
     }
     case 'subagent_end': {
       const idx = subagentIndex(state.turns, data.id);
       if (idx < 0) {
         return state;
       }
-      const turns = state.turns.slice();
-      // The child's run ends here: land its still-streaming Say into the
-      // child transcript (the compact replay never renders a pending Say).
+      const prevSub = state.turns[idx];
       const sealed = flushPendingSay({
-        turns: turns[idx].events,
-        pendingSay: turns[idx].pendingSay,
+        turns: prevSub.events,
+        pendingSay: prevSub.pendingSay,
       });
-      turns[idx] = {
-        ...turns[idx],
+      return withTurns(state, fastReplaceTurn(state.turns, idx, {
+        ...prevSub,
         events: sealed.turns,
         pendingSay: sealed.pendingSay || '',
         status: data.cancelled ? 'cancelled' : (data.ok ? 'done' : 'error'),
         ok: !!data.ok && !data.cancelled,
         summary: typeof data.summary === 'string' ? data.summary : null,
-      };
-      return withTurns(state, turns);
+      }));
     }
     case 'bg_shell_start': {
       const id = data.id || data.bg_id || null;
       if (!id) return state;
       const base = flushPendingSay(state);
-      const settled = closeOpenText(flushPendingThink(base.turns));
+      const settled = closeOpenText(flushThinkFast(base.turns));
       if (bgShellIndex(settled, id) >= 0) {
         return withTurns(base, settled);
       }
@@ -556,30 +548,28 @@ function foldFrame(state, frame, nowMs) {
         startedAt: Number.isFinite(data.started_at_ms) ? data.started_at_ms : nowMs,
         completedAt: null,
       };
-      return withTurns(base, settled.concat([turn]));
+      return withTurns(base, fastAppendTurn(settled, turn));
     }
     case 'bg_shell_end': {
       const id = data.id || data.bg_id || null;
       if (!id) return state;
       const base = flushPendingSay(state);
-      const turns = base.turns.slice();
-      const idx = bgShellIndex(turns, id);
+      const idx = bgShellIndex(base.turns, id);
       const status = data.cancelled ? 'cancelled' : (data.ok ? 'completed' : 'failed');
       const exitCode = Number.isInteger(data.exit_code) ? data.exit_code : null;
       const summary = typeof data.summary === 'string' ? data.summary : null;
       const completedAt = Number.isFinite(data.completed_at_ms) ? data.completed_at_ms : nowMs;
-      if (idx >= 0) {
-        turns[idx] = {
-          ...turns[idx],
+      const nextTurns = idx >= 0
+        ? fastReplaceTurn(base.turns, idx, {
+          ...base.turns[idx],
           status,
           ok: Boolean(data.ok && !data.cancelled),
           cancelled: Boolean(data.cancelled),
           exitCode,
           summary,
           completedAt,
-        };
-      } else {
-        turns.push({
+        })
+        : fastAppendTurn(base.turns, {
           kind: 'bg_shell',
           id,
           command: '',
@@ -593,8 +583,7 @@ function foldFrame(state, frame, nowMs) {
           startedAt: completedAt,
           completedAt,
         });
-      }
-      return withTurns(base, turns);
+      return withTurns(base, nextTurns);
     }
     case 'compaction_delta': {
       // Stream the summary into ONE expanded 📝 Compaction block (TUI
@@ -607,7 +596,7 @@ function foldFrame(state, frame, nowMs) {
         return state;
       }
       const base = flushPendingSay(state);
-      const turns = closeOpenText(flushPendingThink(base.turns)).slice();
+      const turns = closeOpenText(flushThinkFast(base.turns)).slice();
       const last = turns[turns.length - 1];
       if (last && last.kind === 'compaction' && last.streaming === true) {
         turns[turns.length - 1] = { ...last, text: (last.text || '') + text };
@@ -648,7 +637,7 @@ function foldFrame(state, frame, nowMs) {
       // the previous turn's prompt).
       const flushed = flushPendingSay(state);
       const turnMs = state.turnStartedAt != null ? Math.max(0, nowMs - state.turnStartedAt) : state.lastTurnMs;
-      const finalTurns = reconcileOrphanedBgShells(closeOpenText(flushPendingThink(settleTerminal(flushed.turns))), nowMs);
+      const finalTurns = reconcileOrphanedBgShells(closeOpenText(flushThinkFast(settleTerminal(flushed.turns))), nowMs);
       if (turnMs != null && turnMs > 0 && finalTurns.length > 0) {
         const last = finalTurns[finalTurns.length - 1];
         if (last && last.role === 'assistant' && last.turnDurationMs == null) {
@@ -687,7 +676,7 @@ function foldFrame(state, frame, nowMs) {
         frozenRoundMs: null,
         turnStartedAt: null,
         lastTurnMs: turnMs,
-        turns: reconcileOrphanedBgShells(closeOpenText(flushPendingThink(settleTerminal(flushed.turns))), nowMs),
+        turns: reconcileOrphanedBgShells(closeOpenText(flushThinkFast(settleTerminal(flushed.turns))), nowMs),
       };
     }
     default:

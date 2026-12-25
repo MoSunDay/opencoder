@@ -12,6 +12,9 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 mod availability;
+#[path = "catalog/cache.rs"]
+pub mod cache;
+pub use cache::{AgentCapabilityGroups, BrainCatalogCache};
 #[path = "catalog/dedup.rs"]
 mod dedup;
 mod selection;
@@ -70,12 +73,12 @@ async fn read_definitions(
         .into_iter()
         .map(|value| Entry::new(Origin::Builtin, value))
         .collect();
-    for capability in state.store.list_brain_capabilities().await? {
-        let Some(target) = state
-            .fleet
-            .definition("capability_target", &capability.capability.id)
-            .await?
-        else {
+    let (stored_caps, targets_map) = tokio::try_join!(
+        state.store.list_brain_capabilities(),
+        state.fleet.definitions_map("capability_target"),
+    )?;
+    for capability in stored_caps {
+        let Some(target) = targets_map.get(&capability.capability.id).cloned() else {
             if !probe_availability {
                 let mut value = json!(capability.capability);
                 value["kind"] = json!("unbound");

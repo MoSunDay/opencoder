@@ -81,7 +81,7 @@ fn walk(
             let path = entry
                 .path()
                 .strip_prefix(root)
-                .unwrap()
+                .map_err(|_| invalid_input("file path escaped resource root"))?
                 .to_str()
                 .ok_or_else(|| invalid_input("file path is not UTF-8"))?
                 .to_string();
@@ -105,7 +105,9 @@ pub fn write_files(dir: &Path, files: &[FileEntry]) -> io::Result<()> {
     fs::create_dir(dir)?;
     for file in files {
         let target = dir.join(&file.path);
-        let parent = target.parent().unwrap();
+        let parent = target
+            .parent()
+            .ok_or_else(|| invalid_input("target file path has no parent directory"))?;
         fs::create_dir_all(parent)?;
         atomic_write(&target, &file.bytes)?;
         #[cfg(unix)]

@@ -65,13 +65,13 @@ async fn validate_body(
             Ok(true)
         }
         "project" => projects
-            .list_goals()
+            .get_goal(&body.scope_id)
             .await
-            .map(|rows| rows.iter().any(|r| r.id == body.scope_id)),
+            .map(|row| row.is_some()),
         "initiative" => projects
-            .list_initiatives(None)
+            .get_initiative(&body.scope_id)
             .await
-            .map(|rows| rows.iter().any(|r| r.id == body.scope_id)),
+            .map(|row| row.is_some()),
         _ => {
             return Err(Box::new(error_400(
                 "tag scope must be global, project or initiative",

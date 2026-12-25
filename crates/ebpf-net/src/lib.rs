@@ -32,6 +32,8 @@ pub use probe::{
 #[cfg(target_os = "linux")]
 pub use engine::{EbpfNetEngine, PeerOrigDstLookup, CGROUP_HOOK_PROGRAMS};
 #[cfg(target_os = "linux")]
-pub use l7::{L7ProxyServer, L7ServerConfig};
+pub use l7::{
+    L7ProxyServer, L7ServerConfig, OrigDstResolver, PoolKey, UpstreamPool, UpstreamPoolStats,
+};
 #[cfg(target_os = "linux")]
 pub use runtime::{AuditStats, EbpfRuntime, EbpfRuntimeConfig};

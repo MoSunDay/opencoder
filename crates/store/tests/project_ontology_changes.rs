@@ -332,7 +332,7 @@ async fn warm_open_of_preexisting_v43_database_installs_table_without_bumping_sc
     let first = TursoStore::open(&db_path).await.unwrap();
     drop(first);
 
-    // Simulate a preexisting database created before project_ontology_changes existed.
+    // Simulate a preexisting v43 database created before project_ontology_changes existed.
     let db = turso::Builder::new_local(db_path.to_str().unwrap())
         .build()
         .await
@@ -342,7 +342,7 @@ async fn warm_open_of_preexisting_v43_database_installs_table_without_bumping_sc
         .query("SELECT version FROM schema_version LIMIT 1", ())
         .await
         .unwrap();
-    let before_version = before_rows
+    let before_ver = before_rows
         .next()
         .await
         .unwrap()
@@ -393,6 +393,285 @@ async fn warm_open_of_preexisting_v43_database_installs_table_without_bumping_sc
         .unwrap();
     assert_eq!(
         rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
-        before_version
+        before_ver
+    );
+}
+
+#[tokio::test]
+async fn ontology_skip_lifecycle_conflict_guards_auto_clear_and_cleanup() {
+    let store = TursoStore::open_memory().await.unwrap();
+    store
+        .create_goal(&goal("pg-1", "Project One"))
+        .await
+        .unwrap();
+    store
+        .create_initiative(&initiative("pi-1", Some("pg-1"), "Init One"))
+        .await
+        .unwrap();
+    store
+        .create_initiative(&initiative("pi-solo", None, "Solo Init"))
+        .await
+        .unwrap();
+
+    // Missing scope returns None.
+    assert_eq!(
+        store
+            .set_ontology_skip(
+                OntologyChangeScope::Project,
+                "pg-missing",
+                true,
+                "",
+                None,
+                100
+            )
+            .await
+            .unwrap(),
+        None
+    );
+
+    // Mark project and standalone initiative as skipped (with trimmed note + actor).
+    assert_eq!(
+        store
+            .set_ontology_skip(
+                OntologyChangeScope::Project,
+                "pg-1",
+                true,
+                "  docs only  ",
+                Some("alice"),
+                200,
+            )
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        store
+            .set_ontology_skip(
+                OntologyChangeScope::Initiative,
+                "pi-solo",
+                true,
+                "",
+                Some("bob"),
+                210,
+            )
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    let skips = store.list_ontology_skips(None).await.unwrap();
+    assert_eq!(skips.len(), 2);
+    let proj_skip = store
+        .list_ontology_skips(Some((OntologyChangeScope::Project, "pg-1")))
+        .await
+        .unwrap();
+    assert_eq!(proj_skip.len(), 1);
+    assert_eq!(proj_skip[0].note, "docs only");
+    assert_eq!(proj_skip[0].skipped_by.as_deref(), Some("alice"));
+
+    // Recording a change on a child initiative automatically clears parent project's skip.
+    store
+        .upsert_ontology_changes(
+            OntologyChangeScope::Initiative,
+            "pi-1",
+            None,
+            &[entry(
+                OntologyTargetKind::Entity,
+                ENTITY_A,
+                OntologyChangeAction::Update,
+                "child change",
+                Some(1),
+            )],
+            300,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(store
+        .list_ontology_skips(Some((OntologyChangeScope::Project, "pg-1")))
+        .await
+        .unwrap()
+        .is_empty());
+
+    // Cannot mark project or child initiative skipped while recorded changes exist.
+    let err_proj = store
+        .set_ontology_skip(OntologyChangeScope::Project, "pg-1", true, "", None, 310)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err_proj.downcast_ref::<OntologyChangeError>(),
+        Some(OntologyChangeError::Conflict(_))
+    ));
+    let err_init = store
+        .set_ontology_skip(OntologyChangeScope::Initiative, "pi-1", true, "", None, 310)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err_init.downcast_ref::<OntologyChangeError>(),
+        Some(OntologyChangeError::Conflict(_))
+    ));
+
+    // Recording directly on a skipped standalone initiative clears its skip.
+    store
+        .upsert_ontology_changes(
+            OntologyChangeScope::Initiative,
+            "pi-solo",
+            None,
+            &[entry(
+                OntologyTargetKind::Entity,
+                ENTITY_B,
+                OntologyChangeAction::Create,
+                "now touches ontology",
+                Some(1),
+            )],
+            320,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(store
+        .list_ontology_skips(Some((OntologyChangeScope::Initiative, "pi-solo")))
+        .await
+        .unwrap()
+        .is_empty());
+
+    // Unskipping is idempotent; deleting a skipped goal cleans up its skip row while preserving detached child skips.
+    store
+        .create_goal(&goal("pg-2", "Project Two"))
+        .await
+        .unwrap();
+    store
+        .create_initiative(&initiative("pi-2", Some("pg-2"), "Child Two"))
+        .await
+        .unwrap();
+    store
+        .set_ontology_skip(OntologyChangeScope::Project, "pg-2", true, "", None, 400)
+        .await
+        .unwrap();
+    store
+        .set_ontology_skip(OntologyChangeScope::Initiative, "pi-2", true, "", None, 400)
+        .await
+        .unwrap();
+    assert!(store.delete_goal("pg-2").await.unwrap());
+    assert!(store
+        .list_ontology_skips(Some((OntologyChangeScope::Project, "pg-2")))
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        store
+            .list_ontology_skips(Some((OntologyChangeScope::Initiative, "pi-2")))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    // Unskip pi-2 explicitly.
+    assert_eq!(
+        store
+            .set_ontology_skip(
+                OntologyChangeScope::Initiative,
+                "pi-2",
+                false,
+                "",
+                None,
+                410
+            )
+            .await
+            .unwrap(),
+        Some(false)
+    );
+    assert!(store
+        .list_ontology_skips(Some((OntologyChangeScope::Initiative, "pi-2")))
+        .await
+        .unwrap()
+        .is_empty());
+    // Idempotent second unskip succeeds cleanly.
+    assert_eq!(
+        store
+            .set_ontology_skip(
+                OntologyChangeScope::Initiative,
+                "pi-2",
+                false,
+                "",
+                None,
+                420
+            )
+            .await
+            .unwrap(),
+        Some(false)
+    );
+}
+
+#[tokio::test]
+async fn warm_open_installs_missing_ontology_skips_table_without_bumping_schema_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("store.db");
+    let first = TursoStore::open(&db_path).await.unwrap();
+    drop(first);
+
+    let db = turso::Builder::new_local(db_path.to_str().unwrap())
+        .build()
+        .await
+        .unwrap();
+    let conn = db.connect().unwrap();
+    let mut ver_rows = conn
+        .query("SELECT version FROM schema_version LIMIT 1", ())
+        .await
+        .unwrap();
+    let before_ver = ver_rows
+        .next()
+        .await
+        .unwrap()
+        .unwrap()
+        .get::<i64>(0)
+        .unwrap();
+    drop(ver_rows);
+    conn.execute("DROP TABLE IF EXISTS project_ontology_skips", ())
+        .await
+        .unwrap();
+    drop(conn);
+    drop(db);
+
+    let reopened = TursoStore::open(&db_path).await.unwrap();
+    reopened
+        .create_goal(&goal("pg-skip-upg", "Upgraded"))
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened
+            .set_ontology_skip(
+                OntologyChangeScope::Project,
+                "pg-skip-upg",
+                true,
+                "n/a",
+                None,
+                500
+            )
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        reopened
+            .list_ontology_skips(Some((OntologyChangeScope::Project, "pg-skip-upg")))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    drop(reopened);
+
+    let verify_db = turso::Builder::new_local(db_path.to_str().unwrap())
+        .build()
+        .await
+        .unwrap();
+    let verify_conn = verify_db.connect().unwrap();
+    let mut rows = verify_conn
+        .query("SELECT version FROM schema_version LIMIT 1", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        before_ver
     );
 }

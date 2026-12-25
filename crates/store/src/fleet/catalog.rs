@@ -25,7 +25,7 @@ impl FleetConnection {
             "SELECT 'execution:'||a.id,a.assignment FROM execution_assignments a LEFT JOIN execution_index i ON i.id=a.id WHERE (i.id IS NULL OR i.status NOT IN ('done','error','cancelled')) AND instr(a.assignment,?1)>0",
             "SELECT 'dispatch:'||scope||':'||id,payload FROM dispatch_receipts WHERE phase NOT IN ('accepted','rejected','done','complete','completed','cancelled') AND instr(payload,?1)>0",
         ] {
-            let mut rows = self.conn.query(query, [needle]).await?;
+            let mut rows = self.conn.query_cached(query, [needle]).await?;
             while let Some(row) = rows.next().await? {
                 result.push((row.get(0)?, serde_json::from_str(&row.get::<String>(1)?)?));
             }

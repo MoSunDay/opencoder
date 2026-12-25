@@ -1,42 +1,42 @@
-import { UsersPanel } from '../admin/users.jsx';
-import { OperatorsPanel } from '../admin/operators/panel.jsx';
-// panels.jsx — store `page` → panel component map. Extracted from main.jsx so
-// the shell contract tests can render any single page without importing the
-// app shell (main.jsx auto-mounts <App/> at import time).
+// panels.jsx — store `page` → lazy-loaded panel component map. Heavy pages
+// (Ontology Graph / DAG / Brain / Editor / Project / Chat / Admin) load on
+// demand as deterministic Vite chunks embedded inside the Rust binary.
 
-import { AgentsPanel } from '../agentsConfig.jsx';
-import { ChatPanel } from '../chat.jsx';
-import { DagPanel } from '../dagPanel.jsx';
-import { FleetBrainPanel as BrainPanel } from '../fleet/brain.jsx';
-import { ExecutionsPanel as TopicsPanel } from '../fleet/executions.jsx';
-import { FleetNodesPanel as NodesPanel } from '../fleet/nodes.jsx';
-import { FleetTeamsPanel as TeamPanel } from '../fleet/teams.jsx';
-import { ProjectPanel } from '../project/project.jsx';
-import { ProjectTagsPanel } from '../project/tags/panel.jsx';
-import { SchedulePanel } from '../schedule/panel.jsx';
-import { TodoPanel } from '../todoPanel.jsx';
-import { OntologyGraphPanel, OntologyEntitiesPanel, OntologyTypesPanel, OntologyRelationshipsPanel, OntologyFreshnessPanel } from '../ontology/panels.tsx';
+import { Spin } from 'antd';
+import { lazy, Suspense } from 'react';
 
-/// Page components keyed by store `page` — one map instead of a ternary chain
-/// so adding a page stays one line. Keys must equal nav.js ALL_PAGES exactly
-/// (asserted by shell/headerContract.dom.test.jsx).
+function lazyPanel(loader, exportName) {
+  const LazyComponent = lazy(() =>
+    loader().then((mod) => ({ default: exportName ? mod[exportName] : mod.default })),
+  );
+  return function LazyPanel(props) {
+    return (
+      <Suspense fallback={<div className="fleet-panel-loading"><Spin /></div>}>
+        <LazyComponent {...props} />
+      </Suspense>
+    );
+  };
+}
+
+/// Page components keyed by store `page`. Keys must equal nav.js ALL_PAGES
+/// exactly (asserted by shell/headerContract.dom.test.jsx).
 export const PANELS = {
-  users: UsersPanel,
-  operators: OperatorsPanel,
-  chat: ChatPanel,
-  team: TeamPanel,
-  topics: TopicsPanel,
-  schedules: SchedulePanel,
-  project: ProjectPanel,
-  projectTags: ProjectTagsPanel,
-  dag: DagPanel,
-  todos: TodoPanel,
-  agents: AgentsPanel,
-  nodes: NodesPanel,
-  brain: BrainPanel,
-  ontologyGraph: OntologyGraphPanel,
-  ontologyEntities: OntologyEntitiesPanel,
-  ontologyTypes: OntologyTypesPanel,
-  ontologyRelationships: OntologyRelationshipsPanel,
-  ontologyFreshness: OntologyFreshnessPanel,
+  users: lazyPanel(() => import('../admin/users.jsx'), 'UsersPanel'),
+  operators: lazyPanel(() => import('../admin/operators/panel.jsx'), 'OperatorsPanel'),
+  chat: lazyPanel(() => import('../chat.jsx'), 'ChatPanel'),
+  team: lazyPanel(() => import('../fleet/teams.jsx'), 'FleetTeamsPanel'),
+  topics: lazyPanel(() => import('../fleet/executions.jsx'), 'ExecutionsPanel'),
+  schedules: lazyPanel(() => import('../schedule/panel.jsx'), 'SchedulePanel'),
+  project: lazyPanel(() => import('../project/project.jsx'), 'ProjectPanel'),
+  projectTags: lazyPanel(() => import('../project/tags/panel.jsx'), 'ProjectTagsPanel'),
+  dag: lazyPanel(() => import('../dagPanel.jsx'), 'DagPanel'),
+  todos: lazyPanel(() => import('../todoPanel.jsx'), 'TodoPanel'),
+  agents: lazyPanel(() => import('../agentsConfig.jsx'), 'AgentsPanel'),
+  nodes: lazyPanel(() => import('../fleet/nodes.jsx'), 'FleetNodesPanel'),
+  brain: lazyPanel(() => import('../fleet/brain.jsx'), 'FleetBrainPanel'),
+  ontologyGraph: lazyPanel(() => import('../ontology/graphPanel.tsx'), 'OntologyGraphPanel'),
+  ontologyEntities: lazyPanel(() => import('../ontology/panels.tsx'), 'OntologyEntitiesPanel'),
+  ontologyTypes: lazyPanel(() => import('../ontology/panels.tsx'), 'OntologyTypesPanel'),
+  ontologyRelationships: lazyPanel(() => import('../ontology/panels.tsx'), 'OntologyRelationshipsPanel'),
+  ontologyFreshness: lazyPanel(() => import('../ontology/panels.tsx'), 'OntologyFreshnessPanel'),
 };

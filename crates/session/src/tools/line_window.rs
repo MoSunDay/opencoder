@@ -6,17 +6,37 @@
 //! tokens, and a `[INCOMPLETE READ]` footer names the offset to resume from.
 //! Extracted verbatim from `read.rs` so the two tools cannot drift.
 
-use opencoder_llm::estimate as estimate_tokens;
+use opencoder_core::str_char_count;
+use opencoder_llm::estimate_from_chars;
 
 /// Maximum estimated tokens allowed in one rendered window.
-pub(crate) const MAX_TOKENS: usize = 5000;
+pub const MAX_TOKENS: usize = 5000;
 
-/// Expand tab characters to spaces, advancing to the next 8-column tab stop.
-/// ratatui counts a tab as 0 columns but a terminal expands it to the next
-/// multiple of 8, which shifted file content past the line-number gutter on
-/// macOS. Expanding here keeps the gutter visually aligned with content.
-pub(crate) fn expand_tabs(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
+#[inline]
+fn push_line_prefix(out: &mut String, line_no: usize) {
+    let mut digits = [0u8; 20];
+    let mut n = line_no;
+    let mut idx = digits.len();
+    loop {
+        idx -= 1;
+        digits[idx] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let width = digits.len() - idx;
+    for _ in width..5 {
+        out.push(' ');
+    }
+    // SAFETY: `digits[idx..]` contains only ASCII digits `'0'..='9'`.
+    if let Ok(s) = std::str::from_utf8(&digits[idx..]) {
+        out.push_str(s);
+    }
+    out.push_str(": ");
+}
+
+fn push_expanded_tabs(out: &mut String, line: &str) {
     let mut col = 0usize;
     for ch in line.chars() {
         if ch == '\t' {
@@ -28,12 +48,24 @@ pub(crate) fn expand_tabs(line: &str) -> String {
             col += 1;
         }
     }
+}
+
+/// Expand tab characters to spaces, advancing to the next 8-column tab stop.
+/// ratatui counts a tab as 0 columns but a terminal expands it to the next
+/// multiple of 8, which shifted file content past the line-number gutter on
+/// macOS. Expanding here keeps the gutter visually aligned with content.
+pub fn expand_tabs(line: &str) -> String {
+    if !line.as_bytes().contains(&b'\t') {
+        return line.to_owned();
+    }
+    let mut out = String::with_capacity(line.len());
+    push_expanded_tabs(&mut out, line);
     out
 }
 
 /// What one render decided, for callers that surface pagination metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WindowMeta {
+pub struct WindowMeta {
     /// Total lines in the source body.
     pub total_lines: usize,
     /// 0-based index of the first rendered line (requested offset clamped).
@@ -52,25 +84,46 @@ pub(crate) struct WindowMeta {
 /// line numbers, tab expansion, a hard token budget with the oversized-first-
 /// line escape hatch, the `[INCOMPLETE READ]` resume footer, and the
 /// `--- metadata ---` block. Pure: no IO, no clock.
-pub(crate) fn render_line_window(
-    lines: &[&str],
-    offset: usize,
-    limit: usize,
-) -> (String, WindowMeta) {
+pub fn render_line_window(lines: &[&str], offset: usize, limit: usize) -> (String, WindowMeta) {
     let total_lines = lines.len();
     let start = (offset.saturating_sub(1)).min(total_lines);
     let requested_end = (start + limit).min(total_lines);
+    render_window_slice(
+        &lines[start..requested_end],
+        start,
+        requested_end,
+        total_lines,
+    )
+}
 
-    let mut out = String::new();
+/// Render an already-sliced line window `window` covering 0-based `[start..requested_end)`
+/// out of `total_lines` total lines in the source, using the exact same numbering,
+/// tab expansion, token budget, and footer contract as [`render_line_window`].
+pub fn render_window_slice(
+    window: &[&str],
+    start: usize,
+    requested_end: usize,
+    total_lines: usize,
+) -> (String, WindowMeta) {
+    let mut out =
+        String::with_capacity((window.len().saturating_mul(48)).min(MAX_TOKENS * 4 + 256));
+    let mut total_chars = 0usize;
     let mut actual_end = start;
-    for (i, line) in lines[start..requested_end].iter().enumerate() {
-        let candidate = format!("{:>5}: {}\n", start + i + 1, expand_tabs(line));
-        let mut trial = out.clone();
-        trial.push_str(&candidate);
-        if estimate_tokens(&trial) > MAX_TOKENS {
+    for (i, line) in window.iter().enumerate() {
+        let prev_len = out.len();
+        push_line_prefix(&mut out, start + i + 1);
+        if line.as_bytes().contains(&b'\t') {
+            push_expanded_tabs(&mut out, line);
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+        let added_chars = str_char_count(&out[prev_len..]);
+        if estimate_from_chars(total_chars + added_chars) > MAX_TOKENS {
+            out.truncate(prev_len);
             break;
         }
-        out = trial;
+        total_chars += added_chars;
         actual_end = start + i + 1;
     }
 

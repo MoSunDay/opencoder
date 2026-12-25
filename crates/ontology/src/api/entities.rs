@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use axum::{
     extract::{Path, Query, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
     routing::{get, put},
     Extension, Json, Router,
 };
@@ -11,9 +13,12 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    api::{resolve_env, ListQuery},
+    api::{
+        graph::cache::{etag_matches, format_entity_detail_etag},
+        resolve_env, ListQuery,
+    },
     auth::Actor,
-    database::text_revision::TextContent,
+    database::{intrinsic_complete_from_loaded, text_revision::TextContent},
     domain::{AttributeKind, AttributeRole},
     error::AppError,
     http::AppState,
@@ -56,42 +61,64 @@ async fn list(
         serde_json::json!({"items":state.database.store().await.entities(env.env_num,query.include_deleted,query.offset,limit).await?}),
     ))
 }
+fn with_etag_headers(mut resp: Response, etag: &str) -> Response {
+    if let Ok(val) = HeaderValue::from_str(etag) {
+        resp.headers_mut().insert(header::ETAG, val);
+    }
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    resp
+}
+
 async fn detail(
     State(state): State<AppState>,
     Path((env, id)): Path<(String, Uuid)>,
-) -> Result<Json<Value>, AppError> {
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
     let env = resolve_env(&state, &env).await?;
+    let rev = state.database.graph_revision();
+    let etag = format_entity_detail_etag(env.env_num, id, rev);
+    if etag_matches(&headers, &etag) {
+        return Ok(with_etag_headers(
+            StatusCode::NOT_MODIFIED.into_response(),
+            &etag,
+        ));
+    }
     let store = state.database.store().await;
     let item = store.entity(env.env_num, id).await?;
-    let values = store.structured_values(env.env_num, id).await?;
-    let definitions = store
-        .attributes(env.env_num, Some(item.entity_type_id), false)
-        .await?;
-    let actions = store
-        .actions(env.env_num, item.entity_type_id, false)
-        .await?;
-    let text_attributes = definitions
+    let id_str = id.to_string();
+    let (values, definitions, actions, mut text_by_attr, management) = tokio::try_join!(
+        store.structured_values(env.env_num, id),
+        store.attributes(env.env_num, Some(item.entity_type_id), false),
+        store.actions(env.env_num, item.entity_type_id, false),
+        store.all_text_revisions_by_attr(env.env_num, id),
+        store.catalog_management(env.env_num, "entities", &id_str),
+    )?;
+    let needs_completion =
+        !intrinsic_complete_from_loaded(item.entity_type_id, &definitions, &text_by_attr);
+    let text_rows: Vec<Value> = definitions
         .iter()
         .filter(|definition| definition.kind == AttributeKind::Text)
-        .cloned()
         .map(|definition| {
-            let store = store.clone();
-            async move {
-                let history = store.text_revisions(env.env_num, id, definition.id).await?;
-                Ok::<_, AppError>(serde_json::json!({"definition": definition, "current": history.into_iter().find(|row| row["is_current"] == true && row["status"] == "ready")}))
-            }
-        });
-    let mut text_rows = Vec::new();
-    for future in text_attributes {
-        text_rows.push(future.await?);
-    }
-    let needs_completion = !store.intrinsic_complete(env.env_num, id).await?;
-    let management = store
-        .catalog_management(env.env_num, "entities", &id.to_string())
-        .await?;
-    Ok(Json(
-        serde_json::json!({"item":item,"attribute_definitions":definitions,"structured_attributes":values,"text_attributes":text_rows,"actions":actions,"needs_completion":needs_completion,"management":management}),
-    ))
+            let current = text_by_attr
+                .remove(&definition.id)
+                .into_iter()
+                .flatten()
+                .find(|row| row["is_current"] == true && row["status"] == "ready");
+            serde_json::json!({"definition": definition, "current": current})
+        })
+        .collect();
+    let resp = Json(serde_json::json!({
+        "item": item,
+        "attribute_definitions": definitions,
+        "structured_attributes": values,
+        "text_attributes": text_rows,
+        "actions": actions,
+        "needs_completion": needs_completion,
+        "management": management,
+    }))
+    .into_response();
+    Ok(with_etag_headers(resp, &etag))
 }
 #[derive(Deserialize)]
 struct Update {

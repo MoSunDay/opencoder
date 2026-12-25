@@ -24,6 +24,7 @@ libc = "0.2"
 grep-regex = "0.1"
 grep-searcher = "0.1"
 ignore = "0.4"
+memchr = "2"
 ulid.workspace = true
 base64.workspace = true
 

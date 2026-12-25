@@ -302,7 +302,9 @@ pub(super) async fn run_app(
         );
         if dirty && (body_refresh_pending || display_chat_cached.is_none()) {
             display_chat_cached = Some(display_chat.clone());
-            viewport = None; // force viewport rebuild on next render
+            if let Some(v) = viewport.as_mut() {
+                v.mark_stale();
+            }
             body_refresh_pending = false;
         }
         let render_chat = display_chat_cached.as_ref().unwrap_or(display_chat);

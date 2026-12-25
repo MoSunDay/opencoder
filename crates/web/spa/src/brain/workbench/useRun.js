@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet } from '../../api.js';
 import { openStream } from '../../sse.js';
+import { startVisibilityPoll } from '../../ui/usePoll.js';
 import { isLayeredView, terminalPhase } from './layered/model.js';
 async function readView(id, signal) {
   const view = await apiGet(`/api/brain/runs/${encodeURIComponent(id)}/layered`, { signal });
@@ -18,7 +19,7 @@ export function useBrainRun(id) {
   const reload = useRef(null);
   useEffect(() => {
     const controller = new AbortController();
-    const epoch = ++lifetime.current; let stream; let timer; let retryTimer; let pollTimer; let loading = false; let pending = false; let finished = false;
+    const epoch = ++lifetime.current; let stream; let timer; let retryTimer; let loading = false; let pending = false; let finished = false;
     const alive = () => lifetime.current === epoch;
     setRun(null); setEvents([]); setError('');
     const load = async () => {
@@ -41,8 +42,8 @@ export function useBrainRun(id) {
       } catch { if (alive()) retryTimer = setTimeout(start, 2000); }
     };
     start();
-    pollTimer = setInterval(() => { if (alive() && !finished && !loading) load().catch(() => {}); }, 3000);
-    return () => { controller.abort(); lifetime.current++; clearTimeout(timer); clearTimeout(retryTimer); clearInterval(pollTimer); stream?.abort(); };
+    const stopPoll = startVisibilityPoll(() => { if (alive() && !finished && !loading) return load().catch(() => {}); return undefined; }, 3000);
+    return () => { controller.abort(); lifetime.current++; clearTimeout(timer); clearTimeout(retryTimer); stopPoll(); stream?.abort(); };
   }, [id]);
   const refresh = useCallback(() => reload.current?.(), []);
   return { run, events, error, connection, refresh };

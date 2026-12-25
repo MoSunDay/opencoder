@@ -16,8 +16,15 @@ import { MdEditDrawer } from './mdDrawer.jsx';
 import { UnavailableDetail } from '../navigation/unavailable.jsx';
 import { ProjectOntologyPanel } from '../ontology/panel.jsx';
 import { OntologySummaryBadge } from '../ontology/summaryBadge.jsx';
+import { invalidateRecordDetail, useRecordDetail } from '../useRecordDetail.js';
 export function InitiativeDrawer({ initiativeId, overview, overviewError, refresh, onNotice, onClose, openProject, openInitiative, openTodo, active = true }) {
-  const initiative = flattenInitiatives(overview).find((i) => i.id === initiativeId);
+  const baseInitiative = flattenInitiatives(overview).find((i) => i.id === initiativeId);
+  const { record: initiative } = useRecordDetail({
+    collection: 'initiatives',
+    id: active ? initiativeId : null,
+    record: baseInitiative,
+    needsFetch: Boolean(baseInitiative && baseInitiative.detail_md === undefined && baseInitiative.has_detail_md),
+  });
   const [editing, setEditing] = useState(false);
   const [ontologyOpen, setOntologyOpen] = useState(false);
   useEffect(() => { setEditing(false); setOntologyOpen(false); }, [initiativeId]);
@@ -27,7 +34,7 @@ export function InitiativeDrawer({ initiativeId, overview, overviewError, refres
     onClose(event);
   };
   const save = async (values) => {
-    try { await apiPatch(`/api/project/initiatives/${encodeURIComponent(initiativeId)}`, { ...values, goal_id: values.goal_id ?? null }); await refresh(); setEditing(false); onNotice(ok('子项已保存，TODO 标签已重新匹配')); return true; }
+    try { await apiPatch(`/api/project/initiatives/${encodeURIComponent(initiativeId)}`, { ...values, goal_id: values.goal_id ?? null }); invalidateRecordDetail('initiatives', initiativeId); await refresh(); setEditing(false); onNotice(ok('子项已保存，TODO 标签已重新匹配')); return true; }
     catch (error) { onNotice(err(error.message)); return false; }
   };
   return <Drawer open={active && !!initiativeId} title={`子项 · ${initiative?.title || initiativeId || ''}`} onClose={close} size="100vw" className="project-detail-drawer project-initiative-drawer" destroyOnHidden extra={initiative && <EditButton onClick={() => setEditing(true)}>编辑子项</EditButton>}>

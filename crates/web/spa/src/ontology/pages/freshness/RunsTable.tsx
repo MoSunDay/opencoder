@@ -5,6 +5,7 @@ import ReactMarkdown from "react-markdown";
 import { api } from "../../api";
 import type { FreshnessItemStatus, FreshnessRun, FreshnessRunItem, FreshnessRunStatus } from "../../types";
 import { DataTable } from "../../ui";
+import { usePoll } from "../../../ui/usePoll.js";
 import { useResource } from "../admin/useResource";
 
 export const RUN_STATUS_COLORS: Record<FreshnessRunStatus, string> = { queued: "default", running: "blue", succeeded: "green", partial: "orange", failed: "red" };
@@ -56,11 +57,12 @@ export default function RunsTable({ env, focusRunId }: { env: string; canManage:
   const active = items.some((run) => run.status === "queued" || run.status === "running");
   useEffect(() => { setPage(1); }, [env]);
   useEffect(() => { if (focusRunId) setSelectedId(focusRunId); }, [focusRunId]);
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => { void resource.reload(); }, 5000);
-    return () => { clearInterval(timer); };
-  }, [active, resource.reload]);
+  usePoll({
+    enabled: active,
+    intervalMs: 5000,
+    deps: [env],
+    poll: () => resource.reload(),
+  });
   return <div>
     {resource.error ? <Alert type="error" showIcon message={resource.data ? "更新失败，当前显示上次结果" : "运行加载失败"} description={resource.error}
       action={<Button onClick={() => void resource.reload()}>重试</Button>} /> : null}

@@ -5,7 +5,7 @@
 import '../test/setup-dom.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { usePoll } from './usePoll.js';
+import { startVisibilityPoll, usePoll } from './usePoll.js';
 
 const INTERVAL = 5000;
 
@@ -115,5 +115,63 @@ describe('usePoll', () => {
     expect(poll).toHaveBeenCalledTimes(1); // 节奏已随 deps 重置
     advance(1);
     expect(poll).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips first and polling while enabled is false and guards against overlapping async polls', async () => {
+    const first = vi.fn();
+    let resolvePoll;
+    const poll = vi.fn(() => new Promise((resolve) => { resolvePoll = resolve; }));
+    const { rerender } = renderHook(
+      ({ enabled }) => usePoll({ first, poll, intervalMs: INTERVAL, enabled }),
+      { initialProps: { enabled: false } },
+    );
+    expect(first).not.toHaveBeenCalled();
+    advance(INTERVAL * 3);
+    expect(poll).not.toHaveBeenCalled();
+
+    act(() => rerender({ enabled: true }));
+    expect(first).toHaveBeenCalledTimes(1);
+    advance(INTERVAL);
+    expect(poll).toHaveBeenCalledTimes(1);
+    // Still pending: next tick must NOT re-enter poll.
+    advance(INTERVAL);
+    expect(poll).toHaveBeenCalledTimes(1);
+    resolvePoll();
+    await flush();
+    advance(INTERVAL);
+    expect(poll).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('startVisibilityPoll (12-2)', () => {
+  it('pauses while hidden, catches up on foreground, and prevents async overlap', async () => {
+    vi.useFakeTimers();
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    let resolveSlow;
+    let calls = 0;
+    const stop = startVisibilityPoll(() => {
+      calls += 1;
+      if (calls === 1) return new Promise((r) => { resolveSlow = r; });
+      return Promise.resolve();
+    }, 1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls).toBe(1);
+    // Still in-flight — second tick must be skipped.
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls).toBe(1);
+    resolveSlow();
+    await Promise.resolve();
+    // Hide tab — no polls fire while hidden.
+    hidden = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calls).toBe(1);
+    // Return to foreground — immediate catch-up poll fires once.
+    hidden = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(calls).toBe(2);
+    stop();
+    vi.useRealTimers();
   });
 });

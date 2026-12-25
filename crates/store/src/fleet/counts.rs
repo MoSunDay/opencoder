@@ -9,7 +9,7 @@ impl FleetConnection {
     pub async fn active_execution_count(&self) -> Result<u64> {
         let mut rows = self
             .conn
-            .query(
+            .query_cached(
                 "SELECT kind,status,COUNT(*),\
                  SUM(typeof(id)<>'text' OR typeof(created_at)<>'integer' \
                      OR typeof(kind)<>'text' OR typeof(node_id)<>'text' \

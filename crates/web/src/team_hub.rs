@@ -33,7 +33,7 @@ impl TeamHub {
     /// the map can never leak stale tokens.
     pub fn register(&self, topic_id: &str) -> CancelToken {
         let token = CancelToken::new();
-        let mut map = self.inner.lock().expect("team hub lock");
+        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(stale) = map.insert(topic_id.to_string(), token.clone()) {
             stale.cancel();
         }
@@ -44,7 +44,7 @@ impl TeamHub {
     /// the token existed and is now cancelled (the runtime persists the
     /// terminal state itself); `false` means no in-process runtime owns it.
     pub fn cancel(&self, topic_id: &str) -> bool {
-        let map = self.inner.lock().expect("team hub lock");
+        let map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match map.get(topic_id) {
             Some(token) => {
                 token.cancel();
@@ -58,14 +58,17 @@ impl TeamHub {
     pub fn is_running(&self, topic_id: &str) -> bool {
         self.inner
             .lock()
-            .expect("team hub lock")
+            .unwrap_or_else(|e| e.into_inner())
             .contains_key(topic_id)
     }
 
     /// Drop the entry (called by the runtime task itself on exit, whatever
     /// the outcome — terminal state is already on disk by then).
     pub fn remove(&self, topic_id: &str) {
-        self.inner.lock().expect("team hub lock").remove(topic_id);
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(topic_id);
     }
 }
 
@@ -130,6 +133,22 @@ mod tests {
         assert!(hub.cancel("t1"));
         assert!(second.is_cancelled());
         assert!(first.is_cancelled(), "the stale token stays cancelled");
+    }
+
+    #[test]
+    fn poisoned_lock_recovers_without_panic() {
+        let hub = std::sync::Arc::new(TeamHub::new());
+        let hub_clone = std::sync::Arc::clone(&hub);
+        let _ = std::thread::spawn(move || {
+            let _guard = hub_clone.inner.lock().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+        let _tok = hub.register("topic-after-poison");
+        assert!(hub.is_running("topic-after-poison"));
+        assert!(hub.cancel("topic-after-poison"));
+        hub.remove("topic-after-poison");
+        assert!(!hub.is_running("topic-after-poison"));
     }
 
     #[test]

@@ -55,6 +55,10 @@ impl NodeService for MockNode {
         }
     }
 
+    fn event_notices(&self) -> Option<tokio::sync::broadcast::Receiver<(String, i64)>> {
+        Some(self.event_notices.subscribe())
+    }
+
     fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.revision.subscribe()
     }
@@ -140,8 +144,37 @@ impl NodeService for MockNode {
                 .get(&execution.id)
                 .cloned()
                 .unwrap_or_else(|| miss404("execution not found")),
+            NodeOperation::BatchSummaries { executions } => {
+                t.batch_summary_rpcs += 1;
+                if let Some(reply) = t.batch_summaries_override.clone() {
+                    return reply;
+                }
+                let mut summaries = serde_json::Map::new();
+                let mut errors = serde_json::Map::new();
+                let mut seen = self.seen.lock().unwrap();
+                for exec in executions {
+                    seen.push((exec.id.clone(), "summary".into(), Value::Null));
+                    let reply = t
+                        .commands
+                        .get(&(exec.id.clone(), "summary".into()))
+                        .cloned()
+                        .unwrap_or_else(|| RpcReply::error(400, "unknown execution command"));
+                    if reply.status == 200 && reply.body.is_object() {
+                        summaries.insert(exec.id, reply.body);
+                    } else {
+                        errors.insert(exec.id, reply.body);
+                    }
+                }
+                RpcReply::ok(json!({
+                    "summaries": Value::Object(summaries),
+                    "errors": Value::Object(errors),
+                }))
+            }
             NodeOperation::Command { execution, command } => {
                 let action = command.action.clone();
+                if action == "summary" {
+                    t.single_summary_rpcs += 1;
+                }
                 let input = command.input.clone();
                 let reply = t
                     .commands

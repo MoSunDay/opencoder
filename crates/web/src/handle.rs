@@ -125,7 +125,7 @@ impl SessionHandle {
     /// subscribe 之后广播的事件必然只走直播流（不会因快照双发）。
     /// `broadcast::Sender::send` 本身非阻塞，锁内调用安全。
     pub fn broadcast_evt(&self, sse: SseEvt) {
-        let mut ring = self.recent.lock().expect("recent ring poisoned");
+        let mut ring = self.recent.lock().unwrap_or_else(|e| e.into_inner());
         ring.push_back(sse.clone());
         while ring.len() > RING_CAP {
             ring.pop_front();
@@ -136,7 +136,7 @@ impl SessionHandle {
     /// 订阅直播流并原子地取得 ring 快照（见 `broadcast_evt` 的锁序说明）。
     /// 快照返回后调用方自行用回放窗口做指纹/seq 去重，只补发未落库条目。
     pub fn subscribe_recent(&self) -> (broadcast::Receiver<SseEvt>, Vec<SseEvt>) {
-        let ring = self.recent.lock().expect("recent ring poisoned");
+        let ring = self.recent.lock().unwrap_or_else(|e| e.into_inner());
         (self.tx.subscribe(), ring.iter().cloned().collect())
     }
 }

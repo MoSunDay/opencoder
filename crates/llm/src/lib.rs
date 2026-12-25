@@ -21,7 +21,10 @@ pub use message::{lower_messages, OpenAIMessage};
 pub use mock::{MockChatClient, MOCK_EMBED_DIM};
 pub use request::{ChatRequest, RequestPurpose};
 pub use stream::ChatStream;
-pub use tokens::{estimate, estimate_messages, estimate_messages_for_display, estimate_transcript};
+pub use tokens::{
+    estimate, estimate_from_chars, estimate_messages, estimate_messages_for_display,
+    estimate_transcript,
+};
 pub use tool_call::CompletedToolCall;
 
 pub use opencoder_core::Message;

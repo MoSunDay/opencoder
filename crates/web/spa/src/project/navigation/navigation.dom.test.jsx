@@ -21,7 +21,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/');
   setIdentity({ name: 'reader', role: 'editor' });
   vi.resetAllMocks();
-  api.apiGet.mockImplementation(async (path) => path === '/api/project/overview' ? overview : path.endsWith('/people') ? { people: [] }
+  api.apiGet.mockImplementation(async (path) => path.startsWith('/api/project/overview') ? overview : path.endsWith('/people') ? { people: [] }
     : path.includes('/comments') ? { comments: [], has_more: false } : { assignments: [], capabilities: [] });
 });
 afterEach(() => window.history.replaceState(null, '', '/'));

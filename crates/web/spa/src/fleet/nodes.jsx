@@ -1,5 +1,6 @@
 import { Button, Input, Modal, Select, Space, Typography } from 'antd';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { usePoll } from '../ui/usePoll.js';
 import { apiDel, apiGet, apiPost } from '../api.js';
 import { setState } from '../store.js';
 import { PageShell } from '../shell/pageShell.jsx';
@@ -33,7 +34,7 @@ export function FleetNodesPanel({ onNotice }) {
     catch (e) { onNotice(err(e.message)); }
     finally { if (!silent) setLoading(false); }
   }, [onNotice]);
-  useEffect(() => { load(false); const timer = setInterval(() => load(true), 3000); return () => clearInterval(timer); }, [load]);
+  usePoll({ first: () => load(false), poll: () => load(true), intervalMs: 3000 });
   const perform = async () => {
     setBusy(true);
     try {

@@ -13,6 +13,7 @@ import {
 } from '../steps/reducer.js';
 import { imageUrlOf, safeImagesOf } from '../ui/imageSrc.js';
 import { lastTurnDurationFromMessages, tokensTotalFromMessages } from '../transcript/tuiMetrics.js';
+import { memoizedTurnsFromMessages } from './fastPath.js';
 
 export function emptyStream() {
   // pendingSay: the STREAMING Say buffer while text_delta chunks arrive.
@@ -219,14 +220,18 @@ export function blockToTurns(role, b) {
 /// (no records fetched, legacy data, a task row not persisted yet) the flat
 /// `task` tool turn + its result row stay exactly as before. Pure.
 export function turnsFromMessages(messages, subagents, bgShells) {
-  const turns = [];
-  const list = Array.isArray(messages) ? messages : [];
   const tasks = taskRecordsById(subagents);
-  const taskResultIds = new Set();
-  let pendingThink = '';
-  let activeTurnStartTs = null;
   const blocksOf = (m) => (m && m.blocks) || [];
-  for (let mi = 0; mi < list.length; mi += 1) {
+  const hasCompactionInRange = (list, fromIdx) => {
+    for (let i = fromIdx; i < list.length; i += 1) {
+      if (compactionSummaryOf(list[i]) !== null) return true;
+    }
+    return false;
+  };
+  const runRange = (list, startIdx, endIdx, acc) => {
+    const { turns, taskResultIds } = acc;
+    let { pendingThink, activeTurnStartTs } = acc;
+    for (let mi = startIdx; mi < endIdx; mi += 1) {
     const m = list[mi];
     const summary = compactionSummaryOf(m);
     if (summary !== null) {
@@ -393,15 +398,17 @@ export function turnsFromMessages(messages, subagents, bgShells) {
     if (role === 'assistant' && roundCalls.length > 0) {
       appendStepTurn(turns, roundThinking, roundCalls);
     }
-  }
-  // Trailing reasoning no tool round ever consumes (a pure-text round, or a
-  // turn cut off before its Say): a call-less step into the current group,
-  // or a NEW group below the last Say via the floor-aware insert.
-  if (pendingThink) {
-    appendStepTurn(turns, pendingThink, []);
-    pendingThink = '';
-  }
-  return mergeBgShellTurns(turns, messages, bgShells);
+    }
+    acc.pendingThink = pendingThink;
+    acc.activeTurnStartTs = activeTurnStartTs;
+  };
+  const finalize = (turns, pendingThink, list, bg) => {
+    if (pendingThink) {
+      appendStepTurn(turns, pendingThink, []);
+    }
+    return mergeBgShellTurns(turns, list, bg);
+  };
+  return memoizedTurnsFromMessages(messages, subagents, bgShells, hasCompactionInRange, runRange, finalize);
 }
 
 function bgShellTurnFromRecord(rec) {

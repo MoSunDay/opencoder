@@ -134,23 +134,45 @@ pub async fn list_all(State(state): State<Arc<AppState>>) -> Response {
         .map(|v| (v.registration.id, v.online))
         .collect();
 
-    for node in &nodes {
-        if let Err(e) = state.fleet.ensure_root_operator(&node.id).await {
-            return error_500(e.to_string());
-        }
-    }
-    let all_ops = match state.fleet.list_operators(None).await {
+    let mut all_ops = match state.fleet.list_operators(None).await {
         Ok(ops) => ops,
         Err(e) => return error_500(e.to_string()),
     };
+    let has_root: std::collections::HashSet<&str> = all_ops
+        .iter()
+        .filter(|op| op.role == opencoder_core::fleet::OperatorRole::Root)
+        .map(|op| op.node_id.as_str())
+        .collect();
+    let missing_roots: Vec<&str> = nodes
+        .iter()
+        .filter(|node| !has_root.contains(node.id.as_str()))
+        .map(|node| node.id.as_str())
+        .collect();
+    if !missing_roots.is_empty() {
+        for node_id in missing_roots {
+            if let Err(e) = state.fleet.ensure_root_operator(node_id).await {
+                return error_500(e.to_string());
+            }
+        }
+        all_ops = match state.fleet.list_operators(None).await {
+            Ok(ops) => ops,
+            Err(e) => return error_500(e.to_string()),
+        };
+    }
+
+    let mut ops_by_node: HashMap<&str, Vec<&OperatorSpec>> = HashMap::with_capacity(nodes.len());
+    for op in &all_ops {
+        ops_by_node.entry(op.node_id.as_str()).or_default().push(op);
+    }
 
     let mut groups = Vec::with_capacity(nodes.len());
     let mut flat = Vec::with_capacity(all_ops.len());
     for node in &nodes {
         let online = online_map.get(&node.id).copied().unwrap_or(false);
-        let node_ops: Vec<Value> = all_ops
-            .iter()
-            .filter(|op| op.node_id == node.id)
+        let node_ops: Vec<Value> = ops_by_node
+            .get(node.id.as_str())
+            .into_iter()
+            .flat_map(|ops| ops.iter())
             .map(|op| operator_json(op, &node.name, online))
             .collect();
         flat.extend(node_ops.iter().cloned());

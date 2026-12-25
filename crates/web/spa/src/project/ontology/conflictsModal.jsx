@@ -114,7 +114,6 @@ export function OntologyConflictsModal({ open, onClose, onOpenProject, onOpenIni
               <Tag>已录入项目 {summary?.recorded_projects || 0}</Tag>
               <Tag>已录入子项 {summary?.recorded_initiatives || 0}</Tag>
               <Tag>涉及实体 {summary?.total_entities || 0}</Tag>
-              <Tag>涉及关系 {summary?.total_relationships || 0}</Tag>
               <Tag color={summary?.total_conflicts > 0 ? 'error' : 'success'}>
                 冲突 {summary?.total_conflicts || 0}
               </Tag>

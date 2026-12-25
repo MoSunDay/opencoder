@@ -206,6 +206,14 @@ const CREATE_INDEX_PROJECT_TODOS_INITIATIVE: &str =
     "CREATE INDEX IF NOT EXISTS idx_project_todos_initiative ON project_todos(initiative_id)";
 const CREATE_INDEX_PROJECT_TODO_RUNS_TODO: &str =
     "CREATE INDEX IF NOT EXISTS idx_project_todo_runs_todo ON project_todo_runs(todo_id)";
+const CREATE_INDEX_PROJECT_TODO_TAGS_TODO: &str =
+    "CREATE INDEX IF NOT EXISTS idx_project_todo_tags_todo ON project_todo_tags(todo_id)";
+const CREATE_INDEX_PROJECT_TODO_TAGS_TAG: &str =
+    "CREATE INDEX IF NOT EXISTS idx_project_todo_tags_tag ON project_todo_tags(tag_id, todo_id)";
+const CREATE_INDEX_PROJECT_TODO_EXECUTIONS_TODO_CREATED: &str =
+    "CREATE INDEX IF NOT EXISTS idx_project_todo_executions_todo_created ON project_todo_executions(todo_id, created_at DESC)";
+const CREATE_INDEX_MESSAGES_SESSION_ROLE: &str =
+    "CREATE INDEX IF NOT EXISTS idx_messages_session_role ON messages(session_id, role)";
 const CREATE_BRAIN_CAPABILITIES: &str = "\
 CREATE TABLE IF NOT EXISTS brain_capabilities (
   id TEXT PRIMARY KEY,
@@ -393,7 +401,9 @@ pub async fn bootstrap_is_noop(conn: &Connection, runtime_reporting: bool) -> Re
     if !session_activity::index_is_current(conn).await? {
         return Ok(false);
     }
-    if !table_exists(conn, "project_ontology_changes").await? {
+    if !table_exists(conn, "project_ontology_changes").await?
+        || !table_exists(conn, "project_ontology_skips").await?
+    {
         return Ok(false);
     }
     if !runtime_reporting {

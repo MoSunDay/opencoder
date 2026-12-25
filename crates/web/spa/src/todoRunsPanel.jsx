@@ -7,6 +7,7 @@ import { ExecutionDetail } from './fleet/detail.jsx';
 import { StatusTag } from './ui/statusTag.jsx';
 import { MONO_VAR } from './ui/mono.js';
 import { TimeText } from './ui/timeText.jsx';
+import { usePoll } from './ui/usePoll.js';
 import { tableLoading, tableRows } from './ui/tableLoading.js';
 import { err } from './notice.js';
 import { TodoWorkbench } from './todo/review/workbench.jsx';
@@ -57,18 +58,13 @@ export function TodoRunsPanel({ onNotice, focusWorkflowId, onFocusConsumed }) {
 
   useEffect(() => {
     alive.current = true;
-    load(false);
-    // 3s 轮询，但只在仍有 running 工作流时真正拉取。
-    const timer = setInterval(() => {
-      if (rowsRef.current.length) {
-        load(true);
-      }
-    }, POLL_MS);
-    return () => {
-      alive.current = false;
-      clearInterval(timer);
-    };
-  }, [load]);
+    return () => { alive.current = false; };
+  }, []);
+  usePoll({
+    first: () => load(false),
+    poll: () => (rowsRef.current.length ? load(true) : undefined),
+    intervalMs: POLL_MS,
+  });
 
   // 外部聚焦（模板 tab 的「运行」成功后跳转）。
   useEffect(() => {

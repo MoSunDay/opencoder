@@ -1,30 +1,72 @@
 use super::{error_400, error_500, response};
 use crate::AppState;
 use axum::{
+    body::Body,
     extract::{Path, Query, State},
-    response::Response,
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
     Json,
 };
 use opencoder_core::fleet::*;
+use opencoder_store::project::overview::OverviewViewMode;
 use opencoder_store::ProjectExecutorKind;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 pub mod comments;
 pub mod details;
 pub mod ontology_changes;
 pub mod ontology_conflicts;
+pub mod overview_cache;
 mod routing;
 pub(super) use routing::{brain_preresolve, initial_receipt};
 
-pub async fn overview(State(state): State<Arc<AppState>>) -> Response {
-    let result = opencoder_store::project::overview::load(state.projects.as_ref()).await;
-    match result {
-        Ok(mut value) => {
-            ontology_changes::attach_overview_summaries(&state, &mut value).await;
-            response(RpcReply::ok(value))
-        }
-        Err(error) => error_500(error.to_string()),
+#[derive(Debug, Default, Deserialize)]
+pub struct OverviewQuery {
+    pub view: Option<String>,
+}
+
+pub async fn overview(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<OverviewQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let mode = match query.view.as_deref() {
+        None | Some("full") => OverviewViewMode::Full,
+        Some("summary") => OverviewViewMode::Summary,
+        Some(_) => return error_400("invalid overview view; expected full or summary"),
+    };
+    let snap = match state.overview_cache.get_or_load(&state, mode).await {
+        Ok(snap) => snap,
+        Err(error) => return error_500(error.to_string()),
+    };
+    if overview_cache::etag_matches(&headers, &snap.etag) {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, snap.etag),
+                (header::CACHE_CONTROL, "no-cache".to_owned()),
+                (header::VARY, "Accept-Encoding".to_owned()),
+            ],
+        )
+            .into_response();
     }
+    let accept = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok());
+    let enc = crate::http_perf::negotiate_encoding(accept);
+    let payload = snap.payload_for(enc);
+    let mut b = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ETAG, snap.etag)
+        .header(header::CACHE_CONTROL, "no-cache")
+        .header(header::VARY, "Accept-Encoding");
+    if let Some(val) = enc.header_value() {
+        b = b.header(header::CONTENT_ENCODING, val);
+    }
+    b.body(Body::from(payload))
+        .unwrap_or_else(|e| error_500(e.to_string()))
 }
 pub async fn runs(
     State(state): State<Arc<AppState>>,

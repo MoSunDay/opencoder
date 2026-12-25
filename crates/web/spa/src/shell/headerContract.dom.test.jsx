@@ -15,7 +15,7 @@
 // the per-page mounts below are what make the registry truthful.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 
 const { apiGetMock, apiPostMock } = vi.hoisted(() => ({
   apiGetMock: vi.fn(),
@@ -74,6 +74,9 @@ const menuLabelOf = (page) => {
 const renderPanel = async (page) => {
   const Panel = PANELS[page];
   const view = render(<Panel onNotice={() => {}} />);
+  await waitFor(() => {
+    expect(view.container.querySelector('.fleet-panel-loading')).toBeNull();
+  }, { timeout: 5000 });
   await act(async () => {});
   return view;
 };

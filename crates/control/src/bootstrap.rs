@@ -153,6 +153,15 @@ async fn state_with_projects(
         admission,
         placement: tokio::sync::Mutex::new(()),
         sse_groups: Default::default(),
+        overview_cache: Arc::new(crate::api::project::overview_cache::ProjectOverviewCache::new()),
+        ontology_snapshot_cache: Arc::new(
+            crate::api::project::ontology_changes::OntologySnapshotCache::new(),
+        ),
+        brain_catalog_cache: Arc::new(crate::api::brain_runs::catalog::BrainCatalogCache::new()),
+        session_summary_cache: Arc::new(
+            crate::session_summary_cache::SessionSummaryCache::default(),
+        ),
+        schedule_wakeup: Arc::new(tokio::sync::Notify::new()),
     });
     // Orphan reservations (execution left Pending without a release path)
     // would otherwise inflate reserved_loops and skew node selection forever.

@@ -12,6 +12,8 @@ pub const MAX_ONTOLOGY_CHANGE_BATCH: usize = 200;
 pub enum OntologyChangeError {
     #[error("{0}")]
     Invalid(String),
+    #[error("{0}")]
+    Conflict(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -102,6 +104,15 @@ pub struct ProjectOntologyChange {
     pub recorded_revision: Option<i64>,
     pub recorded_by: Option<String>,
     pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectOntologySkip {
+    pub scope_type: OntologyChangeScope,
+    pub scope_id: String,
+    pub note: String,
+    pub skipped_by: Option<String>,
     pub updated_at: i64,
 }
 

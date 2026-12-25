@@ -83,16 +83,26 @@ pub(super) fn collapse(mut values: Vec<Value>) -> Vec<Value> {
             // Retain all alternative descriptions for inspection; prefer authored
             // descriptions in the visible fields, filling only empty values.
             let source = json!({"id":value["id"],"target":value["target"],"summary":value["summary"],"input_desc":value["input_desc"],"output_desc":value["output_desc"]});
-            kept.as_object_mut()
-                .unwrap()
-                .entry("equivalent_sources")
-                .or_insert(json!([]))
-                .as_array_mut()
-                .unwrap()
-                .push(source);
-            for field in ["summary", "input_desc", "output_desc"] {
-                if kept[field].as_str().unwrap_or("").trim().is_empty() {
-                    kept[field] = value[field].clone();
+            if let Some(fields) = kept.as_object_mut() {
+                let entry = fields
+                    .entry("equivalent_sources")
+                    .or_insert_with(|| json!([]));
+                if !entry.is_array() {
+                    *entry = json!([]);
+                }
+                if let Some(sources) = entry.as_array_mut() {
+                    sources.push(source);
+                }
+                for field in ["summary", "input_desc", "output_desc"] {
+                    if fields
+                        .get(field)
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .is_empty()
+                    {
+                        fields.insert(field.to_string(), value[field].clone());
+                    }
                 }
             }
         } else {
@@ -164,5 +174,30 @@ mod tests {
             .len(),
             2
         );
+    }
+
+    #[test]
+    fn malformed_equivalent_sources_and_non_object_values_do_not_panic() {
+        let mut stored = json!({
+            "id": "registered",
+            "kind": "dag",
+            "target": "one",
+            "version": "stored",
+            "definition": {"spec": {}},
+            "equivalent_sources": "corrupt-non-array"
+        });
+        let mut dup = stored.clone();
+        dup["id"] = json!("dup-one");
+        dup["version"] = json!("current");
+        dup["summary"] = json!("fallback summary");
+        stored["summary"] = json!("");
+        let result = collapse(vec![json!("raw-string"), json!(42), dup, stored]);
+        assert_eq!(result.len(), 3);
+        let merged = result
+            .iter()
+            .find(|v| v.get("id").and_then(Value::as_str) == Some("registered"))
+            .unwrap();
+        assert_eq!(merged["summary"], "fallback summary");
+        assert_eq!(merged["equivalent_sources"][0]["id"], "dup-one");
     }
 }

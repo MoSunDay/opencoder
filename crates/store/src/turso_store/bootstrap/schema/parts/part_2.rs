@@ -139,6 +139,13 @@ async fn bootstrap_tx(conn: &Connection, runtime_reporting: bool) -> Result<()> 
         .await?;
     conn.execute(CREATE_INDEX_PROJECT_TODO_RUNS_TODO, ())
         .await?;
+    conn.execute(CREATE_INDEX_PROJECT_TODO_TAGS_TODO, ())
+        .await?;
+    conn.execute(CREATE_INDEX_PROJECT_TODO_TAGS_TAG, ())
+        .await?;
+    conn.execute(CREATE_INDEX_PROJECT_TODO_EXECUTIONS_TODO_CREATED, ())
+        .await?;
+    conn.execute(CREATE_INDEX_MESSAGES_SESSION_ROLE, ()).await?;
     // Same post-migrate placement as the indexes above: the dag tables
     // physically exist either via the CREATE batch (fresh DBs) or the v16
     // migration (old DBs).

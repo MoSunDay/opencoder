@@ -17,7 +17,7 @@ const snapshot = {
 beforeEach(() => {
   window.history.replaceState(null, '', '/');
   Object.values(api).forEach((method) => method.mockReset());
-  api.apiGet.mockImplementation((path) => Promise.resolve(path === '/api/project/overview' ? snapshot : path === '/api/project/people' ? { people: [] } : { assignments: [] }));
+  api.apiGet.mockImplementation((path) => Promise.resolve(path.startsWith('/api/project/overview') ? snapshot : path === '/api/project/people' ? { people: [] } : { assignments: [] }));
   api.apiPost.mockResolvedValue({ id: 'created' }); api.apiPatch.mockResolvedValue({ ok: true }); api.apiDel.mockResolvedValue({ deleted: true });
 });
 it('has three Overview table tabs and a global TODO table including unassigned work', async () => {
@@ -75,9 +75,9 @@ it('filters a table by its title column and preserves the filter after a refresh
   expect(within(table).getByText('未归属任务')).toBeTruthy();
   fireEvent.click(within(table).getByText('未归属任务', { exact: true }));
   const detail = (await screen.findByText('TODO · 未归属任务', { exact: true })).closest('[role=dialog]');
-  const before = api.apiGet.mock.calls.filter(([path]) => path === '/api/project/overview').length;
+  const before = api.apiGet.mock.calls.filter(([path]) => path.startsWith('/api/project/overview')).length;
   fireEvent.click(within(detail).getByText('保存 TODO', { exact: true }));
-  await waitFor(() => expect(api.apiGet.mock.calls.filter(([path]) => path === '/api/project/overview').length).toBeGreaterThan(before));
+  await waitFor(() => expect(api.apiGet.mock.calls.filter(([path]) => path.startsWith('/api/project/overview')).length).toBeGreaterThan(before));
   fireEvent.click(detail.querySelector('.ant-drawer-close'));
   expect(within(table).queryByText('子项任务')).toBeNull();
   expect(within(table).getByText('未归属任务')).toBeTruthy();
@@ -88,11 +88,11 @@ it('filters a table by its title column and preserves the filter after a refresh
 it('does not claim 还没有项目 while the first overview fetch is still in flight', async () => {
   let resolveOverview;
   api.apiGet.mockImplementation((path) => {
-    if (path === '/api/project/overview') return new Promise((resolve) => { resolveOverview = resolve; });
+    if (path.startsWith('/api/project/overview')) return new Promise((resolve) => { resolveOverview = resolve; });
     return Promise.resolve(path === '/api/project/people' ? { people: [] } : { assignments: [] });
   });
   render(<ProjectPanel onNotice={vi.fn()} />);
-  await waitFor(() => expect(api.apiGet).toHaveBeenCalledWith('/api/project/overview'));
+  await waitFor(() => expect(api.apiGet).toHaveBeenCalledWith('/api/project/overview?view=summary', expect.any(Object)));
   expect(screen.queryByText('还没有项目')).toBeNull();
   await act(async () => { resolveOverview(snapshot); });
   expect(await screen.findByText('项目甲')).toBeTruthy();

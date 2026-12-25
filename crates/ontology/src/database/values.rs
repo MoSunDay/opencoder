@@ -1,10 +1,11 @@
 use super::{model::policy::nonempty, store::check_revision, Store};
 use crate::{
-    domain::{AttributeKind, AttributeRole, Entity},
+    domain::{AttributeDefinition, AttributeKind, AttributeRole, Entity},
     error::AppError,
     system_catalog::DIRECTORY_TYPE_ID,
 };
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 impl Store {
@@ -98,36 +99,29 @@ impl Store {
         }
         Ok(())
     }
+}
 
-    pub(crate) async fn intrinsic_complete(
-        &self,
-        env: i64,
-        entity: Uuid,
-    ) -> Result<bool, AppError> {
-        let item = self.entity(env, entity).await?;
-        if item.entity_type_id == DIRECTORY_TYPE_ID {
-            return Ok(true);
-        }
-        for definition in self
-            .attributes(env, Some(item.entity_type_id), false)
-            .await?
-            .iter()
-            .filter(|item| item.attribute_role != AttributeRole::Custom)
-        {
-            if !self
-                .text_revisions(env, entity, definition.id)
-                .await?
-                .iter()
-                .any(|item| {
+/// Pure in-memory check whether every non-custom (intrinsic) attribute of an entity
+/// has a non-empty current text revision, avoiding redundant DB round-trips.
+pub(crate) fn intrinsic_complete_from_loaded(
+    entity_type_id: Uuid,
+    definitions: &[AttributeDefinition],
+    text_by_attr: &HashMap<i64, Vec<Value>>,
+) -> bool {
+    if entity_type_id == DIRECTORY_TYPE_ID {
+        return true;
+    }
+    definitions
+        .iter()
+        .filter(|item| item.attribute_role != AttributeRole::Custom)
+        .all(|definition| {
+            text_by_attr.get(&definition.id).is_some_and(|rows| {
+                rows.iter().any(|item| {
                     item["is_current"] == true
                         && item["bytes"].as_u64().is_some_and(|bytes| bytes > 0)
                 })
-            {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
+            })
+        })
 }
 
 pub(crate) fn validate_structured_value(

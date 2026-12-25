@@ -8,6 +8,8 @@ pub mod identity;
 pub mod image_input;
 pub mod json;
 pub mod message;
+pub mod message_estimate;
+pub use message_estimate::{json_serialized_char_len, str_char_count};
 pub mod platform;
 pub mod provider;
 pub use provider::{ProviderProtocol, ProviderState};

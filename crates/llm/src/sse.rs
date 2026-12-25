@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 /// Hard cap on unterminated bytes buffered by [`SseDecoder`]. The idle
@@ -5,6 +7,10 @@ use serde_json::Value;
 /// upstream streaming terminator-less bytes would otherwise grow the pending
 /// buffer without bound until the node OOMs.
 pub const MAX_PENDING_BYTES: usize = 64 * 1024 * 1024;
+
+/// Maximum buffer capacity retained after draining to idle so multi-MB frames
+/// never pin large heap allocations permanently.
+const IDLE_RETAIN_CAP: usize = 64 * 1024;
 
 /// A single unterminated frame grew past the decoder's pending-byte cap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,8 +30,20 @@ impl std::fmt::Display for SseOverflow {
 
 impl std::error::Error for SseOverflow {}
 
+/// O(N) incremental SSE frame decoder.
+///
+/// Maintains three monotonic cursors over `buf`:
+/// - `read_pos`: logical start of unconsumed bytes (avoids per-frame `memmove`).
+/// - `utf8_valid_end`: end of the prefix `[read_pos..utf8_valid_end]` already
+///   verified as valid UTF-8, so each new chunk only validates newly appended bytes.
+/// - `scan_pos`: end of the prefix already scanned for frame terminators;
+///   resuming at `scan_pos.saturating_sub(3)` covers cross-chunk `\r\n\r\n`
+///   without re-scanning earlier megabytes of an incomplete frame.
 pub struct SseDecoder {
     buf: Vec<u8>,
+    read_pos: usize,
+    utf8_valid_end: usize,
+    scan_pos: usize,
     limit: usize,
 }
 
@@ -44,6 +62,9 @@ impl SseDecoder {
     pub fn with_limit(limit: usize) -> Self {
         SseDecoder {
             buf: Vec::new(),
+            read_pos: 0,
+            utf8_valid_end: 0,
+            scan_pos: 0,
             limit,
         }
     }
@@ -53,148 +74,176 @@ impl SseDecoder {
     /// the caller can terminate the stream instead of letting a
     /// terminator-less upstream grow memory without bound.
     pub fn push(&mut self, chunk: &[u8]) -> Result<(), SseOverflow> {
-        if self.buf.len() + chunk.len() > self.limit {
+        let pending = self.buf.len() - self.read_pos;
+        if pending + chunk.len() > self.limit {
             return Err(SseOverflow { limit: self.limit });
+        }
+        if self.read_pos > 0 && self.buf.len() + chunk.len() > self.buf.capacity() {
+            self.compact();
         }
         self.buf.extend_from_slice(chunk);
         Ok(())
     }
 
     pub fn drain(&mut self) -> Vec<String> {
-        // Strip leading invalid UTF-8 bytes so decoding advances instead of
-        // stalling forever (Bug 7). A genuinely invalid byte
-        // (`error_len == Some`) is dropped; an incomplete multi-byte *trailing*
-        // sequence (`error_len == None`) is retained to await more bytes.
-        //
-        // The mutation (`self.buf.drain`) runs in its own statement AFTER the
-        // borrow from `std::str::from_utf8(&self.buf)` is released — mutating
-        // inside the match arm would conflict with the scrutinee's shared
-        // borrow of `self.buf`.
+        // 1. Incrementally validate newly appended UTF-8 bytes and strip any
+        //    leading invalid UTF-8 bytes so decoding never stalls (Bug 7).
         loop {
-            let drop = match std::str::from_utf8(&self.buf) {
-                Ok(_) => break,
-                Err(e) if e.valid_up_to() == 0 => match e.error_len() {
-                    Some(n) => n,
-                    None => break,
-                },
-                Err(_) => break,
-            };
-            self.buf.drain(..drop.min(self.buf.len()));
-        }
-
-        // Decode as much valid UTF-8 as possible. If the tail is an
-        // incomplete multi-byte sequence (a char split across TCP reads),
-        // process only the valid prefix and retain the partial bytes. Frame
-        // scanning is bounded by `valid_len` so terminators are never matched
-        // against partial multi-byte bytes.
-        let valid_len = match std::str::from_utf8(&self.buf) {
-            Ok(_) => self.buf.len(),
-            Err(e) => {
-                let valid = e.valid_up_to();
-                if valid == 0 {
-                    // Pure incomplete trailing sequence (all leading invalid
-                    // bytes were stripped above) — retain and wait for bytes.
-                    return Vec::new();
-                }
-                valid
+            if self.utf8_valid_end >= self.buf.len() {
+                break;
             }
-        };
+            match std::str::from_utf8(&self.buf[self.utf8_valid_end..]) {
+                Ok(_) => {
+                    self.utf8_valid_end = self.buf.len();
+                    break;
+                }
+                Err(e) if e.valid_up_to() > 0 => {
+                    self.utf8_valid_end += e.valid_up_to();
+                    break;
+                }
+                Err(e) => {
+                    // Only strip genuinely invalid bytes when they sit at the
+                    // logical front (`read_pos == utf8_valid_end`); incomplete
+                    // trailing multi-byte sequences (`error_len == None`) or
+                    // bytes behind a valid prefix stay pending.
+                    if self.utf8_valid_end == self.read_pos {
+                        if let Some(n) = e.error_len() {
+                            let drop_n = n.min(self.buf.len() - self.read_pos);
+                            self.read_pos += drop_n;
+                            self.utf8_valid_end = self.read_pos;
+                            self.scan_pos = self.read_pos;
+                            continue;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
 
-        // Split frames on the RAW buffer (Bug 8): normalizing CR up front
-        // would turn a `\r` that pairs with the NEXT chunk's `\n` into a
-        // premature frame end, splitting one event in two. CR normalization
-        // is deferred to `parse_data_frame`, after the split.
+        if self.utf8_valid_end == self.read_pos {
+            self.maybe_compact();
+            return Vec::new();
+        }
+
+        // 2. Split frames on the RAW validated prefix (Bug 8): normalizing CR up
+        //    front would turn a `\r` pairing with the next chunk's `\n` into a
+        //    premature boundary. Resume scanning at `scan_pos - 3` so cross-chunk
+        //    `\r\n\r\n` is always detected in O(new_bytes).
         let mut out = Vec::new();
-        let mut cursor = 0;
-        while let Some((start, len)) = find_frame_terminator(&self.buf[cursor..valid_len]) {
-            let frame_end = cursor + start + len;
-            out.extend(parse_data_frame(&self.buf[cursor..frame_end]));
-            cursor = frame_end;
+        let mut search_from = self.scan_pos.saturating_sub(3).max(self.read_pos);
+        while search_from < self.utf8_valid_end {
+            if let Some((rel_start, len)) =
+                find_frame_terminator(&self.buf[search_from..self.utf8_valid_end])
+            {
+                let frame_body_end = search_from + rel_start;
+                let frame_end = frame_body_end + len;
+                out.extend(parse_data_frame(&self.buf[self.read_pos..frame_body_end]));
+                self.read_pos = frame_end;
+                self.scan_pos = frame_end;
+                search_from = frame_end;
+            } else {
+                self.scan_pos = self.utf8_valid_end;
+                break;
+            }
         }
 
-        // Retain the unconsumed RAW bytes (never normalized text), including
-        // any incomplete UTF-8 tail past `valid_len`, so a trailing `\r` can
-        // still pair with the next chunk's `\n`.
-        if cursor > 0 {
-            self.buf.drain(..cursor);
-        }
-
+        self.maybe_compact();
         out
     }
 
     pub fn flush_remaining(&mut self) -> Vec<String> {
-        let s = String::from_utf8_lossy(&self.buf);
-        let normalized: String = s.replace("\r\n", "\n").replace('\r', "\n");
-        self.buf.clear();
-        let mut out = Vec::new();
-        // The flushed buffer is a single (terminator-less) frame, so per the
-        // SSE spec multiple `data:` fields are concatenated with `\n` into one
-        // event.
-        let mut data_parts: Vec<&str> = Vec::new();
-        for line in normalized.lines() {
-            if let Some(rest) = line.strip_prefix("data:") {
-                data_parts.push(rest.trim());
-            }
-        }
-        if !data_parts.is_empty() {
-            let joined = data_parts.join("\n");
-            if !joined.is_empty() && joined != "[DONE]" {
-                out.push(joined);
-            }
-        }
+        let slice = &self.buf[self.read_pos..];
+        let out = parse_data_frame(slice);
+        self.reset_empty();
         out
     }
+
+    fn compact(&mut self) {
+        if self.read_pos == 0 {
+            return;
+        }
+        let remaining = self.buf.len() - self.read_pos;
+        if remaining == 0 {
+            self.reset_empty();
+            return;
+        }
+        self.buf.copy_within(self.read_pos.., 0);
+        self.buf.truncate(remaining);
+        self.utf8_valid_end -= self.read_pos;
+        self.scan_pos -= self.read_pos;
+        self.read_pos = 0;
+    }
+
+    fn maybe_compact(&mut self) {
+        if self.read_pos == self.buf.len() {
+            self.reset_empty();
+        } else if self.read_pos >= IDLE_RETAIN_CAP && self.read_pos * 2 >= self.buf.len() {
+            self.compact();
+        }
+    }
+
+    fn reset_empty(&mut self) {
+        self.buf.clear();
+        self.read_pos = 0;
+        self.utf8_valid_end = 0;
+        self.scan_pos = 0;
+        if self.buf.capacity() > IDLE_RETAIN_CAP {
+            self.buf.shrink_to(IDLE_RETAIN_CAP);
+        }
+    }
 }
 
-/// SSE frame terminators, longest first. A line ends with `\r\n`, `\n` or
-/// `\r`, and an empty line ends the event — so a frame boundary is one line
-/// ending immediately followed by another: `\r\n\r\n`, `\n\r\n` (`\n`-ended
-/// line + `\r\n`-ended empty line), `\n\n`, `\r\r`, `\n\r` (`\n`-ended line +
-/// bare-`\r`-ended empty line). Longest-first order keeps `\r\n\r\n` from
-/// degrading to `\n\r\n`/`\n\r` and `\n\r\n` from degrading to `\n\r` when
-/// several terminators start at the same byte.
-const FRAME_TERMINATORS: [&[u8]; 5] = [b"\r\n\r\n", b"\n\r\n", b"\n\n", b"\r\r", b"\n\r"];
-
-/// Earliest frame terminator in `bytes` as `(offset, len)`; on equal offsets
-/// the longer terminator (seen first, per longest-first order) wins.
+/// Earliest SSE frame terminator in `bytes` as `(offset, len)` in a single
+/// SIMD-accelerated pass (`memchr2`). On equal offsets the longest terminator
+/// wins (`\r\n\r\n`, `\n\r\n`, `\n\n`, `\r\r`, `\n\r`).
 fn find_frame_terminator(bytes: &[u8]) -> Option<(usize, usize)> {
-    let mut best: Option<(usize, usize)> = None;
-    for term in FRAME_TERMINATORS {
-        if let Some(pos) = find_sub(bytes, term) {
-            match best {
-                // A strictly earlier offset always wins; an equal one keeps
-                // the already-held longer match.
-                Some((held, _)) if held <= pos => {}
-                _ => best = Some((pos, term.len())),
+    for pos in memchr::memchr2_iter(b'\n', b'\r', bytes) {
+        let rest = &bytes[pos..];
+        if rest[0] == b'\r' {
+            if rest.starts_with(b"\r\n\r\n") {
+                return Some((pos, 4));
+            }
+            if rest.starts_with(b"\r\r") {
+                return Some((pos, 2));
+            }
+        } else {
+            if rest.starts_with(b"\n\r\n") {
+                return Some((pos, 3));
+            }
+            if rest.starts_with(b"\n\n") || rest.starts_with(b"\n\r") {
+                return Some((pos, 2));
             }
         }
     }
-    best
+    None
 }
 
-/// First offset of `needle` in `haystack` (both non-empty).
-fn find_sub(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
-}
-
-/// Normalize ONE raw frame's line endings and extract its `data:` payload:
-/// consecutive `data:` fields join with `\n` into a single event; frames
-/// without data lines (comments, `event:`/`id:` only) yield nothing and the
-/// `[DONE]` sentinel is dropped. CR normalization lives here — after the
-/// raw-buffer frame split — never on the shared buffer.
+/// Normalize ONE raw frame's line endings and extract its `data:` payload.
+/// Fast-paths LF-only valid UTF-8 frames without intermediate CR-replace copies.
 fn parse_data_frame(raw: &[u8]) -> Vec<String> {
-    let normalized = String::from_utf8_lossy(raw)
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
-    let data_parts: Vec<&str> = normalized
-        .lines()
-        .filter_map(|line| line.strip_prefix("data:"))
-        .map(|rest| rest.trim())
-        .collect();
+    let text: Cow<'_, str> = match std::str::from_utf8(raw) {
+        Ok(valid) => Cow::Borrowed(valid),
+        Err(_) => String::from_utf8_lossy(raw),
+    };
+    let normalized: Cow<'_, str> = if memchr::memchr(b'\r', text.as_bytes()).is_none() {
+        text
+    } else {
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    };
+    let mut data_parts: Vec<&str> = Vec::new();
+    for line in normalized.lines() {
+        if let Some(rest) = line.strip_prefix("data:") {
+            data_parts.push(rest.trim());
+        }
+    }
     if data_parts.is_empty() {
         return Vec::new();
     }
-    let joined = data_parts.join("\n");
+    let joined = if data_parts.len() == 1 {
+        data_parts[0].to_owned()
+    } else {
+        data_parts.join("\n")
+    };
     if joined.is_empty() || joined == "[DONE]" {
         Vec::new()
     } else {

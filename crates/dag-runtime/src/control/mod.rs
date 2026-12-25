@@ -4,7 +4,47 @@ use opencoder_dag::{
     control::{Command, Receipt, StepStatus},
     DagSpec, RecoveryPolicy, StepKind,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, Weak},
+};
+use tokio::sync::Notify;
+
+fn wakeup_registry() -> &'static Mutex<HashMap<PathBuf, Weak<Notify>>> {
+    static WAKEUPS: OnceLock<Mutex<HashMap<PathBuf, Weak<Notify>>>> = OnceLock::new();
+    WAKEUPS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn wakeup_key(root: &Path, run: &str) -> PathBuf {
+    directory(root, run).unwrap_or_else(|_| root.join(run))
+}
+
+/// Register or reuse an in-process wakeup signal for a DAG run's operator mailbox.
+pub(crate) fn subscribe_wakeup(root: &Path, run: &str) -> Arc<Notify> {
+    let key = wakeup_key(root, run);
+    let mut map = wakeup_registry().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, weak| weak.strong_count() > 0);
+    if let Some(existing) = map.get(&key).and_then(Weak::upgrade) {
+        return existing;
+    }
+    let notify = Arc::new(Notify::new());
+    map.insert(key, Arc::downgrade(&notify));
+    notify
+}
+
+/// Wake any live scheduler loop waiting on operator commands for this run.
+pub(crate) fn notify_wakeup(root: &Path, run: &str) {
+    let key = wakeup_key(root, run);
+    let target = wakeup_registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .and_then(Weak::upgrade);
+    if let Some(notify) = target {
+        notify.notify_one();
+    }
+}
 
 pub(crate) fn directory(root: &Path, run: &str) -> Result<PathBuf> {
     Ok(opencoder_dag::artifacts::run_root(root, run)
@@ -78,6 +118,7 @@ pub fn submit(root: &Path, run: &str, spec: &DagSpec, command: Command) -> Resul
         &dir.join(format!("{}.json", receipt.command.operation_id)),
         &serde_json::to_vec(&receipt)?,
     )?;
+    notify_wakeup(root, run);
     Ok(receipt)
 }
 
@@ -102,11 +143,10 @@ pub(crate) fn pending(root: &Path, run: &str) -> Result<Vec<Receipt>> {
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
-        if dir
-            .join("receipts")
-            .join(path.file_name().unwrap())
-            .exists()
-        {
+        let Some(file_name) = path.file_name() else {
+            continue;
+        };
+        if dir.join("receipts").join(file_name).exists() {
             continue;
         }
         let row: Receipt = serde_json::from_slice(&std::fs::read(path)?)?;

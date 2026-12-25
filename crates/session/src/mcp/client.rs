@@ -85,14 +85,22 @@ impl McpClient {
                 };
                 // Bind first so the pending-map guard drops before `client`
                 // (an upgraded temporary) does at the end of the iteration.
-                let tx = client.pending.lock().unwrap().remove(&id);
+                let tx = client
+                    .pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&id);
                 if let Some(tx) = tx {
                     let _ = tx.send(resp);
                 }
             }
             // Fail all pending requests on transport close.
             if let Some(client) = client.upgrade() {
-                client.pending.lock().unwrap().clear();
+                client
+                    .pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clear();
             }
             // Kill and reap the child process (no-op for in-memory transports).
             transport.close().await;

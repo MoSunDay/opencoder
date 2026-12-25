@@ -2,6 +2,7 @@ import { Alert, Button, Descriptions, Pagination, Select, Space, Spin, Typograph
 import { useEffect, useState } from 'react';
 import { apiGet } from '../../api.js';
 import { StatusTag } from '../../ui/statusTag.jsx';
+import { startVisibilityPoll } from '../../ui/usePoll.js';
 import { StepPanel } from '../step/stepPanel.jsx';
 import { progressLabel } from './model.js';
 
@@ -31,8 +32,8 @@ export function Instances({ runId, step }) {
       finally { pending = false; }
     };
     void load();
-    const timer = setInterval(load, 3000);
-    return () => { controller.abort(); clearInterval(timer); };
+    const stopPoll = startVisibilityPoll(load, 3000);
+    return () => { controller.abort(); stopPoll(); };
   }, [base, page, retry]);
   useEffect(() => {
     setReceipt(null); setDetailError('');
@@ -49,8 +50,8 @@ export function Instances({ runId, step }) {
       finally { pending = false; }
     };
     void load();
-    const timer = setInterval(load, 2000);
-    return () => { controller.abort(); clearInterval(timer); };
+    const stopPoll = startVisibilityPoll(load, 2000);
+    return () => { controller.abort(); stopPoll(); };
   }, [base, selected, retry]);
   return <Space orientation="vertical" style={{ width: '100%' }} size={12}>
     <Typography.Text>{progressLabel(listing?.expanded ? listing.progress || { total: listing.total, done: 0 } : null)}</Typography.Text>

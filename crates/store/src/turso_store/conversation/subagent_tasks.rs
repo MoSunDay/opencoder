@@ -63,7 +63,8 @@ fn row_to_record(row: &turso::Row) -> Result<SubagentTaskRecord> {
 pub async fn create(conn: &Connection, rec: &SubagentTaskRecord) -> Result<()> {
     let parent_msg: Option<&str> = rec.parent_message_id.as_deref();
     super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
-        conn.execute(
+        opencoder_database::execute_cached(
+            conn,
             INSERT,
             params![
                 rec.task_id.as_str(),
@@ -103,7 +104,8 @@ pub async fn complete(
     };
     let now = opencoder_core::message::now_ms();
     let rows = super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
-        conn.execute(
+        opencoder_database::execute_cached(
+            conn,
             COMPLETE,
             params![result, ok, status.as_str(), now, parent_session_id, task_id],
         )
@@ -124,7 +126,8 @@ pub async fn complete(
 pub async fn cancel(conn: &Connection, parent_session_id: &str, task_id: &str) -> Result<()> {
     let now = opencoder_core::message::now_ms();
     let rows = super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async move {
-        conn.execute(
+        opencoder_database::execute_cached(
+            conn,
             CANCEL,
             params![
                 SubagentStatus::Cancelled.as_str(),

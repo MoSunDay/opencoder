@@ -49,10 +49,13 @@ pub(super) async fn human(worker: &Worker, record: &Record, text: &str) -> Resul
             }
         }
         capacity.check_guidance(bytes)?;
+        let Some(last) = events.last() else {
+            return Ok(());
+        };
         if events.len() < 500 {
             return Ok(());
         }
-        after = events.last().unwrap().seq;
+        after = last.seq;
     }
 }
 

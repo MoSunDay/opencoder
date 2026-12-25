@@ -8,6 +8,7 @@ import { Button, Input, Popconfirm, Space, Table, Tooltip, Typography } from 'an
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet, apiPost } from '../api.js';
 import { TimeText } from '../ui/timeText.jsx';
+import { usePoll } from '../ui/usePoll.js';
 import { tableLoading, tableRows } from '../ui/tableLoading.js';
 import { CANCELLABLE, NodeBadge, RunStatusTag } from './runBits.jsx';
 import { RunDetail } from './runDetail.jsx';
@@ -24,7 +25,6 @@ export function RunsTable({ onNotice, refreshSignal, focusRunId, onDetailClosed 
   const [detail, setDetail] = useState(null); // run row shown in RunDetail
   const detailOpen = useRef(false);
   detailOpen.current = !!detail;
-  const timer = useRef(null);
   const alive = useRef(true);
 
   const load = useCallback(
@@ -53,13 +53,13 @@ export function RunsTable({ onNotice, refreshSignal, focusRunId, onDetailClosed 
 
   useEffect(() => {
     alive.current = true;
-    load(false);
-    timer.current = setInterval(() => { if (!detailOpen.current) load(true); }, POLL_MS);
-    return () => {
-      alive.current = false;
-      clearInterval(timer.current);
-    };
-  }, [load]);
+    return () => { alive.current = false; };
+  }, []);
+  usePoll({
+    first: () => load(false),
+    poll: () => (!detailOpen.current ? load(true) : undefined),
+    intervalMs: POLL_MS,
+  });
 
   // External refresh trigger (dispatch elsewhere, detail's run_finished).
   useEffect(() => {

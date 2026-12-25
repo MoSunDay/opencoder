@@ -16,7 +16,7 @@ pub mod summary;
 pub mod tags;
 pub use ontology_changes::{
     NewOntologyChange, OntologyChangeAction, OntologyChangeError, OntologyChangeScope,
-    OntologyTargetKind, ProjectOntologyChange,
+    OntologyTargetKind, ProjectOntologyChange, ProjectOntologySkip,
 };
 pub use tags::{ProjectTag, ProjectTodoTag};
 
@@ -124,6 +124,23 @@ pub trait ProjectStore: Send + Sync {
     ) -> Result<bool> {
         anyhow::bail!("project ontology changes are unsupported by this store")
     }
+    async fn list_ontology_skips(
+        &self,
+        _scope: Option<(OntologyChangeScope, &str)>,
+    ) -> Result<Vec<ProjectOntologySkip>> {
+        Ok(vec![])
+    }
+    async fn set_ontology_skip(
+        &self,
+        _scope: OntologyChangeScope,
+        _scope_id: &str,
+        _skipped: bool,
+        _note: &str,
+        _actor: Option<&str>,
+        _now_ms: i64,
+    ) -> Result<Option<bool>> {
+        anyhow::bail!("project ontology changes are unsupported by this store")
+    }
     async fn summary_versions(
         &self,
         scope: summary::SummaryScope,
@@ -141,6 +158,16 @@ pub trait ProjectStore: Send + Sync {
     }
     async fn list_todo_tags(&self) -> Result<Vec<ProjectTodoTag>> {
         Ok(vec![])
+    }
+    /// Point lookup for a single TODO's tag IDs in sorted `tag_id` order.
+    async fn list_tags_for_todo(&self, todo_id: &str) -> Result<Vec<String>> {
+        Ok(self
+            .list_todo_tags()
+            .await?
+            .into_iter()
+            .filter(|link| link.todo_id == todo_id)
+            .map(|link| link.tag_id)
+            .collect())
     }
     async fn write_tag(&self, _tag: &ProjectTag) -> Result<()> {
         anyhow::bail!("project tags are unsupported by this store")
@@ -188,6 +215,14 @@ pub trait ProjectStore: Send + Sync {
     async fn patch_goal(&self, id: &str, patch: &ProjectGoalPatch, now_ms: i64) -> Result<bool>;
     /// Detach initiatives and initiatives; preserve their TODOs.
     async fn delete_goal(&self, id: &str) -> Result<bool>;
+    /// Point lookup by primary key; defaults to scanning `list_goals` for mocks.
+    async fn get_goal(&self, id: &str) -> Result<Option<ProjectGoalRecord>> {
+        Ok(self
+            .list_goals()
+            .await?
+            .into_iter()
+            .find(|row| row.id == id))
+    }
     /// Ordered by `sort` then `created_at`.
     async fn list_goals(&self) -> Result<Vec<ProjectGoalRecord>>;
 
@@ -201,6 +236,14 @@ pub trait ProjectStore: Send + Sync {
         now_ms: i64,
     ) -> Result<bool>;
     async fn delete_initiative(&self, id: &str) -> Result<bool>;
+    /// Point lookup by primary key; defaults to scanning `list_initiatives` for mocks.
+    async fn get_initiative(&self, id: &str) -> Result<Option<ProjectInitiativeRecord>> {
+        Ok(self
+            .list_initiatives(None)
+            .await?
+            .into_iter()
+            .find(|row| row.id == id))
+    }
     async fn list_initiatives(&self, goal_id: Option<&str>)
         -> Result<Vec<ProjectInitiativeRecord>>;
     /// Replace a project's complete initiative order, only if the observed order still matches.

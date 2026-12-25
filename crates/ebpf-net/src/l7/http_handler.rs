@@ -8,13 +8,15 @@ use crate::l7::policy::{
     evaluate_l7_http, normalize_host, verify_host_dns_binding, AuditLogStore, L7HttpDecision,
     L7PolicyStore,
 };
+use crate::l7::sanitize::{strip_hop_by_hop_headers, validate_and_extract_host};
+use crate::l7::upstream_pool::{wrap_pooled_response, PoolKey, UpstreamPool};
 use anyhow::{anyhow, Result};
 use bytes::Bytes;
 use http::header::{CONTENT_TYPE, HOST};
 use http::{Request, Response, StatusCode, Uri};
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
-use hyper::body::Incoming;
+use hyper::body::{Body, Incoming};
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use opencoder_core::fleet::{EbpfAuditEvent, L7Proto};
@@ -37,6 +39,7 @@ pub struct L7ConnContext {
     pub dns_overrides: Arc<BTreeMap<String, Vec<IpAddr>>>,
     pub policies: Arc<L7PolicyStore>,
     pub audit: Arc<AuditLogStore>,
+    pub upstream_pool: Arc<UpstreamPool>,
 }
 
 fn empty_error(e: Infallible) -> hyper::Error {
@@ -70,16 +73,6 @@ fn upstream_error_response(msg: &str) -> Response<ProxyBody> {
         .status(StatusCode::BAD_GATEWAY)
         .body(body)
         .expect("valid 502 response")
-}
-
-fn extract_request_host<B>(req: &Request<B>) -> Option<String> {
-    if let Some(auth) = req.uri().authority() {
-        return Some(auth.as_str().to_owned());
-    }
-    req.headers()
-        .get(HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned)
 }
 
 fn classify_l7_proto<B>(req: &Request<B>, is_h2: bool) -> L7Proto {
@@ -142,13 +135,36 @@ async fn check_http_policy(
 ) -> Result<(), Box<Response<ProxyBody>>> {
     let proto = classify_l7_proto(req, is_h2);
     let is_grpc = proto == L7Proto::Grpc;
-    let raw_host = extract_request_host(req);
     let method = req.method().as_str().to_owned();
     let path = req
         .uri()
         .path_and_query()
         .map(|pq| pq.as_str().to_owned())
         .unwrap_or_else(|| "/".into());
+
+    let raw_host = match validate_and_extract_host(req) {
+        Ok(host) => host,
+        Err(reason) => {
+            let op_id = ctx
+                .policies
+                .get(ctx.orig.uid)
+                .map(|p| p.operator_id.clone())
+                .unwrap_or_else(|| format!("uid-{}", ctx.orig.uid));
+            record_l7_audit(
+                ctx,
+                L7AuditMeta {
+                    operator_id: op_id,
+                    proto: proto_label(proto),
+                    host: None,
+                    method: Some(method),
+                    path: Some(path),
+                    decision: "deny",
+                    reason: Some(reason),
+                },
+            );
+            return Err(Box::new(forbidden_response(reason, is_grpc)));
+        }
+    };
 
     let Some(policy) = ctx.policies.get(ctx.orig.uid) else {
         record_l7_audit(
@@ -189,27 +205,34 @@ async fn check_http_policy(
         return Err(Box::new(forbidden_response(reason, is_grpc)));
     }
 
-    if ctx.verify_dns_binding && ctx.tls_sni.is_none() {
-        let host_ok = match raw_host.as_deref().and_then(normalize_host) {
-            Some(norm) => {
-                verify_host_dns_binding(&norm, ctx.orig_addr.ip(), &ctx.dns_overrides).await
-            }
-            None => false,
+    if ctx.verify_dns_binding {
+        let norm_host = raw_host.as_deref().and_then(normalize_host);
+        let verified_via_sni = match (ctx.tls_sni.as_deref().and_then(normalize_host), &norm_host) {
+            (Some(sni), Some(host)) => sni == *host,
+            _ => false,
         };
-        if !host_ok {
-            record_l7_audit(
-                ctx,
-                L7AuditMeta {
-                    operator_id: policy.operator_id.clone(),
-                    proto: proto_label(proto),
-                    host: raw_host,
-                    method: Some(method),
-                    path: Some(path),
-                    decision: "deny",
-                    reason: Some("dns_ip_mismatch"),
-                },
-            );
-            return Err(Box::new(forbidden_response("dns_ip_mismatch", is_grpc)));
+        if !verified_via_sni {
+            let host_ok = match norm_host {
+                Some(norm) => {
+                    verify_host_dns_binding(&norm, ctx.orig_addr.ip(), &ctx.dns_overrides).await
+                }
+                None => false,
+            };
+            if !host_ok {
+                record_l7_audit(
+                    ctx,
+                    L7AuditMeta {
+                        operator_id: policy.operator_id.clone(),
+                        proto: proto_label(proto),
+                        host: raw_host,
+                        method: Some(method),
+                        path: Some(path),
+                        decision: "deny",
+                        reason: Some("dns_ip_mismatch"),
+                    },
+                );
+                return Err(Box::new(forbidden_response("dns_ip_mismatch", is_grpc)));
+            }
         }
     }
 
@@ -235,6 +258,7 @@ fn prepare_http1_upstream_request(mut req: Request<Incoming>) -> Request<Incomin
         .cloned()
         .unwrap_or_else(|| http::uri::PathAndQuery::from_static("/"));
     *req.uri_mut() = Uri::from(pq);
+    strip_hop_by_hop_headers(req.headers_mut(), false);
     req
 }
 
@@ -265,13 +289,53 @@ fn prepare_http2_upstream_request(
         .authority(authority.as_str())
         .path_and_query(pq)
         .build()?;
+    let is_grpc = req
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("application/grpc"));
     *req.uri_mut() = uri;
     req.headers_mut().remove(HOST);
+    strip_hop_by_hop_headers(req.headers_mut(), is_grpc);
     Ok(req)
 }
 
+async fn open_http1_sender<U, F, Fut>(
+    open_upstream: &F,
+) -> Result<hyper::client::conn::http1::SendRequest<ProxyBody>>
+where
+    U: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    F: Fn() -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Result<U>> + Send + 'static,
+{
+    let upstream_io = open_upstream().await?;
+    let (sender, conn) =
+        hyper::client::conn::http1::handshake::<_, ProxyBody>(TokioIo::new(upstream_io)).await?;
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    Ok(sender)
+}
+
+fn clone_empty_request_head(req: &Request<Incoming>) -> Option<Request<ProxyBody>> {
+    if !req.body().is_end_stream() {
+        return None;
+    }
+    let mut builder = Request::builder()
+        .method(req.method().clone())
+        .uri(req.uri().clone())
+        .version(req.version());
+    if let Some(headers) = builder.headers_mut() {
+        *headers = req.headers().clone();
+    }
+    builder
+        .body(Full::new(Bytes::new()).map_err(empty_error).boxed())
+        .ok()
+}
+
 /// Serve a cleartext or TLS-terminated HTTP/1.1 connection, forwarding allowed requests
-/// over a fresh upstream HTTP/1.1 connection created by `open_upstream`.
+/// via the bounded `(orig_addr, tls_sni)` keep-alive `UpstreamPool` with automatic
+/// fresh-connection creation and stale-EOF self-healing.
 pub async fn serve_http1<C, U, F, Fut>(
     client_io: C,
     ctx: L7ConnContext,
@@ -291,21 +355,54 @@ where
             if let Err(resp) = check_http_policy(&ctx, &req, false).await {
                 return Ok::<_, Infallible>(*resp);
             }
-            let upstream_io = match open_upstream().await {
-                Ok(io) => io,
+            let pool_key = PoolKey::new(ctx.orig_addr, ctx.tls_sni.clone());
+            let out_req = prepare_http1_upstream_request(req);
+            let retry_head = clone_empty_request_head(&out_req);
+            let boxed_req = out_req.map(|b| b.boxed());
+
+            if let Some(mut sender) = ctx.upstream_pool.checkout_ready(&pool_key).await {
+                match sender.send_request(boxed_req).await {
+                    Ok(resp) => {
+                        return Ok(wrap_pooled_response(
+                            resp,
+                            Arc::clone(&ctx.upstream_pool),
+                            pool_key,
+                            sender,
+                        ));
+                    }
+                    Err(err) => {
+                        ctx.upstream_pool.record_stale_drop();
+                        let Some(retry_req) = retry_head else {
+                            return Ok(upstream_error_response(&err.to_string()));
+                        };
+                        let mut fresh = match open_http1_sender(open_upstream.as_ref()).await {
+                            Ok(s) => s,
+                            Err(e) => return Ok(upstream_error_response(&e.to_string())),
+                        };
+                        return match fresh.send_request(retry_req).await {
+                            Ok(resp) => Ok(wrap_pooled_response(
+                                resp,
+                                Arc::clone(&ctx.upstream_pool),
+                                pool_key,
+                                fresh,
+                            )),
+                            Err(e) => Ok(upstream_error_response(&e.to_string())),
+                        };
+                    }
+                }
+            }
+
+            let mut sender = match open_http1_sender(open_upstream.as_ref()).await {
+                Ok(s) => s,
                 Err(e) => return Ok(upstream_error_response(&e.to_string())),
             };
-            let (mut sender, conn) =
-                match hyper::client::conn::http1::handshake(TokioIo::new(upstream_io)).await {
-                    Ok(pair) => pair,
-                    Err(e) => return Ok(upstream_error_response(&e.to_string())),
-                };
-            tokio::spawn(async move {
-                let _ = conn.await;
-            });
-            let out_req = prepare_http1_upstream_request(req);
-            match sender.send_request(out_req).await {
-                Ok(resp) => Ok(resp.map(|b| b.boxed())),
+            match sender.send_request(boxed_req).await {
+                Ok(resp) => Ok(wrap_pooled_response(
+                    resp,
+                    Arc::clone(&ctx.upstream_pool),
+                    pool_key,
+                    sender,
+                )),
                 Err(e) => Ok(upstream_error_response(&e.to_string())),
             }
         }
@@ -365,4 +462,43 @@ pub async fn connect_plain_upstream(addr: SocketAddr) -> Result<TcpStream> {
     let stream = TcpStream::connect(addr).await?;
     let _ = stream.set_nodelay(true);
     Ok(stream)
+}
+
+/// Send a real HTTP/2 prior-knowledge (`h2c` / `gRPC`) request over `proxy_addr`
+/// and return `(status_code, body_text, optional_grpc_status)`.
+pub async fn send_h2c_request(
+    proxy_addr: SocketAddr,
+    host: &str,
+    method: &str,
+    path: &str,
+    content_type: Option<&str>,
+) -> Result<(u16, String, Option<String>)> {
+    let tcp = TcpStream::connect(proxy_addr).await?;
+    let (mut sender, conn) =
+        hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(tcp)).await?;
+    let driver = tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let mut req_builder = Request::builder()
+        .method(method)
+        .uri(format!("http://{host}{path}"))
+        .header(HOST, host);
+    if let Some(ct) = content_type {
+        req_builder = req_builder.header(CONTENT_TYPE, ct);
+    }
+    let req = req_builder.body(Full::new(Bytes::new()).map_err(empty_error).boxed())?;
+    let resp = sender.send_request(req).await?;
+    let status = resp.status().as_u16();
+    let grpc_status = resp
+        .headers()
+        .get("grpc-status")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let body = resp.into_body().collect().await?.to_bytes();
+    driver.abort();
+    Ok((
+        status,
+        String::from_utf8_lossy(&body).into_owned(),
+        grpc_status,
+    ))
 }

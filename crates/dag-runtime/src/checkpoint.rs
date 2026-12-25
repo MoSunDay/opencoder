@@ -54,11 +54,48 @@ pub(crate) fn restore(
     Ok(())
 }
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "checkpoint path has no parent directory: {}",
+                path.display()
+            )
+        })?;
     let temp = path.with_extension("tmp");
     let mut file = std::fs::File::create(&temp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    std::fs::rename(temp, path)?;
-    std::fs::File::open(path.parent().unwrap())?.sync_all()?;
-    Ok(())
+    let result = (|| -> Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&temp, path)?;
+        std::fs::File::open(parent)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_persists_atomically_and_replaces_existing_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        write(&path, br#"{"step":1}"#).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), br#"{"step":1}"#);
+        write(&path, br#"{"step":2}"#).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), br#"{"step":2}"#);
+        assert!(!path.with_extension("tmp").exists());
+    }
+
+    #[test]
+    fn write_rejects_path_without_parent_directory_instead_of_panicking() {
+        assert!(write(Path::new("orphan.json"), b"{}").is_err());
+        assert!(write(Path::new("/"), b"{}").is_err());
+    }
 }

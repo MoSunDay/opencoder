@@ -184,3 +184,136 @@ async fn search_follows_symlinked_base_dir() {
     assert!(!out.is_error, "{}", out.content);
     assert!(out.content.contains("via link"), "{}", out.content);
 }
+
+#[test]
+fn parallel_search_is_deterministic_and_cancels_under_50ms() {
+    let dir = tempfile::tempdir().unwrap();
+    for d in 0..8usize {
+        let sub = dir.path().join(format!("dir_{d:02}"));
+        std::fs::create_dir_all(&sub).unwrap();
+        for f in 0..25usize {
+            let content = format!("header\nmatch_token_{d}_{f}\nfooter\n");
+            std::fs::write(sub.join(format!("file_{f:02}.rs")), content).unwrap();
+        }
+    }
+    let matcher_1 = RegexMatcherBuilder::new().build("match_token_").unwrap();
+    let matcher_n = RegexMatcherBuilder::new().build("match_token_").unwrap();
+    let out_1 = parallel::search_directory(
+        dir.path(),
+        matcher_1,
+        Some("*.rs"),
+        256 * 1024,
+        CancellationToken::new(),
+        1,
+    );
+    let out_n = parallel::search_directory(
+        dir.path(),
+        matcher_n,
+        Some("*.rs"),
+        256 * 1024,
+        CancellationToken::new(),
+        8,
+    );
+    assert!(!out_1.is_error && !out_n.is_error);
+    assert_eq!(
+        out_1.content, out_n.content,
+        "parallel search output must be byte-for-byte deterministic vs 1-thread"
+    );
+
+    // Pre-cancelled token exits immediately (<50ms).
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let t0 = std::time::Instant::now();
+    let matcher_c = RegexMatcherBuilder::new().build("match_token_").unwrap();
+    let _ = parallel::search_directory(dir.path(), matcher_c, None, 65536, cancel, 8);
+    assert!(
+        t0.elapsed() < std::time::Duration::from_millis(50),
+        "cancelled parallel search took {:?}",
+        t0.elapsed()
+    );
+}
+
+#[test]
+fn parallel_search_10k_files_benchmark() {
+    use std::time::Instant;
+
+    let dir = tempfile::tempdir().unwrap();
+    let payload =
+        "fn process_item(value: usize) -> usize { value.wrapping_mul(31) ^ 0x5A5A }\n".repeat(32);
+    const DIRS: usize = 40;
+    const FILES_PER_DIR: usize = 250; // 10,000 files (~23 MB total)
+    let total_files = DIRS * FILES_PER_DIR;
+    for d in 0..DIRS {
+        let sub = dir.path().join(format!("mod_{d:03}"));
+        std::fs::create_dir_all(&sub).unwrap();
+        for f in 0..FILES_PER_DIR {
+            let p = sub.join(format!("src_{f:04}.rs"));
+            if d == 20 && f == 125 {
+                std::fs::write(&p, format!("{payload}const RARE_NEEDLE_04_1: u64 = 42;\n"))
+                    .unwrap();
+            } else {
+                std::fs::write(&p, &payload).unwrap();
+            }
+        }
+    }
+
+    let pattern = r"RARE_NEEDLE_04_1|NONEXISTENT_COMPLEX_REGEX_[0-9]{4}_[A-Z]+";
+    let threads = parallel::default_threads();
+
+    // Warm page cache once so both single-thread and parallel measure pure CPU/walk speed.
+    let m_warm = RegexMatcherBuilder::new().build(pattern).unwrap();
+    let _ = parallel::search_directory(
+        dir.path(),
+        m_warm,
+        None,
+        65536,
+        CancellationToken::new(),
+        threads,
+    );
+
+    let t1 = Instant::now();
+    let m1 = RegexMatcherBuilder::new().build(pattern).unwrap();
+    let out_serial =
+        parallel::search_directory(dir.path(), m1, None, 65536, CancellationToken::new(), 1);
+    let serial_ms = t1.elapsed().as_secs_f64() * 1000.0;
+
+    let t2 = Instant::now();
+    let m2 = RegexMatcherBuilder::new().build(pattern).unwrap();
+    let out_parallel = parallel::search_directory(
+        dir.path(),
+        m2,
+        None,
+        65536,
+        CancellationToken::new(),
+        threads,
+    );
+    let parallel_ms = t2.elapsed().as_secs_f64() * 1000.0;
+
+    assert_eq!(out_serial.content, out_parallel.content);
+    assert!(out_parallel.content.contains("RARE_NEEDLE_04_1"));
+
+    let speedup = serial_ms / parallel_ms.max(0.01);
+    let report = serde_json::json!({
+        "dataset": {
+            "files": total_files,
+            "dirs": DIRS,
+            "file_bytes": payload.len()
+        },
+        "threads": threads,
+        "serial_1_thread_ms": serial_ms,
+        "parallel_walk_ms": parallel_ms,
+        "speedup": speedup,
+        "output_match": out_serial.content == out_parallel.content
+    });
+    println!(
+        "SEARCH_PARALLEL_BENCH: {}",
+        serde_json::to_string_pretty(&report).unwrap()
+    );
+    if let Ok(path) = std::env::var("OPENCODER_SEARCH_BENCH_OUT") {
+        std::fs::write(&path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
+    }
+    assert!(
+        speedup >= 3.0,
+        "expected strong parallel speedup across {threads} threads, got {speedup:.2}x (serial={serial_ms:.2}ms, parallel={parallel_ms:.2}ms)"
+    );
+}

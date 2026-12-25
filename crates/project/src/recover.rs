@@ -34,7 +34,10 @@ async fn cleanup_dag(deps: &Deps, run_id: &str) -> bool {
     }
     .await;
     if let Err(error) = cleanup {
-        *deps.persistence_error.lock().unwrap() = Some(format!("project DAG cleanup: {error:#}"));
+        *deps
+            .persistence_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(format!("project DAG cleanup: {error:#}"));
         tracing::error!(run_id, %error, "project DAG cleanup failed; run remains nonterminal");
         return false;
     }
@@ -137,7 +140,10 @@ pub(crate) async fn converge_lost_run(deps: &Arc<Deps>, run_id: &str) -> bool {
         Ok(Some(run)) => run,
         Ok(None) => return false,
         Err(e) => {
-            *deps.persistence_error.lock().unwrap() = Some(format!("project recovery: {e:#}"));
+            *deps
+                .persistence_error
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(format!("project recovery: {e:#}"));
             tracing::error!(run_id, error = %e, "load run for lost-driver cancel failed");
             return false;
         }
@@ -177,7 +183,10 @@ async fn revert_todo_if_running(deps: &Arc<Deps>, todo_id: &str) {
         .patch_todo_when(todo_id, ProjectTodoStatus::Running, &patch, now)
         .await
     {
-        *deps.persistence_error.lock().unwrap() = Some(format!("project recovery: {e:#}"));
+        *deps
+            .persistence_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(format!("project recovery: {e:#}"));
         tracing::error!(todo_id, error = %e, "revert running todo during lost-driver cancel failed");
     }
 }
@@ -196,7 +205,10 @@ async fn fail_todo_if_running(deps: &Arc<Deps>, todo_id: &str) {
         .patch_todo_when(todo_id, ProjectTodoStatus::Running, &patch, now)
         .await
     {
-        *deps.persistence_error.lock().unwrap() = Some(format!("project recovery: {e:#}"));
+        *deps
+            .persistence_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(format!("project recovery: {e:#}"));
         tracing::error!(todo_id, error = %e, "fail running todo during convergence failed");
     }
 }
@@ -219,8 +231,16 @@ pub(crate) async fn sweep_stale_runs(deps: &Arc<Deps>, grace_ms: i64) -> usize {
     let now = opencoder_core::message::now_ms();
     let mut converged = 0usize;
     for run in runs {
-        if deps.spawns.lock().unwrap().contains_key(&run.id)
-            || deps.reserved.lock().unwrap().contains(&run.id)
+        if deps
+            .spawns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&run.id)
+            || deps
+                .reserved
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&run.id)
         {
             continue; // 本进程驱动仍在跑
         }

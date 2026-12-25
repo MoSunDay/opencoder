@@ -8,8 +8,7 @@ use crate::store::dag_snapshot::{DagStepEvent, DagStepSnapshot};
 /// never materialized, and the result size depends on steps, not log volume.
 pub(in crate::turso_store) async fn read(conn: &Connection, id: &str) -> Result<DagStepSnapshot> {
     let head_seq = super::last_seq(conn, id).await?;
-    let mut rows = conn
-        .query(
+    let mut rows = opencoder_database::query_cached(conn,
         "WITH latest AS (SELECT max(seq) AS seq, \
            max(CASE WHEN sse_kind='step_started' \
              THEN coalesce(json_extract(payload_json, '$.at_ms'), ts) END) AS started_at_ms \

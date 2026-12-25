@@ -5,7 +5,7 @@ mod entities;
 mod entity_creation;
 mod environments;
 mod freshness;
-mod graph;
+pub(crate) mod graph;
 mod relationships;
 mod vectors;
 

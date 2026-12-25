@@ -55,13 +55,18 @@ pub async fn list_conflicts(
         },
         _ => None,
     };
-    let (goals, initiatives, changes) = match tokio::try_join!(
-        state.projects.list_goals(),
-        state.projects.list_initiatives(None),
-        state.projects.list_ontology_changes(None),
+    let ((goals, initiatives), changes) = match tokio::try_join!(
+        state.ontology_snapshot_cache.load_project_scopes(&state),
+        async {
+            state
+                .projects
+                .list_ontology_changes(None)
+                .await
+                .map_err(|err| err.to_string())
+        },
     ) {
         Ok(tuple) => tuple,
-        Err(err) => return error_500(err.to_string()),
+        Err(err) => return error_500(err),
     };
     let (snapshots, ontology_available) = match load_snapshots(&state, &changes, &[]).await {
         Ok(res) => res,
@@ -71,6 +76,7 @@ pub async fn list_conflicts(
         goals: &goals,
         initiatives: &initiatives,
         changes: &changes,
+        skips: &[],
         snapshots: &snapshots,
         ontology_available,
         options: ConflictOptions {
@@ -127,13 +133,18 @@ pub async fn check_conflicts(
         (None, None) => None,
         _ => return error_400("exclude_scope_type and exclude_scope_id must be provided together"),
     };
-    let (goals, initiatives, changes) = match tokio::try_join!(
-        state.projects.list_goals(),
-        state.projects.list_initiatives(None),
-        state.projects.list_ontology_changes(None),
+    let ((goals, initiatives), changes) = match tokio::try_join!(
+        state.ontology_snapshot_cache.load_project_scopes(&state),
+        async {
+            state
+                .projects
+                .list_ontology_changes(None)
+                .await
+                .map_err(|err| err.to_string())
+        },
     ) {
         Ok(tuple) => tuple,
-        Err(err) => return error_500(err.to_string()),
+        Err(err) => return error_500(err),
     };
     let (snapshots, ontology_available) = match load_snapshots(&state, &changes, &extra_envs).await
     {
@@ -144,6 +155,7 @@ pub async fn check_conflicts(
         goals: &goals,
         initiatives: &initiatives,
         changes: &changes,
+        skips: &[],
         snapshots: &snapshots,
         ontology_available,
         options: ConflictOptions {

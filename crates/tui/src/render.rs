@@ -496,11 +496,10 @@ fn render_body(
     // width change, or leaving copy mode — the copy-mode cache omits the
     // turn live region) — O(visible_h) per frame. Needs only `text_w`, so
     // it is built before any content-area splitting.
-    let needs_rebuild = viewport
-        .as_ref()
-        .is_none_or(|v| v.width() != text_w || !v.includes_live());
-    if needs_rebuild {
-        *viewport = Some(ViewportCache::build(chat, text_w, anim_tick, now_ms));
+    match viewport.as_mut() {
+        Some(cache) if cache.is_fresh(chat, text_w, true) => {}
+        Some(cache) => cache.refresh_for_mode(chat, text_w, anim_tick, now_ms, true),
+        None => *viewport = Some(ViewportCache::build(chat, text_w, anim_tick, now_ms)),
     }
     let cache = viewport.as_ref().unwrap();
     let total_rows = cache.total_rows();

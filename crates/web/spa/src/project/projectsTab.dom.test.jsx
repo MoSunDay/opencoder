@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import '../test/setup-dom.js';
 
-const api = vi.hoisted(() => ({ apiGet: vi.fn(), apiPost: vi.fn(), apiPatch: vi.fn(), apiDel: vi.fn() }));
+const api = vi.hoisted(() => ({ apiGet: vi.fn(), apiPost: vi.fn(), apiPut: vi.fn(), apiPatch: vi.fn(), apiDel: vi.fn() }));
 vi.mock('../api.js', () => api);
 
 import { setIdentity } from '../store.js';
@@ -176,7 +176,9 @@ it('shows Ontology change summary badges and opens global conflicts modal withou
     goals: overview.goals.map((g) => (
       g.id === 'p-newer'
         ? { ...g, ontology_summary: { recorded: true, entity_count: 2, relationship_count: 1, conflict_count: 1, high_conflict_count: 1, has_conflicts: true } }
-        : g
+        : g.id === 'p-older'
+          ? { ...g, ontology_summary: { recorded: false, skipped: true } }
+          : g
     )),
   };
   api.apiGet.mockResolvedValue({
@@ -191,11 +193,39 @@ it('shows Ontology change summary badges and opens global conflicts modal withou
     </ProjectViewState>,
   );
   const table = screen.getByLabelText('项目表格');
-  expect(within(table).getByText('2实/1关')).toBeTruthy();
+  expect(within(table).getByText('2实体')).toBeTruthy();
+  expect(within(table).getByText('已跳过')).toBeTruthy();
+  expect(within(table).queryByText(/实\/|关系/)).toBeNull();
   expect(within(table).getByText('冲突 1')).toBeTruthy();
   fireEvent.click(within(table).getByText('冲突 1'));
   expect(openProject).toHaveBeenCalledWith('p-newer', 'ontology');
+  fireEvent.click(within(table).getByText('已跳过'));
+  expect(openProject).toHaveBeenCalledWith('p-older', 'ontology');
 
   fireEvent.click(within(table).getByRole('button', { name: /Ontology 冲突总览/ }));
   expect(await screen.findByText('Ontology 变更冲突总览')).toBeTruthy();
+});
+
+
+it('toggles Ontology skipped state from the project row action menu', async () => {
+  api.apiPut.mockResolvedValue({ recorded: false, skipped: true, summary: { recorded: false, skipped: true } });
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const onNotice = vi.fn();
+  render(
+    <ProjectViewState>
+      <ProjectsTab overview={overview} loading={false} refresh={refresh} onNotice={onNotice} openProject={vi.fn()} openInitiative={vi.fn()} />
+    </ProjectViewState>,
+  );
+  const table = screen.getByLabelText('项目表格');
+  const firstRow = table.querySelector('tbody tr[data-row-key="p-newer"]');
+  fireEvent.click(within(firstRow).getByRole('button', { name: /操\s*作/ }));
+  fireEvent.click(await screen.findByText('跳过 Ontology'));
+  await waitFor(() =>
+    expect(api.apiPut).toHaveBeenCalledWith('/api/project/goals/p-newer/ontology-status', {
+      skipped: true,
+      note: '',
+    }),
+  );
+  expect(refresh).toHaveBeenCalled();
+  expect(onNotice).toHaveBeenCalled();
 });

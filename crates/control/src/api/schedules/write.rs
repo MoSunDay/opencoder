@@ -64,7 +64,10 @@ pub async fn create(State(state): State<Arc<AppState>>, Json(body): Json<Value>)
         Err(e) => return error_500(e.to_string()),
     }
     match state.store.upsert_schedule(&job, now_ms()).await {
-        Ok(()) => response(super::RpcReply::ok(json!({"ok": true, "id": job.id}))),
+        Ok(()) => {
+            state.schedule_wakeup.notify_one();
+            response(super::RpcReply::ok(json!({"ok": true, "id": job.id})))
+        }
         Err(e) => error_500(e.to_string()),
     }
 }
@@ -97,7 +100,10 @@ pub async fn update(
         Err(e) => return error_500(e.to_string()),
     }
     match state.store.upsert_schedule(&job, now_ms()).await {
-        Ok(()) => response(super::RpcReply::ok(json!({"ok": true, "id": job.id}))),
+        Ok(()) => {
+            state.schedule_wakeup.notify_one();
+            response(super::RpcReply::ok(json!({"ok": true, "id": job.id})))
+        }
         Err(e) => error_500(e.to_string()),
     }
 }
@@ -124,7 +130,10 @@ pub async fn toggle(
         return response(super::RpcReply::ok(json!({"ok": true, "id": id})));
     }
     match state.store.upsert_schedule(&def.job, now_ms()).await {
-        Ok(()) => response(super::RpcReply::ok(json!({"ok": true, "id": id}))),
+        Ok(()) => {
+            state.schedule_wakeup.notify_one();
+            response(super::RpcReply::ok(json!({"ok": true, "id": id})))
+        }
         Err(e) => error_500(e.to_string()),
     }
 }
@@ -138,7 +147,10 @@ pub async fn remove(State(state): State<Arc<AppState>>, Path(id): Path<String>) 
         Err(e) => return error_500(e.to_string()),
     }
     match state.store.delete_schedule(&id).await {
-        Ok(()) => response(super::RpcReply::ok(json!({"ok": true}))),
+        Ok(()) => {
+            state.schedule_wakeup.notify_one();
+            response(super::RpcReply::ok(json!({"ok": true})))
+        }
         Err(e) => error_500(e.to_string()),
     }
 }

@@ -46,4 +46,44 @@ impl GraphQuery {
         query.centers.dedup();
         Ok(query)
     }
+
+    /// Deterministic 64-bit FNV-1a hash of the normalized query for strong ETag derivation.
+    pub fn canonical_hash(&self) -> u64 {
+        let mut h: u64 = 0xcbf29ce484222325;
+        let mut mix = |bytes: &[u8]| {
+            for &b in bytes {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x100000001b3);
+            }
+        };
+        let mut centers = self.centers.clone();
+        centers.sort_unstable();
+        centers.dedup();
+        mix(&(centers.len() as u64).to_le_bytes());
+        for id in &centers {
+            mix(id.as_bytes());
+        }
+        mix(&[
+            self.depth.map_or(0, |d| d.min(9) + 1),
+            self.upstream_depth.map_or(0, |d| d.min(9) + 1),
+            self.downstream_depth.map_or(0, |d| d.min(9) + 1),
+            self.pinned_only as u8,
+            self.expand_neighbors as u8,
+        ]);
+        let mut etypes = self.entity_type_ids.clone();
+        etypes.sort_unstable();
+        etypes.dedup();
+        mix(&(etypes.len() as u64).to_le_bytes());
+        for id in &etypes {
+            mix(id.as_bytes());
+        }
+        let mut rtypes = self.relationship_type_ids.clone();
+        rtypes.sort_unstable();
+        rtypes.dedup();
+        mix(&(rtypes.len() as u64).to_le_bytes());
+        for id in &rtypes {
+            mix(id.as_bytes());
+        }
+        h
+    }
 }

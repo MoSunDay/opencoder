@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
-import { markdownRows, rowText, sayPresentation } from './markdown.js';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  clearMarkdownCache,
+  decodeHtmlEntities,
+  markdownCacheSize,
+  markdownRows,
+  markdownRowsUncached,
+  rowText,
+  sayPresentation,
+} from './markdown.js';
 const say = (text) => [{ kind: 'text', role: 'assistant', text }];
 const texts = (rows) => rows.map(rowText);
 
@@ -38,6 +46,7 @@ describe('TUI Say preview and body use the same rendered lines', () => {
     expect(document.querySelector('script')).toBeNull();
   });
   it('retains readable Session text when the Markdown parser lacks browser APIs', () => {
+    clearMarkdownCache();
     const at = Object.getOwnPropertyDescriptor(Array.prototype, 'at');
     Object.defineProperty(Array.prototype, 'at', { configurable: true, value: undefined });
     try {
@@ -46,5 +55,30 @@ describe('TUI Say preview and body use the same rendered lines', () => {
       expect(texts(p.rows).join('\n')).toContain('执行细节');
       expect(document.querySelector('script')).toBeNull();
     } finally { Object.defineProperty(Array.prototype, 'at', at); }
+  });
+});
+
+describe('zero-DOM HTML entity decoder and bounded LRU cache (10-2)', () => {
+  it('decodes named, decimal, hex, and edge-case entities without touching DOM', () => {
+    const createSpy = vi.spyOn(document, 'createElement');
+    expect(decodeHtmlEntities('plain text')).toBe('plain text');
+    expect(decodeHtmlEntities('&amp; &lt;tag&gt; &quot;hi&quot; &#39;ok&#39; &nbsp;')).toBe('& <tag> "hi" \'ok\' \u00a0');
+    expect(decodeHtmlEntities('&#x1F680; &#65; &mdash; &hellip; &unknown;')).toBe('🚀 A — … &unknown;');
+    expect(decodeHtmlEntities('&#0; &#xD800; &#x110000;')).toBe('\ufffd \ufffd \ufffd');
+    expect(texts(markdownRows('**a &amp; b** `x &lt; y` &mdash; &#x2713;'))).toEqual(['a & b `x < y` — ✓']);
+    expect(createSpy).not.toHaveBeenCalled();
+    createSpy.mockRestore();
+  });
+
+  it('bounds LRU cache at 256 entries and skips oversized (>64KB) payloads', () => {
+    clearMarkdownCache();
+    for (let i = 0; i < 300; i += 1) {
+      const src = `## Item ${i}\n\n**bold ${i}** &amp; \`code_${i}\``;
+      expect(markdownRows(src)).toEqual(markdownRowsUncached(src));
+    }
+    expect(markdownCacheSize()).toBe(256);
+    const huge = 'x '.repeat(40000);
+    expect(markdownRows(huge)).toEqual(markdownRowsUncached(huge));
+    expect(markdownCacheSize()).toBe(256);
   });
 });

@@ -139,13 +139,12 @@ impl Store {
         type_id: Uuid,
         limit: u32,
     ) -> Result<Vec<Entity>, AppError> {
-        let mut rows = self
-            .connection
-            .query(
-                "SELECT body FROM entities WHERE env_num=?1 AND json_extract(body,'$.revision')>0 AND NOT json_extract(body,'$.is_deleted') AND json_extract(body,'$.entity_type_id')=?2 ORDER BY id LIMIT ?3",
-                params![env, type_id.to_string(), limit as i64],
-            )
-            .await?;
+        let mut rows = opencoder_database::query_cached(
+            &self.connection,
+            "SELECT body FROM entities WHERE env_num=?1 AND json_extract(body,'$.revision')>0 AND NOT json_extract(body,'$.is_deleted') AND json_extract(body,'$.entity_type_id')=?2 ORDER BY id LIMIT ?3",
+            params![env, type_id.to_string(), limit as i64],
+        )
+        .await?;
         let mut items = Vec::new();
         while let Some(row) = rows.next().await? {
             items.push(decode(&row.get::<String>(0)?)?);

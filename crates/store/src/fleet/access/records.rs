@@ -21,7 +21,7 @@ impl FleetStore {
     }
     pub async fn nodes(&self) -> Result<Vec<NodeRegistration>> {
         self.db
-            .read(move |conn| async move { FleetConnection { conn }.nodes().await })
+            .read_one(move |conn| async move { FleetConnection { conn }.nodes().await })
             .await
     }
     pub async fn put_index(&self, record: &ExecutionIndex) -> Result<()> {
@@ -63,7 +63,7 @@ impl FleetStore {
     pub async fn index(&self, id: &str) -> Result<Option<ExecutionIndex>> {
         let id = id.to_owned();
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 let id = &id;
                 FleetConnection { conn }.index(id).await
             })
@@ -77,7 +77,7 @@ impl FleetStore {
     ) -> Result<Vec<ExecutionIndex>> {
         let node = node.map(ToOwned::to_owned);
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 let node = node.as_deref();
                 FleetConnection { conn }.indexes(node, kind, limit).await
             })
@@ -93,7 +93,7 @@ impl FleetStore {
         let node = node.map(ToOwned::to_owned);
         let cursor = cursor.map(ToOwned::to_owned);
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 let node = node.as_deref();
                 let cursor = cursor.as_ref();
                 FleetConnection { conn }
@@ -106,7 +106,7 @@ impl FleetStore {
         let kind = kind.to_owned();
         let id = id.to_owned();
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 let kind = &kind;
                 let id = &id;
                 FleetConnection { conn }.definition(kind, id).await
@@ -116,9 +116,21 @@ impl FleetStore {
     pub async fn definitions(&self, kind: &str) -> Result<Vec<Value>> {
         let kind = kind.to_owned();
         self.db
-            .read(move |conn| async move {
+            .read_one(move |conn| async move {
                 let kind = &kind;
                 FleetConnection { conn }.definitions(kind).await
+            })
+            .await
+    }
+    pub async fn definitions_map(
+        &self,
+        kind: &str,
+    ) -> Result<std::collections::HashMap<String, Value>> {
+        let kind = kind.to_owned();
+        self.db
+            .read_one(move |conn| async move {
+                let kind = &kind;
+                FleetConnection { conn }.definitions_map(kind).await
             })
             .await
     }

@@ -69,7 +69,10 @@ fn to_side(ctx: &ContextIndex<'_>, item: &NormalizedItem) -> ConflictSide {
 
 /// Determine whether two items belong to distinct conflicting scopes and classify
 /// the conflict as `CrossProject` vs `IntraProject`.
-fn conflict_relation(a: &NormalizedItem, b: &NormalizedItem) -> Option<ConflictScopeRelation> {
+pub(super) fn conflict_relation(
+    a: &NormalizedItem,
+    b: &NormalizedItem,
+) -> Option<ConflictScopeRelation> {
     if a.scope_type.is_some()
         && a.scope_type == b.scope_type
         && a.scope_id.is_some()

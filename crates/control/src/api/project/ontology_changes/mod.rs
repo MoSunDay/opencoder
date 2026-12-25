@@ -2,9 +2,10 @@
 
 mod conflicts_api;
 mod overview;
+pub mod snapshot_cache;
 
 use super::ontology_conflicts::{build_scope_report, AnalysisInput, ConflictOptions};
-use crate::api::{error_400, error_404, error_500, response};
+use crate::api::{error_400, error_404, error_409, error_500, response};
 use crate::AppState;
 use axum::{
     extract::{Path, Query, State},
@@ -26,7 +27,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 pub use conflicts_api::{check_conflicts, list_conflicts};
-pub use overview::attach_overview_summaries;
+pub use overview::{attach_overview_summaries, attach_overview_summaries_with_records};
+pub use snapshot_cache::OntologySnapshotCache;
 
 pub(super) fn default_true() -> bool {
     true
@@ -47,6 +49,14 @@ pub struct ChangeItemInput {
     pub target_kind: OntologyTargetKind,
     pub target_id: String,
     pub action: OntologyChangeAction,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusBody {
+    pub skipped: bool,
     #[serde(default)]
     pub note: String,
 }
@@ -75,25 +85,15 @@ pub(super) async fn load_snapshots(
     state: &AppState,
     changes: &[ProjectOntologyChange],
     extra_envs: &[String],
-) -> Result<(HashMap<String, OntologyInspectSnapshot>, bool), String> {
-    let Some(ontology) = state.ontology.as_ref() else {
-        return Ok((HashMap::new(), false));
-    };
+) -> Result<(HashMap<String, Arc<OntologyInspectSnapshot>>, bool), String> {
     let mut env_keys: BTreeSet<String> = changes.iter().map(|c| c.env_key.clone()).collect();
     for env in extra_envs {
         env_keys.insert(env.clone());
     }
-    let mut snapshots = HashMap::new();
-    for env_key in env_keys {
-        match ontology.inspect_snapshot(&env_key).await {
-            Ok(snap) => {
-                snapshots.insert(env_key, snap);
-            }
-            Err(OntologyError::NotFound) => {}
-            Err(err) => return Err(err.to_string()),
-        }
-    }
-    Ok((snapshots, true))
+    state
+        .ontology_snapshot_cache
+        .load_for_state(state, env_keys)
+        .await
 }
 
 async fn read_scope(
@@ -102,13 +102,25 @@ async fn read_scope(
     scope_id: &str,
     options: ConflictOptions,
 ) -> Response {
-    let (goals, initiatives, changes) = match tokio::try_join!(
-        state.projects.list_goals(),
-        state.projects.list_initiatives(None),
-        state.projects.list_ontology_changes(None),
+    let ((goals, initiatives), changes, skips) = match tokio::try_join!(
+        state.ontology_snapshot_cache.load_project_scopes(state),
+        async {
+            state
+                .projects
+                .list_ontology_changes(None)
+                .await
+                .map_err(|err| err.to_string())
+        },
+        async {
+            state
+                .projects
+                .list_ontology_skips(Some((scope_type, scope_id)))
+                .await
+                .map_err(|err| err.to_string())
+        },
     ) {
         Ok(tuple) => tuple,
-        Err(err) => return error_500(err.to_string()),
+        Err(err) => return error_500(err),
     };
     let (snapshots, ontology_available) = match load_snapshots(state, &changes, &[]).await {
         Ok(res) => res,
@@ -118,6 +130,7 @@ async fn read_scope(
         goals: &goals,
         initiatives: &initiatives,
         changes: &changes,
+        skips: &skips,
         snapshots: &snapshots,
         ontology_available,
         options,
@@ -345,4 +358,79 @@ pub async fn delete_initiative_change(
     Path((id, change_id)): Path<(String, String)>,
 ) -> Response {
     remove_scope_change(&state, OntologyChangeScope::Initiative, &id, &change_id).await
+}
+
+async fn update_scope_status(
+    state: &AppState,
+    scope_type: OntologyChangeScope,
+    scope_id: &str,
+    actor: Option<String>,
+    body: StatusBody,
+) -> Response {
+    match state
+        .projects
+        .set_ontology_skip(
+            scope_type,
+            scope_id,
+            body.skipped,
+            &body.note,
+            actor.as_deref(),
+            now_ms(),
+        )
+        .await
+    {
+        Ok(Some(_)) => {
+            read_scope(
+                state,
+                scope_type,
+                scope_id,
+                ConflictOptions {
+                    include_archived: false,
+                    include_adjacent: true,
+                },
+            )
+            .await
+        }
+        Ok(None) => error_404(match scope_type {
+            OntologyChangeScope::Project => "project not found",
+            OntologyChangeScope::Initiative => "initiative not found",
+        }),
+        Err(err) => match err.downcast_ref::<OntologyChangeError>() {
+            Some(OntologyChangeError::Invalid(msg)) => error_400(msg.clone()),
+            Some(OntologyChangeError::Conflict(msg)) => error_409(msg.clone()),
+            None => error_500(err.to_string()),
+        },
+    }
+}
+
+pub async fn set_goal_status(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    identity: Option<Extension<Identity>>,
+    Json(body): Json<StatusBody>,
+) -> Response {
+    update_scope_status(
+        &state,
+        OntologyChangeScope::Project,
+        &id,
+        identity.map(|Extension(i)| i.name),
+        body,
+    )
+    .await
+}
+
+pub async fn set_initiative_status(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    identity: Option<Extension<Identity>>,
+    Json(body): Json<StatusBody>,
+) -> Response {
+    update_scope_status(
+        &state,
+        OntologyChangeScope::Initiative,
+        &id,
+        identity.map(|Extension(i)| i.name),
+        body,
+    )
+    .await
 }

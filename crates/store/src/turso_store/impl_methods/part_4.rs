@@ -25,7 +25,7 @@ macro_rules! store_implementation_3 {
         }).await
     }
     async fn list_nodes(&self) -> Result<Vec<NodeRecord>> {
-        self.db.read(move |conn| async move {
+        self.db.read_one(move |conn| async move {
 
         nodes::list(&conn).await
 
@@ -33,7 +33,7 @@ macro_rules! store_implementation_3 {
     }
     async fn get_node(&self, id: &str) -> Result<Option<NodeRecord>> {
         let id = id.to_owned();
-        self.db.read(move |conn| async move {
+        self.db.read_one(move |conn| async move {
             let id = id.as_str();
 
         nodes::get(&conn, id).await
@@ -167,7 +167,7 @@ macro_rules! store_implementation_3 {
     }
     async fn list_node_tasks(&self, node_id: &str, limit: u32) -> Result<Vec<NodeTaskRecord>> {
         let node_id = node_id.to_owned();
-        self.db.read(move |conn| async move {
+        self.db.read_one(move |conn| async move {
             let node_id = node_id.as_str();
 
         node_tasks::list_tasks(&conn, node_id, limit).await
@@ -176,7 +176,7 @@ macro_rules! store_implementation_3 {
     }
     async fn get_node_task(&self, task_id: &str) -> Result<Option<NodeTaskRecord>> {
         let task_id = task_id.to_owned();
-        self.db.read(move |conn| async move {
+        self.db.read_one(move |conn| async move {
             let task_id = task_id.as_str();
 
         node_tasks::get_task(&conn, task_id).await
@@ -248,7 +248,7 @@ macro_rules! store_implementation_3 {
         }).await
     }
     async fn list_dag_defs(&self) -> Result<Vec<DagDefRecord>> {
-        self.db.read(move |conn| async move {
+        self.db.read_one(move |conn| async move {
 
         dag::list_defs(&conn).await
 
@@ -256,7 +256,7 @@ macro_rules! store_implementation_3 {
     }
     async fn get_dag_def(&self, id: &str) -> Result<Option<DagDefRecord>> {
         let id = id.to_owned();
-        self.db.read(move |conn| async move {
+        self.db.read_one(move |conn| async move {
             let id = id.as_str();
 
         dag::get_def(&conn, id).await

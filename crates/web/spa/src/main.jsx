@@ -24,12 +24,12 @@ import { Alert, App as AntdApp, Badge, Button, ConfigProvider, Layout, Menu, Sel
 import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
 import zhCN from 'antd/locale/zh_CN';
 import dayjs from 'dayjs';
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import 'dayjs/locale/zh-cn';
 import { useLocalStorage } from 'usehooks-ts';
 import { apiGet } from './api.js';
-import { LoginModal } from './login.jsx';
+const LazyLoginModal = lazy(() => import('./login.jsx').then((m) => ({ default: m.LoginModal })));
 import { useServerAuth } from './access/useServerAuth.js';
 import './app.css';
 import {
@@ -312,7 +312,11 @@ export function FleetShell() {
             </Content>
           </Layout>
         </Layout>
-        <LoginModal open={authEnabled === true && !token} onConnected={() => setNotice(null)} />
+        {authEnabled === true && !token ? (
+          <Suspense fallback={null}>
+            <LazyLoginModal open onConnected={() => setNotice(null)} />
+          </Suspense>
+        ) : null}
       </div>
   );
 }

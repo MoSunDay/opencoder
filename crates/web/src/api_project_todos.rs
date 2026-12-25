@@ -75,11 +75,7 @@ pub async fn reorder_todos(
 }
 
 async fn group_exists(projects: &dyn ProjectStore, id: &str) -> anyhow::Result<bool> {
-    Ok(projects
-        .list_initiatives(None)
-        .await?
-        .iter()
-        .any(|item| item.id == id))
+    Ok(projects.get_initiative(id).await?.is_some())
 }
 
 /// GET /api/project/todos?initiative_id= — one initiative's todos; without the
@@ -94,11 +90,27 @@ pub async fn list_todos(
     };
     match deps.projects.list_todos(q.initiative_id.as_deref()).await {
         Ok(items) => match deps.projects.list_todo_tags().await {
-            Ok(links) => Json(json!({"todos": items.into_iter().map(|todo| {
-                let mut value = to_json(&todo);
-                value["tag_ids"] = json!(links.iter().filter(|link| link.todo_id == todo.id).map(|link| &link.tag_id).collect::<Vec<_>>());
-                value
-            }).collect::<Vec<_>>()})).into_response(),
+            Ok(links) => {
+                let mut by_todo: std::collections::HashMap<&str, Vec<&str>> =
+                    std::collections::HashMap::with_capacity(items.len());
+                for link in &links {
+                    by_todo
+                        .entry(link.todo_id.as_str())
+                        .or_default()
+                        .push(link.tag_id.as_str());
+                }
+                Json(json!({"todos": items.into_iter().map(|todo| {
+                    let mut value = to_json(&todo);
+                    let empty: &[&str] = &[];
+                    let tags = by_todo
+                        .get(todo.id.as_str())
+                        .map(Vec::as_slice)
+                        .unwrap_or(empty);
+                    value["tag_ids"] = json!(tags);
+                    value
+                }).collect::<Vec<_>>()}))
+                .into_response()
+            }
             Err(error) => crate::api_project_tags::tag_error(error),
         },
         Err(e) => error_500(format!("list todos: {e:#}")),

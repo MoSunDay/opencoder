@@ -22,10 +22,10 @@ pub(super) fn valid_subagent_options(hide_build: bool) -> String {
     match parts.len() {
         1 => parts[0].to_string(),
         2 => format!("{} or {}", parts[0], parts[1]),
-        _ => {
-            let (last, rest) = parts.split_last().unwrap();
-            format!("{}, or {}", rest.join(", "), last)
-        }
+        _ => match parts.split_last() {
+            Some((last, rest)) => format!("{}, or {}", rest.join(", "), last),
+            None => String::new(),
+        },
     }
 }
 

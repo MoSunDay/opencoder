@@ -8,9 +8,14 @@ pub mod maintenance_lock;
 mod marker;
 mod pool;
 mod runtime;
+pub mod stmt_cache;
 
 pub use lease::ConnectionLease;
 pub use pool::{Database, Intent};
+pub use stmt_cache::{
+    execute_cached, query_cached, PreparedStatementCache, StmtCacheStats,
+    DEFAULT_STMT_CACHE_CAPACITY,
+};
 pub use turso::{self, Connection};
 
 /// Engine identity is independent from the application's schema watermark.

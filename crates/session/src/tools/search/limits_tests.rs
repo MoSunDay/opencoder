@@ -1,6 +1,7 @@
 use super::*;
 use std::io::Read;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 fn context(root: &Path) -> ToolContext {
     ToolContext {

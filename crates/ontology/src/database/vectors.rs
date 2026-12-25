@@ -1,5 +1,6 @@
 use super::{store::check_revision, Store};
 use crate::{domain::validate_vector, error::AppError};
+use opencoder_database::{execute_cached, query_cached};
 use serde_json::{json, Value};
 use turso::params;
 use uuid::Uuid;
@@ -20,7 +21,12 @@ impl Store {
             expected,
         } = input;
         validate_vector(values)?;
-        let mut rows = self.connection.query("SELECT vector_id,revision FROM vectors WHERE env_num=?1 AND attribute_id=?2 AND entity_id=?3", params![env,attribute.to_string(),entity.to_string()]).await?;
+        let mut rows = query_cached(
+            &self.connection,
+            "SELECT vector_id,revision FROM vectors WHERE env_num=?1 AND attribute_id=?2 AND entity_id=?3",
+            params![env, attribute.to_string(), entity.to_string()],
+        )
+        .await?;
         let current = rows.next().await?;
         let revision = current
             .as_ref()
@@ -43,14 +49,24 @@ impl Store {
             .iter()
             .flat_map(|value| value.to_le_bytes())
             .collect::<Vec<_>>();
-        self.connection.execute("INSERT INTO vectors VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(env_num,attribute_id,entity_id) DO UPDATE SET revision=excluded.revision,is_deleted=excluded.is_deleted,emb=excluded.emb", params![env,attribute.to_string(),entity.to_string(),id.to_string(),revision+1,deleted as i64,bytes]).await?;
+        execute_cached(
+            &self.connection,
+            "INSERT INTO vectors VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(env_num,attribute_id,entity_id) DO UPDATE SET revision=excluded.revision,is_deleted=excluded.is_deleted,emb=excluded.emb",
+            params![env, attribute.to_string(), entity.to_string(), id.to_string(), revision + 1, deleted as i64, bytes],
+        )
+        .await?;
         self.audit(env, actor, "vector.update", id, revision + 1)
             .await?;
         Ok(id)
     }
 
     pub(crate) async fn vector(&self, env: i64, id: Uuid) -> Result<Value, AppError> {
-        let mut rows = self.connection.query("SELECT attribute_id,entity_id,emb,revision,is_deleted FROM vectors WHERE env_num=?1 AND vector_id=?2", params![env,id.to_string()]).await?;
+        let mut rows = query_cached(
+            &self.connection,
+            "SELECT attribute_id,entity_id,emb,revision,is_deleted FROM vectors WHERE env_num=?1 AND vector_id=?2",
+            params![env, id.to_string()],
+        )
+        .await?;
         let row = rows.next().await?.ok_or(AppError::NotFound)?;
         let bytes = row.get::<Vec<u8>>(2)?;
         let values = bytes
@@ -76,7 +92,12 @@ impl Store {
             .iter()
             .flat_map(|value| value.to_le_bytes())
             .collect::<Vec<_>>();
-        let mut rows = self.connection.query("SELECT vector_id,entity_id,revision,1-vector_distance_cos(emb,vector32(?1)) AS similarity FROM vectors WHERE env_num=?2 AND attribute_id=?3 AND NOT is_deleted ORDER BY similarity DESC,vector_id LIMIT ?4", params![bytes,env,attribute.to_string(),limit as i64]).await?;
+        let mut rows = query_cached(
+            &self.connection,
+            "SELECT vector_id,entity_id,revision,1-vector_distance_cos(emb,vector32(?1)) AS similarity FROM vectors WHERE env_num=?2 AND attribute_id=?3 AND NOT is_deleted ORDER BY similarity DESC,vector_id LIMIT ?4",
+            params![bytes, env, attribute.to_string(), limit as i64],
+        )
+        .await?;
         let mut items = Vec::new();
         while let Some(row) = rows.next().await? {
             items.push(json!({"vector_id":row.get::<String>(0)?,"entity_id":row.get::<String>(1)?,"revision":row.get::<i64>(2)?,"similarity":row.get::<f64>(3)?}));

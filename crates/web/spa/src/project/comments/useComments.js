@@ -1,5 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet } from '../../api.js';
+import { usePoll } from '../../ui/usePoll.js';
+
+const hashBody = (text) => {
+  let h = 2166136261;
+  const s = String(text ?? '');
+  for (let i = 0; i < s.length; i += 1) {
+    h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  }
+  return `${s.length}:${h >>> 0}`;
+};
+
+export const commentsDigest = (list) => list.map((row) => (
+  `${row.seq}|${row.revision ?? ''}|${row.updated_at ?? row.created_at ?? ''}|${row.author ?? ''}|${hashBody(row.body_md)}`
+)).join('');
 
 export function useComments(todoId, active) {
   const path = `/api/project/todos/${encodeURIComponent(todoId)}/comments`;
@@ -10,7 +24,7 @@ export function useComments(todoId, active) {
   const [revision, setRevision] = useState(0);
   const [added, setAdded] = useState(0);
   const records = useRef([]);
-  const rowsKey = useRef('[]');
+  const rowsKey = useRef('');
   const loaded = useRef(false);
   const mutation = useRef(0);
   const polling = useRef(false);
@@ -21,18 +35,18 @@ export function useComments(todoId, active) {
     const combined = new Map(records.current.map((row) => [row.seq, row]));
     items.forEach((row) => combined.set(row.seq, row));
     records.current = [...combined.values()].sort((a, b) => a.seq - b.seq);
-    rowsKey.current = JSON.stringify(records.current);
+    rowsKey.current = commentsDigest(records.current);
     setRows(records.current);
   }, []);
   const remove = useCallback((seq) => {
     mutation.current += 1;
     records.current = records.current.filter((row) => row.seq !== seq);
-    rowsKey.current = JSON.stringify(records.current);
+    rowsKey.current = commentsDigest(records.current);
     setRows(records.current);
   }, []);
   useEffect(() => {
     records.current = [];
-    rowsKey.current = '[]';
+    rowsKey.current = '';
     loaded.current = false;
     setRows([]);
     setOlder(false);
@@ -59,69 +73,61 @@ export function useComments(todoId, active) {
       if (page && epoch === generation.current) { merge(page.comments); setOlder(page.has_more); }
     } finally { if (epoch === generation.current) { polling.current = false; setLoading(false); } }
   };
-  useEffect(() => {
-    if (!active) return;
-    const epoch = ++generation.current;
-    let disposed = false;
-    let timer;
-    const stop = () => {
-      if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
-    };
-    const schedule = () => {
-      stop();
-      if (!disposed && !document.hidden) timer = setTimeout(() => poll(false), 5000);
-    };
-    const poll = async (loud = false) => {
-      if (polling.current) { schedule(); return; }
-      polling.current = true;
-      if (loud) setLoading(true);
-      const version = mutation.current;
-      const first = records.current[0]?.seq;
-      const last = records.current.at(-1)?.seq;
-      try {
-        let page = await read();
-        if (!page || disposed) return;
-        let snapshot = page.comments;
-        while (page.has_more && first && snapshot[0]?.seq > first && !disposed) {
-          const before = snapshot[0].seq;
-          page = await read(`?before_seq=${before}`);
-          if (!page || disposed) return;
-          if (!page.comments.length || page.comments[0].seq >= before) throw new Error('评论分页未前进');
-          snapshot = [...page.comments, ...snapshot];
-        }
-        if (!disposed && version === mutation.current) {
-          loaded.current = true;
-          const count = last ? snapshot.filter((row) => row.seq > last).length : 0;
-          const nextKey = JSON.stringify(snapshot);
-          if (nextKey !== rowsKey.current) {
-            records.current = snapshot;
-            rowsKey.current = nextKey;
-            setRows(snapshot);
-          }
-          setOlder(page.has_more);
-          if (count) setAdded((old) => old + count);
-        }
-      } catch (failure) { if (!disposed) setError(failure.message); }
-      finally {
-        if (epoch === generation.current) polling.current = false;
-        if (!disposed) { setLoading(false); schedule(); }
+  const pollComments = useCallback(async (loud = false) => {
+    if (polling.current) return;
+    const epoch = generation.current;
+    polling.current = true;
+    if (loud) setLoading(true);
+    const version = mutation.current;
+    const first = records.current[0]?.seq;
+    const last = records.current.at(-1)?.seq;
+    try {
+      let page = await read();
+      if (!page || epoch !== generation.current) return;
+      let snapshot = page.comments;
+      while (page.has_more && first && snapshot[0]?.seq > first && epoch === generation.current) {
+        const before = snapshot[0].seq;
+        page = await read(`?before_seq=${before}`);
+        if (!page || epoch !== generation.current) return;
+        if (!page.comments.length || page.comments[0].seq >= before) throw new Error('评论分页未前进');
+        snapshot = [...page.comments, ...snapshot];
       }
-    };
-    const onVisibility = () => {
-      if (document.hidden) { stop(); return; }
-      poll(false);
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    poll(!loaded.current);
+      if (epoch === generation.current && version === mutation.current) {
+        loaded.current = true;
+        const count = last ? snapshot.filter((row) => row.seq > last).length : 0;
+        const nextKey = commentsDigest(snapshot);
+        if (nextKey !== rowsKey.current) {
+          records.current = snapshot;
+          rowsKey.current = nextKey;
+          setRows(snapshot);
+        }
+        setOlder(page.has_more);
+        if (count) setAdded((old) => old + count);
+      }
+    } catch (failure) { if (epoch === generation.current) setError(failure.message); }
+    finally {
+      if (epoch === generation.current) {
+        polling.current = false;
+        setLoading(false);
+      }
+    }
+  }, [read]);
+  useEffect(() => {
+    if (!active) return undefined;
+    generation.current += 1;
     return () => {
-      disposed = true;
       generation.current += 1;
       polling.current = false;
-      stop();
-      document.removeEventListener('visibilitychange', onVisibility);
       requests.current.forEach((request) => request.abort());
     };
-  }, [active, revision, read, merge]);
+  }, [active, revision, path]);
+  usePoll({
+    enabled: active,
+    intervalMs: 5000,
+    deps: [path, revision],
+    first: () => pollComments(!loaded.current),
+    poll: () => pollComments(false),
+  });
   const reload = useCallback(() => {
     loaded.current = false;
     setRevision((v) => v + 1);

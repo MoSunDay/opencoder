@@ -1,5 +1,6 @@
 use super::{
-    model::{observe, GraphResponse},
+    cache::CachedEnvGraph,
+    model::{observe, observe_cached, GraphResponse},
     query::GraphQuery,
 };
 use crate::domain::{DataLevel, Entity, Relationship};
@@ -310,4 +311,99 @@ fn depth_clamps_at_nine_hops_for_aspect_observation() {
         ids(&observe(nodes, edges, &query(&[11], 15, 0))),
         ids(&upstream)
     );
+}
+
+#[test]
+fn observe_cached_matches_observe_across_all_query_modes() {
+    let mut nodes: Vec<Entity> = (1..=12).map(entity).collect();
+    for n in nodes.iter_mut().step_by(3) {
+        n.entity_type_id = Uuid::from_u128(200);
+    }
+    nodes[11].is_deleted = true;
+    let mut edges = vec![
+        edge(101, 1, 2, 1001),
+        edge(102, 2, 3, 1002),
+        edge(103, 3, 4, 1001),
+        edge(104, 4, 5, 1003),
+        edge(105, 6, 3, 1002),
+        edge(106, 7, 6, 1001),
+        edge(107, 3, 12, 1001),
+        edge(108, 2, 99, 1002),
+    ];
+    edges[0].is_pinned = true;
+    edges[1].is_pinned = true;
+    let mut deleted_edge = edge(109, 1, 3, 1001);
+    deleted_edge.is_deleted = true;
+    edges.push(deleted_edge);
+
+    let cached = CachedEnvGraph::build(1, nodes.clone(), edges.clone());
+    let cases = [
+        GraphQuery::default(),
+        query(&[3], 1, 1),
+        query(&[3], 2, 2),
+        query(&[3, 6], 1, 2),
+        query(&[999], 1, 1),
+        GraphQuery {
+            centers: vec![Uuid::from_u128(3)],
+            depth: Some(2),
+            ..GraphQuery::default()
+        },
+        GraphQuery {
+            centers: vec![Uuid::from_u128(3)],
+            upstream_depth: Some(2),
+            downstream_depth: Some(2),
+            pinned_only: true,
+            ..GraphQuery::default()
+        },
+        GraphQuery {
+            centers: vec![Uuid::from_u128(3)],
+            upstream_depth: Some(2),
+            downstream_depth: Some(2),
+            entity_type_ids: vec![Uuid::from_u128(100)],
+            ..GraphQuery::default()
+        },
+        GraphQuery {
+            centers: vec![Uuid::from_u128(3)],
+            upstream_depth: Some(2),
+            downstream_depth: Some(2),
+            relationship_type_ids: vec![Uuid::from_u128(1001)],
+            ..GraphQuery::default()
+        },
+        GraphQuery {
+            centers: vec![Uuid::from_u128(3)],
+            upstream_depth: Some(2),
+            downstream_depth: Some(2),
+            expand_neighbors: true,
+            entity_type_ids: vec![Uuid::from_u128(100)],
+            ..GraphQuery::default()
+        },
+        GraphQuery {
+            centers: vec![Uuid::from_u128(3)],
+            upstream_depth: Some(2),
+            downstream_depth: Some(2),
+            expand_neighbors: true,
+            relationship_type_ids: vec![Uuid::from_u128(1002)],
+            ..GraphQuery::default()
+        },
+        GraphQuery {
+            pinned_only: true,
+            ..GraphQuery::default()
+        },
+        GraphQuery {
+            entity_type_ids: vec![Uuid::from_u128(200)],
+            expand_neighbors: true,
+            upstream_depth: Some(1),
+            downstream_depth: Some(1),
+            ..GraphQuery::default()
+        },
+    ];
+    for (idx, q) in cases.iter().enumerate() {
+        let expected = observe(nodes.clone(), edges.clone(), q);
+        let actual = observe_cached(&cached, q);
+        assert_eq!(
+            serde_json::to_value(&actual).unwrap(),
+            serde_json::to_value(&expected).unwrap(),
+            "mismatch on query case #{idx}: {q:?}"
+        );
+    }
 }

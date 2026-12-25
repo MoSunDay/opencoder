@@ -159,12 +159,24 @@ macro_rules! store_implementation_0 {
     }
     async fn get_session(&self, id: &str) -> Result<Option<SessionMeta>> {
         let id = id.to_owned();
-        self.db.read(move |conn| async move {
+        self.db.read_one(move |conn| async move {
             let id = id.as_str();
 
         sessions::get(&conn, id).await
 
         }).await
+    }
+    async fn get_sessions(
+        &self,
+        ids: &[String],
+    ) -> Result<std::collections::HashMap<String, SessionMeta>> {
+        if ids.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        let ids = ids.to_vec();
+        self.db
+            .read(move |conn| async move { sessions::get_batch(&conn, &ids).await })
+            .await
     }
     async fn list_sessions(&self, filter: &SessionFilter) -> Result<Vec<SessionListItem>> {
         let filter = filter.to_owned();
@@ -244,7 +256,7 @@ macro_rules! store_implementation_0 {
     }
     async fn load_messages(&self, session_id: &str) -> Result<Vec<opencoder_core::Message>> {
         let session_id = session_id.to_owned();
-        self.db.read(move |conn| async move {
+        self.db.read_one(move |conn| async move {
             let session_id = session_id.as_str();
 
         messages::load(&conn, session_id).await
@@ -257,7 +269,7 @@ macro_rules! store_implementation_0 {
         skip_count: i64,
     ) -> Result<Vec<opencoder_core::Message>> {
         let session_id = session_id.to_owned();
-        self.db.read(move |conn| async move {
+        self.db.read_one(move |conn| async move {
             let session_id = session_id.as_str();
 
         messages::load_after(&conn, session_id, skip_count).await

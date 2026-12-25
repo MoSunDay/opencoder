@@ -180,3 +180,37 @@ export function appendMessagePage(previous, page, leading = new Uint8Array()) {
     more: !!page?.more,
   };
 }
+
+function blockTailSignature(block) {
+  if (!block || typeof block !== 'object') return '';
+  return `${block.kind || ''}:${typeof block.text === 'string' ? block.text.length : 0}:${typeof block.content === 'string' ? block.content.length : 0}:${block.id || block.tool_use_id || ''}`;
+}
+
+/// O(1) 结构化消息页摘要，替代每 3s 对整页消息做全量 JSON.stringify 深比对。
+export function messagesPageSignature(state) {
+  if (!state) return '';
+  const list = state.messages || [];
+  const last = list.length ? list[list.length - 1] : null;
+  const blocks = last?.blocks || [];
+  const lastBlock = blocks.length ? blocks[blocks.length - 1] : null;
+  const large = state.large || [];
+  const lastLarge = large.length ? large[large.length - 1] : null;
+  const cursor = state.nextCursor;
+  const partial = state.partial;
+  return [
+    list.length,
+    last?.seq ?? '',
+    last?.role ?? '',
+    blocks.length,
+    blockTailSignature(lastBlock),
+    cursor?.seq ?? '',
+    cursor?.offset ?? '',
+    partial?.next ?? '',
+    partial?.total ?? '',
+    large.length,
+    lastLarge?.seq ?? '',
+    lastLarge?.end ?? '',
+    state.more ? 1 : 0,
+    state.trimmed ? 1 : 0,
+  ].join('|');
+}

@@ -11,7 +11,38 @@
 
 import { useEffect, useRef } from 'react';
 
-export function usePoll({ first, poll, intervalMs, deps = [] }) {
+/// 纯函数式可见性感知定时器（带异步 inFlight 防重入、隐藏标签页自动挂起、
+/// 切回前台立即补拉并重启间隔），供命令式 useEffect（如含 AbortController/SSE）复用。
+export function startVisibilityPoll(fn, intervalMs) {
+  let disposed = false;
+  let timer = null;
+  let inFlight = false;
+  const isHidden = () => typeof document !== 'undefined' && Boolean(document.hidden);
+  const stopTimer = () => { if (timer !== null) { clearInterval(timer); timer = null; } };
+  const runPoll = () => {
+    if (disposed || inFlight) return;
+    const result = fn?.();
+    if (result && typeof result.then === 'function') {
+      inFlight = true;
+      Promise.resolve(result).catch(() => {}).finally(() => { inFlight = false; });
+    }
+  };
+  const startTimer = () => { stopTimer(); timer = setInterval(runPoll, intervalMs); };
+  const onVisibility = () => {
+    if (isHidden()) { stopTimer(); return; }
+    runPoll();
+    startTimer();
+  };
+  if (!isHidden()) startTimer();
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+  return () => {
+    disposed = true;
+    stopTimer();
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+  };
+}
+
+export function usePoll({ first, poll, intervalMs, enabled = true, deps = [] }) {
   const firstRef = useRef(first);
   const pollRef = useRef(poll);
   useEffect(() => {
@@ -19,22 +50,9 @@ export function usePoll({ first, poll, intervalMs, deps = [] }) {
     pollRef.current = poll;
   });
   useEffect(() => {
-    let timer = null;
-    const stop = () => { if (timer !== null) { clearInterval(timer); timer = null; } };
-    const runPoll = () => { pollRef.current?.(); };
-    const start = () => { stop(); timer = setInterval(runPoll, intervalMs); };
-    const onVisibility = () => {
-      if (document.hidden) { stop(); return; }
-      runPoll(); // 回前台立即补拉，再重启完整间隔。
-      start();
-    };
+    if (!enabled) return undefined;
     firstRef.current?.();
-    if (!document.hidden) start();
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      stop();
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-    // deps 是调用方声明的重挂载键（如筛选值），与 intervalMs 一起重置节奏。
-  }, [intervalMs, ...deps]);
+    return startVisibilityPoll(() => pollRef.current?.(), intervalMs);
+    // deps 是调用方声明的重挂载键（如筛选值），与 enabled / intervalMs 一起重置节奏。
+  }, [enabled, intervalMs, ...deps]);
 }

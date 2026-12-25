@@ -13,6 +13,7 @@ import { TodoExecution } from './execute/todoExecution.jsx';
 import { TodoFiles } from './files/panel.jsx';
 import { TodoComments } from './comments/panel.jsx';
 import { UnavailableDetail } from './navigation/unavailable.jsx';
+import { invalidateRecordDetail, useRecordDetail } from './useRecordDetail.js';
 
 function seed(todo) {
   return { title: todo.title || '', draft: todo.draft || '', initiative_id: todo.initiative_id || null,
@@ -66,6 +67,7 @@ function TodoDrawerSession({ todoId, todo, overview, refresh, onClose, onNotice 
     const body = payload(form.getFieldsValue(true), overview);
     try {
       await apiPatch(`/api/project/todos/${encodeURIComponent(todoId)}`, body);
+      invalidateRecordDetail('todos', todoId);
       setBaseline(JSON.stringify(body)); await refresh();
       onNotice(ok('TODO 已保存')); return true;
     } catch (failure) { setError(failure.message); return false; }
@@ -103,8 +105,14 @@ function TodoDrawerSession({ todoId, todo, overview, refresh, onClose, onNotice 
 }
 
 export function TodoDrawer({ todoId, overview, overviewError, refresh, onClose, onNotice }) {
+  const baseTodo = todoId ? flattenTodos(overview).find((item) => item.id === todoId) : null;
+  const { record: todo } = useRecordDetail({
+    collection: 'todos',
+    id: todoId,
+    record: baseTodo,
+    needsFetch: Boolean(baseTodo && baseTodo.draft === undefined && baseTodo.has_draft),
+  });
   if (!todoId) return null;
-  const todo = flattenTodos(overview).find((item) => item.id === todoId);
   if (!todo) return <Drawer open title={`TODO · ${todoId}`} onClose={onClose} placement="right" size="100vw"><UnavailableDetail label="TODO" overview={overview} error={overviewError} refresh={refresh} /></Drawer>;
   return <TodoDrawerSession key={todoId} {...{ todoId, todo, overview, refresh, onClose, onNotice }} />;
 }

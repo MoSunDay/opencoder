@@ -32,7 +32,11 @@ pub fn restore(name: &str, cat: &str, request: RestoreRequest) -> io::Result<Res
     if !meta.history.contains(&request.version) {
         return Err(invalid_input("version is not in resource history"));
     }
-    let resource = request.baseline.resource.as_ref().unwrap();
+    let resource = request
+        .baseline
+        .resource
+        .as_deref()
+        .ok_or_else(|| invalid_input("restore baseline missing resource name"))?;
     let files = read_files(
         &root()?
             .join(cat)
@@ -67,7 +71,9 @@ fn publish(
         .as_ref()
         .is_some_and(|m| m.owner_agent.as_deref() == Some(&card.name));
     let resource = if owned {
-        previous_name.clone().unwrap()
+        previous_name
+            .clone()
+            .ok_or_else(|| invalid_input("owned resource missing previous reference"))?
     } else {
         format!("agent-{}", uuid::Uuid::new_v4().simple())
     };
@@ -86,7 +92,10 @@ fn publish(
     let result = (|| {
         if !owned {
             if let Some(old) = &previous {
-                let source = category.join(previous_name.as_ref().unwrap());
+                let prev_name = previous_name
+                    .as_deref()
+                    .ok_or_else(|| invalid_input("previous resource missing reference name"))?;
+                let source = category.join(prev_name);
                 for version in &old.history {
                     let contents = read_files(&source.join(format!("v{version}")))?;
                     write_files(&stage.join(format!("v{version}")), &contents)?;

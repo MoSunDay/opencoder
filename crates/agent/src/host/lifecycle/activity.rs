@@ -22,16 +22,12 @@ impl RecentUse {
     }
 
     fn touch(&self, runtime: &str) {
-        self.0
-            .lock()
-            .unwrap()
+        super::sync_util::lock_recover(&self.0, "host.activity.touch")
             .insert(runtime.into(), Instant::now());
     }
 
     pub(super) fn recent(&self, runtime: &str) -> bool {
-        self.0
-            .lock()
-            .unwrap()
+        super::sync_util::lock_recover(&self.0, "host.activity.recent")
             .get(runtime)
             .is_some_and(|last| last.elapsed() < IDLE_GRACE)
     }

@@ -37,6 +37,9 @@ sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 dirs.workspace = true
 axum = { version = "0.7", features = ["ws"] }
+tower-http.workspace = true
+flate2.workspace = true
+brotli.workspace = true
 reqwest.workspace = true
 
 [dev-dependencies]

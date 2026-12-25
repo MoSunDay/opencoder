@@ -106,7 +106,11 @@ impl AppState {
                 result.map_err(anyhow::Error::from)
             };
             let result = if write {
-                database.db.write(task).await
+                let out = database.db.write(task).await;
+                if out.is_ok() {
+                    database.bump_graph_revision();
+                }
+                out
             } else {
                 database.db.read(task).await
             };

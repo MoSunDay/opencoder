@@ -202,7 +202,10 @@ async fn run_execute(
     let trace = crate::trace::RunTrace::begin(deps, run_id, &mut session, &prompt, cancel.clone())
         .await
         .inspect_err(|error| {
-            *deps.persistence_error.lock().unwrap() =
+            *deps
+                .persistence_error
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) =
                 Some(format!("project trace initialization: {error:#}"));
         })?;
     let _tools = trace.tools();
@@ -222,7 +225,10 @@ async fn run_execute(
     }
     let result = result.and_then(|_| trace.collect_deliverables());
     trace.finish(deps).await.inspect_err(|error| {
-        *deps.persistence_error.lock().unwrap() = Some(format!("project persistence: {error:#}"));
+        *deps
+            .persistence_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(format!("project persistence: {error:#}"));
     })?;
     let result = result.and(flushed);
     finish_execute_run(deps, run_id, &todo.id, result, &session, watermark, cancel).await;

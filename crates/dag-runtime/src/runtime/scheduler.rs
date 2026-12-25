@@ -18,6 +18,13 @@ use tokio_util::sync::CancellationToken;
 
 type Key = (String, Option<usize>);
 
+const CONTROL_POLL_BASE: std::time::Duration = std::time::Duration::from_millis(250);
+const CONTROL_POLL_MAX: std::time::Duration = std::time::Duration::from_millis(2000);
+
+fn next_control_backoff(current: std::time::Duration) -> std::time::Duration {
+    current.saturating_mul(2).min(CONTROL_POLL_MAX)
+}
+
 pub(super) async fn schedule(
     exec: Arc<ExecDeps>,
     root: &Path,
@@ -46,13 +53,19 @@ pub(super) async fn schedule(
     let mut groups: BTreeMap<String, Group> = BTreeMap::new();
     let mut active: BTreeMap<Key, CancellationToken> = BTreeMap::new();
     let mut managed = super::managed::Managed::open(root, run, resume)?;
+    let control_wakeup = crate::control::subscribe_wakeup(root, &run.run_id);
+    let mut control_backoff = CONTROL_POLL_BASE;
     let mut tasks: JoinSet<StepDone> = JoinSet::new();
     let mut cursor = 0usize;
     let result: Result<()> = async { loop {
         if *cancel_rx.borrow_and_update() {
             cancel.cancel();
         }
-        for completion in managed.poll(&active, cancel.is_cancelled())? {
+        let polled = managed.poll(&active, cancel.is_cancelled())?;
+        if !polled.is_empty() {
+            control_backoff = CONTROL_POLL_BASE;
+        }
+        for completion in polled {
             tasks.spawn(async move { completion });
         }
         if cancel.is_cancelled() {
@@ -276,8 +289,12 @@ pub(super) async fn schedule(
         if tasks.is_empty() {
             if managed.waiting() {
                 tokio::select! {
+                    biased;
                     _ = super::await_flag(&mut cancel_rx), if !cancel.is_cancelled() => { cancel.cancel(); }
-                    _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
+                    _ = control_wakeup.notified() => { control_backoff = CONTROL_POLL_BASE; }
+                    _ = tokio::time::sleep(control_backoff) => {
+                        control_backoff = next_control_backoff(control_backoff);
+                    }
                 }
                 continue;
             }
@@ -309,8 +326,12 @@ pub(super) async fn schedule(
         tokio::select! {
             biased;
             _ = super::await_flag(&mut cancel_rx), if !cancel.is_cancelled() => { cancel.cancel(); }
-            _ = tokio::time::sleep(std::time::Duration::from_millis(250)), if managed.enabled() => {}
+            _ = control_wakeup.notified(), if managed.enabled() => { control_backoff = CONTROL_POLL_BASE; }
+            _ = tokio::time::sleep(control_backoff), if managed.enabled() => {
+                control_backoff = next_control_backoff(control_backoff);
+            }
             done = tasks.join_next() => {
+                control_backoff = CONTROL_POLL_BASE;
                 let Some(done) = done else { continue; };
                 let mut done = done?;
                 active.remove(&(done.name.clone(), done.instance));
@@ -389,5 +410,46 @@ fn failed(error: String) -> StepResult {
         output_text: String::new(),
         output_json: None,
         session_id: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_control_backoff_caps_idle_polling_interval() {
+        let mut d = CONTROL_POLL_BASE;
+        assert_eq!(d.as_millis(), 250);
+        d = next_control_backoff(d);
+        assert_eq!(d.as_millis(), 500);
+        d = next_control_backoff(d);
+        assert_eq!(d.as_millis(), 1000);
+        d = next_control_backoff(d);
+        assert_eq!(d.as_millis(), 2000);
+        d = next_control_backoff(d);
+        assert_eq!(d.as_millis(), 2000);
+    }
+
+    #[tokio::test]
+    async fn control_wakeup_wakes_waiter_immediately_on_submit_signal() {
+        let dir = tempfile::tempdir().unwrap();
+        let wakeup = crate::control::subscribe_wakeup(dir.path(), "run-wakeup-test");
+        let start = std::time::Instant::now();
+        let root_path = dir.path().to_path_buf();
+        let notifier = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            crate::control::notify_wakeup(&root_path, "run-wakeup-test");
+        });
+        tokio::select! {
+            _ = wakeup.notified() => {}
+            _ = tokio::time::sleep(CONTROL_POLL_MAX) => panic!("wakeup did not fire in time"),
+        }
+        notifier.await.unwrap();
+        assert!(
+            start.elapsed() < CONTROL_POLL_BASE,
+            "expected immediate wakeup < 250ms, got {:?}",
+            start.elapsed()
+        );
     }
 }

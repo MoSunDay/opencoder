@@ -65,7 +65,7 @@ impl<R: Read> Read for CancelReader<'_, R> {
             // Interrupted is automatically retried by some readers.
             return Err(io::Error::other("search cancelled"));
         }
-        let len = bytes.len().min(64 * 1024);
+        let len = bytes.len().min(256 * 1024);
         self.inner.read(&mut bytes[..len])
     }
 }

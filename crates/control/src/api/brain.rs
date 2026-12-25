@@ -48,26 +48,25 @@ pub async fn bind(
         Ok(None) => return error_404("capability not found"),
         Err(error) => return error_500(error.to_string()),
     }
-    for capability in match state.store.list_brain_capabilities().await {
-        Ok(existing) => existing,
+    let (existing_caps, targets_map) = match tokio::try_join!(
+        state.store.list_brain_capabilities(),
+        state.fleet.definitions_map("capability_target"),
+    ) {
+        Ok(pair) => pair,
         Err(error) => return error_500(error.to_string()),
-    } {
+    };
+    for capability in existing_caps {
         let existing_id = &capability.capability.id;
-        let existing = match state
-            .fleet
-            .definition("capability_target", existing_id)
-            .await
-        {
-            Ok(Some(value)) => match serde_json::from_value::<CapabilityTarget>(value) {
-                Ok(mut value) => {
-                    value.target = value.target.trim().to_owned();
-                    value.required_inputs.sort();
-                    value.required_outputs.sort();
-                    value
-                }
-                Err(error) => return error_500(error.to_string()),
-            },
-            Ok(None) => continue,
+        let Some(value) = targets_map.get(existing_id).cloned() else {
+            continue;
+        };
+        let existing = match serde_json::from_value::<CapabilityTarget>(value) {
+            Ok(mut value) => {
+                value.target = value.target.trim().to_owned();
+                value.required_inputs.sort();
+                value.required_outputs.sort();
+                value
+            }
             Err(error) => return error_500(error.to_string()),
         };
         if json!(existing) == json!(identity) {
@@ -98,7 +97,10 @@ pub async fn bind(
         .put_definition("capability_target", &id, &json!(target))
         .await
     {
-        Ok(()) => response(RpcReply::ok(json!(target))),
+        Ok(()) => {
+            state.brain_catalog_cache.invalidate();
+            response(RpcReply::ok(json!(target)))
+        }
         Err(error) => error_500(error.to_string()),
     }
 }
@@ -112,27 +114,26 @@ pub async fn target(State(state): State<Arc<AppState>>, Path(id): Path<String>) 
 /// Agent name → capability snapshots bound to that agent. Capabilities
 /// without an agent binding (missing, unreadable, unparsable or non-agent
 /// target) are skipped; BTreeMap keeps the agent order stable.
-pub(crate) async fn agent_capability_groups(
+/// Zero-clone revision-cached agent capability grouping backed by a single
+/// batched `definitions_map("capability_target")` query (eliminating N+1 reads).
+pub async fn agent_capability_groups_cached(
     state: &AppState,
-) -> anyhow::Result<Vec<(String, Vec<serde_json::Value>)>> {
+) -> anyhow::Result<Arc<super::brain_runs::catalog::AgentCapabilityGroups>> {
+    if let Some(hit) = state.brain_catalog_cache.get_agent_groups() {
+        return Ok(hit);
+    }
+    let observed_rev = state.brain_catalog_cache.revision();
+    let (capabilities, targets_map) = tokio::try_join!(
+        state.store.list_brain_capabilities(),
+        state.fleet.definitions_map("capability_target"),
+    )?;
     let mut groups: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
         std::collections::BTreeMap::new();
-    for capability in state.store.list_brain_capabilities().await? {
-        let binding = match state
-            .fleet
-            .definition("capability_target", &capability.capability.id)
-            .await
-        {
-            Ok(Some(value)) => value,
-            Ok(None) => continue,
-            Err(error) => {
-                // Fail-visible: a store read error would otherwise freeze an
-                // empty capability snapshot at team resolve with no trace.
-                tracing::warn!(%error, capability = %capability.capability.id, "capability target read failed; treating capability as unbound");
-                continue;
-            }
+    for capability in capabilities {
+        let Some(binding) = targets_map.get(&capability.capability.id) else {
+            continue;
         };
-        let target: CapabilityTarget = match serde_json::from_value(binding) {
+        let target: CapabilityTarget = match serde_json::from_value(binding.clone()) {
             Ok(target) => target,
             Err(_) => continue,
         };
@@ -147,14 +148,24 @@ pub(crate) async fn agent_capability_groups(
                 "summary": capability.capability.summary,
             }));
     }
-    Ok(groups.into_iter().collect())
+    let snapshot = Arc::new(groups.into_iter().collect::<Vec<_>>());
+    state
+        .brain_catalog_cache
+        .put_agent_groups(observed_rev, Arc::clone(&snapshot));
+    Ok(snapshot)
+}
+
+pub(crate) async fn agent_capability_groups(
+    state: &AppState,
+) -> anyhow::Result<Vec<(String, Vec<serde_json::Value>)>> {
+    Ok((*agent_capability_groups_cached(state).await?).clone())
 }
 
 pub async fn agents(State(state): State<Arc<AppState>>) -> Response {
-    match agent_capability_groups(&state).await {
+    match agent_capability_groups_cached(&state).await {
         Ok(groups) => response(RpcReply::ok(json!({
             "agents": groups
-                .into_iter()
+                .iter()
                 .map(|(agent, capabilities)| {
                     json!({"agent": agent, "capabilities": capabilities})
                 })
@@ -208,6 +219,7 @@ pub async fn delete_capability(
         for kind in ["capability_target", "brain_capability_meta"] {
             state.fleet.delete_definition(kind, &id).await?;
         }
+        state.brain_catalog_cache.invalidate();
         Ok::<_, anyhow::Error>(response(RpcReply::ok(json!({"ok":true,"deleted":id}))))
     }
     .await;

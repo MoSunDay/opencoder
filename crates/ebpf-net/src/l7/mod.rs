@@ -4,9 +4,11 @@
 pub mod http_handler;
 pub mod mitm_ca;
 pub mod policy;
+pub mod sanitize;
 #[cfg(target_os = "linux")]
 pub mod server;
 pub mod tls_parse;
+pub mod upstream_pool;
 
 #[cfg(test)]
 mod tests;
@@ -18,5 +20,9 @@ pub use policy::{
     TlsSniDecision,
 };
 #[cfg(target_os = "linux")]
-pub use server::{L7ProxyServer, L7ServerConfig};
-pub use tls_parse::{detect_protocol, parse_tls_client_hello, DetectedL7Protocol, TlsClientHello};
+pub use server::{L7ProxyServer, L7ServerConfig, OrigDstResolver};
+pub use tls_parse::{
+    detect_protocol, parse_tls_client_hello, probe_protocol, DetectedL7Protocol, ProtocolProbe,
+    TlsClientHello,
+};
+pub use upstream_pool::{PoolKey, UpstreamPool, UpstreamPoolStats};

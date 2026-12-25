@@ -40,15 +40,20 @@ pub async fn handle(
         if let Err(error) = matches {
             return Ok(RpcReply::error(412, error.to_string()));
         }
-        let mut body = json!({"compatible":true,"features":["dag_container_v1","dag_dynamic_v1",opencoder_dag::control::CAPABILITY,"brain_scheduler_v7",opencoder_core::brain::BRAIN_CONTRACT_CAPABILITY,opencoder_core::brain::EXECUTION_IO_CAPABILITY,opencoder_core::fleet::private_files::CAPABILITY]});
-        body["features"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!(opencoder_brain::layered::budget::CAPABILITY));
-        body["features"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!("brain_workspace_v1"));
+        let mut body = json!({
+            "compatible": true,
+            "features": [
+                "dag_container_v1",
+                "dag_dynamic_v1",
+                opencoder_dag::control::CAPABILITY,
+                "brain_scheduler_v7",
+                opencoder_core::brain::BRAIN_CONTRACT_CAPABILITY,
+                opencoder_core::brain::EXECUTION_IO_CAPABILITY,
+                opencoder_core::fleet::private_files::CAPABILITY,
+                opencoder_brain::layered::budget::CAPABILITY,
+                "brain_workspace_v1",
+            ]
+        });
         if input["private_files"] == true {
             body["image_digest"] = json!(tokio::task::spawn_blocking(
                 opencoder_core::fleet::private_files::runtime_image_digest
@@ -72,9 +77,8 @@ pub async fn handle(
         .summaries
         .get(&reference.id)
         .and_then(|record| record.schema_version);
-    if matches!(schema, Some(4..=6)) {
-        return super::v4::history::read(worker, reference, action, input, schema.unwrap() as u32)
-            .await;
+    if let Some(version @ 4..=6) = schema {
+        return super::v4::history::read(worker, reference, action, input, version as u32).await;
     }
     if schema != Some(7) {
         return Ok(RpcReply::error(409, "unsupported brain schema; expected 7"));

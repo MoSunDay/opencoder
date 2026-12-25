@@ -240,3 +240,52 @@ async fn wrong_type_ops_rejected() {
         nfsstat3::NFS3ERR_ISDIR
     ));
 }
+
+#[tokio::test]
+async fn concurrent_nfs_io_does_not_starve_async_heartbeat_timer() {
+    let dir = tempfile::tempdir().unwrap();
+    let payload = vec![b'a'; 64 * 1024];
+    for i in 0..16 {
+        std::fs::write(dir.path().join(format!("file-{i}.txt")), &payload).unwrap();
+    }
+    let fs = agents_fs(dir.path().to_path_buf());
+    let root = fs.root_dir();
+
+    // Measure heartbeat tick latency while 32 concurrent NFS ops run on the same runtime.
+    let heartbeat = tokio::spawn(async move {
+        let mut max_jitter = std::time::Duration::ZERO;
+        let step = std::time::Duration::from_millis(2);
+        for _ in 0..10 {
+            let t0 = std::time::Instant::now();
+            tokio::time::sleep(step).await;
+            let jitter = t0.elapsed().saturating_sub(step);
+            if jitter > max_jitter {
+                max_jitter = jitter;
+            }
+        }
+        max_jitter
+    });
+
+    let mut tasks = Vec::new();
+    for i in 0..32usize {
+        let fs = fs.clone();
+        tasks.push(tokio::spawn(async move {
+            let listing = fs.readdir(root, 0, 64).await.unwrap();
+            assert_eq!(listing.entries.len(), 16);
+            let name = nfsstring(format!("file-{}.txt", i % 16).into_bytes());
+            let fid = fs.lookup(root, &name).await.unwrap();
+            let _attr = fs.getattr(fid).await.unwrap();
+            let (bytes, eof) = fs.read(fid, 0, 65536).await.unwrap();
+            assert_eq!(bytes.len(), 65536);
+            assert!(eof);
+        }));
+    }
+    for task in tasks {
+        task.await.unwrap();
+    }
+    let max_jitter = heartbeat.await.unwrap();
+    assert!(
+        max_jitter < std::time::Duration::from_millis(50),
+        "concurrent NFS I/O starved async timer: max_jitter={max_jitter:?}"
+    );
+}

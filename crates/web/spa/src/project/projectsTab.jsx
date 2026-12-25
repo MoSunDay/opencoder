@@ -22,6 +22,7 @@ import {
   projectStatusLabel,
 } from './model/projects.js';
 import { err, ok } from '../notice.js';
+import { setScopeOntologyStatus } from './ontology/api.js';
 import { OntologyConflictsModal } from './ontology/conflictsModal.jsx';
 import { countConflictingActiveScopes, ontologySummarySearchText } from './ontology/model.js';
 import { OntologySummaryBadge } from './ontology/summaryBadge.jsx';
@@ -31,6 +32,7 @@ export function ProjectsTab({ overview, loading, refresh, onNotice, openProject,
   const [editing, setEditing] = useState(null);
   const [open, setOpen] = useState(false);
   const [conflictsOpen, setConflictsOpen] = useState(false);
+  const [skippingId, setSkippingId] = useState('');
   const defaultFilters = useMemo(() => defaultProjectFilters(), []);
   const conflictCount = countConflictingActiveScopes(overview);
   const rows = projectRows(overview);
@@ -49,6 +51,20 @@ export function ProjectsTab({ overview, loading, refresh, onNotice, openProject,
     try { await apiPatch(`/api/project/goals/${encodeURIComponent(row.id)}`, { status: row.status === 'archived' ? 'active' : 'archived' }); await refresh(); }
     catch (error) { onNotice(err(error.message)); }
   };
+  const toggleOntologySkip = async (row) => {
+    if (skippingId === row.id) return;
+    const nextSkipped = !row.ontology_summary?.skipped;
+    setSkippingId(row.id);
+    try {
+      await setScopeOntologyStatus('goals', row.id, { skipped: nextSkipped });
+      await refresh();
+      onNotice(ok(nextSkipped ? '已标记跳过 Ontology' : '已取消跳过 Ontology'));
+    } catch (error) {
+      onNotice(err(error.message));
+    } finally {
+      setSkippingId('');
+    }
+  };
   const columns = [
     { title: '项目', key: 'title', width: 440, searchValue: (r) => r.title, render: (_, r) => <Button type="link" className="project-name" onClick={(e) => { e.stopPropagation(); openProject(r.id); }}><TableText>{r.title}</TableText></Button> },
     {
@@ -63,12 +79,13 @@ export function ProjectsTab({ overview, loading, refresh, onNotice, openProject,
     { title: '子项数', key: 'groups', width: 90, kind: 'number', searchValue: (r) => r.initiatives?.length || 0, render: (_, r) => r.initiatives?.length || 0 },
     { title: 'TODO 数', key: 'todos', width: 100, kind: 'number', searchValue: (r) => r.progress.total, render: (_, r) => r.progress.total },
     { title: '总进度', key: 'progress', width: 170, kind: 'number', searchValue: (r) => r.progress.percent, render: (_, r) => <TodoProgress progress={r.progress} /> },
-    { title: 'Ontology 变更', key: 'ontology', width: 185, searchValue: ontologySummarySearchText, render: (_, r) => <OntologySummaryBadge compact summary={r.ontology_summary} onClick={r.ontology_summary?.recorded ? () => openProject(r.id, 'ontology') : undefined} /> },
+    { title: 'Ontology 变更', key: 'ontology', width: 185, searchValue: ontologySummarySearchText, render: (_, r) => <OntologySummaryBadge summary={r.ontology_summary} onClick={() => openProject(r.id, 'ontology')} /> },
     ...peopleColumns(),
     { ...dateColumn, width: 170, sorter: compareProjectsByUpdatedAsc, sortDirections: ['descend', 'ascend'], defaultSortOrder: 'descend' },
     { title: '操作', key: 'actions', width: 170, fixed: 'right', render: (_, row) => <Space size={4} wrap onClick={(e) => e.stopPropagation()}>
       <SummaryHistory compact collection="goals" record={row} refresh={refresh} /><Dropdown menu={{ items: [
       { key: 'edit', label: '编辑', onClick: () => { setEditing(row); setOpen(true); } },
+      ...(!row.ontology_summary?.recorded ? [{ key: 'ontology-skip', label: row.ontology_summary?.skipped ? '取消跳过 Ontology' : '跳过 Ontology', disabled: skippingId === row.id, onClick: () => toggleOntologySkip(row) }] : []),
       { key: 'archive', label: row.status === 'archived' ? '激活' : '归档', onClick: () => toggle(row) },
       { key: 'delete', label: '删除', danger: true, onClick: () => modal.confirm({ title: '删除该项目？', content: '子项变为独立子项，TODO 和执行记录保留；项目 Tag 会重新匹配。', onOk: () => remove(row) }) },
     ] }} trigger={['click']}><EditButton size="small">操作</EditButton></Dropdown></Space> },

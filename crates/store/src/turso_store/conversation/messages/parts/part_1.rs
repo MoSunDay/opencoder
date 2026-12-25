@@ -315,8 +315,7 @@ async fn has_more(conn: &Connection, session_id: &str, cursor: MessageCursor) ->
     if cursor.offset > 0 {
         return Ok(true);
     }
-    let mut rows = conn
-        .query(
+    let mut rows = opencoder_database::query_cached(conn,
             "SELECT 1 FROM messages WHERE session_id=?1 AND seq>?2 LIMIT 1",
             params![session_id, cursor.seq],
         )

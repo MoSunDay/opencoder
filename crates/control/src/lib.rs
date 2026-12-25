@@ -12,6 +12,7 @@ pub mod role_gate;
 mod routes;
 pub mod scheduler;
 pub mod seed_schedules;
+pub mod session_summary_cache;
 pub mod transport;
 
 // Share the existing stateless/global-definition HTTP implementations with
@@ -56,6 +57,8 @@ pub mod api_todo_util;
 pub mod auth_mw;
 #[path = "../../web/src/html.rs"]
 pub mod html;
+#[path = "../../web/src/http_perf.rs"]
+pub mod http_perf;
 #[path = "../../web/src/nfs_exports.rs"]
 pub mod nfs_exports;
 pub use api::project_util as api_project_util;
@@ -84,6 +87,16 @@ pub struct AppState {
     /// SSE viewers of one `(stream, cursor)` share a single node poller
     /// (`api::stream::fanout`); groups vanish with their last viewer.
     pub sse_groups: api::stream::fanout::Registry,
+    /// Revision-stamped snapshot & ETag cache for `GET /api/project/overview`.
+    pub overview_cache: Arc<api::project::overview_cache::ProjectOverviewCache>,
+    /// Revision-stamped single-flight cache for Ontology inspect snapshots & lightweight scopes.
+    pub ontology_snapshot_cache: Arc<api::project::ontology_changes::OntologySnapshotCache>,
+    /// Revision-stamped cache for Brain capability-target projections.
+    pub brain_catalog_cache: Arc<api::brain_runs::catalog::BrainCatalogCache>,
+    /// Bounded LRU cache for `/api/sessions` summaries.
+    pub session_summary_cache: Arc<session_summary_cache::SessionSummaryCache>,
+    /// Event-driven wakeup for the control-plane cron scheduler loop.
+    pub schedule_wakeup: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {

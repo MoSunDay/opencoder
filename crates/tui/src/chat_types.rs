@@ -382,6 +382,8 @@ pub struct ChatView {
     /// marker: an applied reload simply drops it. A whole-view rebuild starts
     /// it `None`.
     pub pending_config_notice: Option<Line<'static>>,
+    #[doc(hidden)]
+    pub dirty: crate::chat_dirty::ChatDirtyState,
 }
 
 /// Locates a `Thinking` block's header line for mouse hit-testing.

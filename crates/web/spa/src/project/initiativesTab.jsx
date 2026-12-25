@@ -20,7 +20,7 @@ export function initiativeColumns({ openInitiative, includeProject = true }) {
     { title: 'TODO 数', key: 'todos', width: 100, kind: 'number', searchValue: (r) => r.progress.total, render: (_, r) => r.progress.total },
     ...peopleColumns(),
     { title: '进度', key: 'progress', width: 170, kind: 'number', searchValue: (r) => r.progress.percent, render: (_, r) => <TodoProgress progress={r.progress} /> },
-    { title: 'Ontology 变更', key: 'ontology', width: 180, searchValue: ontologySummarySearchText, render: (_, r) => <OntologySummaryBadge compact summary={r.ontology_summary} /> },
+    { title: 'Ontology 变更', key: 'ontology', width: 180, searchValue: ontologySummarySearchText, render: (_, r) => <OntologySummaryBadge summary={r.ontology_summary} /> },
   ];
 }
 export function InitiativesTab({ overview, loading, refresh, onNotice, openInitiative }) {

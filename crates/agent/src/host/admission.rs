@@ -33,7 +33,7 @@ impl Creations {
             return Ok(None);
         }
         let id = &assignment.index.id;
-        let mut pending = self.0.lock().unwrap();
+        let mut pending = super::sync_util::lock_recover(&self.0, "host.admission.begin");
         let executions = pending.entry(runtime.into()).or_default();
         if executions.contains(id) || executions.len() >= MAX_CREATING_PER_RUNTIME {
             return Err(RpcReply::error(
@@ -52,7 +52,7 @@ impl Creations {
 
 impl Drop for Creation<'_> {
     fn drop(&mut self) {
-        let mut pending = self.owner.0.lock().unwrap();
+        let mut pending = super::sync_util::lock_recover(&self.owner.0, "host.admission.drop");
         if let Some(executions) = pending.get_mut(&self.runtime) {
             executions.remove(&self.execution);
             if executions.is_empty() {

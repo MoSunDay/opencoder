@@ -149,7 +149,7 @@ async fn publication(acknowledged: bool) {
                     brains += 1;
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 }
-                NodeFrame::Hello { .. } | NodeFrame::Snapshot { .. } => {}
+                NodeFrame::Hello { .. } | NodeFrame::Snapshot { .. } | NodeFrame::ExecutionEventNotice { .. } => {}
             }
         }
         socket.close(None).await.unwrap();

@@ -1,6 +1,7 @@
 //! Ordered, idempotent note persistence under the project's existing write lock.
 use crate::project::comments::{Comment, CommentError, CommentPage, CommentQuery, NewComment};
 use anyhow::{Context, Result};
+use opencoder_database::{execute_cached, query_cached};
 use turso::{params, Connection};
 
 #[path = "comments/mutations.rs"]
@@ -9,6 +10,10 @@ pub(super) mod mutations;
 const COLS: &str = "c.seq,c.todo_id,c.request_id,c.body_md,c.author_kind,c.author_id,c.author_name,c.capability_kind,c.submitted_by,c.execution_id,c.created_at,COALESCE(s.revision,1),COALESCE(s.updated_at,c.created_at),s.original_body_md";
 const SOURCE: &str =
     "project_todo_comments c LEFT JOIN project_todo_comment_state s ON s.seq=c.seq";
+const COMMENT_BY_REQUEST_SQL: &str = "SELECT c.seq,c.todo_id,c.request_id,c.body_md,c.author_kind,c.author_id,c.author_name,c.capability_kind,c.submitted_by,c.execution_id,c.created_at,COALESCE(s.revision,1),COALESCE(s.updated_at,c.created_at),s.original_body_md FROM project_todo_comments c LEFT JOIN project_todo_comment_state s ON s.seq=c.seq WHERE c.todo_id=? AND c.submitted_by=? AND c.request_id=?";
+const COMMENT_PAGE_BEFORE_SQL: &str = "SELECT c.seq,c.todo_id,c.request_id,c.body_md,c.author_kind,c.author_id,c.author_name,c.capability_kind,c.submitted_by,c.execution_id,c.created_at,COALESCE(s.revision,1),COALESCE(s.updated_at,c.created_at),s.original_body_md FROM project_todo_comments c LEFT JOIN project_todo_comment_state s ON s.seq=c.seq WHERE c.todo_id=? AND c.seq<? ORDER BY c.seq DESC LIMIT ?";
+const COMMENT_PAGE_AFTER_SQL: &str = "SELECT c.seq,c.todo_id,c.request_id,c.body_md,c.author_kind,c.author_id,c.author_name,c.capability_kind,c.submitted_by,c.execution_id,c.created_at,COALESCE(s.revision,1),COALESCE(s.updated_at,c.created_at),s.original_body_md FROM project_todo_comments c LEFT JOIN project_todo_comment_state s ON s.seq=c.seq WHERE c.todo_id=? AND c.seq>? ORDER BY c.seq ASC LIMIT ?";
+const COMMENT_PAGE_TAIL_SQL: &str = "SELECT c.seq,c.todo_id,c.request_id,c.body_md,c.author_kind,c.author_id,c.author_name,c.capability_kind,c.submitted_by,c.execution_id,c.created_at,COALESCE(s.revision,1),COALESCE(s.updated_at,c.created_at),s.original_body_md FROM project_todo_comments c LEFT JOIN project_todo_comment_state s ON s.seq=c.seq WHERE c.todo_id=? AND c.seq>? ORDER BY c.seq DESC LIMIT ?";
 
 pub(crate) async fn initialize(conn: &Connection) -> Result<()> {
     conn.execute(
@@ -61,7 +66,7 @@ pub async fn request(
     user: &str,
     id: &str,
 ) -> Result<Option<Comment>> {
-    let mut rows = conn.query(&format!("SELECT {COLS} FROM {SOURCE} WHERE c.todo_id=? AND c.submitted_by=? AND c.request_id=?"), params![todo,user,id]).await?;
+    let mut rows = query_cached(conn, COMMENT_BY_REQUEST_SQL, params![todo, user, id]).await?;
     let comment = rows.next().await?.as_ref().map(record).transpose()?;
     drop(rows);
     if let Some(comment) = comment {
@@ -78,29 +83,32 @@ pub async fn page(
     query: CommentQuery,
 ) -> Result<Option<CommentPage>> {
     anyhow::ensure!(query.valid(), "invalid comment pagination");
-    if conn
-        .query("SELECT 1 FROM project_todos WHERE id=?", params![todo])
-        .await?
-        .next()
-        .await?
-        .is_none()
+    if query_cached(
+        conn,
+        "SELECT 1 FROM project_todos WHERE id=?",
+        params![todo],
+    )
+    .await?
+    .next()
+    .await?
+    .is_none()
     {
         return Ok(None);
     }
     let limit = query.limit.unwrap_or(50);
-    let (comparison, cursor, order) = match (query.before_seq, query.after_seq) {
-        (Some(seq), _) => ("AND c.seq<?", seq, "DESC"),
-        (_, Some(seq)) => ("AND c.seq>?", seq, "ASC"),
-        _ => ("AND c.seq>?", 0, "DESC"),
+    let (sql, cursor, reverse) = match (query.before_seq, query.after_seq) {
+        (Some(seq), _) => (COMMENT_PAGE_BEFORE_SQL, seq, true),
+        (_, Some(seq)) => (COMMENT_PAGE_AFTER_SQL, seq, false),
+        _ => (COMMENT_PAGE_TAIL_SQL, 0, true),
     };
-    let mut rows = conn.query(&format!("SELECT {COLS} FROM {SOURCE} WHERE c.todo_id=? {comparison} ORDER BY c.seq {order} LIMIT ?"), params![todo,cursor,(limit+1) as i64]).await?;
+    let mut rows = query_cached(conn, sql, params![todo, cursor, (limit + 1) as i64]).await?;
     let mut comments = vec![];
     while let Some(row) = rows.next().await? {
         comments.push(record(&row)?);
     }
     let has_more = comments.len() > limit;
     comments.truncate(limit);
-    if order == "DESC" {
+    if reverse {
         comments.reverse();
     }
     Ok(Some(CommentPage { comments, has_more }))
@@ -108,7 +116,7 @@ pub async fn page(
 
 pub async fn append(conn: &Connection, entry: &NewComment) -> Result<Comment> {
     super::super::tx::run_tx(conn, "BEGIN IMMEDIATE", || async {
-        if conn.query("SELECT 1 FROM project_todos WHERE id=?", params![entry.todo_id.as_str()]).await?.next().await?.is_none() {
+        if query_cached(conn, "SELECT 1 FROM project_todos WHERE id=?", params![entry.todo_id.as_str()]).await?.next().await?.is_none() {
             return Err(CommentError::MissingTodo.into());
         }
         if let Some(old) = request(conn, &entry.todo_id, &entry.submitted_by, &entry.request_id).await? {
@@ -117,13 +125,13 @@ pub async fn append(conn: &Connection, entry: &NewComment) -> Result<Comment> {
             return Ok(old);
         }
         if let Some(execution) = &entry.execution_id {
-            let mut links = conn.query("SELECT capability_id FROM project_todo_executions WHERE todo_id=? AND execution_id=?", params![entry.todo_id.as_str(),execution.as_str()]).await?;
+            let mut links = query_cached(conn, "SELECT capability_id FROM project_todo_executions WHERE todo_id=? AND execution_id=?", params![entry.todo_id.as_str(),execution.as_str()]).await?;
             let row = links.next().await?.ok_or(CommentError::InvalidSource)?;
             let capability: Option<String> = row.get(0)?;
             if entry.author_kind == "capability" && capability.as_ref().is_some_and(|id| id != &entry.author_id) { return Err(CommentError::InvalidSource.into()); }
         }
-        conn.execute("INSERT INTO project_todo_comments(todo_id,request_id,body_md,author_kind,author_id,author_name,capability_kind,submitted_by,execution_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)", params![entry.todo_id.as_str(),entry.request_id.as_str(),entry.body_md.as_str(),entry.author_kind.as_str(),entry.author_id.as_str(),entry.author_name.as_str(),entry.capability_kind.as_deref(),entry.submitted_by.as_str(),entry.execution_id.as_deref(),entry.created_at]).await?;
-        conn.execute("UPDATE project_todos SET updated_at=MAX(updated_at,?) WHERE id=?", params![entry.created_at,entry.todo_id.as_str()]).await?;
+        execute_cached(conn, "INSERT INTO project_todo_comments(todo_id,request_id,body_md,author_kind,author_id,author_name,capability_kind,submitted_by,execution_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)", params![entry.todo_id.as_str(),entry.request_id.as_str(),entry.body_md.as_str(),entry.author_kind.as_str(),entry.author_id.as_str(),entry.author_name.as_str(),entry.capability_kind.as_deref(),entry.submitted_by.as_str(),entry.execution_id.as_deref(),entry.created_at]).await?;
+        execute_cached(conn, "UPDATE project_todos SET updated_at=MAX(updated_at,?) WHERE id=?", params![entry.created_at,entry.todo_id.as_str()]).await?;
         request(conn, &entry.todo_id, &entry.submitted_by, &entry.request_id).await?.context("inserted comment is missing")
     }).await
 }

@@ -92,7 +92,7 @@ async fn connection_with_period(
     };
     let (socket, response) = tokio::time::timeout(
         std::time::Duration::from_secs(15),
-        connect_async_with_config(request, Some(config), false),
+        connect_async_with_config(request, Some(config), true),
     )
     .await??;
     let flow_controlled = response
@@ -119,6 +119,9 @@ async fn connection_with_period(
     )
     .await?;
     let (tx, mut rx) = mpsc::channel::<NodeFrame>(128);
+    if let Some(notice_rx) = service.event_notices() {
+        tokio::spawn(forward_event_notices(notice_rx, tx.clone()));
+    }
     let (report_trigger, mut report_requests) = mpsc::channel::<()>(1);
     let (admission_tx, admission_rx) = mpsc::channel(128);
     let admission_capacity = Arc::new(tokio::sync::Semaphore::new(128));
@@ -466,3 +469,76 @@ where
 
 #[cfg(test)]
 mod tests;
+
+/// Leading-edge + 16ms coalesced event-notice forwarder.
+/// First notice for an idle window flushes immediately (<1ms latency); bursts
+/// within 16ms coalesce to the highest `latest_seq` per `execution_id`.
+async fn forward_event_notices(
+    mut rx: tokio::sync::broadcast::Receiver<(String, i64)>,
+    tx: mpsc::Sender<NodeFrame>,
+) {
+    use std::collections::HashMap;
+    use tokio::time::{Duration, Instant};
+
+    const COALESCE: Duration = Duration::from_millis(16);
+    let mut pending: HashMap<String, i64> = HashMap::new();
+    let mut last_flush = Instant::now() - COALESCE;
+
+    loop {
+        if pending.is_empty() {
+            match rx.recv().await {
+                Ok((execution_id, latest_seq)) => {
+                    if last_flush.elapsed() >= COALESCE {
+                        if tx
+                            .try_send(NodeFrame::ExecutionEventNotice {
+                                execution_id,
+                                latest_seq,
+                            })
+                            .is_err()
+                            && tx.is_closed()
+                        {
+                            return;
+                        }
+                        last_flush = Instant::now();
+                    } else {
+                        pending.insert(execution_id, latest_seq);
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        } else {
+            let wait = COALESCE.saturating_sub(last_flush.elapsed());
+            tokio::select! {
+                res = rx.recv() => match res {
+                    Ok((exec_id, seq)) => {
+                        pending
+                            .entry(exec_id)
+                            .and_modify(|cur| *cur = (*cur).max(seq))
+                            .or_insert(seq);
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                },
+                _ = tokio::time::sleep(wait) => {
+                    for (execution_id, latest_seq) in pending.drain() {
+                        if tx
+                            .try_send(NodeFrame::ExecutionEventNotice {
+                                execution_id,
+                                latest_seq,
+                            })
+                            .is_err()
+                            && tx.is_closed()
+                        {
+                            return;
+                        }
+                    }
+                    if pending.capacity() > 64 {
+                        pending.shrink_to(16);
+                    }
+                    last_flush = Instant::now();
+                }
+            }
+        }
+    }
+}

@@ -13,8 +13,13 @@ fn historical_layers(plan: &LayeredPlan) -> Result<Vec<Vec<String>>> {
         next.insert(node.node_id.as_str(), vec![]);
     }
     for edge in &plan.edges {
-        *indegree.get_mut(edge.to.as_str()).unwrap() += 1;
-        next.get_mut(edge.from.as_str()).unwrap().push(&edge.to);
+        let target = indegree
+            .get_mut(edge.to.as_str())
+            .ok_or_else(|| anyhow::anyhow!("edge references an unknown node: {}", edge.to))?;
+        *target += 1;
+        next.get_mut(edge.from.as_str())
+            .ok_or_else(|| anyhow::anyhow!("edge references an unknown node: {}", edge.from))?
+            .push(&edge.to);
     }
     let order: Vec<&str> = plan.nodes.iter().map(|n| n.node_id.as_str()).collect();
     let mut done = BTreeSet::new();
@@ -22,7 +27,7 @@ fn historical_layers(plan: &LayeredPlan) -> Result<Vec<Vec<String>>> {
     while done.len() < order.len() {
         let ready: Vec<String> = order
             .iter()
-            .filter(|id| !done.contains(**id) && indegree[**id] == 0)
+            .filter(|id| !done.contains(**id) && indegree.get(**id).copied() == Some(0))
             .map(|id| id.to_string())
             .collect();
         ensure!(!ready.is_empty(), "plan edges contain a cycle");
@@ -33,8 +38,13 @@ fn historical_layers(plan: &LayeredPlan) -> Result<Vec<Vec<String>>> {
         );
         for id in &ready {
             done.insert(id.clone());
-            for to in next[id.as_str()].iter() {
-                *indegree.get_mut(*to).unwrap() -= 1;
+            if let Some(neighbors) = next.get(id.as_str()) {
+                for to in neighbors {
+                    let degree = indegree
+                        .get_mut(*to)
+                        .ok_or_else(|| anyhow::anyhow!("edge references an unknown node: {to}"))?;
+                    *degree = degree.saturating_sub(1);
+                }
             }
         }
         levels.push(ready);
@@ -208,8 +218,12 @@ pub fn layers(plan: &LayeredPlan) -> Result<Vec<Vec<String>>> {
         "layers must be contiguous nonempty groups of at most 32 milestones"
     );
     for edge in &plan.edges {
-        let from = plan.node(&edge.from).unwrap();
-        let to = plan.node(&edge.to).unwrap();
+        let from = plan
+            .node(&edge.from)
+            .ok_or_else(|| anyhow::anyhow!("edge references an unknown node: {}", edge.from))?;
+        let to = plan
+            .node(&edge.to)
+            .ok_or_else(|| anyhow::anyhow!("edge references an unknown node: {}", edge.to))?;
         ensure!(
             to.layer <= from.layer,
             "reflection edges must return to current or previous layers"
@@ -220,4 +234,73 @@ pub fn layers(plan: &LayeredPlan) -> Result<Vec<Vec<String>>> {
         );
     }
     Ok(groups)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_node(node_id: &str, layer: u32, schema_version: u32) -> LayeredNode {
+        LayeredNode {
+            layer,
+            layer_id: String::new(),
+            objective: "verify step".into(),
+            success_criteria: "step passes".into(),
+            capability_ids: if schema_version == 4 {
+                vec![]
+            } else {
+                vec!["cap-a".into()]
+            },
+            node_id: node_id.into(),
+            title: format!("Node {node_id}"),
+            capability_id: if schema_version == 4 {
+                "cap-a".into()
+            } else {
+                String::new()
+            },
+            retry: None,
+        }
+    }
+
+    fn base_plan(schema_version: u32, edges: Vec<LayeredEdge>) -> LayeredPlan {
+        LayeredPlan {
+            schema_version,
+            title: "Plan".into(),
+            objective: "Objective".into(),
+            inputs: BTreeMap::new(),
+            todo: None,
+            nodes: vec![base_node("n1", 1, schema_version)],
+            layers: vec![],
+            transitions: vec![],
+            edges,
+            max_rounds: 3,
+            shared_workspace: false,
+            adjacent_only: false,
+        }
+    }
+
+    #[test]
+    fn unknown_edge_nodes_return_error_instead_of_panicking() {
+        let v4 = base_plan(
+            4,
+            vec![LayeredEdge {
+                from: "n1".into(),
+                to: "missing".into(),
+                condition: String::new(),
+            }],
+        );
+        let err4 = layers(&v4).unwrap_err();
+        assert!(err4.to_string().contains("unknown node"), "got: {err4:#}");
+
+        let v5 = base_plan(
+            5,
+            vec![LayeredEdge {
+                from: "missing".into(),
+                to: "n1".into(),
+                condition: "retry".into(),
+            }],
+        );
+        let err5 = layers(&v5).unwrap_err();
+        assert!(err5.to_string().contains("unknown node"), "got: {err5:#}");
+    }
 }

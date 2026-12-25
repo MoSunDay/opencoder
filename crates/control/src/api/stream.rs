@@ -107,21 +107,24 @@ fn sse(
                     let frame = normalize_frame(frame);
                     let seq = frame["seq"].as_i64().unwrap_or(cursor);
                     cursor = cursor.max(seq);
-                    let event = Event::default()
-                        .id(seq.to_string())
-                        .event(frame["kind"].as_str().unwrap_or("status"))
-                        .json_data(&frame["data"])
-                        .expect("JSON event");
+                    let event = json_sse_event(
+                        Event::default()
+                            .id(seq.to_string())
+                            .event(frame["kind"].as_str().unwrap_or("status")),
+                        &frame["data"],
+                        "event",
+                    );
                     return Some((
                         Ok::<_, Infallible>(event),
                         (lifecycle, cursor, queue, ended, pages, false),
                     ));
                 }
                 if ended {
-                    let event = Event::default()
-                        .event("stream_end")
-                        .json_data(serde_json::json!({"finished":true}))
-                        .expect("JSON stream end");
+                    let event = json_sse_event(
+                        Event::default().event("stream_end"),
+                        &serde_json::json!({"finished":true}),
+                        "stream_end",
+                    );
                     return Some((Ok(event), (lifecycle, cursor, queue, ended, pages, true)));
                 }
                 match pages.recv().await {
@@ -134,10 +137,7 @@ fn sse(
                         );
                     }
                     Some(Notice::Error(body)) => {
-                        let event = Event::default()
-                            .event("error")
-                            .json_data(body)
-                            .expect("JSON error");
+                        let event = json_sse_event(Event::default().event("error"), &body, "error");
                         return Some((Ok(event), (lifecycle, cursor, queue, ended, pages, true)));
                     }
                     None => {
@@ -154,6 +154,19 @@ fn sse(
     Sse::new(stream)
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(5)))
         .into_response()
+}
+
+/// Serialize a JSON SSE payload without panicking on malformed frames.
+fn json_sse_event(builder: Event, payload: &impl serde::Serialize, label: &'static str) -> Event {
+    match builder.json_data(payload) {
+        Ok(event) => event,
+        Err(error) => {
+            tracing::warn!(%error, label, "SSE JSON serialization failed; emitting error frame");
+            Event::default().event("error").data(format!(
+                r#"{{"error":"sse serialization failed ({label})"}}"#
+            ))
+        }
+    }
 }
 
 /// `reconnect` frame: the client resumes from `cursor` (EventSource sends
@@ -270,5 +283,16 @@ mod tests {
             POLL_CAP,
             "the ladder never grows past the cap"
         );
+    }
+
+    #[test]
+    fn json_sse_event_degrades_on_serialization_error_without_panicking() {
+        struct FailingSerialize;
+        impl serde::Serialize for FailingSerialize {
+            fn serialize<S: serde::Serializer>(&self, _s: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("boom"))
+            }
+        }
+        let _ev = json_sse_event(Event::default().event("delta"), &FailingSerialize, "delta");
     }
 }

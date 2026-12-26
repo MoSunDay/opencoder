@@ -122,8 +122,13 @@ pub(crate) fn estimated_tokens(session: &SessionState) -> u64 {
                 .unwrap_or(0),
         );
     let registry = crate::tools::registry();
-    let tool_tokens =
-        crate::tools::estimate_tool_schema_tokens(&session.agent, skill.as_deref(), &registry);
+    let effective = session.effective_config();
+    let tool_tokens = crate::tools::estimate_tool_schema_tokens_for_config(
+        &session.agent,
+        &effective,
+        skill.as_deref(),
+        &registry,
+    );
     base.saturating_add(tool_tokens) as u64
 }
 

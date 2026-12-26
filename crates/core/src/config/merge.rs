@@ -23,6 +23,8 @@ pub(super) fn has_editable_key(root: &serde_json::Value) -> bool {
         || obj.contains_key("fps")
         || obj.contains_key("enable_tmux_session")
         || obj.contains_key("subagent")
+        || obj.contains_key("multimodal")
+        || obj.contains_key("ultra")
         || obj.contains_key("stream_idle_timeout_secs")
         || obj.contains_key("task_timeout_secs")
         || obj.contains_key("replay_timeout_secs")
@@ -216,6 +218,20 @@ pub(super) fn merge_into(cfg: &mut Config, value: serde_json::Value) {
         }
         if let Some(v) = obj.get("subagent").and_then(|v| v.as_bool()) {
             cfg.subagent = Some(v);
+        }
+        if let Some(v) = obj.get("multimodal") {
+            if v.is_null() {
+                cfg.multimodal = None;
+            } else if let Some(b) = v.as_bool() {
+                cfg.multimodal = Some(b);
+            }
+        }
+        if let Some(v) = obj.get("ultra") {
+            if v.is_null() {
+                cfg.ultra = None;
+            } else if let Some(b) = v.as_bool() {
+                cfg.ultra = Some(b);
+            }
         }
         if let Some(v) = obj
             .get("subagent_result_max_chars")

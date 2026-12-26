@@ -180,17 +180,7 @@ fn explore_subagent_carries_search_and_read_only() {
     );
     assert!(explore.tools.allows("read"), "explore must allow 'read'");
     // Negative: no mutating, delegation, or removed tools may leak in.
-    for blocked in &[
-        "bash",
-        "edit",
-        "task",
-        "write",
-        "glob",
-        "grep",
-        "ls",
-        "bg",
-        "view_image",
-    ] {
+    for blocked in &["bash", "edit", "task", "write", "glob", "grep", "ls", "bg"] {
         assert!(
             !explore.tools.allows(blocked),
             "explore (read-only) must not allow '{blocked}'"
@@ -219,7 +209,6 @@ fn build_subagent_carries_bash_and_edit_only() {
         "grep",
         "ls",
         "task_result",
-        "view_image",
     ] {
         assert!(
             !build.tools.allows(blocked),
@@ -320,35 +309,29 @@ fn bg_tool_allowed_for_main_and_build_agents_only() {
     }
 }
 
-/// `view_image` is natively exposed to primary interactive/one-shot agents
-/// (`act`, `plan`, `command`) for visual inspection, while subagents and the
-/// JSON-only `workflow` scheduler keep their narrow tool sets.
+/// `view_image` is permitted on primary agents (`act`, `plan`, `command`) and
+/// delegated worker subagents (`explore`, `build`) so runtime `config.multimodal`
+/// can unlock it without leaking into `sidecar`/`workflow`. Base prompts stay
+/// lean (zero unconditional `view_image` tokens when multimodal is off).
 #[test]
-fn view_image_is_primary_agents_only() {
-    for name in ["act", "plan", "command"] {
+fn view_image_allowlist_and_lean_base_prompts() {
+    for name in ["act", "plan", "command", "explore", "build"] {
         let a = resolve_agent(name).unwrap_or_else(|| panic!("{name} agent registered"));
         assert!(
             a.tools.allows("view_image"),
-            "{name} primary agent must allow 'view_image'"
+            "{name} agent must allow 'view_image' in static filter"
         );
     }
-    for other in ["explore", "build", "sidecar", "workflow"] {
+    for other in ["sidecar", "workflow"] {
         let a = resolve_agent(other).expect("agent registered");
         assert!(
             !a.tools.allows("view_image"),
             "{other} must not allow 'view_image'"
         );
     }
-    assert!(
-        base_prompt_act().contains("view_image"),
-        "act prompt must advertise view_image"
-    );
-    assert!(
-        base_prompt_plan().contains("view_image"),
-        "plan prompt must advertise view_image"
-    );
-    assert!(
-        tool_preamble().contains("view_image"),
-        "tool_preamble must advertise view_image"
-    );
+    assert!(!base_prompt_act().contains("view_image"));
+    assert!(!base_prompt_plan().contains("view_image"));
+    assert!(!base_prompt_explore().contains("view_image"));
+    assert!(!base_prompt_build().contains("view_image"));
+    assert!(!tool_preamble().contains("view_image"));
 }

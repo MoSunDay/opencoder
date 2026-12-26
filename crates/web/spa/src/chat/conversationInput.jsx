@@ -1,7 +1,7 @@
 import { Children, cloneElement, isValidElement, useRef, useState } from 'react';
 import { Sender } from '@ant-design/x';
 import { Alert, Button } from 'antd';
-import { ArrowUpOutlined, BorderOutlined, CloseOutlined, PaperClipOutlined } from '@ant-design/icons';
+import { ArrowUpOutlined, BorderOutlined, ClockCircleOutlined, CloseOutlined, PaperClipOutlined } from '@ant-design/icons';
 import { EditButton, useCanEdit } from '../ui/permissions.jsx';
 import { COARSE_POINTER_QUERY, NARROW_SCREEN_QUERY, useMediaQuery } from '../ui/useMediaQuery.js';
 import { IMAGE_ACCEPT } from './attachments.js';
@@ -178,6 +178,19 @@ export function ConversationInput({
             title="中断当前执行（双击 Esc 或 /stop）"
             icon={<BorderOutlined aria-hidden />}
             onClick={() => props.onCancel?.()}
+          />
+        ) : null}
+        {mobileInput ? (
+          <Button
+            type="default"
+            size="small"
+            shape="circle"
+            className="oc-chat-queue-btn"
+            aria-label="排队发送"
+            title="加入队列，待当前回合结束后自动执行"
+            disabled={props.disabled || locked}
+            icon={<ClockCircleOutlined aria-hidden />}
+            onClick={() => safeSubmit(props.value, 'queue')}
           />
         ) : null}
         <Button

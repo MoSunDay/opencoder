@@ -180,6 +180,8 @@ fn act_config_save_uses_null_to_restore_shared_inheritance() {
                 context_limit: Some(30_000),
                 interleaved_thinking: Some(true),
                 cache_salt: Some(false),
+                multimodal: Some(true),
+                ultra: Some(true),
             }),
             ..Default::default()
         },
@@ -192,6 +194,8 @@ fn act_config_save_uses_null_to_restore_shared_inheritance() {
     form.context_limit_input.clear();
     form.interleaved_thinking = None;
     form.cache_salt = None;
+    form.multimodal = None;
+    form.ultra = None;
     form.focus = ModeField::Save;
     let mut slot = Some(ModelMenu::ModeConfig(form));
 
@@ -207,7 +211,9 @@ fn act_config_save_uses_null_to_restore_shared_inheritance() {
                 "interleaved_thinking": null,
                 "max_tokens": null,
                 "context_limit": null,
-                "cache_salt": null
+                "cache_salt": null,
+                "multimodal": null,
+                "ultra": null
             } }
         })
     );

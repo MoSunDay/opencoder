@@ -123,20 +123,53 @@ pub fn schema_for(tools: &HashMap<String, ToolArc>, hide_build: bool) -> Vec<Val
 /// so the estimate matches what the provider actually receives.
 /// The `subagent` toggle is enforced only in the runner, so while it is off
 /// this static estimate may still count the `task` schema.
-pub fn estimate_tool_schema_tokens(
+/// Full tool visibility rule combining agent allowlist, latent skill gating,
+/// and runtime config toggles (`subagent` for `task`/`task_result`,
+/// `multimodal` for `view_image`).
+pub fn is_tool_allowed_for_config(
+    name: &str,
     agent: &opencoder_core::Agent,
+    config: &opencoder_core::Config,
+    unlocked: &std::collections::HashSet<&str>,
+) -> bool {
+    if (name == "task" || name == "task_result") && !config.subagent_enabled() {
+        return false;
+    }
+    if name == "view_image" && !config.multimodal_enabled() {
+        return false;
+    }
+    latent::is_visible(name, agent, unlocked)
+}
+
+/// Config-aware tool-schema token estimate matching `runner::llm_call` exactly.
+pub fn estimate_tool_schema_tokens_for_config(
+    agent: &opencoder_core::Agent,
+    config: &opencoder_core::Config,
     skill_body: Option<&str>,
     registry: &HashMap<String, ToolArc>,
 ) -> usize {
     let unlocked = latent::unlocked_from_body(skill_body);
     let allowed: HashMap<String, ToolArc> = registry
         .iter()
-        .filter(|(name, _)| latent::is_visible(name.as_str(), agent, &unlocked))
+        .filter(|(name, _)| is_tool_allowed_for_config(name.as_str(), agent, config, &unlocked))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let schemas = schema_for(&allowed, hide_build_subagent(agent.kind, skill_body));
     let json = serde_json::to_string(&schemas).unwrap_or_default();
     opencoder_llm::estimate(&json)
+}
+
+pub fn estimate_tool_schema_tokens(
+    agent: &opencoder_core::Agent,
+    skill_body: Option<&str>,
+    registry: &HashMap<String, ToolArc>,
+) -> usize {
+    estimate_tool_schema_tokens_for_config(
+        agent,
+        &opencoder_core::Config::default(),
+        skill_body,
+        registry,
+    )
 }
 
 #[cfg(test)]
@@ -420,31 +453,53 @@ mod tests {
     }
 
     #[test]
-    fn view_image_schema_advertised_for_primary_agents_and_within_token_budget() {
+    fn view_image_schema_gated_by_multimodal_config_and_within_token_budget() {
         let reg = registry();
         let none = std::collections::HashSet::new();
-        for name in ["act", "plan", "command"] {
-            let agent = opencoder_core::resolve_agent(name).expect("primary agent");
+        let off = opencoder_core::Config::default();
+        let on = opencoder_core::Config {
+            multimodal: Some(true),
+            ..opencoder_core::Config::default()
+        };
+        for name in [
+            "act", "plan", "command", "explore", "build", "sidecar", "workflow",
+        ] {
+            let agent = opencoder_core::resolve_agent(name).expect("agent");
             assert!(
-                latent::is_visible("view_image", &agent, &none),
-                "{name} must expose view_image without any latent skill"
+                !is_tool_allowed_for_config("view_image", &agent, &off, &none),
+                "{name} must hide view_image when multimodal is off"
             );
         }
-        for other in ["explore", "build", "sidecar", "workflow"] {
+        for name in ["act", "plan", "command", "explore", "build"] {
+            let agent = opencoder_core::resolve_agent(name).expect("agent");
+            assert!(
+                is_tool_allowed_for_config("view_image", &agent, &on, &none),
+                "{name} must expose view_image when multimodal is on"
+            );
+        }
+        for other in ["sidecar", "workflow"] {
             let agent = opencoder_core::resolve_agent(other).expect("agent");
             assert!(
-                !latent::is_visible("view_image", &agent, &none),
-                "{other} must not expose view_image"
+                !is_tool_allowed_for_config("view_image", &agent, &on, &none),
+                "{other} must never expose view_image even when multimodal is on"
             );
         }
 
         let act = opencoder_core::resolve_agent("act").expect("act agent");
         let mut without_vi = reg.clone();
         without_vi.remove("view_image");
-        let tokens_with = estimate_tool_schema_tokens(&act, None, &reg);
-        let tokens_without = estimate_tool_schema_tokens(&act, None, &without_vi);
+        assert_eq!(
+            estimate_tool_schema_tokens_for_config(&act, &off, None, &reg),
+            estimate_tool_schema_tokens_for_config(&act, &off, None, &without_vi),
+            "multimodal=false must incur 0 view_image schema tokens"
+        );
+        let tokens_with = estimate_tool_schema_tokens_for_config(&act, &on, None, &reg);
+        let tokens_without = estimate_tool_schema_tokens_for_config(&act, &on, None, &without_vi);
         let vi_tokens = tokens_with.saturating_sub(tokens_without);
-        assert!(vi_tokens > 0, "view_image schema must be non-empty");
+        assert!(
+            vi_tokens > 0,
+            "view_image schema must be non-empty when multimodal=true"
+        );
         assert!(
             vi_tokens <= 120,
             "view_image schema must stay compact (<=120 tokens), got {vi_tokens}"

@@ -425,14 +425,34 @@ pub(crate) fn refresh_skill_mirrors(
 }
 
 pub(crate) fn sys_tokens_for(agent_name: &str, workdir: &Path, skill: Option<&str>) -> u64 {
+    let config = opencoder_core::Config::load(workdir).unwrap_or_default();
+    sys_tokens_for_config(agent_name, workdir, skill, &config)
+}
+
+pub(crate) fn sys_tokens_for_config(
+    agent_name: &str,
+    workdir: &Path,
+    skill: Option<&str>,
+    config: &opencoder_core::Config,
+) -> u64 {
     let agent = match resolve_agent(agent_name) {
         Some(a) => a,
         None => return 0,
     };
-    let text = opencoder_session::prompt::build_system(&agent, workdir, None, skill).text();
+    let mode = match agent.kind {
+        opencoder_core::AgentKind::Act => opencoder_core::ConfigMode::Act,
+        opencoder_core::AgentKind::Plan => opencoder_core::ConfigMode::Plan,
+        _ => opencoder_core::ConfigMode::Shared,
+    };
+    let effective = config.effective_for_mode(mode);
+    let text = opencoder_session::prompt::build_system_with_config(
+        &agent, &effective, workdir, None, skill,
+    )
+    .text();
     let registry = opencoder_session::tools::registry();
-    let tool_tokens =
-        opencoder_session::tools::estimate_tool_schema_tokens(&agent, skill, &registry);
+    let tool_tokens = opencoder_session::tools::estimate_tool_schema_tokens_for_config(
+        &agent, &effective, skill, &registry,
+    );
     let tail = skill
         .and_then(opencoder_session::skill_context::source_path_from_body)
         .map(|path| opencoder_session::skill_context::reminder_text(&[], Some(path), None))

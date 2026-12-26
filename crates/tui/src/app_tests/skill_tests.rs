@@ -325,5 +325,37 @@ fn resume_mirror_backfill_keeps_unskilled_session_gray() {
     ));
 }
 
+#[test]
+fn sys_tokens_for_config_tracks_multimodal_and_ultra_economically() {
+    let _home = crate::app::app_loop::tests::HOME_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir();
+    let base_cfg = opencoder_core::Config::default();
+    let mm_cfg = opencoder_core::Config {
+        multimodal: Some(true),
+        ..opencoder_core::Config::default()
+    };
+    let ultra_cfg = opencoder_core::Config {
+        ultra: Some(true),
+        ..opencoder_core::Config::default()
+    };
+
+    let base = crate::app_helpers::sys_tokens_for_config("act", &dir, None, &base_cfg);
+    let mm = crate::app_helpers::sys_tokens_for_config("act", &dir, None, &mm_cfg);
+    let ultra = crate::app_helpers::sys_tokens_for_config("act", &dir, None, &ultra_cfg);
+
+    assert!(
+        mm > base && mm - base <= 140,
+        "multimodal delta out of budget: {}",
+        mm - base
+    );
+    assert!(
+        ultra > base && ultra - base <= 30,
+        "ultra delta out of budget: {}",
+        ultra - base
+    );
+}
+
 #[path = "skill_tests/lifecycle.rs"]
 mod lifecycle;

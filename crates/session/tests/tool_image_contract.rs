@@ -55,6 +55,7 @@ async fn qwen_session(client: Arc<dyn ChatStream>) -> (tempfile::TempDir, Sessio
     let agent = resolve_agent("act").unwrap();
     let config = Config {
         model: "qwen3.8/qwen3-vl-plus".into(),
+        multimodal: Some(true),
         ..Config::default()
     };
     let s = SessionState::new(
@@ -173,6 +174,7 @@ async fn plan_agent_advertises_and_executes_view_image() {
         agent,
         Config {
             model: "qwen3.8/qwen3-vl-plus".into(),
+            multimodal: Some(true),
             ..Config::default()
         },
         client,
@@ -240,6 +242,7 @@ async fn view_image_svg_rejection_does_not_poison_next_request() {
         resolve_agent("act").unwrap(),
         Config {
             model: "qwen3.8/qwen3-vl-plus".into(),
+            multimodal: Some(true),
             ..Config::default()
         },
         client,
@@ -270,5 +273,59 @@ async fn view_image_svg_rejection_does_not_poison_next_request() {
     assert!(
         !has_image_url,
         "rejected svg must never inject an image_url part into the next request"
+    );
+}
+
+#[tokio::test]
+async fn multimodal_disabled_hides_view_image_and_denies_hallucinated_call() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("tiny.png"), TINY_PNG).unwrap();
+    let mock = Arc::new(
+        MockChatClient::new()
+            .push_script(vec![view_image_turn()])
+            .push_script(vec![done("multimodal disabled")]),
+    );
+    let client: Arc<dyn ChatStream> = mock.clone();
+    let mut s = SessionState::new(
+        "contract-multimodal-off",
+        resolve_agent("act").unwrap(),
+        Config {
+            model: "qwen3.8/qwen3-vl-plus".into(),
+            ..Config::default()
+        },
+        client,
+        dir.path().to_path_buf(),
+    );
+
+    run(&mut s, "inspect tiny.png".into(), |_| {})
+        .await
+        .unwrap();
+
+    let reqs = mock.requests();
+    assert!(reqs.len() >= 2);
+    assert!(
+        !reqs[0]
+            .tools
+            .iter()
+            .any(|t| t["function"]["name"] == "view_image"),
+        "default multimodal=false must omit view_image schema"
+    );
+    let wire = opencoder_llm::lower_messages(&reqs[1].messages);
+    let tool_msg = wire
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .expect("tool result present");
+    let body = tool_msg["content"].as_str().unwrap();
+    assert!(
+        body.starts_with("[error]") && body.contains("multimodal: false"),
+        "hallucinated view_image while multimodal=false must return denial, got: {body}"
+    );
+    assert!(
+        !wire.iter().any(|m| {
+            m["content"]
+                .as_array()
+                .is_some_and(|parts| parts.iter().any(|p| p["type"] == "image_url"))
+        }),
+        "denied view_image must attach no image_url"
     );
 }

@@ -210,3 +210,33 @@ fn malformed_nested_model_patches_are_rejected_before_writing() {
         assert!(!work.path().join(".opencoder").join("config.json").exists());
     }
 }
+
+#[test]
+fn mode_overlays_multimodal_and_ultra_with_null_inheritance() {
+    let config = configured(json!({
+        "multimodal": false,
+        "ultra": false,
+        "modes": {
+            "shared": { "multimodal": true },
+            "act": { "ultra": true },
+            "plan": { "multimodal": false, "ultra": true }
+        }
+    }));
+    let shared = config.effective_for_mode(ConfigMode::Shared);
+    let act = config.effective_for_mode(ConfigMode::Act);
+    let plan = config.effective_for_mode(ConfigMode::Plan);
+
+    assert!(shared.multimodal_enabled());
+    assert!(!shared.ultra_enabled());
+    assert!(act.multimodal_enabled());
+    assert!(act.ultra_enabled());
+    assert!(!plan.multimodal_enabled());
+    assert!(plan.ultra_enabled());
+
+    let reset = config.merged_with(&json!({
+        "modes": { "plan": { "multimodal": null, "ultra": null } }
+    }));
+    let plan_reset = reset.effective_for_mode(ConfigMode::Plan);
+    assert!(plan_reset.multimodal_enabled());
+    assert!(!plan_reset.ultra_enabled());
+}

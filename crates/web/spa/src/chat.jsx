@@ -10,6 +10,7 @@
 // This panel is the console's chat entry (nav label「Agent」, page key `chat`).
 import { ChatDialogs } from './chat/ChatDialogs.jsx';
 import { ChatComposerArea } from './chat/chatComposerArea.jsx';
+import { MobileStatusStrip } from './chat/MobileStatusStrip.jsx';
 import { ChatWelcome } from './chat/chatWelcome.jsx';
 import { TranscriptStage } from './chat/transcriptStage.jsx';
 import { useTuiComposerKeys } from './chat/useTuiComposerKeys.js';
@@ -728,10 +729,19 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           }}
           modeKind={modeKind}
           nodeReady={nodeReady}
+          onOpenNodePicker={openNodePicker}
           skills={skills}
           agents={modeKind === 'agent' ? registeredAgents : agentCatalog}
           workspaceFiles={workspaceFiles}
+          liveSubagents={liveSubagents}
+          bgRunning={liveBg}
+          bgTotal={bgTotal}
           onToggleActPlan={() => switchAgent(sessionAgent === 'plan' ? 'act' : 'plan')}
+          onCompact={() => execCommand({ kind: 'compact', cmd: '/compact' })}
+          onOpenConfig={() => setConfigDrawerTab('config')}
+          onOpenBg={() => setBgOpen(true)}
+          onOpenSubtasks={() => setSubtasksOpen(true)}
+          onNewDialog={startNewDialog}
           onOpenModel={() => setModelOpen(true)}
           onOpenPromoteTodo={() => setPromoteTodoOpen(true)}
           composerBoxRef={composerBoxRef}
@@ -744,7 +754,29 @@ export function ChatPanel({ onNotice, onCreated, initialPrompt = '', launchKind 
           submitting={submitting}
           viewportHeight={viewport.height}
           attachments={attachments}
-          bottomStatusBar={!narrow && hasNode ? <ChatBottomStatusBar {...topControlProps} /> : null}
+          bottomStatusBar={hasNode ? (
+            narrow ? (
+              <MobileStatusStrip
+                agent={sessionAgent}
+                usage={stream.usage}
+                contextLimit={contextLimit}
+                compactionThreshold={compactionThreshold}
+                busy={busy}
+                connecting={connecting}
+                runStartedAt={runStartedAt}
+                frozenElapsedMs={frozenElapsedMs}
+                bgRunning={liveBg}
+                bgTotal={bgTotal}
+                liveSubagents={liveSubagents}
+                hasSession={Boolean(dialogSel)}
+                canEdit={canEdit}
+                onOpenQuickSettings={() => setQuickSettingsSignal((v) => v + 1)}
+                onSuggestCompact={() => execCommand({ kind: 'compact', cmd: '/compact' })}
+                onOpenBg={() => setBgOpen(true)}
+                onOpenSubtasks={() => setSubtasksOpen(true)}
+              />
+            ) : <ChatBottomStatusBar {...topControlProps} />
+          ) : null}
         />
       </div>
 

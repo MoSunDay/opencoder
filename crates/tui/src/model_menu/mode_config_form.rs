@@ -14,17 +14,21 @@ pub enum ModeField {
     MaxTokens,
     ContextLimit,
     CacheSalt,
+    Multimodal,
+    Ultra,
     Save,
     Cancel,
 }
 
 impl ModeField {
-    const ORDER: [Self; 7] = [
+    const ORDER: [Self; 9] = [
         Self::Reasoning,
         Self::InterleavedThinking,
         Self::MaxTokens,
         Self::ContextLimit,
         Self::CacheSalt,
+        Self::Multimodal,
+        Self::Ultra,
         Self::Save,
         Self::Cancel,
     ];
@@ -58,6 +62,8 @@ pub struct ModeConfigForm {
     pub context_limit_input: String,
     pub context_limit_cursor: usize,
     pub cache_salt: Option<bool>,
+    pub multimodal: Option<bool>,
+    pub ultra: Option<bool>,
     pub error: Option<String>,
 }
 
@@ -95,6 +101,8 @@ impl ModeConfigForm {
             max_tokens_input,
             context_limit_input,
             cache_salt: specific.cache_salt,
+            multimodal: specific.multimodal,
+            ultra: specific.ultra,
             source: Box::new(source),
             mode,
             focus: ModeField::Reasoning,
@@ -137,6 +145,8 @@ impl ModeConfigForm {
                     "max_tokens": max_tokens,
                     "context_limit": context_limit,
                     "cache_salt": self.cache_salt,
+                    "multimodal": self.multimodal,
+                    "ultra": self.ultra,
                 }
             }
         })
@@ -187,6 +197,8 @@ impl ModeConfigForm {
                 self.context_limit_cursor = 0;
             }
             ModeField::CacheSalt => self.cache_salt = None,
+            ModeField::Multimodal => self.multimodal = None,
+            ModeField::Ultra => self.ultra = None,
             ModeField::Save | ModeField::Cancel => {}
         }
     }
@@ -257,6 +269,8 @@ pub fn handle_key(mut form: ModeConfigForm, key: KeyEvent) -> (ModelOutcome, Opt
             }
             ModeField::InterleavedThinking => cycle_bool(&mut form.interleaved_thinking),
             ModeField::CacheSalt => cycle_bool(&mut form.cache_salt),
+            ModeField::Multimodal => cycle_bool(&mut form.multimodal),
+            ModeField::Ultra => cycle_bool(&mut form.ultra),
             _ => {}
         },
         KeyCode::Char(ch) if ch.is_ascii_digit() => form.edit_number(|input, cursor| {

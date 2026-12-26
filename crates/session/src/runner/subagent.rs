@@ -157,12 +157,20 @@ pub(crate) async fn prepare_launch(
         },
         None => None,
     };
+    let parent_effective = parent.effective_config();
+    let mut child_config = parent.config.clone();
+    // Subagents resolve `ConfigMode::Shared`; propagate the parent's
+    // mode-resolved `multimodal` flag so Act/Plan mode overlays are inherited
+    // consistently by `explore` and `build` subagents.
+    let mm = parent_effective.multimodal_enabled();
+    child_config.multimodal = Some(mm);
+    child_config.modes.shared.multimodal = Some(mm);
     Ok(SubagentLaunch {
         name,
         agent,
         kind,
         prompt,
-        config: parent.config.clone(),
+        config: child_config,
         client: parent.client.clone(),
         working_dir: parent.working_dir.clone(),
         store: parent.store.clone(),

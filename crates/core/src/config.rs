@@ -207,6 +207,15 @@ pub struct Config {
         skip_serializing_if = "Option::is_none"
     )]
     pub subagent: Option<bool>,
+    /// Opt-in multimodal vision support (`view_image` tool + minimal system
+    /// prompt injection, inherited by subagents). Off by default for zero
+    /// token overhead on text-only models.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multimodal: Option<bool>,
+    /// Opt-in ultra delegation mode: adds a terse system-prompt directive
+    /// encouraging parallel `task` subagent delegation on primary agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ultra: Option<bool>,
     /// Max chars of a subagent's final result carried into the parent
     /// transcript (background notification and inline tool result); the
     /// stored task keeps the full text, readable back in full via the
@@ -343,6 +352,8 @@ impl Default for Config {
             cache_salt: default_cache_salt(),
             interleaved_thinking: Some(true),
             subagent: Some(true),
+            multimodal: None,
+            ultra: None,
             subagent_result_max_chars: default_subagent_result_max_chars(),
             fps: None,
             network: NetworkConfig::default(),
@@ -567,6 +578,14 @@ impl Config {
     /// Whether subagent (`task` tool) dispatch is enabled. Defaults to true.
     pub fn subagent_enabled(&self) -> bool {
         self.subagent.unwrap_or(true)
+    }
+    /// Whether multimodal vision (`view_image`) is enabled. Defaults to false.
+    pub fn multimodal_enabled(&self) -> bool {
+        self.multimodal.unwrap_or(false)
+    }
+    /// Whether ultra subagent-delegation guidance is enabled. Defaults to false.
+    pub fn ultra_enabled(&self) -> bool {
+        self.ultra.unwrap_or(false)
     }
     /// Effective max chars of a subagent's final result carried into the
     /// parent transcript. Defaults to 32000; 0 disables truncation.

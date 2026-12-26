@@ -218,6 +218,7 @@
   line-height: 1.45;
 }
 .oc-composer-mobile .oc-chat-send-btn,
+.oc-composer-mobile .oc-chat-queue-btn,
 .oc-composer-mobile .oc-chat-attach-btn,
 .oc-composer-mobile .oc-chat-stop-btn {
   min-width: 44px !important;
@@ -225,6 +226,7 @@
 }
 @media (pointer: coarse) {
   .oc-chat-send-btn,
+  .oc-chat-queue-btn,
   .oc-chat-attach-btn,
   .oc-chat-stop-btn {
     min-width: 44px !important;
@@ -434,5 +436,176 @@
   .oc-op-option {
     min-width: 0;
     max-width: 82vw;
+  }
+}
+
+/* 04-1: Anti-iOS-zoom >=16px mobile inputs, inline command strip & node-picker CTA */
+@media (max-width: 767px) {
+  .oc-composer-mobile textarea.ant-sender-input,
+  .oc-chat-command-sheet-controls input.ant-input,
+  .oc-question-custom-bar input.ant-input {
+    font-size: 16px !important;
+  }
+}
+
+.oc-mobile-inline-cmd-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  margin-bottom: 6px;
+  border: 1px solid var(--oc-border);
+  border-radius: 10px;
+  background: var(--oc-panel-bg, #fff);
+  max-width: 100%;
+  min-width: 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+.oc-mobile-inline-cmd-scroll {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.oc-mobile-inline-cmd-scroll::-webkit-scrollbar {
+  display: none;
+}
+.oc-mobile-inline-cmd-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 40px;
+  max-width: 196px;
+  padding: 4px 10px;
+  border: 1px solid var(--oc-border);
+  border-radius: 8px;
+  background: var(--oc-fill-subtle, rgba(148, 163, 184, 0.08));
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.oc-mobile-inline-cmd-pill:active {
+  border-color: var(--oc-primary, #1677ff);
+  background: rgba(var(--oc-primary-rgb, 22, 119, 255), 0.1);
+}
+.oc-mobile-inline-cmd-label {
+  font-size: 12.5px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.oc-mobile-inline-cmd-desc {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--oc-text-secondary, #64748b);
+  max-width: 176px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.oc-mobile-inline-cmd-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.oc-mobile-inline-cmd-btn {
+  min-width: 34px;
+  min-height: 36px;
+}
+
+.oc-mobile-node-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+  border: 1px solid rgba(250, 140, 22, 0.45);
+  border-radius: 10px;
+  background: rgba(250, 140, 22, 0.08);
+  font-size: 12px;
+}
+.oc-mobile-node-cta-text {
+  min-width: 0;
+  color: var(--oc-text, inherit);
+}
+
+/* 04-2: Compact MobileStatusStrip, quick-bar danger/warn chips & 360px card/drawer safety */
+.oc-mobile-status-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  max-width: 100%;
+  min-width: 0;
+}
+.oc-mobile-status-strip::-webkit-scrollbar {
+  display: none;
+}
+.oc-mobile-stat-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--oc-border);
+  border-radius: 999px;
+  background: var(--oc-panel-bg, #fff);
+  color: var(--oc-text-secondary, #475569);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.oc-mobile-stat-pill--busy {
+  border-color: rgba(22, 119, 255, 0.4);
+  color: var(--oc-primary, #1677ff);
+  background: rgba(var(--oc-primary-rgb, 22, 119, 255), 0.08);
+}
+.oc-mobile-stat-pill--warning,
+.oc-mobile-stat-pill--warn {
+  border-color: rgba(250, 140, 22, 0.55);
+  color: #d46b08;
+  background: rgba(250, 140, 22, 0.1);
+}
+.oc-mobile-stat-pill--error {
+  border-color: rgba(207, 19, 34, 0.55);
+  color: #cf1322;
+  background: #fff2f0;
+}
+.oc-mobile-quick-chip--danger {
+  font-weight: 600;
+}
+.oc-mobile-quick-chip--warn {
+  border-color: rgba(250, 140, 22, 0.55) !important;
+  color: #d46b08 !important;
+  background: rgba(250, 140, 22, 0.1) !important;
+}
+.oc-config-mobile-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.oc-config-mobile-footer .ant-btn {
+  min-height: 40px;
+  min-width: 88px;
+}
+@media (max-width: 767px) {
+  .oc-bg-inline-card {
+    max-width: 100%;
+    overflow: hidden;
   }
 }

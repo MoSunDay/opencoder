@@ -3,7 +3,7 @@
 // 仅在窄屏（≤767px）且有编辑权限时渲染；桌面端返回 null。
 // 支持单手点击芯片（act/plan、/、$、@、#、模型、转 TODO）或在输入框手打 / $ @ # 弹出底部选择器，
 // 附带顶部模糊搜索、分组切换与 ≥44px 触屏行高，复用 commandMenu.js 匹配与 useSessionCommands 门禁。
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Empty, Input, Segmented, Typography } from 'antd';
 import {
   COMMAND_CATALOG,
@@ -16,6 +16,7 @@ import {
 import { MONO_VAR } from '../ui/mono.js';
 import { useCanEdit } from '../ui/permissions.jsx';
 import { ResponsiveSheet } from '../ui/responsiveSheet.jsx';
+import { MobileInlineCommandStrip } from './MobileInlineCommandStrip.jsx';
 import { NARROW_SCREEN_QUERY, useMediaQuery } from '../ui/useMediaQuery.js';
 
 const { Text } = Typography;
@@ -33,7 +34,17 @@ export function MobileComposerActions({
   agents = [],
   workspaceFiles = [],
   menuEntries = [],
+  busy = false,
+  liveSubagents = 0,
+  bgRunning = 0,
+  bgTotal = 0,
   onToggleActPlan,
+  onStop,
+  onCompact,
+  onOpenConfig,
+  onOpenBg,
+  onOpenSubtasks,
+  onNewDialog,
   onOpenModel,
   onOpenPromoteTodo,
   onPickCommand,
@@ -45,24 +56,21 @@ export function MobileComposerActions({
   const [group, setGroup] = useState('cmd');
   const [search, setSearch] = useState('');
   const [dismissedToken, setDismissedToken] = useState('');
+  const quickBarRef = useRef(null);
+  useEffect(() => {
+    if (busy && quickBarRef.current) quickBarRef.current.scrollLeft = 0;
+  }, [busy]);
 
   const token = lastCommandToken(input);
   const tokenKey = token ? `${token.sigil}${token.query}` : '';
-  const typedOpen = Boolean(
+  const inlineOpen = Boolean(
     narrow && canEdit && !chipGroup && token && menuEntries.length > 0 && tokenKey !== dismissedToken,
   );
-  const sheetOpen = Boolean(narrow && canEdit && (chipGroup || typedOpen));
+  const sheetOpen = Boolean(narrow && canEdit && chipGroup);
 
   useEffect(() => {
     if (!tokenKey) setDismissedToken('');
   }, [tokenKey]);
-
-  useEffect(() => {
-    if (typedOpen && token) {
-      setGroup(GROUP_BY_SIGIL[token.sigil] || 'cmd');
-      setSearch(token.query || '');
-    }
-  }, [typedOpen, tokenKey]);
 
   const catalogs = useMemo(() => ({
     cmd: COMMAND_CATALOG,
@@ -88,9 +96,16 @@ export function MobileComposerActions({
   };
 
   const closeSheet = () => {
-    if (typedOpen && tokenKey) setDismissedToken(tokenKey);
+    if (tokenKey) setDismissedToken(tokenKey);
     setChipGroup(null);
     setSearch('');
+  };
+
+  const expandInlineToSheet = () => {
+    const nextGroup = (token && GROUP_BY_SIGIL[token.sigil]) || 'cmd';
+    setChipGroup(nextGroup);
+    setGroup(nextGroup);
+    setSearch((token && token.query) || '');
   };
 
   const handleSelect = (entry) => {
@@ -115,7 +130,26 @@ export function MobileComposerActions({
 
   return (
     <>
-      <div className="oc-mobile-quick-bar" role="toolbar" aria-label="快捷操作">
+      {inlineOpen ? (
+        <MobileInlineCommandStrip
+          entries={menuEntries}
+          onPick={handleSelect}
+          onExpandSheet={expandInlineToSheet}
+          onDismiss={() => { if (tokenKey) setDismissedToken(tokenKey); }}
+        />
+      ) : null}
+      <div ref={quickBarRef} className="oc-mobile-quick-bar" role="toolbar" aria-label="快捷操作">
+        {(busy || liveSubagents > 0 || bgRunning > 0) && sessionId && onStop ? (
+          <Button
+            size="small"
+            danger
+            className="oc-mobile-quick-chip oc-mobile-quick-chip--danger"
+            aria-label="中断当前执行"
+            onClick={onStop}
+          >
+            停止
+          </Button>
+        ) : null}
         {modeKind !== 'agent' ? (
           <Button
             size="small"
@@ -139,6 +173,41 @@ export function MobileComposerActions({
         {catalogs.file.length > 0 ? (
           <Button size="small" className="oc-mobile-quick-chip" aria-label="打开工作区文件选择器" onClick={() => openChip('file')}>
             # 文件
+          </Button>
+        ) : null}
+        {onOpenConfig ? (
+          <Button size="small" className="oc-mobile-quick-chip" aria-label="打开配置抽屉" onClick={onOpenConfig}>
+            配置
+          </Button>
+        ) : null}
+        {sessionId && onOpenBg ? (
+          <Button
+            size="small"
+            className={`oc-mobile-quick-chip${bgRunning > 0 ? ' oc-mobile-quick-chip--warn' : ''}`}
+            aria-label="管理后台 Shell"
+            onClick={onOpenBg}
+          >
+            {bgRunning > 0 ? `后台 ${bgRunning}/${bgTotal}` : (bgTotal > 0 ? `后台 ${bgTotal}` : '后台')}
+          </Button>
+        ) : null}
+        {liveSubagents > 0 && sessionId && onOpenSubtasks ? (
+          <Button
+            size="small"
+            className="oc-mobile-quick-chip oc-mobile-quick-chip--active"
+            aria-label="查看运行中子任务"
+            onClick={onOpenSubtasks}
+          >
+            子任务 {liveSubagents}
+          </Button>
+        ) : null}
+        {sessionId && !busy && liveSubagents === 0 && bgRunning === 0 && onCompact ? (
+          <Button size="small" className="oc-mobile-quick-chip" aria-label="压缩上下文" onClick={onCompact}>
+            压缩
+          </Button>
+        ) : null}
+        {sessionId && onNewDialog ? (
+          <Button size="small" className="oc-mobile-quick-chip" aria-label="开启新任务" onClick={onNewDialog}>
+            新任务
           </Button>
         ) : null}
         <Button size="small" className="oc-mobile-quick-chip" aria-label="选择模型" disabled={!sessionId} onClick={onOpenModel}>

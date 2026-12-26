@@ -47,7 +47,7 @@ fn row<'a>(label: &str, value: String, focused: bool) -> Line<'a> {
 }
 
 pub(crate) fn render(f: &mut Frame, area: Rect, composer_top: u16, form: &ModeConfigForm) {
-    let h = 17u16.min(composer_top.max(1));
+    let h = 19u16.min(composer_top.max(1));
     let w = 84u16.min(area.width.saturating_sub(4));
     let popup = Rect::new(
         area.x + (area.width.saturating_sub(w)) / 2,
@@ -109,6 +109,16 @@ pub(crate) fn render(f: &mut Frame, area: Rect, composer_top: u16, form: &ModeCo
             "cache_salt:",
             bool_label(form.cache_salt, inherited.cache_salt),
             form.focus == ModeField::CacheSalt,
+        ),
+        row(
+            "multimodal:",
+            bool_label(form.multimodal, inherited.multimodal),
+            form.focus == ModeField::Multimodal,
+        ),
+        row(
+            "ultra:",
+            bool_label(form.ultra, inherited.ultra),
+            form.focus == ModeField::Ultra,
         ),
         Line::raw(""),
         row(

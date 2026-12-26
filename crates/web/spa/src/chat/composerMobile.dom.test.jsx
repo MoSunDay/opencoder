@@ -142,3 +142,34 @@ describe('ChatPanel local draft persistence & recovery', () => {
     await waitFor(() => expect(localStorage.getItem(newKey)).toBeNull());
   });
 });
+
+describe('ConversationInput mobile busy queue vs steer controls', () => {
+  it('offers stop, queue, and steer buttons on mobile when busy with draft', async () => {
+    mockQueries({ narrow: true, coarse: true });
+    const onSubmit = vi.fn();
+    const onCancel = vi.fn();
+    render(
+      <ConversationInput
+        value="下一步执行测试"
+        loading
+        onChange={vi.fn()}
+        onSubmit={onSubmit}
+        onCancel={onCancel}
+      />,
+    );
+
+    const queueBtn = screen.getByRole('button', { name: '排队发送' });
+    const steerBtn = screen.getByRole('button', { name: '追加发送' });
+    const stopBtn = screen.getByRole('button', { name: '中断执行' });
+
+    fireEvent.click(queueBtn);
+    expect(onSubmit).toHaveBeenCalledWith('下一步执行测试', 'queue');
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    fireEvent.click(steerBtn);
+    expect(onSubmit).toHaveBeenCalledWith('下一步执行测试', 'steer');
+
+    fireEvent.click(stopBtn);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+});

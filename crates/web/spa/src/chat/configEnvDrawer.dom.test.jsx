@@ -15,7 +15,7 @@ vi.mock('../sse.js', () => ({ openStream: vi.fn(() => ({ abort: vi.fn() })) }));
 const sampleConfig = {
   modes: {
     shared: { reasoning_effort: 'medium', max_tokens: 4096, context_limit: 200000 },
-    act: { reasoning_effort: 'high', interleaved_thinking: true, max_tokens: 8192, context_limit: 128000, cache_salt: true },
+    act: { reasoning_effort: 'high', interleaved_thinking: true, max_tokens: 8192, context_limit: 128000, cache_salt: true, multimodal: true, ultra: false },
     plan: { reasoning_effort: 'low', max_tokens: 2048 },
   },
 };
@@ -70,6 +70,8 @@ describe('ConfigEnvDrawer', () => {
           max_tokens: 16384,
           context_limit: 128000,
           cache_salt: true,
+          multimodal: true,
+          ultra: false,
         },
       },
     }));

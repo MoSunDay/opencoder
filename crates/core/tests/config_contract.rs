@@ -638,6 +638,35 @@ fn null_member_resets_a_non_optional_block_instead_of_being_ignored() {
     );
 }
 
+#[test]
+fn multimodal_and_ultra_default_off_and_roundtrip_through_save() {
+    let (_guard, dir) = isolated_home();
+    let default_cfg = Config::load(dir.path()).unwrap();
+    assert_eq!(default_cfg.multimodal, None);
+    assert_eq!(default_cfg.ultra, None);
+    assert!(!default_cfg.multimodal_enabled());
+    assert!(!default_cfg.ultra_enabled());
+    let serialized = serde_json::to_value(&default_cfg).unwrap();
+    assert!(serialized.get("multimodal").is_none());
+    assert!(serialized.get("ultra").is_none());
+
+    let patch = serde_json::json!({ "multimodal": true, "ultra": true });
+    Config::save(dir.path(), &patch).unwrap();
+    let loaded = Config::load(dir.path()).unwrap();
+    assert_eq!(loaded.multimodal, Some(true));
+    assert_eq!(loaded.ultra, Some(true));
+    assert!(loaded.multimodal_enabled());
+    assert!(loaded.ultra_enabled());
+
+    let off = serde_json::json!({ "multimodal": false, "ultra": null });
+    Config::save(dir.path(), &off).unwrap();
+    let reloaded = Config::load(dir.path()).unwrap();
+    assert_eq!(reloaded.multimodal, Some(false));
+    assert_eq!(reloaded.ultra, None);
+    assert!(!reloaded.multimodal_enabled());
+    assert!(!reloaded.ultra_enabled());
+}
+
 /// Isolate HOME + XDG_CONFIG_HOME into a temp dir so `Config::load` from `dir`
 /// does not pick up the developer's real global config. Returns the home guard
 /// (keep it alive for the test body) and a clean working-dir tempdir.

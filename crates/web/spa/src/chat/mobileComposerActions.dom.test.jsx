@@ -110,9 +110,15 @@ describe('MobileComposerActions & Bottom Sheet command picker', () => {
     fireEvent.click(screen.getByRole('button', { name: '切换 act 或 plan' }));
     expect(onNotice).toHaveBeenCalledWith(expect.objectContaining({ text: MODE_BUSY_FLASH }));
 
-    // Typing /comp in composer opens Bottom Sheet picker (never clipped floating popover).
+    // Typing /comp in composer shows non-focus-stealing inline suggestion strip without opening a Drawer.
     const input = container.querySelector('textarea.ant-sender-input');
     fireEvent.change(input, { target: { value: '/comp' } });
+    const strip = await screen.findByRole('listbox', { name: '移动端命令补全' });
+    expect(within(strip).getByRole('option', { name: /\/compact/ })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Tapping "展开全部命令面板" promotes inline completion to the full Bottom Sheet.
+    fireEvent.click(screen.getByRole('button', { name: '展开全部命令面板' }));
     const sheet = await screen.findByRole('dialog');
     expect(sheet.closest('.ant-drawer').className).toContain('oc-chat-command-sheet');
     expect(within(sheet).getByRole('button', { name: /\/compact/ })).toBeTruthy();

@@ -202,6 +202,16 @@ pub(crate) fn models_summary(cfg: &Config) -> String {
         Some(false) => s.push_str("interleave   : off\n"),
         None => s.push_str("interleave   : <unset, defaults on>\n"),
     }
+    match cfg.multimodal {
+        Some(true) => s.push_str("multimodal   : on  (view_image prompt + tool + subagents)\n"),
+        Some(false) => s.push_str("multimodal   : off\n"),
+        None => s.push_str("multimodal   : <unset, defaults off>\n"),
+    }
+    match cfg.ultra {
+        Some(true) => s.push_str("ultra        : on  (subagent delegation encouraged)\n"),
+        Some(false) => s.push_str("ultra        : off\n"),
+        None => s.push_str("ultra        : <unset, defaults off>\n"),
+    }
     s.push_str(&format!("context_limit: {}\n", cfg.context_limit()));
     s.push_str(&format!(
         "compaction   : auto={} threshold={} reserved={} tail_turns={}\n",

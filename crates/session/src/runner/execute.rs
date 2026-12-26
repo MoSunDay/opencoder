@@ -110,6 +110,10 @@ pub(super) async fn execute_call_with_timeout(
     sink: &Sink<'_>,
     timeout: Option<Duration>,
 ) -> ToolOutput {
+    if tc.name == "view_image" && !session.effective_config().multimodal_enabled() {
+        return ToolOutput::err("view_image is disabled (`multimodal: false`)");
+    }
+
     if tc.name == "task_result" {
         // Same gating family as `task` (defense in depth: the `subagent`
         // toggle removes it from the schemas; the read-only gate admits it

@@ -36,6 +36,10 @@ pub struct ModeConfig {
     pub context_limit: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_salt: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multimodal: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ultra: Option<bool>,
 }
 
 impl ModeConfig {
@@ -80,6 +84,12 @@ fn apply(base: &mut Config, overlay: &ModeConfig) {
     }
     if let Some(cache_salt) = overlay.cache_salt {
         base.cache_salt = Some(cache_salt);
+    }
+    if let Some(multimodal) = overlay.multimodal {
+        base.multimodal = Some(multimodal);
+    }
+    if let Some(ultra) = overlay.ultra {
+        base.ultra = Some(ultra);
     }
 }
 

@@ -110,7 +110,7 @@ describe('immersive mobile chat shell', () => {
     await waitFor(() => expect(container.querySelector('.fleet-root--chat-immersive')).toBeTruthy());
     expect(container.querySelector('.fleet-header')).toBeNull();
     expect(container.querySelector('.fleet-mobile-nav')).toBeNull();
-    expect(container.querySelector('.oc-chat-mobile-topbar')).toBeTruthy();
+    await waitFor(() => expect(container.querySelector('.oc-chat-mobile-topbar')).toBeTruthy(), { timeout: 5000 });
 
     fireEvent.click(screen.getByRole('button', { name: /^会话 \d+$/ }));
     const drawer = await screen.findByRole('dialog');
@@ -137,7 +137,7 @@ describe('immersive mobile chat shell', () => {
     expect(container.querySelector('.fleet-root--chat-immersive')).toBeNull();
     expect(container.querySelector('.fleet-sidebar')).toBeTruthy();
     expect(container.querySelector('.oc-chat-main .oc-chat-toolbar')).toBeNull();
-    expect(container.querySelector('.oc-chat-sidebar [aria-label="选择 Operator"]')).toBeTruthy();
+    await waitFor(() => expect(container.querySelector('.oc-chat-sidebar [aria-label="选择 Operator"]')).toBeTruthy());
   });
 
   it('desktop fullscreen focus mode (?fullscreen=1) hides platform header & left nav while keeping collapsible task sidebar', async () => {
@@ -148,7 +148,7 @@ describe('immersive mobile chat shell', () => {
     await waitFor(() => expect(container.querySelector('.fleet-root--chat-fullscreen')).toBeTruthy());
     expect(container.querySelector('.fleet-header')).toBeNull();
     expect(container.querySelector('.fleet-sidebar')).toBeNull();
-    expect(container.querySelector('.oc-chat-sidebar')).toBeTruthy();
+    await waitFor(() => expect(container.querySelector('.oc-chat-sidebar')).toBeTruthy());
     expect(container.querySelector('.oc-chat-sidebar [aria-label="选择 Operator"]')).toBeTruthy();
 
     // Task sidebar can be collapsed and expanded cleanly inside fullscreen mode.

@@ -4,6 +4,43 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod operator;
 
+/// Compact, low-token `view_image` prompt line injected only when
+/// `config.multimodal_enabled()` is true and the agent allows `view_image`.
+pub const MULTIMODAL_VIEW_IMAGE_HINT: &str =
+    "- Visual inspection: use `view_image` on local png/jpg/gif/webp files.";
+
+/// Ultra-compact subagent delegation directive for primary write-capable agents
+/// (`ultra: true` + `subagent: true`, when `build` is not hidden).
+pub const ULTRA_SUBAGENT_HINT_ACT: &str =
+    "- Ultra: delegate via parallel `task` subagents (`explore` to inspect, `build` to edit/verify); keep main context thin.";
+
+/// Read-only Ultra directive when `build` delegation is hidden (`plan` mode or
+/// active `task-plan` skill); never mentions `build`.
+pub const ULTRA_SUBAGENT_HINT_PLAN: &str =
+    "- Ultra: delegate codebase investigation via parallel `explore` subagents (`task`); keep main context thin.";
+
+/// Resolve the optional Ultra subagent directive for `(agent, config, hide_build)`.
+/// Returns `None` (0 tokens) when `ultra` is off, `subagent` is off, the agent
+/// is a subagent (`explore`/`build`/`sidecar`), or `task` is not allowed (`workflow`).
+pub fn ultra_subagent_directive(
+    agent: &opencoder_core::Agent,
+    config: &opencoder_core::Config,
+    hide_build: bool,
+) -> Option<&'static str> {
+    if !config.ultra_enabled()
+        || !config.subagent_enabled()
+        || agent.mode != opencoder_core::AgentMode::Primary
+        || !agent.tools.allows("task")
+    {
+        return None;
+    }
+    Some(if hide_build {
+        ULTRA_SUBAGENT_HINT_PLAN
+    } else {
+        ULTRA_SUBAGENT_HINT_ACT
+    })
+}
+
 /// Shared by model requests and context budgeting so mode instructions survive
 /// compaction and count toward the same context limit as the agent prompt.
 pub(crate) fn build_session_system(
@@ -11,7 +48,14 @@ pub(crate) fn build_session_system(
     runtime: Option<&str>,
     skill_body: Option<&str>,
 ) -> Message {
-    let system = build_system(&session.agent, &session.working_dir, runtime, skill_body);
+    let effective = session.effective_config();
+    let system = build_system_with_config(
+        &session.agent,
+        &effective,
+        &session.working_dir,
+        runtime,
+        skill_body,
+    );
     match operator::instructions(session) {
         Some(instructions) => {
             Message::system("system", format!("{}\n\n{instructions}", system.text()))
@@ -26,6 +70,25 @@ pub fn build_system(
     mcp_block: Option<&str>,
     skill_body: Option<&str>,
 ) -> Message {
+    build_system_with_config(
+        agent,
+        &opencoder_core::Config::default(),
+        working_dir,
+        mcp_block,
+        skill_body,
+    )
+}
+
+/// Config-aware system prompt builder shared by LLM requests, compaction
+/// budgeting, and subagent runs so opt-in flags (`multimodal`, `ultra`) stay
+/// consistent across turns, compactions, and delegated children.
+pub fn build_system_with_config(
+    agent: &opencoder_core::Agent,
+    config: &opencoder_core::Config,
+    working_dir: &Path,
+    mcp_block: Option<&str>,
+    skill_body: Option<&str>,
+) -> Message {
     // Mirror `hide_build_subagent` through the shared core predicate: plan
     // mode must never see the 'build' (implementation) delegation whatever
     // prompt it carries (custom `--prompt-file` prompts included), and any
@@ -33,11 +96,26 @@ pub fn build_system(
     // built-in plan prompt this replace is a no-op (stripped at
     // construction); every other prompt passes through unchanged.
     let mut text = agent.prompt.clone();
-    if opencoder_core::build_delegation_hidden(
+    let hide_build = opencoder_core::build_delegation_hidden(
         agent.kind,
         crate::tools::latent::task_plan_active(skill_body),
-    ) {
+    );
+    if hide_build {
         text = opencoder_core::strip_build_delegation(&text);
+    }
+
+    if config.multimodal_enabled() && agent.tools.allows("view_image") {
+        if !text.ends_with('\n') && !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(MULTIMODAL_VIEW_IMAGE_HINT);
+    }
+
+    if let Some(ultra_hint) = ultra_subagent_directive(agent, config, hide_build) {
+        if !text.ends_with('\n') && !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(ultra_hint);
     }
 
     if let Some(instructions) = load_instructions(working_dir) {

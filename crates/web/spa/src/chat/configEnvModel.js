@@ -53,6 +53,8 @@ export function extractModeForm(config, mode = 'act') {
     max_tokens: Number.isFinite(section.max_tokens) ? String(section.max_tokens) : '',
     context_limit: Number.isFinite(section.context_limit) ? String(section.context_limit) : '',
     cache_salt: boolToTri(section.cache_salt),
+    multimodal: boolToTri(section.multimodal),
+    ultra: boolToTri(section.ultra),
     sharedHint: {
       reasoning_effort: shared.reasoning_effort || null,
       max_tokens: Number.isFinite(shared.max_tokens) ? shared.max_tokens : null,
@@ -95,6 +97,8 @@ export function buildModeConfigPatch(mode, form) {
           max_tokens: maxTokens.value,
           context_limit: contextLimit.value,
           cache_salt: triToBool(form?.cache_salt),
+          multimodal: triToBool(form?.multimodal),
+          ultra: triToBool(form?.ultra),
         },
       },
     },

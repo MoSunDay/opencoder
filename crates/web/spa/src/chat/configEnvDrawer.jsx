@@ -235,12 +235,40 @@ export function ConfigEnvDrawer({
               />
             </div>
 
-            <Space>
-              <EditButton type="primary" loading={savingConfig} disabled={!configData} onClick={saveConfig}>
-                保存配置
-              </EditButton>
-              <Button onClick={loadConfig} disabled={configLoading}>刷新</Button>
-            </Space>
+            <div>
+              <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>多模态读图 (multimodal · view_image)</Text>
+              <Select
+                aria-label="多模态读图"
+                size="small"
+                style={{ width: '100%' }}
+                value={form.multimodal}
+                options={TRI_BOOL_OPTIONS}
+                disabled={!canEdit || savingConfig}
+                onChange={(v) => setForm((f) => ({ ...f, multimodal: v }))}
+              />
+            </div>
+
+            <div>
+              <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>Ultra Subagent 委派 (ultra)</Text>
+              <Select
+                aria-label="Ultra Subagent 委派"
+                size="small"
+                style={{ width: '100%' }}
+                value={form.ultra}
+                options={TRI_BOOL_OPTIONS}
+                disabled={!canEdit || savingConfig}
+                onChange={(v) => setForm((f) => ({ ...f, ultra: v }))}
+              />
+            </div>
+
+            {!narrow ? (
+              <Space>
+                <EditButton type="primary" loading={savingConfig} disabled={!configData} onClick={saveConfig}>
+                  保存配置
+                </EditButton>
+                <Button onClick={loadConfig} disabled={configLoading}>刷新</Button>
+              </Space>
+            ) : null}
           </>
         )}
       </Space>
@@ -326,6 +354,14 @@ export function ConfigEnvDrawer({
       open={open}
       onClose={onClose}
       destroyOnHidden
+      footer={narrow && tab === 'config' ? (
+        <div className="oc-config-mobile-footer">
+          <Button onClick={loadConfig} disabled={configLoading}>刷新</Button>
+          <EditButton type="primary" loading={savingConfig} disabled={!configData} onClick={saveConfig}>
+            保存配置
+          </EditButton>
+        </div>
+      ) : null}
     >
       <Tabs
         activeKey={tab}

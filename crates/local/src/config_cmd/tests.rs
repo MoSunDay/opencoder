@@ -381,3 +381,25 @@ fn models_summary_shows_none_when_no_providers() {
         "empty providers must show the 'none configured' line, got:\n{s}"
     );
 }
+
+#[test]
+fn models_summary_renders_multimodal_and_ultra_states() {
+    let default_s = models_summary(&Config::default());
+    assert!(
+        default_s.contains("multimodal   : <unset, defaults off>"),
+        "{default_s}"
+    );
+    assert!(
+        default_s.contains("ultra        : <unset, defaults off>"),
+        "{default_s}"
+    );
+
+    let on_cfg = Config {
+        multimodal: Some(true),
+        ultra: Some(true),
+        ..Default::default()
+    };
+    let on_s = models_summary(&on_cfg);
+    assert!(on_s.contains("multimodal   : on"), "{on_s}");
+    assert!(on_s.contains("ultra        : on"), "{on_s}");
+}

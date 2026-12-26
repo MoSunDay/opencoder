@@ -59,19 +59,12 @@ pub(super) async fn run_one_llm_call(
         to_send.push(tail);
     }
 
+    let effective = session.effective_config();
     let unlocked = crate::tools::latent::unlocked_from_body(skill_body.as_deref());
     let extensions = crate::extensions::tools(&session.id);
     let allowed: HashMap<String, ToolArc> = registry
         .iter()
         .filter(|(name, _)| {
-            // The `subagent` config toggle removes the `task` tool — and its
-            // readback companion, which is useless without `task` — from the
-            // advertised set so the model never attempts a dispatch while off.
-            if (name.as_str() == "task" || name.as_str() == "task_result")
-                && !session.config.subagent_enabled()
-            {
-                return false;
-            }
             if session.agent.kind == opencoder_core::AgentKind::Act
                 && extensions.iter().any(|t| t.name() == name.as_str())
             {
@@ -86,14 +79,16 @@ pub(super) async fn run_one_llm_call(
                         name,
                     );
             }
-            // Plan always sees `question` (plan-kind parity exemption);
-            // other agents need the task-plan skill unlock.
-            crate::tools::latent::is_visible(name.as_str(), &session.agent, &unlocked)
+            crate::tools::is_tool_allowed_for_config(
+                name.as_str(),
+                &session.agent,
+                &effective,
+                &unlocked,
+            )
         })
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let tool_schemas = schema_for(&allowed, hide_build);
-    let effective = session.effective_config();
     let cache_salt = (effective.cache_salt == Some(true))
         .then(|| format!("{}:{}", session.agent.name, session.id));
 

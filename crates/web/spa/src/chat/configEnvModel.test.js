@@ -11,7 +11,7 @@ describe('configEnvModel pure helpers', () => {
     const cfg = {
       modes: {
         shared: { reasoning_effort: 'medium', max_tokens: 4096, context_limit: 200000 },
-        act: { reasoning_effort: 'high', interleaved_thinking: true, max_tokens: 8192, cache_salt: false },
+        act: { reasoning_effort: 'high', interleaved_thinking: true, max_tokens: 8192, cache_salt: false, multimodal: true, ultra: true },
       },
     };
     const act = extractModeForm(cfg, 'act');
@@ -21,6 +21,8 @@ describe('configEnvModel pure helpers', () => {
       max_tokens: '8192',
       context_limit: '',
       cache_salt: 'false',
+      multimodal: 'true',
+      ultra: 'true',
     });
     const plan = extractModeForm(cfg, 'plan');
     expect(plan).toMatchObject({
@@ -29,6 +31,8 @@ describe('configEnvModel pure helpers', () => {
       max_tokens: '',
       context_limit: '',
       cache_salt: '__inherit__',
+      multimodal: '__inherit__',
+      ultra: '__inherit__',
     });
   });
 
@@ -39,6 +43,8 @@ describe('configEnvModel pure helpers', () => {
       max_tokens: '4096',
       context_limit: '',
       cache_salt: 'true',
+      multimodal: 'true',
+      ultra: 'false',
     });
     expect(ok).toEqual({
       patch: {
@@ -49,6 +55,8 @@ describe('configEnvModel pure helpers', () => {
             max_tokens: 4096,
             context_limit: null,
             cache_salt: true,
+            multimodal: true,
+            ultra: false,
           },
         },
       },
